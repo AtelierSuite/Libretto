@@ -66,6 +66,7 @@ struct DocumentView: View {
             }
             .background(Color(uiColor: .secondarySystemBackground))
             .onAppear {
+                state.fileName = fileName
                 if let storedMode, let mode = ViewMode(rawValue: storedMode) {
                     state.viewMode = mode
                 } else {

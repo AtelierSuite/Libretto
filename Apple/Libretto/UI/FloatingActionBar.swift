@@ -143,6 +143,10 @@ struct FloatingActionBar: View {
                 Button("Field.Time") { controller?.insertField("TIME \\@ \"h:mm am/pm\"") }
                 Button("Field.Page") { controller?.insertField("PAGE") }
                 Button("Field.PageCount") { controller?.insertField("NUMPAGES") }
+                Button("Field.Section") { controller?.insertField("SECTION") }
+                Button("Field.WordCount") { controller?.insertField("NUMWORDS") }
+                Button("Field.CharacterCount") { controller?.insertField("NUMCHARS") }
+                Button("Field.FileName") { controller?.insertField("FILENAME") }
                 Divider()
                 Button("Field.CaptionFigure") { controller?.insertCaption(String(localized: "Caption.Figure")) }
                 Button("Field.CaptionTable") { controller?.insertCaption(String(localized: "Caption.Table")) }

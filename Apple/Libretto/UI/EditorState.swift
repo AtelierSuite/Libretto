@@ -150,6 +150,8 @@ struct SelectionFormat: Equatable {
 @Observable
 final class EditorState {
     var viewMode: ViewMode = .page
+    /// The file's name, for fields that show it.
+    var fileName: String?
     var presentedPanel: EditorPanel? {
         didSet {
             // Panels edit the document directly, so it must be up to date first.

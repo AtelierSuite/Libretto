@@ -127,6 +127,13 @@ public struct WordDocument: Equatable, Sendable {
         }
     }
 
+    /// The document's characters, spaces aside, as Word's `NUMCHARS` counts them.
+    public var characterCount: Int {
+        allParagraphs.reduce(0) { total, paragraph in
+            total + visibleText(of: paragraph).unicodeScalars.filter { !$0.properties.isWhitespace }.count
+        }
+    }
+
     #if !canImport(Darwin)
     /// Words counted without the system's word breaking, which Foundation
     /// has only on Apple platforms: runs of letters and digits, with each
