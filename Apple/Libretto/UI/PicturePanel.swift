@@ -78,7 +78,7 @@ struct PicturePanel: View {
                         set: { wrap in controller?.updateSelectedImage { $0.wrap = wrap } }
                     )) {
                         ForEach(ImageWrap.allCases, id: \.self) { wrap in
-                            Text(LocalizedStringKey("Wrap.\(wrap.rawValue)")).tag(wrap)
+                            Text(localizedKey("Wrap.\(wrap.rawValue)")).tag(wrap)
                         }
                     }
                     .accessibilityIdentifier("picture.wrap")

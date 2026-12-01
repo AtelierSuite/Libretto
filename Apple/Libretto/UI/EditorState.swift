@@ -199,3 +199,9 @@ final class EditorState {
     /// indented with once it opens, until another is chosen.
     var codeIndentUnit: IndentUnit?
 }
+
+/// A string catalog key built at run time. `LocalizedStringKey("Name.\(value)")` would look up
+/// `Name.%@` instead, as interpolating into a key makes a format of it.
+func localizedKey(_ key: String) -> LocalizedStringKey {
+    LocalizedStringKey(key)
+}

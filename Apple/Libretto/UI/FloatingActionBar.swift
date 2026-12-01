@@ -129,7 +129,7 @@ struct FloatingActionBar: View {
                 Button("Insert.TextBox", systemImage: "character.textbox") { controller?.insertShape("rect", isTextBox: true) }
                 Divider()
                 ForEach(Self.shapes, id: \.geometry) { shape in
-                    Button(LocalizedStringKey("Shape.\(shape.geometry)"), systemImage: shape.symbol) {
+                    Button(localizedKey("Shape.\(shape.geometry)"), systemImage: shape.symbol) {
                         controller?.insertShape(shape.geometry)
                     }
                 }

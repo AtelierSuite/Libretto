@@ -77,7 +77,7 @@ struct FormatPanel: View {
                     set: { controller?.setUnderline($0) }
                 )) {
                     ForEach(underlineKinds, id: \.self) { kind in
-                        Text(LocalizedStringKey("Underline.\(kind)")).tag(kind)
+                        Text(localizedKey("Underline.\(kind)")).tag(kind)
                     }
                 }
                 .accessibilityIdentifier("underlineKind")
@@ -213,7 +213,7 @@ private struct HighlightSwatches: View {
                             .fill(Color(argbHex: Typography.highlightColors[name]) ?? .yellow)
                             .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
                     }
-                    .accessibilityLabel(Text(LocalizedStringKey("Highlight.\(name)")))
+                    .accessibilityLabel(Text(localizedKey("Highlight.\(name)")))
                 }
             }
             .padding(.horizontal, 16)
@@ -465,7 +465,7 @@ struct PageSetupPanel: View {
                     set: { start in change { $0.start = start } }
                 )) {
                     ForEach([SectionStart.nextPage, .continuous, .evenPage, .oddPage], id: \.self) { start in
-                        Text(LocalizedStringKey("SectionStart.\(start.rawValue)")).tag(start)
+                        Text(localizedKey("SectionStart.\(start.rawValue)")).tag(start)
                     }
                 }
                 Picker("PageSetup.Columns", selection: Binding(
