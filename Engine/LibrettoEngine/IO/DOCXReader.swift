@@ -721,6 +721,7 @@ public enum PropertyReader: Sendable {
         result.keepLines = isOn(pPr.firstChild(named: "keepLines"))
         result.widowControl = isOn(pPr.firstChild(named: "widowControl"))
         result.contextualSpacing = isOn(pPr.firstChild(named: "contextualSpacing"))
+        result.suppressesLineNumbers = isOn(pPr.firstChild(named: "suppressLineNumbers"))
         result.shadingHex = pPr.firstChild(named: "shd").flatMap(fill)
         if let pBdr = pPr.firstChild(named: "pBdr") {
             var borders = ParagraphBorders()
@@ -1113,6 +1114,16 @@ public enum PageSetupReader: Sendable {
         }
         setup.pageNumberFormat = sectPr.firstChild(named: "pgNumType")?.attribute("fmt").flatMap { $0 == "decimal" ? nil : $0 }
         setup.pageNumberStart = sectPr.firstChild(named: "pgNumType")?.attribute("start").flatMap { Int($0) }
+        if let numbers = sectPr.firstChild(named: "lnNumType"),
+           let countBy = numbers.attribute("countBy").flatMap({ Int($0) }), countBy > 0 {
+            setup.lineNumbering = LineNumbering(
+                countBy: countBy,
+                // Word stores one less than the first number.
+                start: (numbers.attribute("start").flatMap { Int($0) } ?? 0) + 1,
+                restart: numbers.attribute("restart").flatMap(LineNumbering.Restart.init(rawValue:)) ?? .newPage,
+                distance: numbers.attribute("distance").flatMap { Double($0) }.map { $0 / 20 } ?? 18
+            )
+        }
         if let borders = sectPr.firstChild(named: "pgBorders") {
             var result = PageBorders(
                 fromPageEdge: borders.attribute("offsetFrom") == "page",

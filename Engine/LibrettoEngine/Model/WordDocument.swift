@@ -356,6 +356,8 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
     public var widowControl: Bool?
     /// Whether the space before and after is left out next to a paragraph of the same style.
     public var contextualSpacing: Bool?
+    /// `w:suppressLineNumbers`: whether the paragraph's lines go unnumbered.
+    public var suppressesLineNumbers: Bool?
     /// Six-digit RGB behind the paragraph.
     public var shadingHex: String?
     public var borders: ParagraphBorders?
@@ -382,6 +384,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
             keepLines: other.keepLines ?? keepLines,
             widowControl: other.widowControl ?? widowControl,
             contextualSpacing: other.contextualSpacing ?? contextualSpacing,
+            suppressesLineNumbers: other.suppressesLineNumbers ?? suppressesLineNumbers,
             shadingHex: other.shadingHex ?? shadingHex,
             borders: other.borders ?? borders,
             tabStops: tabStops,
@@ -414,6 +417,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         keepLines: Bool? = nil,
         widowControl: Bool? = nil,
         contextualSpacing: Bool? = nil,
+        suppressesLineNumbers: Bool? = nil,
         shadingHex: String? = nil,
         borders: ParagraphBorders? = nil,
         tabStops: [TabStop]? = nil,
@@ -434,6 +438,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         self.keepLines = keepLines
         self.widowControl = widowControl
         self.contextualSpacing = contextualSpacing
+        self.suppressesLineNumbers = suppressesLineNumbers
         self.shadingHex = shadingHex
         self.borders = borders
         self.tabStops = tabStops
@@ -1623,6 +1628,26 @@ public struct TableCell: Equatable, Sendable, Identifiable {
 
 // MARK: - Page setup
 
+/// Numbers beside a section's lines, as `w:lnNumType` gives them.
+public struct LineNumbering: Equatable, Sendable {
+    public enum Restart: String, Sendable { case newPage, newSection, continuous }
+
+    /// Every how many lines a number shows.
+    public var countBy = 1
+    /// The first line's number.
+    public var start = 1
+    public var restart: Restart = .newPage
+    /// Points between the numbers and the text.
+    public var distance: Double = 18
+
+    public init(countBy: Int = 1, start: Int = 1, restart: Restart = .newPage, distance: Double = 18) {
+        self.countBy = countBy
+        self.start = start
+        self.restart = restart
+        self.distance = distance
+    }
+}
+
 /// Lines around a section's pages, as `w:pgBorders` gives them.
 public struct PageBorders: Equatable, Sendable {
     public enum Side: CaseIterable, Sendable { case top, left, bottom, right }
@@ -1690,6 +1715,8 @@ public struct PageSetup: Equatable, Sendable {
     public var pageNumberStart: Int?
     /// `w:pgBorders`: lines around the pages. Kept in the section's XML, so not written back from here.
     public var pageBorders: PageBorders?
+    /// `w:lnNumType`: numbers beside the lines. Kept in the section's XML, so not written back from here.
+    public var lineNumbering: LineNumbering?
     public var preservedXML: String?
     public var original: PageSetupValues?
 

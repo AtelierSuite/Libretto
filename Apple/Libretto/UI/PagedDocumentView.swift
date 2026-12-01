@@ -20,6 +20,7 @@ final class PagedDocumentView: UIView, UIScrollViewDelegate, UIGestureRecognizer
     private var texts = WordDocumentHeaderFooter()
     private var notes = PageNotes()
     private var floats: [Int: [PageLayoutManager.PlacedFloat]] = [:]
+    private var lineNumbers: [Int: [PageLayoutManager.LineNumberMark]] = [:]
     /// Until the user pinches, the pages are kept fitted to the width.
     private var fitsWidth = true
     private var lastWidth: CGFloat = 0
@@ -55,11 +56,13 @@ final class PagedDocumentView: UIView, UIScrollViewDelegate, UIGestureRecognizer
 
     func update(
         geometry: PageGeometry, pages: Int, texts: WordDocumentHeaderFooter, notes: PageNotes = PageNotes(),
-        floats: [Int: [PageLayoutManager.PlacedFloat]] = [:]
+        floats: [Int: [PageLayoutManager.PlacedFloat]] = [:], lineNumbers: [Int: [PageLayoutManager.LineNumberMark]] = [:]
     ) {
         let changed = geometry != self.geometry
         guard changed || pages != self.pages || texts != self.texts || notes != self.notes || floats != self.floats
+            || lineNumbers != self.lineNumbers
         else { return }
+        self.lineNumbers = lineNumbers
         self.geometry = geometry
         self.pages = pages
         self.texts = texts
@@ -103,6 +106,7 @@ final class PagedDocumentView: UIView, UIScrollViewDelegate, UIGestureRecognizer
             page.configure(texts, page: index, of: pages, shape: geometry.shape(index))
             page.configureNotes(notes.byPage[index] ?? [], height: notes.heights[index] ?? 0, shape: geometry.shape(index))
             page.configureFloats(floats[index] ?? [])
+            page.configureLineNumbers(lineNumbers[index] ?? [], shape: geometry.shape(index))
             frontViews[index].frame = page.frame
             frontViews[index].floats = floats[index] ?? []
         }
@@ -246,9 +250,12 @@ private final class FloatsView: UIView {
     }
 }
 
-/// The lines a section draws around its pages.
+/// The lines a section draws around its pages, and the numbers beside its lines.
 private final class PageBordersView: UIView {
     var borders: (PageBorders, PageGeometry.Shape)? {
+        didSet { setNeedsDisplay() }
+    }
+    var lineNumbers: ([PageLayoutManager.LineNumberMark], PageGeometry.Shape)? {
         didSet { setNeedsDisplay() }
     }
 
@@ -270,6 +277,9 @@ private final class PageBordersView: UIView {
     }
 
     override func draw(_ rect: CGRect) {
+        if let (marks, shape) = lineNumbers {
+            PageLayoutManager.drawLineNumbers(marks, shape: shape, color: .secondaryLabel.resolvedColor(with: traitCollection))
+        }
         guard let (borders, shape) = borders else { return }
         PageBorderDrawing.draw(
             borders, shape: shape, scheme: traitCollection.userInterfaceStyle == .dark ? .dark : .light,
@@ -301,6 +311,13 @@ final class PageBackgroundView: UIView {
             addSubview(label)
         }
         addSubview(notesView)
+    }
+
+    func configureLineNumbers(_ marks: [PageLayoutManager.LineNumberMark], shape: PageGeometry.Shape) {
+        let numbers = marks.isEmpty ? nil : (marks, shape)
+        if bordersView.lineNumbers.map({ $0.0 != marks || $0.1 != shape }) ?? (numbers != nil) {
+            bordersView.lineNumbers = numbers
+        }
     }
 
     func configureFloats(_ floats: [PageLayoutManager.PlacedFloat]) {

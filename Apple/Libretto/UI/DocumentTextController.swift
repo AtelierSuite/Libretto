@@ -129,7 +129,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
                 document: document, sections: layoutManager.sections.map(\.setup), pageSections: layoutManager.pageSections
             ),
             notes: PageNotes(byPage: layoutManager.notesByPage, heights: layoutManager.noteHeights),
-            floats: layoutManager.floatsByPage
+            floats: layoutManager.floatsByPage, lineNumbers: layoutManager.lineNumberMarks()
         )
     }
 

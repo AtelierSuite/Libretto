@@ -25,6 +25,7 @@ public final class PrintedPages {
     private let layoutManager: PageLayoutManager
     private let container: NSTextContainer
     private let texts: WordDocumentHeaderFooter
+    private let lineNumbers: [Int: [PageLayoutManager.LineNumberMark]]
 
     public init(document: WordDocument) {
         let context = RenderContext(document: document, scheme: .light, images: ImageStore())
@@ -50,6 +51,7 @@ public final class PrintedPages {
             document: document, sections: layoutManager.sections.map(\.setup), pageSections: layoutManager.pageSections
         )
         sizes = (0..<pages).map { geometry.shape($0).size }
+        lineNumbers = layoutManager.lineNumberMarks()
     }
 
     /// Draws one page, top down, in the current context, from its top left corner.
@@ -76,6 +78,7 @@ public final class PrintedPages {
         if let borders = texts.pageBorders(forPage: page) {
             PageBorderDrawing.draw(borders, shape: shape, scheme: .light, automatic: .black)
         }
+        PageLayoutManager.drawLineNumbers(lineNumbers[page] ?? [], shape: shape, color: .darkGray)
         HeaderFooterDrawing.draw(texts, page: page, of: count, shape: shape, color: .darkGray)
         if let notes = layoutManager.notesByPage[page], let height = layoutManager.noteHeights[page] {
             PageLayoutManager.drawNotes(notes, in: CGRect(

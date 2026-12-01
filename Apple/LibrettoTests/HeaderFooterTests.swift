@@ -93,6 +93,27 @@ struct HeaderFooterTests {
         #expect(texts.pageBorders(forPage: 1) == borders)
     }
 
+    @Test("Lines are numbered every so many, from the section's start, leaving out paragraphs that suppress them")
+    @MainActor
+    func lineNumbers() throws {
+        let paragraphs = (1...6).map { "<w:p><w:r><w:t>Line \($0)</w:t></w:r></w:p>" }.joined()
+            + "<w:p><w:pPr><w:suppressLineNumbers/></w:pPr><w:r><w:t>Not counted</w:t></w:r></w:p>"
+            + "<w:p><w:r><w:t>Line 7</w:t></w:r></w:p>"
+        var parts = Fixtures.parts(body: paragraphs)
+        parts["word/document.xml"] = Data(Fixtures.text(parts, "word/document.xml").replacingOccurrences(
+            of: "<w:cols w:space=\"720\"/>",
+            with: "<w:lnNumType w:countBy=\"2\" w:start=\"9\" w:restart=\"continuous\" w:distance=\"360\"/><w:cols w:space=\"720\"/>"
+        ).utf8)
+        let document = try DOCXReader.document(fromParts: parts)
+        #expect(document.pageSetup.lineNumbering == LineNumbering(countBy: 2, start: 10, restart: .continuous, distance: 18))
+        let controller = DocumentTextController(document: document, scheme: .light)
+        let marks = controller.layoutManager.lineNumberMarks()[0] ?? []
+        // Lines numbered 10 to 16, the suppressed one skipped; every second number shows.
+        #expect(marks.map(\.number) == [10, 12, 14, 16])
+        #expect(marks.allSatisfy { $0.distance == 18 })
+        #expect(zip(marks, marks.dropFirst()).allSatisfy { $0.y < $1.y })
+    }
+
     @Test("A start set in page setup is saved, changed and taken off again")
     func pageNumberStartSaved() throws {
         var document = try Fixtures.document()
