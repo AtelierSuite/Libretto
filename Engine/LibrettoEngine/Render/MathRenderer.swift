@@ -78,7 +78,7 @@ public enum MathRenderer: Sendable {
 
     /// An equation laid out, not yet drawn.
     public static func box(forXML xml: String, fontSize: CGFloat, color: PlatformColor) -> Box? {
-        element(xml).map { Layout(size: fontSize, color: color).box($0) }
+        element(xml).map { Layout(size: fontSize, color: color, inline: $0.name != "oMathPara").box($0) }
     }
 
     /// An equation drawn: the picture, and how far it reaches below the baseline.
@@ -130,8 +130,11 @@ public enum MathRenderer: Sendable {
     public struct Layout: Sendable {
         public var size: CGFloat
         public var color: PlatformColor
+        /// Set in a line of text, as Word sets an equation outside `m:oMathPara`: limits beside
+        /// big operators, which are smaller, and fractions smaller, so the line keeps near its height.
+        public var inline = false
 
-        private var smaller: Layout { Layout(size: max(5, size * 0.7), color: color) }
+        private var smaller: Layout { Layout(size: max(5, size * 0.7), color: color, inline: inline) }
         /// Where fraction bars and minus signs sit above the baseline.
         private var axis: CGFloat { size * 0.27 }
 
@@ -301,7 +304,7 @@ public enum MathRenderer: Sendable {
 
         private func fraction(_ element: XMLElement) -> Box {
             let type = property(element, "fPr", "type")
-            let inner = Layout(size: size * 0.9, color: color)
+            let inner = Layout(size: size * (inline ? 0.75 : 0.9), color: color, inline: inline)
             let numerator = inner.row(element.firstChild(named: "num"))
             let denominator = inner.row(element.firstChild(named: "den"))
             if type == "lin" {
@@ -330,7 +333,7 @@ public enum MathRenderer: Sendable {
         /// A skewed fraction, as Word draws it: the numerator raised and the denominator lowered, either side of a
         /// tall slash.
         private func skewed(_ element: XMLElement) -> Box {
-            let inner = Layout(size: size * 0.8, color: color)
+            let inner = Layout(size: size * 0.8, color: color, inline: inline)
             let numerator = inner.row(element.firstChild(named: "num"))
             let denominator = inner.row(element.firstChild(named: "den"))
             let slash = Layout(size: size * 1.15, color: color).text("/")
@@ -400,13 +403,13 @@ public enum MathRenderer: Sendable {
         private func nary(_ element: XMLElement) -> Box {
             let character = property(element, "naryPr", "chr") ?? "\u{222B}"
             let isIntegral = ("\u{222B}"..."\u{2233}").contains(character) || character == "\u{2A0C}"
-            let underOver = (property(element, "naryPr", "limLoc") ?? (isIntegral ? "subSup" : "undOvr")) == "undOvr"
+            let underOver = !inline && (property(element, "naryPr", "limLoc") ?? (isIntegral ? "subSup" : "undOvr")) == "undOvr"
             func flag(_ name: String) -> Bool { MathRenderer.isOn(
                 element.firstChild(named: "naryPr")?.firstChild(named: name).map { $0.attribute("val") ?? "1" }, default: false) }
             let lower = flag("subHide") ? .empty : element.firstChild(named: "sub").map { smaller.row($0) } ?? .empty
             let upper = flag("supHide") ? .empty : element.firstChild(named: "sup").map { smaller.row($0) } ?? .empty
             let body = row(element.firstChild(named: "e"))
-            var symbol = Layout(size: size * 1.4, color: color).text(character)
+            var symbol = Layout(size: size * (inline ? 1.1 : 1.4), color: color).text(character)
             if flag("grow") {
                 // As tall as what it applies to, centred on the axis, as Word grows it.
                 let reach = max(body.ascent - axis, body.descent + axis) + size * 0.1
@@ -434,7 +437,7 @@ public enum MathRenderer: Sendable {
 
         /// An n-ary operator drawn a height tall, centred on the axis; an integral keeps close to its width.
         private func grown(_ character: String, from natural: Box, height: CGFloat, slim: Bool) -> Box {
-            let font = Layout(size: size * 1.4, color: color).font(italic: false)
+            let font = Layout(size: size * (inline ? 1.1 : 1.4), color: color).font(italic: false)
             let path = MathRenderer.glyphPath(character, font: font)
             let bounds = path.boundingBoxOfPath
             guard !bounds.isNull, bounds.height > 0, height > bounds.height * 1.05 else { return natural }
@@ -737,9 +740,10 @@ public enum MathRenderer: Sendable {
             }
         }
 
-        public init(size: CGFloat, color: PlatformColor) {
+        public init(size: CGFloat, color: PlatformColor, inline: Bool = false) {
             self.size = size
             self.color = color
+            self.inline = inline
         }
     }
 }
