@@ -88,6 +88,7 @@ struct FormatPanel: View {
                 effect("Format.Shadow", \.shadow, isOn: format.shadow)
                 effect("Format.Emboss", \.emboss, isOn: format.emboss)
                 effect("Format.Engrave", \.imprint, isOn: format.imprint)
+                effect("Format.Hidden", \.isHidden, isOn: format.isHidden)
                 Stepper(
                     Self.spacingLabel(format.characterSpacing),
                     onIncrement: { controller?.setCharacterSpacing(format.characterSpacing + 10) },

@@ -41,6 +41,7 @@ struct SelectionFormat: Equatable {
     var isItalic = false
     var isUnderlined = false
     var isStruckThrough = false
+    var isHidden = false
     var verticalAlignment: RunStyle.VerticalPosition = .baseline
     /// Half-points.
     var fontSize = 22

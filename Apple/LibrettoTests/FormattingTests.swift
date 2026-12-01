@@ -7,6 +7,30 @@ import UIKit
 @MainActor
 @Suite("Character and paragraph formatting")
 struct FormattingTests {
+    @Test("Hidden text is left off the page until shown, then dotted underneath, and Hidden turns on and off")
+    func showingAndSettingHiddenText() throws {
+        var style = RunStyle()
+        style.isHidden = true
+        var context = RenderContext(document: WordDocument(), scheme: .light, images: ImageStore())
+        #expect(Typography.runAttributes(style, paragraph: ParagraphProperties(), hyperlink: nil, context: context)[.librettoHidden] != nil)
+        context.showsHiddenText = true
+        let shown = Typography.runAttributes(style, paragraph: ParagraphProperties(), hyperlink: nil, context: context)
+        #expect(shown[.librettoHidden] == nil)
+        #expect(shown[.underlineStyle] as? Int == NSUnderlineStyle([.single, .patternDot]).rawValue)
+
+        let (controller, state, latest) = makeController(text: "Keep secret")
+        controller.textView.selectedRange = NSRange(location: 5, length: 6)
+        controller.setEffect(\.isHidden, true)
+        #expect(latest()?.allParagraphs.first?.inlines.contains { $0.format.style.isHidden == true } == true)
+        #expect(latest()?.wordCount == 1)
+        controller.textView.selectedRange = NSRange(location: 5, length: 6)
+        #expect(state.selectionFormat.isHidden)
+        controller.setEffect(\.isHidden, false)
+        #expect(latest()?.allParagraphs.first?.inlines.allSatisfy { $0.format.style.isHidden != true } == true)
+        controller.showsHiddenText = true
+        #expect(controller.context.showsHiddenText)
+    }
+
     private func makeController(text: String) -> (DocumentTextController, EditorState, () -> WordDocument?) {
         var document = WordDocument()
         document.body = [.paragraph(Paragraph(text: text))]

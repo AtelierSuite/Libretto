@@ -169,6 +169,7 @@ enum MainMenu {
             item("Toolbar.Italic", #selector(DocumentTextView.toggleItalic(_:)), "i"),
             item("Toolbar.Underline", #selector(NSText.underline(_:)), "u"),
             item("Toolbar.Strikethrough", #selector(DocumentTextView.toggleStrikethrough(_:)), "x", [.command, .shift]),
+            item("Format.Hidden", #selector(DocumentTextView.toggleHidden(_:))),
             .separator(),
             item("Format.Text.Size.Increase", #selector(DocumentTextView.makeTextBigger(_:)), "+"),
             item("Format.Text.Size.Decrease", #selector(DocumentTextView.makeTextSmaller(_:)), "-"),
@@ -228,6 +229,8 @@ enum MainMenu {
             item("Mac.Menu.ActualSize", #selector(DocumentWindowController.actualSize(_:)), "0"),
             item("Mac.Menu.ZoomIn", #selector(DocumentWindowController.zoomIn(_:)), ">"),
             item("Mac.Menu.ZoomOut", #selector(DocumentWindowController.zoomOut(_:)), "<"),
+            .separator(),
+            item("Toolbar.ShowHiddenText", #selector(DocumentTextView.toggleHiddenText(_:))),
             .separator(),
             item("Mac.Menu.FullScreen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])

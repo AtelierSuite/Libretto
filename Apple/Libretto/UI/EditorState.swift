@@ -122,6 +122,7 @@ struct SelectionFormat: Equatable {
     var shadow = false
     var emboss = false
     var imprint = false
+    var isHidden = false
     /// Twentieths of a point.
     var characterSpacing = 0
     /// Half-points.
@@ -152,6 +153,7 @@ final class EditorState {
     var viewMode: ViewMode = .page
     /// The file's name, for fields that show it.
     var fileName: String?
+    var showsHiddenText = false
     var presentedPanel: EditorPanel? {
         didSet {
             // Panels edit the document directly, so it must be up to date first.

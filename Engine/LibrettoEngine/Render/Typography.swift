@@ -23,6 +23,8 @@ public struct RenderContext: Sendable {
     public var noteNumbers: [String: String] = [:]
     /// Points between the tab stops past a paragraph's own.
     public var defaultTabInterval: CGFloat = 36
+    /// Whether hidden text is shown, dotted underneath, rather than left off the page.
+    public var showsHiddenText = false
 
     public init(document: WordDocument, scheme: ColorScheme, images: ImageStore) {
         styles = document.styles
@@ -174,7 +176,13 @@ public enum Typography: Sendable {
             attributes[.baselineOffset] = (attributes[.baselineOffset] as? CGFloat ?? 0) + CGFloat(position) / 2 * fontScale
         }
         if style.allCaps == true { attributes[.librettoAllCaps] = true }
-        if style.isHidden == true { attributes[.librettoHidden] = true }
+        if style.isHidden == true {
+            if context.showsHiddenText {
+                attributes[.underlineStyle] = NSUnderlineStyle([.single, .patternDot]).rawValue
+            } else {
+                attributes[.librettoHidden] = true
+            }
+        }
         if let spacing = style.characterSpacing, spacing != 0 {
             attributes[.kern] = CGFloat(spacing) / 20 * fontScale
         }

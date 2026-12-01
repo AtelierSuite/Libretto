@@ -49,6 +49,12 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     private var typingFormat: (format: RunFormat, location: Int, length: Int)?
 
     weak var state: EditorState?
+    /// Whether hidden text is shown on the page, as Word shows it with formatting marks.
+    var showsHiddenText = false {
+        didSet {
+            if showsHiddenText != oldValue { render() }
+        }
+    }
     /// Hands a changed document to whoever owns it.
     var onChange: ((WordDocument) -> Void)?
 
@@ -83,6 +89,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
 
     func refreshContext() {
         context = RenderContext(document: document, scheme: scheme, images: images)
+        context.showsHiddenText = showsHiddenText
         // Tables and pictures fit whichever page they fall on.
         context.contentWidth = min(baseGeometry.contentWidth, layoutManager.geometry.narrowestWidth)
         context.contentHeight = min(baseGeometry.contentHeight, layoutManager.geometry.contentHeight)
@@ -466,6 +473,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
         result.shadow = run.shadow ?? false
         result.emboss = run.emboss ?? false
         result.imprint = run.imprint ?? false
+        result.isHidden = run.isHidden ?? false
         result.characterSpacing = run.characterSpacing ?? 0
         result.position = run.position ?? 0
         result.colorHex = run.colorHex
