@@ -436,8 +436,9 @@ body {
   -webkit-text-fill-color: transparent;
 }
 
+/* See-through, so the coloured copy's letters show under the selection. */
 .app__code-editor-input::selection {
-  background: var(--ds-highlight);
+  background: color-mix(in srgb, var(--ds-accent) 35%, transparent);
 }
 
 /* MARK: - Start screen */
