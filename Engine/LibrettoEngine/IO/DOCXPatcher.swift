@@ -111,6 +111,9 @@ public enum DOCXPatcher: Sendable {
             if new.keepLines != old.keepLines { set("keepLines", flag(new.keepLines)) }
             if new.widowControl != old.widowControl { set("widowControl", flag(new.widowControl)) }
             if new.contextualSpacing != old.contextualSpacing { set("contextualSpacing", flag(new.contextualSpacing)) }
+            if new.suppressesLineNumbers != old.suppressesLineNumbers {
+                set("suppressLineNumbers", flag(new.suppressesLineNumbers))
+            }
             if new.shadingHex != old.shadingHex {
                 set("shd", new.shadingHex.map { ["val": "clear", "color": "auto", "fill": $0] })
             }
@@ -303,8 +306,10 @@ public enum DOCXPatcher: Sendable {
             let columns = child("cols", of: sectPr)
             columns.setWordAttribute("num", setup.columns > 1 ? String(setup.columns) : nil)
             columns.setWordAttribute("space", String(setup.columnSpacing))
-            if let numbering = sectPr.firstChild(named: "pgNumType") ?? setup.pageNumberFormat.map({ _ in child("pgNumType", of: sectPr) }) {
+            let numbers = setup.pageNumberFormat != nil || setup.pageNumberStart != nil
+            if let numbering = sectPr.firstChild(named: "pgNumType") ?? (numbers ? child("pgNumType", of: sectPr) : nil) {
                 numbering.setWordAttribute("fmt", setup.pageNumberFormat)
+                numbering.setWordAttribute("start", setup.pageNumberStart.map(String.init))
                 if numbering.attributes.isEmpty { sectPr.removeChild(numbering) }
             }
             let size = child("pgSz", of: sectPr)

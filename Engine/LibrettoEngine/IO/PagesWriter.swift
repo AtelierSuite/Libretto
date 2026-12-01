@@ -70,7 +70,7 @@ public enum PagesWriter: Sendable {
             document.headerFooters != original.headerFooters, document.evenAndOddHeaders != original.evenAndOddHeaders,
             setup.headerFooters != originalSetup.headerFooters, setup.columns != originalSetup.columns,
             setup.columnSpacing != originalSetup.columnSpacing, setup.start != originalSetup.start,
-            setup.pageNumberFormat != originalSetup.pageNumberFormat,
+            setup.pageNumberFormat != originalSetup.pageNumberFormat, setup.pageNumberStart != originalSetup.pageNumberStart,
         ]
         if pageChanges.contains(true) { return true }
         let notes = Dictionary(original.notes.map { ($0.key, $0.text) }, uniquingKeysWith: { first, _ in first }) as [String: String]

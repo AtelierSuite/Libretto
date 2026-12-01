@@ -16,6 +16,7 @@ final class PageCanvasView: NSView {
     private var texts = WordDocumentHeaderFooter()
     private var notes = PageNotes()
     private var floats: [Int: [PageLayoutManager.PlacedFloat]] = [:]
+    private var lineNumbers: [Int: [PageLayoutManager.LineNumberMark]] = [:]
     /// What floats in front of the text, over the text view.
     private let front = FrontFloatsView()
     /// Where the column of pages starts across, to keep it in the middle of a wider window.
@@ -37,10 +38,11 @@ final class PageCanvasView: NSView {
 
     func update(
         geometry: PageGeometry, pages: Int, texts: WordDocumentHeaderFooter, notes: PageNotes,
-        floats: [Int: [PageLayoutManager.PlacedFloat]] = [:]
+        floats: [Int: [PageLayoutManager.PlacedFloat]] = [:], lineNumbers: [Int: [PageLayoutManager.LineNumberMark]] = [:]
     ) {
         guard geometry != self.geometry || pages != self.pages || texts != self.texts || notes != self.notes
-            || floats != self.floats else { return }
+            || floats != self.floats || lineNumbers != self.lineNumbers else { return }
+        self.lineNumbers = lineNumbers
         self.geometry = geometry
         self.pages = pages
         self.texts = texts
@@ -101,6 +103,11 @@ final class PageCanvasView: NSView {
             for placed in floats[index] ?? [] where placed.behindText {
                 placed.image.drawUpright(in: placed.frame)
             }
+            if let borders = texts.pageBorders(forPage: index) {
+                let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                PageBorderDrawing.draw(borders, shape: shape, scheme: dark ? .dark : .light, automatic: .labelColor)
+            }
+            PageLayoutManager.drawLineNumbers(lineNumbers[index] ?? [], shape: shape, color: ink)
             HeaderFooterDrawing.draw(texts, page: index, of: pages, shape: shape, color: ink)
             if let pageNotes = notes.byPage[index], let height = notes.heights[index] {
                 PageLayoutManager.drawNotes(pageNotes, in: CGRect(

@@ -75,10 +75,12 @@ public enum SyntaxHighlighter: Sendable {
     }
 
     /// Colours `range` of `text` by `tokens`, which lie within it, and the
-    /// rest of it in `plainColor`.
+    /// rest of it in `plainColor`. Pass `wrapsEditing: false` when called from
+    /// `NSTextStorageDelegate.textStorage(_:didProcessEditing:range:changeInLength:)`,
+    /// which is already inside an edit transaction.
     fileprivate static func color(
         _ text: NSMutableAttributedString, with tokens: ArraySlice<SyntaxToken>, in range: NSRange,
-        scheme: ColorScheme, plainColor: PlatformColor
+        scheme: ColorScheme, plainColor: PlatformColor, wrapsEditing: Bool = true
     ) {
         var colors: [SyntaxKind: PlatformColor] = [:]
         var segments: [(range: NSRange, color: PlatformColor)] = []
@@ -94,7 +96,7 @@ public enum SyntaxHighlighter: Sendable {
         }
         if location < end { segments.append((NSRange(location: location, length: end - location), plainColor)) }
 
-        text.beginEditing()
+        if wrapsEditing { text.beginEditing() }
         for segment in segments {
             var effective = NSRange()
             let current = text.attribute(
@@ -104,7 +106,7 @@ public enum SyntaxHighlighter: Sendable {
                 text.addAttribute(.foregroundColor, value: segment.color, range: segment.range)
             }
         }
-        text.endEditing()
+        if wrapsEditing { text.endEditing() }
     }
 
     /// The colour of `kind`, as the platform draws it.
@@ -254,7 +256,8 @@ public struct SyntaxColoring: Sendable {
     /// language and scheme are the same, and the edits are all accounted for.
     /// With no edit since, it leaves the text as it is.
     public mutating func apply(
-        _ language: SourceLanguage, to text: NSMutableAttributedString, scheme: ColorScheme, plainColor: PlatformColor
+        _ language: SourceLanguage, to text: NSMutableAttributedString, scheme: ColorScheme, plainColor: PlatformColor,
+        wrapsEditing: Bool = true
     ) {
         let edit = self.edit
         self.edit = nil
@@ -269,14 +272,15 @@ public struct SyntaxColoring: Sendable {
             self.highlights = nil
             let changed = highlights.update(text.string, edited: edit.range, changeInLength: edit.changeInLength)
             SyntaxHighlighter.color(
-                text, with: highlights.tokens[changed.tokens], in: changed.text, scheme: scheme, plainColor: plainColor
+                text, with: highlights.tokens[changed.tokens], in: changed.text, scheme: scheme, plainColor: plainColor,
+                wrapsEditing: wrapsEditing
             )
             self.highlights = highlights
         } else {
             let highlights = SyntaxHighlights(text.string, language: language)
             SyntaxHighlighter.color(
                 text, with: highlights.tokens[...], in: NSRange(location: 0, length: text.length),
-                scheme: scheme, plainColor: plainColor
+                scheme: scheme, plainColor: plainColor, wrapsEditing: wrapsEditing
             )
             self.highlights = highlights
             self.scheme = scheme

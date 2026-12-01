@@ -133,7 +133,7 @@ struct TablePanel: View {
                         set: { preset in if let preset { edit { TableEditing.setBorders(in: &$0, preset) } } }
                     )) {
                         ForEach(TableEditing.BorderPreset.allCases) { preset in
-                            Text(LocalizedStringKey("Table.Borders.\(preset.rawValue)")).tag(Optional(preset))
+                            Text(localizedKey("Table.Borders.\(preset.rawValue)")).tag(Optional(preset))
                         }
                     }
                     Toggle("Table.RepeatHeader", isOn: Binding(

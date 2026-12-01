@@ -23,6 +23,8 @@ public struct RenderContext: Sendable {
     public var noteNumbers: [String: String] = [:]
     /// Points between the tab stops past a paragraph's own.
     public var defaultTabInterval: CGFloat = 36
+    /// Whether hidden text is shown, dotted underneath, rather than left off the page.
+    public var showsHiddenText = false
 
     public init(document: WordDocument, scheme: ColorScheme, images: ImageStore) {
         styles = document.styles
@@ -89,6 +91,40 @@ public final class ImageStore: @unchecked Sendable {
             lock.unlock()
             return drawn
         }
+        guard picture.rotation.truncatingRemainder(dividingBy: 360) != 0 || picture.flipsHorizontally || picture.flipsVertically else {
+            return croppedImage(for: picture, in: package)
+        }
+        let key = "\(picture.relationshipID)#\(picture.crop)#\(picture.rotation),\(picture.flipsHorizontally),\(picture.flipsVertically)"
+        lock.lock()
+        if let cached = images[key] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        guard let source = croppedImage(for: picture, in: package) else { return nil }
+        let size = CGSize(width: picture.width, height: picture.height)
+        let angle = picture.rotation * .pi / 180
+        // Turned about its centre, and made smaller if need be so all of it stays inside its frame.
+        let turned = CGRect(origin: .zero, size: size).applying(CGAffineTransform(rotationAngle: angle)).size
+        let fit = min(1, size.width / max(turned.width, 1), size.height / max(turned.height, 1))
+        let result = PlatformImage.drawn(size: size) { context in
+            context.translateBy(x: size.width / 2, y: size.height / 2)
+            context.rotate(by: angle)
+            context.scaleBy(x: (picture.flipsHorizontally ? -1 : 1) * fit, y: (picture.flipsVertically ? -1 : 1) * fit)
+            let frame = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
+            #if canImport(UIKit)
+            source.draw(in: frame)
+            #else
+            source.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            #endif
+        }
+        lock.lock()
+        images[key] = result
+        lock.unlock()
+        return result
+    }
+
+    private func croppedImage(for picture: InlineImage, in package: DocumentPackage) -> PlatformImage? {
         guard !picture.crop.isEmpty else { return image(forRelationship: picture.relationshipID, in: package) }
         let crop = picture.crop
         let key = "\(picture.relationshipID)#\(crop.left),\(crop.top),\(crop.right),\(crop.bottom)"
@@ -153,7 +189,7 @@ public enum Typography: Sendable {
         let font = self.font(for: style, styles: context.styles, scale: fontScale)
         attributes[.font] = font
 
-        let highlightHex = style.highlight.flatMap { highlightColors[$0] }
+        let highlightHex = style.highlight.flatMap { highlightColors[$0] } ?? style.shadingHex
         if let highlightHex {
             attributes[.backgroundColor] = AdaptiveColor.platformColor(hex: highlightHex, for: context.scheme, isText: false)
         }
@@ -162,7 +198,17 @@ public enum Typography: Sendable {
             hex: style.colorHex ?? (backgroundHex != nil ? "000000" : nil), on: backgroundHex, for: context.scheme
         ) ?? context.defaultTextColor
 
-        if style.underline == true { attributes[.underlineStyle] = underline(style.underlineStyle).rawValue }
+        if style.underline == true {
+            attributes[.underlineStyle] = underline(style.underlineStyle).rawValue
+            if style.underlineStyle?.lowercased().contains("wav") == true { attributes[.librettoWavyUnderline] = true }
+            if let color = style.underlineColorHex {
+                attributes[.underlineColor] = AdaptiveColor.platformTextColor(hex: color, on: backgroundHex, for: context.scheme)
+            }
+        }
+        if let scale = style.characterScale {
+            // TextKit stretches letters by the log of the factor.
+            attributes[.expansion] = log(Double(scale) / 100)
+        }
         if style.isStruckThrough == true { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         if style.isDoubleStruckThrough == true { attributes[.strikethroughStyle] = NSUnderlineStyle.double.rawValue }
         switch style.verticalAlignment {
@@ -174,7 +220,13 @@ public enum Typography: Sendable {
             attributes[.baselineOffset] = (attributes[.baselineOffset] as? CGFloat ?? 0) + CGFloat(position) / 2 * fontScale
         }
         if style.allCaps == true { attributes[.librettoAllCaps] = true }
-        if style.isHidden == true { attributes[.librettoHidden] = true }
+        if style.isHidden == true {
+            if context.showsHiddenText {
+                attributes[.underlineStyle] = NSUnderlineStyle([.single, .patternDot]).rawValue
+            } else {
+                attributes[.librettoHidden] = true
+            }
+        }
         if let spacing = style.characterSpacing, spacing != 0 {
             attributes[.kern] = CGFloat(spacing) / 20 * fontScale
         }

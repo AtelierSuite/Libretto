@@ -572,6 +572,9 @@ private final class PageInspector: InspectorPane {
     private let bottom = PointsField(range: 0...720, step: 6)
     private let left = PointsField(range: 0...720, step: 6)
     private let right = PointsField(range: 0...720, step: 6)
+    private let restartNumbers = NSButton(checkboxWithTitle: String(localized: "PageSetup.PageNumbers.Restart"), target: nil, action: nil)
+    private let startLabel = NSTextField(labelWithString: "")
+    private let startStepper = NSStepper()
 
     override init() {
         super.init()
@@ -592,6 +595,17 @@ private final class PageInspector: InspectorPane {
             row(String(localized: "Mac.Page.Top"), top), row(String(localized: "Mac.Page.Bottom"), bottom),
             row(String(localized: "Mac.Page.Left"), left), row(String(localized: "Mac.Page.Right"), right),
         ])
+        restartNumbers.target = self
+        restartNumbers.action = #selector(restartToggled)
+        startStepper.minValue = 0
+        startStepper.maxValue = 9999
+        startStepper.increment = 1
+        startStepper.valueWraps = false
+        startStepper.target = self
+        startStepper.action = #selector(startChanged)
+        let start = NSStackView(views: [startLabel, startStepper])
+        start.spacing = 6
+        addSection(String(localized: "PageSetup.Section.PageNumbers"), [restartNumbers, start])
     }
 
     required init?(coder: NSCoder) {
@@ -599,7 +613,7 @@ private final class PageInspector: InspectorPane {
     }
 
     override func refresh(editor: PageEditor?, state: EditorState) {
-        for control in [paper, orientationControl] as [NSControl] { control.isEnabled = editor != nil }
+        for control in [paper, orientationControl, restartNumbers] as [NSControl] { control.isEnabled = editor != nil }
         guard let editor else { return }
         let setup = editor.currentSection.setup
         let short = min(setup.width, setup.height)
@@ -614,6 +628,21 @@ private final class PageInspector: InspectorPane {
         bottom.value = Double(setup.marginBottom) / 20
         left.value = Double(setup.marginLeft) / 20
         right.value = Double(setup.marginRight) / 20
+        restartNumbers.state = setup.pageNumberStart != nil ? .on : .off
+        startStepper.isEnabled = setup.pageNumberStart != nil
+        startStepper.integerValue = setup.pageNumberStart ?? 1
+        startLabel.stringValue = String(format: String(localized: "PageSetup.PageNumbers.StartAt"), setup.pageNumberStart ?? 1)
+        startLabel.textColor = setup.pageNumberStart != nil ? .labelColor : .disabledControlTextColor
+    }
+
+    @objc private func restartToggled() {
+        let restarts = restartNumbers.state == .on
+        editor?.updateSection { $0.pageNumberStart = restarts ? 1 : nil }
+    }
+
+    @objc private func startChanged() {
+        let start = startStepper.integerValue
+        editor?.updateSection { $0.pageNumberStart = start }
     }
 
     @objc private func paperChosen() {

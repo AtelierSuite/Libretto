@@ -55,6 +55,10 @@ public enum TableRenderer: Sendable {
                 let fill = appearance.fillHex.flatMap { AdaptiveColor.platformColor(hex: $0, for: context.scheme, isText: false) }
                 cells.append((CGRect(x: x, y: 0, width: width, height: 0), text, fill, continues))
             }
+            if let twips = row.height {
+                let fixed = CGFloat(twips) / 20
+                height = row.isHeightExact ? fixed : max(height, fixed)
+            }
             height = min(height, context.contentHeight * 0.9)
             let isLastRow = rowIndex == table.rows.count - 1
 

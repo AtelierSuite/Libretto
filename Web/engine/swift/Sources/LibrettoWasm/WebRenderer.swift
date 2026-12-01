@@ -215,6 +215,10 @@ struct WebRenderer {
             if !image.crop.isEmpty {
                 output["crop"] = [image.crop.left, image.crop.top, image.crop.right, image.crop.bottom]
             }
+            if image.rotation.truncatingRemainder(dividingBy: 360) != 0 { output["rot"] = image.rotation }
+            if image.flipsHorizontally { output["fh"] = true }
+            if image.flipsVertically { output["fv"] = true }
+            if let alt = image.altText { output["alt"] = alt }
         }
         if image.isFloating {
             output["wrap"] = image.wrap.rawValue
@@ -234,9 +238,15 @@ struct WebRenderer {
         if let color = table.borderColorHex ?? document.styles.tableBorderColor(styleID: table.styleID) {
             output["bc"] = colors(color, isText: false)
         }
+        switch table.alignment {
+        case .center?: output["a"] = "center"
+        case .trailing?: output["a"] = "right"
+        default: if let indent = points(table.indent), indent > 0 { output["in"] = indent }
+        }
         output["rows"] = table.rows.enumerated().map { rowIndex, row -> [String: Any] in
             var rowOutput: [String: Any] = ["id": row.id.uuidString]
             if row.isHeader { rowOutput["hd"] = true }
+            if let height = points(row.height) { rowOutput[row.isHeightExact ? "hx" : "h"] = height }
             rowOutput["c"] = row.cells.enumerated().map { cellIndex, cell -> [String: Any] in
                 let appearance = appearances[rowIndex][cellIndex]
                 var cellOutput: [String: Any] = [
@@ -325,6 +335,7 @@ struct WebRenderer {
         if style.isBold == true { look["b"] = true }
         if style.isItalic == true { look["i"] = true }
         if style.underline == true { look["u"] = style.underlineStyle ?? "single" }
+        if style.underline == true, let color = style.underlineColorHex { look["uc"] = textColors(color, on: background) }
         if style.isDoubleStruckThrough == true {
             look["x"] = 2
         } else if style.isStruckThrough == true {
@@ -332,7 +343,8 @@ struct WebRenderer {
         }
         let highlight = style.highlight.flatMap { RunStyle.highlightColors[$0] }
         if let highlight { look["hl"] = colors(highlight, isText: false) }
-        let behind = highlight ?? background
+        if highlight == nil, let shading = style.shadingHex { look["sd"] = colors(shading, isText: false) }
+        let behind = highlight ?? style.shadingHex ?? background
         if let text = style.colorHex ?? (behind != nil ? "000000" : nil) {
             look["c"] = textColors(text, on: behind)
         }
@@ -435,6 +447,18 @@ struct WebRenderer {
                 "title": section.titlePage,
             ]
             if let format = section.pageNumberFormat { output["nf"] = format }
+            if let start = section.pageNumberStart { output["ns"] = start }
+            if let borders = section.pageBorders {
+                var sides: [String: Any] = [:]
+                for (side, key) in [(PageBorders.Side.top, "t"), (.left, "l"), (.bottom, "b"), (.right, "r")] {
+                    guard let line = borders.lines[side] else { continue }
+                    sides[key] = [
+                        "st": line.style, "w": line.width, "sp": line.space,
+                        "c": colors(line.colorHex ?? "000000", isText: true),
+                    ]
+                }
+                output["pb"] = ["fp": borders.fromPageEdge, "d": borders.display.rawValue, "s": sides]
+            }
             func texts(_ parts: [HeaderFooterKind: HeaderFooterText]) -> [String: Any] {
                 parts.reduce(into: [:]) { result, entry in
                     guard !entry.value.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }

@@ -121,6 +121,16 @@ struct EquationTests {
         #expect(labels.contains { $0.contains("/") })
     }
 
+    @Test("An equation in a line of text is set compactly: limits beside a smaller operator, and smaller fractions")
+    func inlineStyle() throws {
+        let content = "<m:nary><m:naryPr><m:chr m:val=\"∑\"/></m:naryPr><m:sub>\(r("i=1"))</m:sub><m:sup>\(r("n"))</m:sup>"
+            + "<m:e><m:f><m:num>\(r("a"))</m:num><m:den>\(r("b"))</m:den></m:f></m:e></m:nary>"
+        let inline = try box("<m:oMath>\(content)</m:oMath>")
+        let display = try box("<m:oMathPara><m:oMath>\(content)</m:oMath></m:oMathPara>")
+        #expect(inline.ascent + inline.descent < (display.ascent + display.descent) * 0.8)
+        #expect(inline.width > display.width * 0.8)
+    }
+
     @Test("An n-ary operator set to grow is as tall as what it applies to")
     func naryGrows() throws {
         let tall = "<m:f><m:num><m:f><m:num>\(r("a"))</m:num><m:den>\(r("b"))</m:den></m:f></m:num>"

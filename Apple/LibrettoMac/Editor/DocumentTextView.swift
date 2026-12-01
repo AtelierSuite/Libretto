@@ -72,6 +72,8 @@ final class DocumentTextView: NSTextView {
     @objc func toggleBold(_ sender: Any?) { editor?.toggleBold() }
     @objc func toggleItalic(_ sender: Any?) { editor?.toggleItalic() }
     @objc func toggleStrikethrough(_ sender: Any?) { editor?.toggleStrikethrough() }
+    @objc func toggleHidden(_ sender: Any?) { editor?.toggleHidden() }
+    @objc func toggleHiddenText(_ sender: Any?) { editor?.showsHiddenText.toggle() }
     override func underline(_ sender: Any?) { editor?.toggleUnderline() }
     override func superscript(_ sender: Any?) { editor?.toggleVerticalAlignment(.superscript) }
     override func `subscript`(_ sender: Any?) { editor?.toggleVerticalAlignment(.subscript) }
@@ -175,6 +177,8 @@ final class DocumentTextView: NSTextView {
         case #selector(toggleItalic(_:)): item.state = format.isItalic ? .on : .off
         case #selector(underline(_:)): item.state = format.isUnderlined ? .on : .off
         case #selector(toggleStrikethrough(_:)): item.state = format.isStruckThrough ? .on : .off
+        case #selector(toggleHidden(_:)): item.state = format.isHidden ? .on : .off
+        case #selector(toggleHiddenText(_:)): item.state = editor.showsHiddenText ? .on : .off
         case #selector(superscript(_:)): item.state = format.verticalAlignment == .superscript ? .on : .off
         case #selector(`subscript`(_:)): item.state = format.verticalAlignment == .subscript ? .on : .off
         case #selector(alignLeft(_:)): item.state = format.alignment == .leading ? .on : .off

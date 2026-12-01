@@ -129,7 +129,7 @@ struct FloatingActionBar: View {
                 Button("Insert.TextBox", systemImage: "character.textbox") { controller?.insertShape("rect", isTextBox: true) }
                 Divider()
                 ForEach(Self.shapes, id: \.geometry) { shape in
-                    Button(LocalizedStringKey("Shape.\(shape.geometry)"), systemImage: shape.symbol) {
+                    Button(localizedKey("Shape.\(shape.geometry)"), systemImage: shape.symbol) {
                         controller?.insertShape(shape.geometry)
                     }
                 }
@@ -143,6 +143,10 @@ struct FloatingActionBar: View {
                 Button("Field.Time") { controller?.insertField("TIME \\@ \"h:mm am/pm\"") }
                 Button("Field.Page") { controller?.insertField("PAGE") }
                 Button("Field.PageCount") { controller?.insertField("NUMPAGES") }
+                Button("Field.Section") { controller?.insertField("SECTION") }
+                Button("Field.WordCount") { controller?.insertField("NUMWORDS") }
+                Button("Field.CharacterCount") { controller?.insertField("NUMCHARS") }
+                Button("Field.FileName") { controller?.insertField("FILENAME") }
                 Divider()
                 Button("Field.CaptionFigure") { controller?.insertCaption(String(localized: "Caption.Figure")) }
                 Button("Field.CaptionTable") { controller?.insertCaption(String(localized: "Caption.Table")) }

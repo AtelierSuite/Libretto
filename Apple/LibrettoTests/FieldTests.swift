@@ -90,6 +90,38 @@ struct FieldUpdateTests {
         #expect(latest?.allParagraphs.prefix(2).map(\.plainText) == ["Introduction\t1", "Findings\t2"])
     }
 
+    @Test("Section, word, character and file name fields, in Word's case and number formats")
+    func documentFields() {
+        let (controller, latest) = makeController(["Two words", "More"])
+        let state = EditorState()
+        state.fileName = "Report.docx"
+        controller.state = state
+        controller.textView.selectedRange = NSRange(location: 10, length: 0)
+        controller.insertField("SECTION")
+        controller.insertField("NUMWORDS \\* CardText")
+        controller.insertField("NUMCHARS")
+        controller.insertField("FILENAME \\* Upper")
+        // Each count takes in the results of the fields put in before it.
+        #expect(latest()?.allParagraphs.last?.plainText == "1four19REPORT.DOCXMore")
+        #expect(Fields.text("the quick fox", "Caps") == "The Quick Fox")
+        #expect(Fields.text("the quick fox", "FirstCap") == "The quick fox")
+        #expect(Fields.number(3, "Ordinal") == "3rd")
+    }
+
+    @Test("A locked field keeps its result, and a later section's fields count it")
+    func lockedAndSections() {
+        var first = Paragraph(text: "")
+        first.section = PageSetup()
+        first.inlines = Fields.inlines(code: "SECTION", result: "9", format: RunFormat())
+        var locked = Paragraph(text: "")
+        locked.inlines = Fields.inlines(code: "SECTION", result: "9", format: RunFormat())
+        locked.inlines[0] = Inline(.runChild(xml: "<w:fldChar w:fldCharType=\"begin\" w:fldLock=\"1\"/>", display: nil), format: RunFormat())
+        var second = Paragraph(text: "")
+        second.inlines = Fields.inlines(code: "SECTION", result: "9", format: RunFormat())
+        let updated = Fields.update([.paragraph(first), .paragraph(locked), .paragraph(second)], environment: FieldEnvironment())
+        #expect(updated.flatMap(\.paragraphs).map(\.plainText) == ["1", "9", "2"])
+    }
+
     @Test("Fields read from a file are worked out afresh, and others are left as they are")
     func fromFile() throws {
         let document = try Fixtures.document()

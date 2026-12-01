@@ -77,7 +77,7 @@ struct FormatPanel: View {
                     set: { controller?.setUnderline($0) }
                 )) {
                     ForEach(underlineKinds, id: \.self) { kind in
-                        Text(LocalizedStringKey("Underline.\(kind)")).tag(kind)
+                        Text(localizedKey("Underline.\(kind)")).tag(kind)
                     }
                 }
                 .accessibilityIdentifier("underlineKind")
@@ -88,6 +88,7 @@ struct FormatPanel: View {
                 effect("Format.Shadow", \.shadow, isOn: format.shadow)
                 effect("Format.Emboss", \.emboss, isOn: format.emboss)
                 effect("Format.Engrave", \.imprint, isOn: format.imprint)
+                effect("Format.Hidden", \.isHidden, isOn: format.isHidden)
                 Stepper(
                     Self.spacingLabel(format.characterSpacing),
                     onIncrement: { controller?.setCharacterSpacing(format.characterSpacing + 10) },
@@ -213,7 +214,7 @@ private struct HighlightSwatches: View {
                             .fill(Color(argbHex: Typography.highlightColors[name]) ?? .yellow)
                             .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
                     }
-                    .accessibilityLabel(Text(LocalizedStringKey("Highlight.\(name)")))
+                    .accessibilityLabel(Text(localizedKey("Highlight.\(name)")))
                 }
             }
             .padding(.horizontal, 16)
@@ -465,7 +466,7 @@ struct PageSetupPanel: View {
                     set: { start in change { $0.start = start } }
                 )) {
                     ForEach([SectionStart.nextPage, .continuous, .evenPage, .oddPage], id: \.self) { start in
-                        Text(LocalizedStringKey("SectionStart.\(start.rawValue)")).tag(start)
+                        Text(localizedKey("SectionStart.\(start.rawValue)")).tag(start)
                     }
                 }
                 Picker("PageSetup.Columns", selection: Binding(
@@ -475,6 +476,17 @@ struct PageSetupPanel: View {
                     ForEach(1...3, id: \.self) { count in Text(String(count)).tag(count) }
                 }
                 .pickerStyle(.segmented)
+                Toggle("PageSetup.PageNumbers.Restart", isOn: Binding(
+                    get: { setup.pageNumberStart != nil },
+                    set: { restarts in change { $0.pageNumberStart = restarts ? 1 : nil } }
+                ))
+                if let start = setup.pageNumberStart {
+                    Stepper(
+                        String(format: String(localized: "PageSetup.PageNumbers.StartAt"), start),
+                        value: Binding(get: { start }, set: { value in change { $0.pageNumberStart = value } }),
+                        in: 0...9999
+                    )
+                }
             } header: {
                 Text("PageSetup.Section.Section")
             } footer: {

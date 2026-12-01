@@ -62,4 +62,29 @@ struct TableStyleTests {
         let named = PropertyReader.tableLook(attributes)
         #expect(!named.firstRow && !named.bandedRows)
     }
+
+    @Test("A table's alignment, indent and row heights are read, drawn and kept on save")
+    func placementAndRowHeights() throws {
+        func table(_ properties: String, _ rows: String) -> String {
+            "<w:tbl><w:tblPr>\(properties)</w:tblPr><w:tblGrid><w:gridCol w:w=\"2000\"/></w:tblGrid>\(rows)</w:tbl>"
+        }
+        let row = { (properties: String) in "<w:tr>\(properties)<w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr>" }
+        let body = table("<w:jc w:val=\"center\"/>", row("<w:trPr><w:trHeight w:val=\"1440\"/></w:trPr>"))
+            + table("<w:tblInd w:w=\"720\" w:type=\"dxa\"/>", row("<w:trPr><w:trHeight w:val=\"200\" w:hRule=\"exact\"/></w:trPr>"))
+            + "<w:p/><w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr>"
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let tables = document.body.compactMap { block -> Table? in if case .table(let table) = block { return table } else { return nil } }
+        #expect(tables.count == 2)
+        #expect(tables[0].alignment == .center && tables[0].rows[0].height == 1440 && !tables[0].rows[0].isHeightExact)
+        #expect(tables[1].indent == 720 && tables[1].rows[0].height == 200 && tables[1].rows[0].isHeightExact)
+
+        let context = RenderContext(document: document, scheme: .light, images: ImageStore())
+        #expect(TableRenderer.rowImages(tables[0], context: context)[0].image.size.height >= 72)
+        #expect(TableRenderer.rowImages(tables[1], context: context)[0].image.size.height <= 11)
+        #expect(DocumentRenderer.blockParagraphStyle(for: .table(tables[0])).alignment == .center)
+        #expect(DocumentRenderer.blockParagraphStyle(for: .table(tables[1])).headIndent == 36)
+
+        let xml = Fixtures.text(try Fixtures.written(document), "word/document.xml")
+        #expect(xml.contains("w:hRule=\"exact\"") && xml.contains("<w:jc w:val=\"center\"/>"))
+    }
 }

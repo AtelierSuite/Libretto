@@ -127,6 +127,13 @@ public struct WordDocument: Equatable, Sendable {
         }
     }
 
+    /// The document's characters, spaces aside, as Word's `NUMCHARS` counts them.
+    public var characterCount: Int {
+        allParagraphs.reduce(0) { total, paragraph in
+            total + visibleText(of: paragraph).unicodeScalars.filter { !$0.properties.isWhitespace }.count
+        }
+    }
+
     #if !canImport(Darwin)
     /// Words counted without the system's word breaking, which Foundation
     /// has only on Apple platforms: runs of letters and digits, with each
@@ -349,6 +356,8 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
     public var widowControl: Bool?
     /// Whether the space before and after is left out next to a paragraph of the same style.
     public var contextualSpacing: Bool?
+    /// `w:suppressLineNumbers`: whether the paragraph's lines go unnumbered.
+    public var suppressesLineNumbers: Bool?
     /// Six-digit RGB behind the paragraph.
     public var shadingHex: String?
     public var borders: ParagraphBorders?
@@ -375,6 +384,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
             keepLines: other.keepLines ?? keepLines,
             widowControl: other.widowControl ?? widowControl,
             contextualSpacing: other.contextualSpacing ?? contextualSpacing,
+            suppressesLineNumbers: other.suppressesLineNumbers ?? suppressesLineNumbers,
             shadingHex: other.shadingHex ?? shadingHex,
             borders: other.borders ?? borders,
             tabStops: tabStops,
@@ -407,6 +417,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         keepLines: Bool? = nil,
         widowControl: Bool? = nil,
         contextualSpacing: Bool? = nil,
+        suppressesLineNumbers: Bool? = nil,
         shadingHex: String? = nil,
         borders: ParagraphBorders? = nil,
         tabStops: [TabStop]? = nil,
@@ -427,6 +438,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         self.keepLines = keepLines
         self.widowControl = widowControl
         self.contextualSpacing = contextualSpacing
+        self.suppressesLineNumbers = suppressesLineNumbers
         self.shadingHex = shadingHex
         self.borders = borders
         self.tabStops = tabStops
@@ -711,6 +723,12 @@ public struct InlineImage: Equatable, Sendable {
     }
     /// What is cut off each edge, as a fraction of the picture: left, top, right, bottom.
     public var crop = ImageCrop()
+    /// `a:xfrm`'s turn, in degrees clockwise, and whether it is mirrored across or upside down.
+    public var rotation: Double = 0
+    public var flipsHorizontally = false
+    public var flipsVertically = false
+    /// `wp:docPr`'s description, for assistive technology.
+    public var altText: String?
     /// Changed in Libretto, so its drawing is written afresh around the picture it holds.
     public var isEdited = false
     /// What the drawing is, when it is not a picture from an image part: a
@@ -1377,6 +1395,12 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     public var imprint: Bool?
     /// Hidden text (`w:vanish`), kept in the file but left off the page.
     public var isHidden: Bool?
+    /// `w:u`'s colour, when it differs from the text's: six-digit RGB.
+    public var underlineColorHex: String?
+    /// `w:shd`'s fill behind the text: six-digit RGB.
+    public var shadingHex: String?
+    /// `w:w`: the width the letters are drawn at, as a percentage.
+    public var characterScale: Int?
 
     public enum VerticalPosition: String, Sendable {
         case superscript
@@ -1414,7 +1438,10 @@ public struct RunStyle: Equatable, Hashable, Sendable {
             shadow: other.shadow ?? shadow,
             emboss: other.emboss ?? emboss,
             imprint: other.imprint ?? imprint,
-            isHidden: other.isHidden ?? isHidden
+            isHidden: other.isHidden ?? isHidden,
+            underlineColorHex: other.underlineColorHex ?? underlineColorHex,
+            shadingHex: other.shadingHex ?? shadingHex,
+            characterScale: other.characterScale ?? characterScale
         )
     }
 
@@ -1439,7 +1466,10 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         shadow: Bool? = nil,
         emboss: Bool? = nil,
         imprint: Bool? = nil,
-        isHidden: Bool? = nil
+        isHidden: Bool? = nil,
+        underlineColorHex: String? = nil,
+        shadingHex: String? = nil,
+        characterScale: Int? = nil
     ) {
         self.characterStyleID = characterStyleID
         self.fontName = fontName
@@ -1462,6 +1492,9 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         self.emboss = emboss
         self.imprint = imprint
         self.isHidden = isHidden
+        self.underlineColorHex = underlineColorHex
+        self.shadingHex = shadingHex
+        self.characterScale = characterScale
     }
 }
 
@@ -1480,6 +1513,10 @@ public struct Table: Equatable, Sendable, Identifiable {
     /// Six-digit RGB, if the borders have a colour of their own.
     public var borderColorHex: String?
     public var look = TableLook()
+    /// `w:jc`: where the table sits between the margins; `nil` at the leading one.
+    public var alignment: ParagraphAlignment?
+    /// `w:tblInd`: twips in from the leading margin.
+    public var indent: Int?
     public var leadingXML: [String] = []
     /// The table exactly as read, written back verbatim while its rows and
     /// columns are as they were.
@@ -1535,6 +1572,9 @@ public struct TableRow: Equatable, Sendable, Identifiable {
     public var exceptionsXML: String?
     public var preservedPropertiesXML: String?
     public var isHeader = false
+    /// `w:trHeight`, in twips: the least the row is, or, when exact, all it is.
+    public var height: Int?
+    public var isHeightExact = false
 
     public init(
         id: UUID = UUID(),
@@ -1588,6 +1628,62 @@ public struct TableCell: Equatable, Sendable, Identifiable {
 
 // MARK: - Page setup
 
+/// Numbers beside a section's lines, as `w:lnNumType` gives them.
+public struct LineNumbering: Equatable, Sendable {
+    public enum Restart: String, Sendable { case newPage, newSection, continuous }
+
+    /// Every how many lines a number shows.
+    public var countBy = 1
+    /// The first line's number.
+    public var start = 1
+    public var restart: Restart = .newPage
+    /// Points between the numbers and the text.
+    public var distance: Double = 18
+
+    public init(countBy: Int = 1, start: Int = 1, restart: Restart = .newPage, distance: Double = 18) {
+        self.countBy = countBy
+        self.start = start
+        self.restart = restart
+        self.distance = distance
+    }
+}
+
+/// Lines around a section's pages, as `w:pgBorders` gives them.
+public struct PageBorders: Equatable, Sendable {
+    public enum Side: CaseIterable, Sendable { case top, left, bottom, right }
+
+    public struct Line: Equatable, Sendable {
+        /// `w:val`: `single`, `double`, `dotted`, `dashed`, `thick` and the rest.
+        public var style: String
+        /// Points.
+        public var width: Double
+        /// Six-digit RGB, or `nil` for automatic.
+        public var colorHex: String?
+        /// Points from the text, or from the page's edge when measured from it.
+        public var space: Double
+
+        public init(style: String, width: Double, colorHex: String? = nil, space: Double) {
+            self.style = style
+            self.width = width
+            self.colorHex = colorHex
+            self.space = space
+        }
+    }
+
+    public enum Display: String, Sendable { case allPages, firstPage, notFirstPage }
+
+    public var lines: [Side: Line] = [:]
+    /// Whether `space` is measured from the page's edge rather than the text.
+    public var fromPageEdge = false
+    public var display: Display = .allPages
+
+    public init(lines: [Side: Line] = [:], fromPageEdge: Bool = false, display: Display = .allPages) {
+        self.lines = lines
+        self.fromPageEdge = fromPageEdge
+        self.display = display
+    }
+}
+
 /// The page size and margins of the document's last section, which is the one
 /// Libretto lays every page out with.
 public struct PageSetup: Equatable, Sendable {
@@ -1617,6 +1713,10 @@ public struct PageSetup: Equatable, Sendable {
     public var pageNumberFormat: String?
     /// `w:pgNumType`'s `w:start`: the number the section's first page takes, or `nil` to carry on counting.
     public var pageNumberStart: Int?
+    /// `w:pgBorders`: lines around the pages. Kept in the section's XML, so not written back from here.
+    public var pageBorders: PageBorders?
+    /// `w:lnNumType`: numbers beside the lines. Kept in the section's XML, so not written back from here.
+    public var lineNumbering: LineNumbering?
     public var preservedXML: String?
     public var original: PageSetupValues?
 
@@ -1628,13 +1728,15 @@ public struct PageSetup: Equatable, Sendable {
         public var columns = 1
         public var columnSpacing = 708
         public var pageNumberFormat: String?
+        public var pageNumberStart: Int?
 
         public init(
             width: Int, height: Int, marginTop: Int, marginBottom: Int, marginLeft: Int, marginRight: Int,
             start: SectionStart = .nextPage,
             columns: Int = 1,
             columnSpacing: Int = 708,
-            pageNumberFormat: String? = nil
+            pageNumberFormat: String? = nil,
+            pageNumberStart: Int? = nil
         ) {
             self.width = width
             self.height = height
@@ -1646,6 +1748,7 @@ public struct PageSetup: Equatable, Sendable {
             self.columns = columns
             self.columnSpacing = columnSpacing
             self.pageNumberFormat = pageNumberFormat
+            self.pageNumberStart = pageNumberStart
         }
     }
 
@@ -1653,7 +1756,7 @@ public struct PageSetup: Equatable, Sendable {
         PageSetupValues(
             width: width, height: height, marginTop: marginTop, marginBottom: marginBottom,
             marginLeft: marginLeft, marginRight: marginRight, start: start, columns: columns, columnSpacing: columnSpacing,
-            pageNumberFormat: pageNumberFormat
+            pageNumberFormat: pageNumberFormat, pageNumberStart: pageNumberStart
         )
     }
 

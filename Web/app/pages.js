@@ -133,10 +133,14 @@ export class PageEditor extends EventTarget {
       if (look.sh) css.push("text-shadow:1px 1px 1px color-mix(in srgb, currentColor 45%, transparent)");
       if (look.c && !look.o) css.push(`color:${look.c[0]}`);
       if (look.hl) css.push(`background-color:${look.hl[0]}`);
+      if (look.sd) css.push(`background-color:${look.sd[0]}`);
+      if (look.uc) css.push(`text-decoration-color:${look.uc[0]}`);
       light.push(`.pages .r${index}{${css.join(";")}}`);
       const darkCSS = [];
       if (look.c && !look.o) darkCSS.push(`color:${look.c[1]}`);
       if (look.hl) darkCSS.push(`background-color:${look.hl[1]}`);
+      if (look.sd) darkCSS.push(`background-color:${look.sd[1]}`);
+      if (look.uc) darkCSS.push(`text-decoration-color:${look.uc[1]}`);
       if (darkCSS.length) dark.push(`.pages .r${index}{${darkCSS.join(";")}}`);
     });
     const darkRules = dark.join("\n");
@@ -283,8 +287,12 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     const image = document.createElement("img");
     image.className = "pages__picture";
     image.draggable = false;
-    image.alt = "";
+    image.alt = run.alt ?? "";
     image.style.width = `${run.w}pt`;
+    const turns = [];
+    if (run.rot) turns.push(`rotate(${run.rot}deg)`);
+    if (run.fh || run.fv) turns.push(`scale(${run.fh ? -1 : 1}, ${run.fv ? -1 : 1})`);
+    if (turns.length) image.style.transform = turns.join(" ");
     image.style.height = `${run.h}pt`;
     image.dataset.picture = run.id;
     if (run.crop) {
@@ -329,6 +337,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     table.dataset.id = block.id;
     table.setAttribute(KIND, "t");
     if (block.b) table.classList.add("pages__table--bordered");
+    if (block.a) table.dataset.align = block.a;
+    if (block.in) table.dataset.indent = block.in;
     if (block.bc) {
       table.style.setProperty("--pages-table-border", block.bc[0]);
       table.style.setProperty("--pages-table-border-dark", block.bc[1]);
@@ -365,6 +375,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const tr = document.createElement("tr");
       tr.dataset.id = row.id;
       if (row.hd) tr.dataset.header = "1";
+      if (row.h) tr.style.height = `${row.h}pt`;
+      if (row.hx) tr.style.height = `${row.hx}pt`;
       row.c.forEach((cell, cellIndex) => {
         if (cell.vm === "c") return;
         const td = document.createElement("td");
@@ -376,8 +388,15 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           td.style.setProperty("--pages-shading-dark", cell.bg[1]);
           td.classList.add("pages__cell--shaded");
         }
-        for (const inner of cell.b) td.append(this.block(inner));
-        if (!cell.b.length) td.append(this.paragraph({ id: "", r: [] }));
+        // An exact row is that tall whatever its cells hold, as a table row on its own is not.
+        const holder = row.hx ? document.createElement("div") : td;
+        if (row.hx) {
+          holder.className = "pages__cell-exact";
+          holder.style.height = `${row.hx}pt`;
+          td.append(holder);
+        }
+        for (const inner of cell.b) holder.append(this.block(inner));
+        if (!cell.b.length) holder.append(this.paragraph({ id: "", r: [] }));
         tr.append(td);
       });
       body.append(tr);
@@ -414,8 +433,19 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     for (const element of blocks) {
       const section = sections[Math.min(sectionIndex, sections.length - 1)];
       element.style.marginTop = "";
-      element.style.marginLeft = `${(widest - section.width) / 2 + section.left}px`;
-      if (element.tagName !== "TABLE") element.style.width = `${section.width - section.left - section.right}px`;
+      const start = (widest - section.width) / 2 + section.left;
+      const width = section.width - section.left - section.right;
+      if (element.tagName === "TABLE") {
+        // A table placed between the margins, or in from the leading one.
+        const room = Math.max(0, width - element.offsetWidth);
+        const offset = element.dataset.align === "center" ? room / 2
+          : element.dataset.align === "right" ? room
+          : Number(element.dataset.indent ?? 0) * PT;
+        element.style.marginLeft = `${start + offset}px`;
+      } else {
+        element.style.marginLeft = `${start}px`;
+        element.style.width = `${width}px`;
+      }
       if (element.dataset.sb) sectionIndex++;
     }
     const heights = blocks.map((element) => element.offsetHeight);
@@ -504,6 +534,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
 
   drawPages(pages, sections, widest) {
     const doc = this.doc;
+    // A section that starts its numbers over counts from its start on its first page.
+    let counted = 0;
+    const numbers = pages.map((page, index) => {
+      const starts = index === 0 || pages[index - 1].section !== page.section;
+      const start = sections[page.section].ns;
+      counted = starts && start !== undefined ? start : counted + 1;
+      return counted;
+    });
     const sheets = pages.map((page, index) => {
       const setup = sections[page.section];
       const sheet = document.createElement("div");
@@ -514,7 +552,23 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       sheet.style.height = `${page.height}px`;
       const firstOfSection = index === 0 || pages[index - 1].section !== page.section;
       const kind = firstOfSection && setup.title ? "first" : doc.evenAndOdd && index % 2 === 1 ? "even" : "default";
-      const number = formatPageNumber(index + 1, setup.nf);
+      const number = formatPageNumber(numbers[index], setup.nf);
+      const borders = setup.pb;
+      if (borders && (borders.d === "allPages" || (borders.d === "firstPage") === firstOfSection)) {
+        const frame = document.createElement("div");
+        frame.className = "pages__border";
+        const inset = (key) => (borders.s[key] ? borders.s[key].sp + borders.s[key].w / 2 : 0) * PT;
+        const edges = { t: ["top", setup.top], l: ["left", setup.left], b: ["bottom", setup.bottom], r: ["right", setup.right] };
+        for (const [key, [side, margin]] of Object.entries(edges)) {
+          frame.style[side] = `${borders.fp ? inset(key) : margin - inset(key)}px`;
+          const line = borders.s[key];
+          if (!line) continue;
+          const style = line.st.startsWith("double") ? "double" : line.st.includes("dot") ? "dotted" : line.st.includes("dash") ? "dashed" : "solid";
+          const name = side[0].toUpperCase() + side.slice(1);
+          frame.style[`border${name}`] = `${Math.max(style === "double" ? 3 : 1, line.w * PT)}px ${style} light-dark(${line.c[0]}, ${line.c[1]})`;
+        }
+        sheet.append(frame);
+      }
       for (const [part, isFooter] of [[setup.head, false], [setup.foot, true]]) {
         const text = part?.[kind] ?? (kind !== "default" ? null : part?.default);
         if (!text) continue;

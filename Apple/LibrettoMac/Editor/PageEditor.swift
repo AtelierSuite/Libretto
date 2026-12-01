@@ -78,8 +78,14 @@ final class PageEditor: NSObject, NSTextViewDelegate {
 
     // MARK: - Rendering
 
+    /// Whether hidden text is shown on the page, dotted underneath, as Word shows it with formatting marks.
+    var showsHiddenText = false {
+        didSet { if showsHiddenText != oldValue { render() } }
+    }
+
     func refreshContext() {
         context = RenderContext(document: document, scheme: scheme, images: images)
+        context.showsHiddenText = showsHiddenText
         // Tables and pictures fit whichever page they fall on.
         context.contentWidth = min(baseGeometry.contentWidth, layoutManager.geometry.narrowestWidth)
         context.contentHeight = min(baseGeometry.contentHeight, layoutManager.geometry.contentHeight)
@@ -113,7 +119,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
                 document: document, sections: layoutManager.sections.map(\.setup), pageSections: layoutManager.pageSections
             ),
             notes: PageNotes(byPage: layoutManager.notesByPage, heights: layoutManager.noteHeights),
-            floats: layoutManager.floatsByPage
+            floats: layoutManager.floatsByPage, lineNumbers: layoutManager.lineNumberMarks()
         )
     }
 
@@ -446,6 +452,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
         result.isItalic = run.isItalic ?? false
         result.isUnderlined = run.underline ?? false
         result.isStruckThrough = run.isStruckThrough ?? false
+        result.isHidden = run.isHidden ?? false
         result.verticalAlignment = run.verticalAlignment ?? .baseline
         result.fontSize = run.fontSize ?? 22
         result.fontName = run.fontName
@@ -517,6 +524,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
     func toggleItalic() { setFlag(\.isItalic, to: !state.selectionFormat.isItalic) }
     func toggleUnderline() { setFlag(\.underline, to: !state.selectionFormat.isUnderlined) }
     func toggleStrikethrough() { setFlag(\.isStruckThrough, to: !state.selectionFormat.isStruckThrough) }
+    func toggleHidden() { setFlag(\.isHidden, to: !state.selectionFormat.isHidden) }
 
     func toggleVerticalAlignment(_ position: RunStyle.VerticalPosition) {
         let isOn = state.selectionFormat.verticalAlignment == position

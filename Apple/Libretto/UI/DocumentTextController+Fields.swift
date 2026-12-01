@@ -22,7 +22,8 @@ extension DocumentTextController {
         }
         let bookmarkPages = bookmarkRanges.compactMapValues { page(at: $0.location) }
         return FieldEnvironment(
-            pageOfParagraph: { pages[$0] }, pageOfBookmark: { bookmarkPages[$0] }, pageCount: pageCount
+            pageOfParagraph: { pages[$0] }, pageOfBookmark: { bookmarkPages[$0] }, pageCount: pageCount,
+            wordCount: document.wordCount, characterCount: document.characterCount, fileName: state?.fileName
         )
     }
 

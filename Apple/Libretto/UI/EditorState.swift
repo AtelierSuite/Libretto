@@ -122,6 +122,7 @@ struct SelectionFormat: Equatable {
     var shadow = false
     var emboss = false
     var imprint = false
+    var isHidden = false
     /// Twentieths of a point.
     var characterSpacing = 0
     /// Half-points.
@@ -150,6 +151,9 @@ struct SelectionFormat: Equatable {
 @Observable
 final class EditorState {
     var viewMode: ViewMode = .page
+    /// The file's name, for fields that show it.
+    var fileName: String?
+    var showsHiddenText = false
     var presentedPanel: EditorPanel? {
         didSet {
             // Panels edit the document directly, so it must be up to date first.
@@ -198,4 +202,10 @@ final class EditorState {
     /// What the code editor indents lines with: what the file's lines are
     /// indented with once it opens, until another is chosen.
     var codeIndentUnit: IndentUnit?
+}
+
+/// A string catalog key built at run time. `LocalizedStringKey("Name.\(value)")` would look up
+/// `Name.%@` instead, as interpolating into a key makes a format of it.
+func localizedKey(_ key: String) -> LocalizedStringKey {
+    LocalizedStringKey(key)
 }

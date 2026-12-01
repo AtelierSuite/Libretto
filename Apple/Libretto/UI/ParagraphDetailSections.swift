@@ -62,7 +62,7 @@ struct ParagraphDetailSections: View {
                     }
                 )) {
                     ForEach(Self.lineStyles, id: \.self) { style in
-                        Text(LocalizedStringKey("Border.\(style)")).tag(style)
+                        Text(localizedKey("Border.\(style)")).tag(style)
                     }
                 }
                 SystemColorSwatches(
@@ -150,7 +150,7 @@ struct ParagraphDetailSections: View {
                     set: { value in change(index) { $0.alignment = value } }
                 )) {
                     ForEach([TabStop.Alignment.left, .center, .right, .decimal], id: \.self) { alignment in
-                        Text(LocalizedStringKey("Tab.\(alignment.rawValue)")).tag(alignment)
+                        Text(localizedKey("Tab.\(alignment.rawValue)")).tag(alignment)
                     }
                 }
                 .labelsHidden()
@@ -159,7 +159,7 @@ struct ParagraphDetailSections: View {
                     set: { value in change(index) { $0.leader = value == "none" ? nil : value } }
                 )) {
                     ForEach(["none", "dot", "hyphen", "underscore"], id: \.self) { leader in
-                        Text(LocalizedStringKey("Leader.\(leader)")).tag(leader)
+                        Text(localizedKey("Leader.\(leader)")).tag(leader)
                     }
                 }
                 .labelsHidden()
@@ -230,5 +230,5 @@ enum BorderPreset: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    var label: LocalizedStringKey { LocalizedStringKey("Paragraph.Borders.\(rawValue)") }
+    var label: LocalizedStringKey { localizedKey("Paragraph.Borders.\(rawValue)") }
 }

@@ -15,6 +15,7 @@ struct PageView: UIViewRepresentable {
         let controller = context.coordinator
         controller.state = state
         state.controller = controller
+        controller.showsHiddenText = state.showsHiddenText
         connect(controller)
         if state.wantsFind {
             state.wantsFind = false

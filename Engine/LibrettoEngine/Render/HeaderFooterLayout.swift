@@ -17,6 +17,7 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
         public var pageNumberFormat: String?
         /// The number the section's first page takes; `nil` to carry on from the section before.
         public var pageNumberStart: Int?
+        public var pageBorders: PageBorders?
 
         public init(
             headers: [HeaderFooterKind: HeaderFooterText] = [:],
@@ -25,7 +26,8 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
             headerDistance: CGFloat = 35,
             footerDistance: CGFloat = 35,
             pageNumberFormat: String? = nil,
-            pageNumberStart: Int? = nil
+            pageNumberStart: Int? = nil,
+            pageBorders: PageBorders? = nil
         ) {
             self.headers = headers
             self.footers = footers
@@ -34,6 +36,7 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
             self.footerDistance = footerDistance
             self.pageNumberFormat = pageNumberFormat
             self.pageNumberStart = pageNumberStart
+            self.pageBorders = pageBorders
         }
     }
 
@@ -55,7 +58,8 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
             return Section(
                 headers: headers, footers: footers, titlePage: setup.headerFooters.titlePage,
                 headerDistance: CGFloat(setup.headerDistance) / 20, footerDistance: CGFloat(setup.footerDistance) / 20,
-                pageNumberFormat: setup.pageNumberFormat, pageNumberStart: setup.pageNumberStart
+                pageNumberFormat: setup.pageNumberFormat, pageNumberStart: setup.pageNumberStart,
+                pageBorders: setup.pageBorders
             )
         }
         if sections.isEmpty { sections = [Section()] }
@@ -94,6 +98,18 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
             numbers.append(number)
         }
         return numbers
+    }
+
+    /// The lines around page `index`, if its section draws them there.
+    public func pageBorders(forPage index: Int) -> PageBorders? {
+        let section = sectionIndex(forPage: index)
+        guard let borders = sections[section].pageBorders else { return nil }
+        let isFirst = index == 0 || sectionIndex(forPage: index - 1) != section
+        switch borders.display {
+        case .allPages: return borders
+        case .firstPage: return isFirst ? borders : nil
+        case .notFirstPage: return isFirst ? nil : borders
+        }
     }
 
     private func kind(forPage index: Int) -> HeaderFooterKind {

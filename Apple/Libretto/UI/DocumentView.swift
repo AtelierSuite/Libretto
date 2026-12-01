@@ -66,6 +66,7 @@ struct DocumentView: View {
             }
             .background(Color(uiColor: .secondarySystemBackground))
             .onAppear {
+                state.fileName = fileName
                 if let storedMode, let mode = ViewMode(rawValue: storedMode) {
                     state.viewMode = mode
                 } else {
@@ -520,6 +521,13 @@ struct DocumentView: View {
                     openPanel(.navigator)
                 }
                 .accessibilityIdentifier("navigator")
+                Toggle("Toolbar.ShowHiddenText", systemImage: "eye.slash", isOn: Binding(
+                    get: { state.showsHiddenText },
+                    set: { shows in
+                        state.showsHiddenText = shows
+                        state.controller?.showsHiddenText = shows
+                    }
+                ))
                 Button("Toolbar.UpdateFields", systemImage: "arrow.clockwise") {
                     setMode(.page)
                     state.controller?.updateTableOfContents()

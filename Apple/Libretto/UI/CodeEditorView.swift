@@ -297,6 +297,8 @@ final class CodeEditorController: NSObject, UITextViewDelegate, @MainActor NSTex
         guard editedMask.contains(.editedCharacters) else { return }
         coloring.noteEdit(editedRange, changeInLength: delta)
         view.noteEdit(editedRange, changeInLength: delta)
+        // Colour inside processEditing so layout only ever sees the final colours, never an uncoloured flash.
+        coloring.apply(language, to: textStorage, scheme: scheme, plainColor: .label, wrapsEditing: false)
     }
 }
 

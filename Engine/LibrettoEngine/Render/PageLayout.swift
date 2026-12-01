@@ -604,6 +604,70 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     }
 
     /// Draws a page's notes at its foot, under a short rule.
+    // MARK: - Line numbers
+
+    /// A line's number, where it goes on its page: the line's top and height, and how far left of the text it ends.
+    public struct LineNumberMark: Equatable, Sendable {
+        public var number: Int
+        public var y: CGFloat
+        public var height: CGFloat
+        public var distance: CGFloat
+    }
+
+    /// The numbers beside the lines of sections that number them, by page, in page coordinates.
+    /// Lines of tables and pictures standing on their own, and of paragraphs that suppress them, go uncounted.
+    public func lineNumberMarks() -> [Int: [LineNumberMark]] {
+        guard sections.contains(where: { $0.setup.lineNumbering != nil }), let storage = textStorage, numberOfGlyphs > 0 else { return [:] }
+        var marks: [Int: [LineNumberMark]] = [:]
+        var count = 0
+        var lastPage = -1
+        var lastSection = -1
+        enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: numberOfGlyphs)) { rect, used, _, glyphs, _ in
+            let location = self.characterIndexForGlyph(at: glyphs.location)
+            guard location < storage.length else { return }
+            let sectionIndex = self.section(at: location)
+            let page = self.geometry.page(containing: rect.midY)
+            defer {
+                lastPage = page
+                lastSection = sectionIndex
+            }
+            guard let numbering = self.sections[sectionIndex].setup.lineNumbering else { return }
+            let restarts = lastSection != sectionIndex && (numbering.restart != .continuous || lastSection < 0
+                || self.sections[lastSection].setup.lineNumbering == nil)
+                || lastPage != page && numbering.restart == .newPage
+            if restarts { count = numbering.start - 1 }
+            if storage.attribute(.attachment, at: location, effectiveRange: nil) is BlockAttachment
+                || storage.attribute(.librettoBlock, at: location, effectiveRange: nil) != nil { return }
+            if let box = storage.attribute(.librettoParagraph, at: location, effectiveRange: nil) as? ParagraphBox,
+               self.styles.resolvedParagraphProperties(box.paragraph.properties).suppressesLineNumbers == true { return }
+            count += 1
+            guard count % max(1, numbering.countBy) == 0 else { return }
+            let shape = self.geometry.shape(page)
+            marks[page, default: []].append(LineNumberMark(
+                number: count, y: used.minY - self.geometry.textTop(page) + shape.margins.top,
+                height: used.height, distance: CGFloat(numbering.distance)
+            ))
+        }
+        return marks
+    }
+
+    /// Draws a page's line numbers right-aligned in its left margin, the page's top-left corner at the origin.
+    public static func drawLineNumbers(_ marks: [LineNumberMark], shape: PageGeometry.Shape, color: PlatformColor) {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .right
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: PlatformFont.systemFont(ofSize: 9), .foregroundColor: color, .paragraphStyle: style,
+        ]
+        for mark in marks {
+            let text = NSAttributedString(string: String(mark.number), attributes: attributes)
+            let height = ceil(text.size().height)
+            let right = shape.margins.left - mark.distance
+            guard right > 0 else { continue }
+            // Level with the line's last baseline, near enough for one line of ordinary text.
+            text.draw(in: CGRect(x: 0, y: mark.y + mark.height - height - 1, width: right, height: height))
+        }
+    }
+
     public static func drawNotes(_ notes: [NSAttributedString], in frame: CGRect, color: PlatformColor) {
         guard !notes.isEmpty else { return }
         color.withAlphaComponent(0.5).setFill()
@@ -1307,6 +1371,50 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     }
 
     // MARK: - List labels
+
+    /// A wavy underline drawn as a wave, which TextKit draws as a straight line.
+    public override func drawUnderline(
+        forGlyphRange glyphRange: NSRange, underlineType: NSUnderlineStyle, baselineOffset: CGFloat,
+        lineFragmentRect: CGRect, lineFragmentGlyphRange: NSRange, containerOrigin: CGPoint
+    ) {
+        let location = characterIndexForGlyph(at: glyphRange.location)
+        guard let storage = textStorage, location < storage.length,
+              storage.attribute(.librettoWavyUnderline, at: location, effectiveRange: nil) != nil,
+              let container = textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil),
+              let context = PlatformGraphics.currentContext else {
+            super.drawUnderline(
+                forGlyphRange: glyphRange, underlineType: underlineType, baselineOffset: baselineOffset,
+                lineFragmentRect: lineFragmentRect, lineFragmentGlyphRange: lineFragmentGlyphRange, containerOrigin: containerOrigin
+            )
+            return
+        }
+        let span = boundingRect(forGlyphRange: glyphRange, in: container)
+        let font = storage.attribute(.font, at: location, effectiveRange: nil) as? PlatformFont
+        let thickness = max(0.75, (font?.pointSize ?? 11) / 14)
+        let color = storage.attribute(.underlineColor, at: location, effectiveRange: nil) as? PlatformColor
+            ?? storage.attribute(.foregroundColor, at: location, effectiveRange: nil) as? PlatformColor ?? .black
+        // Just under the baseline, where the line glyphs are set on.
+        let y = containerOrigin.y + lineFragmentRect.minY + self.location(forGlyphAt: glyphRange.location).y + thickness * 2.5
+        let amplitude = thickness * 1.2
+        let wavelength = thickness * 4
+        let path = CGMutablePath()
+        var x = containerOrigin.x + span.minX
+        path.move(to: CGPoint(x: x, y: y))
+        while x < containerOrigin.x + span.maxX {
+            let step = min(wavelength / 2, containerOrigin.x + span.maxX - x)
+            path.addQuadCurve(
+                to: CGPoint(x: x + step, y: y),
+                control: CGPoint(x: x + step / 2, y: y + (Int((x - span.minX) / (wavelength / 2)) % 2 == 0 ? -amplitude : amplitude) * 2)
+            )
+            x += step
+        }
+        context.saveGState()
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(thickness)
+        context.addPath(path)
+        context.strokePath()
+        context.restoreGState()
+    }
 
     public override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
         if dropCaps.isEmpty {

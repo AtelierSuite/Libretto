@@ -461,6 +461,13 @@ private final class ReadContext {
             func fraction(_ name: String) -> Double { (Double(source.attribute(name) ?? "") ?? 0) / 100_000 }
             image.crop = ImageCrop(left: fraction("l"), top: fraction("t"), right: fraction("r"), bottom: fraction("b"))
         }
+        if let transform = firstDescendant(named: "xfrm", in: container) {
+            image.rotation = (Double(transform.attribute("rot") ?? "") ?? 0) / 60_000
+            image.flipsHorizontally = ["1", "true"].contains(transform.attribute("flipH") ?? "")
+            image.flipsVertically = ["1", "true"].contains(transform.attribute("flipV") ?? "")
+        }
+        let properties = container.firstChild(named: "docPr")
+        image.altText = (properties?.attribute("descr") ?? properties?.attribute("title")).flatMap { $0.isEmpty ? nil : $0 }
         if container.name == "anchor" { DrawingReader.readPlacement(of: container, into: &image) }
         return image
     }
@@ -622,12 +629,18 @@ private final class ReadContext {
         // An editable table holds only rows of cells; a kept one, read only to be drawn, may hold
         // them inside content controls.
         let rows = Self.unwrapped(element.children).filter { $0.name == "tr" }.map { row in
-            TableRow(
+            var result = TableRow(
                 cells: Self.unwrapped(row.children).filter { $0.name == "tc" }.map(cell),
                 exceptionsXML: row.firstChild(named: "tblPrEx").flatMap { serialize($0) },
                 preservedPropertiesXML: row.firstChild(named: "trPr").flatMap { serialize($0) },
                 isHeader: row.firstChild(named: "trPr")?.firstChild(named: "tblHeader") != nil
             )
+            if let height = row.firstChild(named: "trPr")?.firstChild(named: "trHeight"),
+               let value = height.attribute("val").flatMap({ Int($0) }), value > 0, height.attribute("hRule") != "auto" {
+                result.height = value
+                result.isHeightExact = height.attribute("hRule") == "exact"
+            }
+            return result
         }
         var table = Table(
             rows: rows, gridColumns: grid, preservedPropertiesXML: tblPr.flatMap { serialize($0) },
@@ -637,6 +650,12 @@ private final class ReadContext {
         table.borderColorHex = tblPr?.firstChild(named: "tblBorders").flatMap(PropertyReader.borderColor)
             ?? styles.tableBorderColor(styleID: styleID)
         table.look = PropertyReader.tableLook(tblPr?.firstChild(named: "tblLook"))
+        table.alignment = tblPr?.firstChild(named: "jc")?.attribute("val").flatMap(ParagraphAlignment.init(ooxml:))
+            .flatMap { $0 == .center || $0 == .trailing ? $0 : nil }
+        if let indent = tblPr?.firstChild(named: "tblInd"), indent.attribute("type").map({ $0 == "dxa" }) ?? true,
+           let width = indent.attribute("w").flatMap({ Int($0) }), width != 0 {
+            table.indent = width
+        }
         table.originalXML = serialize(element)
         table.originalRows = rows
         table.originalGrid = grid
@@ -702,6 +721,7 @@ public enum PropertyReader: Sendable {
         result.keepLines = isOn(pPr.firstChild(named: "keepLines"))
         result.widowControl = isOn(pPr.firstChild(named: "widowControl"))
         result.contextualSpacing = isOn(pPr.firstChild(named: "contextualSpacing"))
+        result.suppressesLineNumbers = isOn(pPr.firstChild(named: "suppressLineNumbers"))
         result.shadingHex = pPr.firstChild(named: "shd").flatMap(fill)
         if let pBdr = pPr.firstChild(named: "pBdr") {
             var borders = ParagraphBorders()
@@ -773,6 +793,13 @@ public enum PropertyReader: Sendable {
             .flatMap(RunStyle.VerticalPosition.init(rawValue:))
         result.allCaps = isOn(rPr.firstChild(named: "caps"))
         result.isHidden = isOn(rPr.firstChild(named: "vanish")) ?? isOn(rPr.firstChild(named: "specVanish"))
+        if let color = rPr.firstChild(named: "u")?.attribute("color"), color != "auto" {
+            result.underlineColorHex = color.uppercased()
+        }
+        result.shadingHex = rPr.firstChild(named: "shd").flatMap(fill)
+        result.characterScale = rPr.firstChild(named: "w")?.attribute("val")
+            .flatMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "%"))) }
+            .flatMap { $0 > 0 && $0 != 100 ? min($0, 600) : nil }
         return result
     }
 
@@ -1087,6 +1114,34 @@ public enum PageSetupReader: Sendable {
         }
         setup.pageNumberFormat = sectPr.firstChild(named: "pgNumType")?.attribute("fmt").flatMap { $0 == "decimal" ? nil : $0 }
         setup.pageNumberStart = sectPr.firstChild(named: "pgNumType")?.attribute("start").flatMap { Int($0) }
+        if let numbers = sectPr.firstChild(named: "lnNumType"),
+           let countBy = numbers.attribute("countBy").flatMap({ Int($0) }), countBy > 0 {
+            setup.lineNumbering = LineNumbering(
+                countBy: countBy,
+                // Word stores one less than the first number.
+                start: (numbers.attribute("start").flatMap { Int($0) } ?? 0) + 1,
+                restart: numbers.attribute("restart").flatMap(LineNumbering.Restart.init(rawValue:)) ?? .newPage,
+                distance: numbers.attribute("distance").flatMap { Double($0) }.map { $0 / 20 } ?? 18
+            )
+        }
+        if let borders = sectPr.firstChild(named: "pgBorders") {
+            var result = PageBorders(
+                fromPageEdge: borders.attribute("offsetFrom") == "page",
+                display: borders.attribute("display").flatMap(PageBorders.Display.init(rawValue:)) ?? .allPages
+            )
+            for (side, names) in [(PageBorders.Side.top, ["top"]), (.left, ["left", "start"]), (.bottom, ["bottom"]), (.right, ["right", "end"])] {
+                guard let line = names.lazy.compactMap({ borders.firstChild(named: $0) }).first,
+                      let style = line.attribute("val"), !["nil", "none"].contains(style) else { continue }
+                result.lines[side] = PageBorders.Line(
+                    style: style,
+                    // Eighths of a point.
+                    width: max(0.25, (Double(line.attribute("sz") ?? "") ?? 4) / 8),
+                    colorHex: line.attribute("color").flatMap { $0 == "auto" ? nil : $0.uppercased() },
+                    space: Double(line.attribute("space") ?? "") ?? 0
+                )
+            }
+            if !result.lines.isEmpty { setup.pageBorders = result }
+        }
         setup.originalHeaderFooters = setup.headerFooters
         return setup
     }

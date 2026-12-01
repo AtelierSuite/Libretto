@@ -9,17 +9,28 @@ public struct FieldEnvironment {
     public var pageOfBookmark: (String) -> Int? = { _ in nil }
     public var pageCount = 1
     public var now = Date()
+    public var wordCount = 0
+    /// Characters, spaces aside, as Word's `NUMCHARS` counts them.
+    public var characterCount = 0
+    /// The file's name, with its extension.
+    public var fileName: String?
 
     public init(
         pageOfParagraph: @escaping (Paragraph.ID) -> Int? = { _ in nil },
         pageOfBookmark: @escaping (String) -> Int? = { _ in nil },
         pageCount: Int = 1,
-        now: Date = Date()
+        now: Date = Date(),
+        wordCount: Int = 0,
+        characterCount: Int = 0,
+        fileName: String? = nil
     ) {
         self.pageOfParagraph = pageOfParagraph
         self.pageOfBookmark = pageOfBookmark
         self.pageCount = pageCount
         self.now = now
+        self.wordCount = wordCount
+        self.characterCount = characterCount
+        self.fileName = fileName
     }
 }
 
@@ -105,6 +116,8 @@ public enum Fields: Sendable {
     public static func update(_ blocks: [Block], environment: FieldEnvironment) -> [Block] {
         let bookmarks = bookmarkTexts(in: blocks)
         var sequences: [String: Int] = [:]
+        // A paragraph that carries a section's setup ends that section.
+        var section = 1
         func update(_ blocks: [Block]) -> [Block] {
             blocks.map { block in
                 switch block {
@@ -113,9 +126,10 @@ public enum Fields: Sendable {
                     var updated = paragraph.inlines
                     // Each result put in moves the later fields' parts along by its change in length.
                     var offset = 0
-                    for field in fields(in: before) {
+                    defer { if paragraph.section != nil { section += 1 } }
+                    for field in fields(in: before) where !isLocked(before[field.begin]) {
                         let words = self.words(field.code)
-                        guard let result = result(of: words, paragraph: paragraph, environment: environment,
+                        guard let result = result(of: words, paragraph: paragraph, section: section, environment: environment,
                                                    bookmarks: bookmarks, sequences: &sequences) else { continue }
                         let begin = field.begin + offset
                         let end = field.end + offset
@@ -153,10 +167,29 @@ public enum Fields: Sendable {
         return update(blocks)
     }
 
+    /// Whether a field's begin is marked `w:fldLock`, which keeps its result as it is.
+    static func isLocked(_ begin: Inline) -> Bool {
+        guard case .runChild(let xml, _) = begin.content,
+              let match = xml.firstMatch(of: #/fldLock="(\w+)"/#) else { return false }
+        return ["1", "true", "on"].contains(match.output.1.lowercased())
+    }
+
     /// A field's result, if it is one Libretto works out.
     public static func result(
-        of words: [String], paragraph: Paragraph, environment: FieldEnvironment, bookmarks: [String: String],
-        sequences: inout [String: Int]
+        of words: [String], paragraph: Paragraph, section: Int = 1, environment: FieldEnvironment,
+        bookmarks: [String: String], sequences: inout [String: Int]
+    ) -> String? {
+        guard let result = unformattedResult(
+            of: words, paragraph: paragraph, section: section, environment: environment, bookmarks: bookmarks, sequences: &sequences
+        ) else { return nil }
+        let switches = words.dropFirst()
+        guard let index = switches.firstIndex(of: "\\*"), index + 1 < switches.endIndex else { return result }
+        return text(result, switches[index + 1])
+    }
+
+    private static func unformattedResult(
+        of words: [String], paragraph: Paragraph, section: Int, environment: FieldEnvironment,
+        bookmarks: [String: String], sequences: inout [String: Int]
     ) -> String? {
         guard let type = words.first?.uppercased() else { return nil }
         let switches = Array(words.dropFirst())
@@ -188,6 +221,15 @@ public enum Fields: Sendable {
         case "PAGEREF":
             guard let name = switches.first else { return nil }
             return environment.pageOfBookmark(name).map { number($0, format) }
+        case "SECTION":
+            return number(section, format)
+        case "NUMWORDS":
+            return number(environment.wordCount, format)
+        case "NUMCHARS":
+            return number(environment.characterCount, format)
+        case "FILENAME":
+            guard let name = environment.fileName else { return nil }
+            return switches.contains(where: { $0.lowercased() == "\\p" }) ? name : (name as NSString).lastPathComponent
         default:
             return nil
         }
@@ -200,7 +242,31 @@ public enum Fields: Sendable {
         case "ROMAN": return ListCounter.format(value, as: "upperRoman")
         case "alphabetic": return ListCounter.format(value, as: "lowerLetter")
         case "ALPHABETIC": return ListCounter.format(value, as: "upperLetter")
-        default: return String(value)
+        default:
+            switch format?.lowercased() {
+            case "ordinal": return ListCounter.format(value, as: "ordinal")
+            case "cardtext": return ListCounter.format(value, as: "cardinalText").lowercased()
+            case "ordtext": return ListCounter.format(value, as: "ordinalText").lowercased()
+            default: return String(value)
+            }
+        }
+    }
+
+    /// A result in a field's `\*` case format: `Upper`, `Lower`, `FirstCap` or `Caps`.
+    static func text(_ result: String, _ format: String) -> String {
+        switch format.lowercased() {
+        case "upper": return result.uppercased()
+        case "lower": return result.lowercased()
+        case "firstcap": return result.prefix(1).uppercased() + result.dropFirst()
+        case "caps":
+            var capitalised = ""
+            var startsWord = true
+            for character in result {
+                capitalised += startsWord ? character.uppercased() : String(character)
+                startsWord = character.isWhitespace
+            }
+            return capitalised
+        default: return result
         }
     }
 

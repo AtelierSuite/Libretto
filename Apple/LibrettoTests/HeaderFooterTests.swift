@@ -75,6 +75,58 @@ struct HeaderFooterTests {
         #expect(rewritten.contains("w:start=\"1\""))
     }
 
+    @Test("Page borders are read with their lines, where they are measured from and which pages show them")
+    func pageBorders() throws {
+        let body = Fixtures.body.replacingOccurrences(
+            of: "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr>",
+            with: "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgBorders w:offsetFrom=\"page\" w:display=\"notFirstPage\">"
+                + "<w:top w:val=\"double\" w:sz=\"12\" w:space=\"24\" w:color=\"FF0000\"/><w:left w:val=\"single\" w:sz=\"8\" w:space=\"24\" w:color=\"auto\"/>"
+                + "<w:bottom w:val=\"nil\"/></w:pgBorders></w:sectPr>"
+        )
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let borders = try #require(document.allParagraphs.compactMap(\.section).first?.pageBorders)
+        #expect(borders.fromPageEdge && borders.display == .notFirstPage)
+        #expect(borders.lines[.top] == PageBorders.Line(style: "double", width: 1.5, colorHex: "FF0000", space: 24))
+        #expect(borders.lines[.left]?.colorHex == nil && borders.lines[.bottom] == nil)
+        let texts = WordDocumentHeaderFooter(document: document, sections: [borders].map { var setup = PageSetup(); setup.pageBorders = $0; return setup }, pageSections: [0, 0])
+        #expect(texts.pageBorders(forPage: 0) == nil)
+        #expect(texts.pageBorders(forPage: 1) == borders)
+    }
+
+    @Test("Lines are numbered every so many, from the section's start, leaving out paragraphs that suppress them")
+    @MainActor
+    func lineNumbers() throws {
+        let paragraphs = (1...6).map { "<w:p><w:r><w:t>Line \($0)</w:t></w:r></w:p>" }.joined()
+            + "<w:p><w:pPr><w:suppressLineNumbers/></w:pPr><w:r><w:t>Not counted</w:t></w:r></w:p>"
+            + "<w:p><w:r><w:t>Line 7</w:t></w:r></w:p>"
+        var parts = Fixtures.parts(body: paragraphs)
+        parts["word/document.xml"] = Data(Fixtures.text(parts, "word/document.xml").replacingOccurrences(
+            of: "<w:cols w:space=\"720\"/>",
+            with: "<w:lnNumType w:countBy=\"2\" w:start=\"9\" w:restart=\"continuous\" w:distance=\"360\"/><w:cols w:space=\"720\"/>"
+        ).utf8)
+        let document = try DOCXReader.document(fromParts: parts)
+        #expect(document.pageSetup.lineNumbering == LineNumbering(countBy: 2, start: 10, restart: .continuous, distance: 18))
+        let controller = DocumentTextController(document: document, scheme: .light)
+        let marks = controller.layoutManager.lineNumberMarks()[0] ?? []
+        // Lines numbered 10 to 16, the suppressed one skipped; every second number shows.
+        #expect(marks.map(\.number) == [10, 12, 14, 16])
+        #expect(marks.allSatisfy { $0.distance == 18 })
+        #expect(zip(marks, marks.dropFirst()).allSatisfy { $0.y < $1.y })
+    }
+
+    @Test("A start set in page setup is saved, changed and taken off again")
+    func pageNumberStartSaved() throws {
+        var document = try Fixtures.document()
+        document.pageSetup.pageNumberStart = 4
+        var reread = try DOCXReader.document(fromParts: try Fixtures.written(document))
+        #expect(reread.pageSetup.pageNumberStart == 4)
+        reread.pageSetup.pageNumberStart = 0
+        reread = try DOCXReader.document(fromParts: try Fixtures.written(reread))
+        #expect(reread.pageSetup.pageNumberStart == 0)
+        reread.pageSetup.pageNumberStart = nil
+        #expect(!Fixtures.text(try Fixtures.written(reread), "word/document.xml").contains("pgNumType"))
+    }
+
     @Test("A first section with a start of its own numbers its first page from it")
     func firstSectionStart() {
         var setup = PageSetup()
