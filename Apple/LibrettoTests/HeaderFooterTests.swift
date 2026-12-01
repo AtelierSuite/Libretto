@@ -75,6 +75,19 @@ struct HeaderFooterTests {
         #expect(rewritten.contains("w:start=\"1\""))
     }
 
+    @Test("A start set in page setup is saved, changed and taken off again")
+    func pageNumberStartSaved() throws {
+        var document = try Fixtures.document()
+        document.pageSetup.pageNumberStart = 4
+        var reread = try DOCXReader.document(fromParts: try Fixtures.written(document))
+        #expect(reread.pageSetup.pageNumberStart == 4)
+        reread.pageSetup.pageNumberStart = 0
+        reread = try DOCXReader.document(fromParts: try Fixtures.written(reread))
+        #expect(reread.pageSetup.pageNumberStart == 0)
+        reread.pageSetup.pageNumberStart = nil
+        #expect(!Fixtures.text(try Fixtures.written(reread), "word/document.xml").contains("pgNumType"))
+    }
+
     @Test("A first section with a start of its own numbers its first page from it")
     func firstSectionStart() {
         var setup = PageSetup()

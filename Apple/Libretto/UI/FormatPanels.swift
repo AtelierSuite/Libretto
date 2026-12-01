@@ -475,6 +475,17 @@ struct PageSetupPanel: View {
                     ForEach(1...3, id: \.self) { count in Text(String(count)).tag(count) }
                 }
                 .pickerStyle(.segmented)
+                Toggle("PageSetup.PageNumbers.Restart", isOn: Binding(
+                    get: { setup.pageNumberStart != nil },
+                    set: { restarts in change { $0.pageNumberStart = restarts ? 1 : nil } }
+                ))
+                if let start = setup.pageNumberStart {
+                    Stepper(
+                        String(format: String(localized: "PageSetup.PageNumbers.StartAt"), start),
+                        value: Binding(get: { start }, set: { value in change { $0.pageNumberStart = value } }),
+                        in: 0...9999
+                    )
+                }
             } header: {
                 Text("PageSetup.Section.Section")
             } footer: {

@@ -1628,13 +1628,15 @@ public struct PageSetup: Equatable, Sendable {
         public var columns = 1
         public var columnSpacing = 708
         public var pageNumberFormat: String?
+        public var pageNumberStart: Int?
 
         public init(
             width: Int, height: Int, marginTop: Int, marginBottom: Int, marginLeft: Int, marginRight: Int,
             start: SectionStart = .nextPage,
             columns: Int = 1,
             columnSpacing: Int = 708,
-            pageNumberFormat: String? = nil
+            pageNumberFormat: String? = nil,
+            pageNumberStart: Int? = nil
         ) {
             self.width = width
             self.height = height
@@ -1646,6 +1648,7 @@ public struct PageSetup: Equatable, Sendable {
             self.columns = columns
             self.columnSpacing = columnSpacing
             self.pageNumberFormat = pageNumberFormat
+            self.pageNumberStart = pageNumberStart
         }
     }
 
@@ -1653,7 +1656,7 @@ public struct PageSetup: Equatable, Sendable {
         PageSetupValues(
             width: width, height: height, marginTop: marginTop, marginBottom: marginBottom,
             marginLeft: marginLeft, marginRight: marginRight, start: start, columns: columns, columnSpacing: columnSpacing,
-            pageNumberFormat: pageNumberFormat
+            pageNumberFormat: pageNumberFormat, pageNumberStart: pageNumberStart
         )
     }
 
