@@ -23,6 +23,8 @@ export class CodeEditor extends EventTarget {
     this.highlightTimer = null;
     this.syncing = Promise.resolve();
     this.changed = false;
+    this.lastText = "";
+    this.lastTokens = [];
 
     host.classList.add("ds-code-editor", "app__code-editor");
     host.innerHTML = `
@@ -55,19 +57,29 @@ export class CodeEditor extends EventTarget {
     const { text } = await this.engine.call("text");
     this.input.value = text;
     this.changed = false;
+    this.lastText = text;
+    this.lastTokens = [];
     this.showText(text);
     this.input.setSelectionRange(0, 0);
     this.highlight();
   }
 
-  /** Lays the text out uncoloured, and numbers its lines, until the colour arrives. */
+  /** Lays the text out, keeping existing token colours shifted around the edit until fresh tokens arrive. */
   showText(text) {
     const lines = text.split("\n").length;
     if (lines !== this.lineTotal) {
       this.lineTotal = lines;
       this.gutter.textContent = Array.from({ length: lines }, (_, index) => index + 1).join("\n");
     }
-    if (this.colours.textContent !== text + "\n") this.colours.textContent = text + "\n";
+    if (this.lastTokens.length && text !== this.lastText) {
+      this.lastTokens = shiftTokens(this.lastTokens, this.lastText, text);
+    }
+    this.lastText = text;
+    if (this.lastTokens.length) {
+      this.renderColours(text, this.lastTokens);
+    } else if (this.colours.textContent !== text + "\n") {
+      this.colours.textContent = text + "\n";
+    }
   }
 
   get isDark() {
@@ -78,7 +90,11 @@ export class CodeEditor extends EventTarget {
   /** Colours the text by its syntax, as the engine reads it. */
   async highlight() {
     const text = this.input.value;
-    if (!text) return;
+    if (!text) {
+      this.lastText = "";
+      this.lastTokens = [];
+      return;
+    }
     let tokens = [];
     try {
       tokens = await this.engine.call("highlight", { text, dark: this.isDark });
@@ -86,9 +102,16 @@ export class CodeEditor extends EventTarget {
       return;
     }
     if (text !== this.input.value) return;
+    this.lastText = text;
+    this.lastTokens = tokens;
+    this.renderColours(text, tokens);
+  }
+
+  renderColours(text, tokens) {
     const fragment = document.createDocumentFragment();
     let location = 0;
     for (const [start, length, colour] of tokens) {
+      if (start < location || start + length > text.length) continue;
       if (start > location) fragment.append(text.slice(location, start));
       const span = document.createElement("span");
       span.style.color = colour;
@@ -245,4 +268,31 @@ export class CodeEditor extends EventTarget {
       this.insert(replacement);
     }
   }
+}
+
+/** Shifts existing syntax tokens around a single text edit so untouched text keeps its colour while typing. */
+function shiftTokens(tokens, oldText, newText) {
+  let prefix = 0;
+  const minLen = Math.min(oldText.length, newText.length);
+  while (prefix < minLen && oldText.charCodeAt(prefix) === newText.charCodeAt(prefix)) prefix++;
+  let oldEnd = oldText.length;
+  let newEnd = newText.length;
+  while (oldEnd > prefix && newEnd > prefix && oldText.charCodeAt(oldEnd - 1) === newText.charCodeAt(newEnd - 1)) {
+    oldEnd--;
+    newEnd--;
+  }
+  const delta = newEnd - oldEnd;
+  const shifted = [];
+  for (const [start, length, colour] of tokens) {
+    const end = start + length;
+    if (end <= prefix) {
+      shifted.push([start, length, colour]);
+    } else if (start >= oldEnd) {
+      shifted.push([start + delta, length, colour]);
+    } else if (start < prefix && end > oldEnd && length + delta > 0) {
+      // Edit stayed strictly inside a token (e.g. typing inside a string or comment): grow/shrink it in place.
+      shifted.push([start, length + delta, colour]);
+    }
+  }
+  return shifted;
 }
