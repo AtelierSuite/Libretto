@@ -101,6 +101,10 @@ final class PageCanvasView: NSView {
             for placed in floats[index] ?? [] where placed.behindText {
                 placed.image.drawUpright(in: placed.frame)
             }
+            if let borders = texts.pageBorders(forPage: index) {
+                let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                PageBorderDrawing.draw(borders, shape: shape, scheme: dark ? .dark : .light, automatic: .labelColor)
+            }
             HeaderFooterDrawing.draw(texts, page: index, of: pages, shape: shape, color: ink)
             if let pageNotes = notes.byPage[index], let height = notes.heights[index] {
                 PageLayoutManager.drawNotes(pageNotes, in: CGRect(

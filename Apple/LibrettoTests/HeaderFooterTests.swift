@@ -75,6 +75,24 @@ struct HeaderFooterTests {
         #expect(rewritten.contains("w:start=\"1\""))
     }
 
+    @Test("Page borders are read with their lines, where they are measured from and which pages show them")
+    func pageBorders() throws {
+        let body = Fixtures.body.replacingOccurrences(
+            of: "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr>",
+            with: "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgBorders w:offsetFrom=\"page\" w:display=\"notFirstPage\">"
+                + "<w:top w:val=\"double\" w:sz=\"12\" w:space=\"24\" w:color=\"FF0000\"/><w:left w:val=\"single\" w:sz=\"8\" w:space=\"24\" w:color=\"auto\"/>"
+                + "<w:bottom w:val=\"nil\"/></w:pgBorders></w:sectPr>"
+        )
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let borders = try #require(document.allParagraphs.compactMap(\.section).first?.pageBorders)
+        #expect(borders.fromPageEdge && borders.display == .notFirstPage)
+        #expect(borders.lines[.top] == PageBorders.Line(style: "double", width: 1.5, colorHex: "FF0000", space: 24))
+        #expect(borders.lines[.left]?.colorHex == nil && borders.lines[.bottom] == nil)
+        let texts = WordDocumentHeaderFooter(document: document, sections: [borders].map { var setup = PageSetup(); setup.pageBorders = $0; return setup }, pageSections: [0, 0])
+        #expect(texts.pageBorders(forPage: 0) == nil)
+        #expect(texts.pageBorders(forPage: 1) == borders)
+    }
+
     @Test("A start set in page setup is saved, changed and taken off again")
     func pageNumberStartSaved() throws {
         var document = try Fixtures.document()

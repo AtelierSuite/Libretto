@@ -246,7 +246,40 @@ private final class FloatsView: UIView {
     }
 }
 
+/// The lines a section draws around its pages.
+private final class PageBordersView: UIView {
+    var borders: (PageBorders, PageGeometry.Shape)? {
+        didSet { setNeedsDisplay() }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        setNeedsDisplay()
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let (borders, shape) = borders else { return }
+        PageBorderDrawing.draw(
+            borders, shape: shape, scheme: traitCollection.userInterfaceStyle == .dark ? .dark : .light,
+            automatic: .label.resolvedColor(with: traitCollection)
+        )
+    }
+}
+
 final class PageBackgroundView: UIView {
+    private let bordersView = PageBordersView()
     private let headerLabel = UILabel()
     private let footerLabel = UILabel()
     private let notesView = NotesView()
@@ -259,6 +292,7 @@ final class PageBackgroundView: UIView {
         layer.shadowOpacity = 0.12
         layer.shadowRadius = 6
         layer.shadowOffset = CGSize(width: 0, height: 2)
+        addSubview(bordersView)
         addSubview(behindView)
         for label in [headerLabel, footerLabel] {
             label.font = HeaderFooterDrawing.font
@@ -289,6 +323,11 @@ final class PageBackgroundView: UIView {
 
     func configure(_ texts: WordDocumentHeaderFooter, page: Int, of count: Int, shape: PageGeometry.Shape) {
         layer.shadowPath = UIBezierPath(rect: bounds).cgPath
+        bordersView.frame = bounds
+        let borders = texts.pageBorders(forPage: page)
+        if bordersView.borders.map({ $0.0 != borders || $0.1 != shape }) ?? (borders != nil) {
+            bordersView.borders = borders.map { ($0, shape) }
+        }
         let section = texts.section(forPage: page)
         for (label, text, isFooter) in [(headerLabel, texts.header(forPage: page), false),
                                         (footerLabel, texts.footer(forPage: page), true)] {

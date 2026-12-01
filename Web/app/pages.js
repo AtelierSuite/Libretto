@@ -553,6 +553,22 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const firstOfSection = index === 0 || pages[index - 1].section !== page.section;
       const kind = firstOfSection && setup.title ? "first" : doc.evenAndOdd && index % 2 === 1 ? "even" : "default";
       const number = formatPageNumber(numbers[index], setup.nf);
+      const borders = setup.pb;
+      if (borders && (borders.d === "allPages" || (borders.d === "firstPage") === firstOfSection)) {
+        const frame = document.createElement("div");
+        frame.className = "pages__border";
+        const inset = (key) => (borders.s[key] ? borders.s[key].sp + borders.s[key].w / 2 : 0) * PT;
+        const edges = { t: ["top", setup.top], l: ["left", setup.left], b: ["bottom", setup.bottom], r: ["right", setup.right] };
+        for (const [key, [side, margin]] of Object.entries(edges)) {
+          frame.style[side] = `${borders.fp ? inset(key) : margin - inset(key)}px`;
+          const line = borders.s[key];
+          if (!line) continue;
+          const style = line.st.startsWith("double") ? "double" : line.st.includes("dot") ? "dotted" : line.st.includes("dash") ? "dashed" : "solid";
+          const name = side[0].toUpperCase() + side.slice(1);
+          frame.style[`border${name}`] = `${Math.max(style === "double" ? 3 : 1, line.w * PT)}px ${style} light-dark(${line.c[0]}, ${line.c[1]})`;
+        }
+        sheet.append(frame);
+      }
       for (const [part, isFooter] of [[setup.head, false], [setup.foot, true]]) {
         const text = part?.[kind] ?? (kind !== "default" ? null : part?.default);
         if (!text) continue;

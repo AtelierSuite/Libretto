@@ -448,6 +448,17 @@ struct WebRenderer {
             ]
             if let format = section.pageNumberFormat { output["nf"] = format }
             if let start = section.pageNumberStart { output["ns"] = start }
+            if let borders = section.pageBorders {
+                var sides: [String: Any] = [:]
+                for (side, key) in [(PageBorders.Side.top, "t"), (.left, "l"), (.bottom, "b"), (.right, "r")] {
+                    guard let line = borders.lines[side] else { continue }
+                    sides[key] = [
+                        "st": line.style, "w": line.width, "sp": line.space,
+                        "c": colors(line.colorHex ?? "000000", isText: true),
+                    ]
+                }
+                output["pb"] = ["fp": borders.fromPageEdge, "d": borders.display.rawValue, "s": sides]
+            }
             func texts(_ parts: [HeaderFooterKind: HeaderFooterText]) -> [String: Any] {
                 parts.reduce(into: [:]) { result, entry in
                     guard !entry.value.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }

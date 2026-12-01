@@ -73,6 +73,9 @@ public final class PrintedPages {
         graphics.restoreGState()
         layoutManager.drawFloats(onPage: page, behindText: false, at: origin)
 
+        if let borders = texts.pageBorders(forPage: page) {
+            PageBorderDrawing.draw(borders, shape: shape, scheme: .light, automatic: .black)
+        }
         HeaderFooterDrawing.draw(texts, page: page, of: count, shape: shape, color: .darkGray)
         if let notes = layoutManager.notesByPage[page], let height = layoutManager.noteHeights[page] {
             PageLayoutManager.drawNotes(notes, in: CGRect(
@@ -143,6 +146,64 @@ public enum HeaderFooterDrawing: Sendable {
             frame.origin.y = frame.maxY - ceil(height)
             frame.size.height = ceil(height)
             text.draw(with: frame, options: [.usesLineFragmentOrigin], context: nil)
+        }
+    }
+}
+/// The lines a section draws around its pages.
+public enum PageBorderDrawing: Sendable {
+    /// Draws into the current context, the page's top-left corner at the origin.
+    /// `automatic` is the colour of a line that has none of its own.
+    public static func draw(_ borders: PageBorders, shape: PageGeometry.Shape, scheme: ColorScheme, automatic: PlatformColor) {
+        guard let context = PlatformGraphics.currentContext else { return }
+        let page = CGRect(origin: .zero, size: shape.size)
+        let text = CGRect(
+            x: shape.margins.left, y: shape.margins.top, width: shape.contentWidth, height: shape.contentHeight
+        )
+        func inset(_ side: PageBorders.Side) -> CGFloat {
+            guard let line = borders.lines[side] else { return 0 }
+            return CGFloat(line.space) + CGFloat(line.width) / 2
+        }
+        let frame = borders.fromPageEdge
+            ? CGRect(
+                x: page.minX + inset(.left), y: page.minY + inset(.top),
+                width: page.width - inset(.left) - inset(.right), height: page.height - inset(.top) - inset(.bottom)
+            )
+            : CGRect(
+                x: text.minX - inset(.left), y: text.minY - inset(.top),
+                width: text.width + inset(.left) + inset(.right), height: text.height + inset(.top) + inset(.bottom)
+            )
+        for side in PageBorders.Side.allCases {
+            guard let line = borders.lines[side] else { continue }
+            let ends: (CGPoint, CGPoint)
+            let outward: CGVector
+            switch side {
+            case .top: ends = (CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.minY)); outward = CGVector(dx: 0, dy: -1)
+            case .bottom: ends = (CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.maxY)); outward = CGVector(dx: 0, dy: 1)
+            case .left: ends = (CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.minX, y: frame.maxY)); outward = CGVector(dx: -1, dy: 0)
+            case .right: ends = (CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.maxY)); outward = CGVector(dx: 1, dy: 0)
+            }
+            let color = line.colorHex.flatMap { AdaptiveColor.platformColor(hex: $0, for: scheme, isText: true) } ?? automatic
+            let width = CGFloat(line.width)
+            let style = line.style.lowercased()
+            // A double line is two thin ones either side of the line's middle.
+            let strokes: [(offset: CGFloat, width: CGFloat)] = style.hasPrefix("double") || style.hasPrefix("thinthick") || style.hasPrefix("thickthin")
+                ? [(-width / 3, max(0.5, width / 3)), (width / 3, max(0.5, width / 3))]
+                : [(0, width)]
+            context.saveGState()
+            context.setStrokeColor(color.cgColor)
+            if style.contains("dot") {
+                context.setLineDash(phase: 0, lengths: [width, width * 2])
+            } else if style.contains("dash") {
+                context.setLineDash(phase: 0, lengths: [width * 4, width * 2])
+            }
+            for stroke in strokes {
+                let shift = CGVector(dx: outward.dx * stroke.offset, dy: outward.dy * stroke.offset)
+                context.setLineWidth(stroke.width)
+                context.move(to: CGPoint(x: ends.0.x + shift.dx, y: ends.0.y + shift.dy))
+                context.addLine(to: CGPoint(x: ends.1.x + shift.dx, y: ends.1.y + shift.dy))
+                context.strokePath()
+            }
+            context.restoreGState()
         }
     }
 }

@@ -1623,6 +1623,42 @@ public struct TableCell: Equatable, Sendable, Identifiable {
 
 // MARK: - Page setup
 
+/// Lines around a section's pages, as `w:pgBorders` gives them.
+public struct PageBorders: Equatable, Sendable {
+    public enum Side: CaseIterable, Sendable { case top, left, bottom, right }
+
+    public struct Line: Equatable, Sendable {
+        /// `w:val`: `single`, `double`, `dotted`, `dashed`, `thick` and the rest.
+        public var style: String
+        /// Points.
+        public var width: Double
+        /// Six-digit RGB, or `nil` for automatic.
+        public var colorHex: String?
+        /// Points from the text, or from the page's edge when measured from it.
+        public var space: Double
+
+        public init(style: String, width: Double, colorHex: String? = nil, space: Double) {
+            self.style = style
+            self.width = width
+            self.colorHex = colorHex
+            self.space = space
+        }
+    }
+
+    public enum Display: String, Sendable { case allPages, firstPage, notFirstPage }
+
+    public var lines: [Side: Line] = [:]
+    /// Whether `space` is measured from the page's edge rather than the text.
+    public var fromPageEdge = false
+    public var display: Display = .allPages
+
+    public init(lines: [Side: Line] = [:], fromPageEdge: Bool = false, display: Display = .allPages) {
+        self.lines = lines
+        self.fromPageEdge = fromPageEdge
+        self.display = display
+    }
+}
+
 /// The page size and margins of the document's last section, which is the one
 /// Libretto lays every page out with.
 public struct PageSetup: Equatable, Sendable {
@@ -1652,6 +1688,8 @@ public struct PageSetup: Equatable, Sendable {
     public var pageNumberFormat: String?
     /// `w:pgNumType`'s `w:start`: the number the section's first page takes, or `nil` to carry on counting.
     public var pageNumberStart: Int?
+    /// `w:pgBorders`: lines around the pages. Kept in the section's XML, so not written back from here.
+    public var pageBorders: PageBorders?
     public var preservedXML: String?
     public var original: PageSetupValues?
 

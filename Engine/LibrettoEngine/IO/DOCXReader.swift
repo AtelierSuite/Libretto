@@ -1113,6 +1113,24 @@ public enum PageSetupReader: Sendable {
         }
         setup.pageNumberFormat = sectPr.firstChild(named: "pgNumType")?.attribute("fmt").flatMap { $0 == "decimal" ? nil : $0 }
         setup.pageNumberStart = sectPr.firstChild(named: "pgNumType")?.attribute("start").flatMap { Int($0) }
+        if let borders = sectPr.firstChild(named: "pgBorders") {
+            var result = PageBorders(
+                fromPageEdge: borders.attribute("offsetFrom") == "page",
+                display: borders.attribute("display").flatMap(PageBorders.Display.init(rawValue:)) ?? .allPages
+            )
+            for (side, names) in [(PageBorders.Side.top, ["top"]), (.left, ["left", "start"]), (.bottom, ["bottom"]), (.right, ["right", "end"])] {
+                guard let line = names.lazy.compactMap({ borders.firstChild(named: $0) }).first,
+                      let style = line.attribute("val"), !["nil", "none"].contains(style) else { continue }
+                result.lines[side] = PageBorders.Line(
+                    style: style,
+                    // Eighths of a point.
+                    width: max(0.25, (Double(line.attribute("sz") ?? "") ?? 4) / 8),
+                    colorHex: line.attribute("color").flatMap { $0 == "auto" ? nil : $0.uppercased() },
+                    space: Double(line.attribute("space") ?? "") ?? 0
+                )
+            }
+            if !result.lines.isEmpty { setup.pageBorders = result }
+        }
         setup.originalHeaderFooters = setup.headerFooters
         return setup
     }
