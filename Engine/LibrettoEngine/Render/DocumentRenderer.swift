@@ -274,6 +274,16 @@ public enum DocumentRenderer: Sendable {
         let style = NSMutableParagraphStyle()
         if case .preserved = block { style.paragraphSpacing = 0 } else { style.paragraphSpacing = 6 }
         style.lineSpacing = 0
+        if case .table(let table) = block {
+            switch table.alignment {
+            case .center?: style.alignment = .center
+            case .trailing?: style.alignment = .right
+            default:
+                let indent = CGFloat(max(0, table.indent ?? 0)) / 20
+                style.firstLineHeadIndent = indent
+                style.headIndent = indent
+            }
+        }
         return style
     }
 

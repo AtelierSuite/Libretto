@@ -329,6 +329,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     table.dataset.id = block.id;
     table.setAttribute(KIND, "t");
     if (block.b) table.classList.add("pages__table--bordered");
+    if (block.a) table.dataset.align = block.a;
+    if (block.in) table.dataset.indent = block.in;
     if (block.bc) {
       table.style.setProperty("--pages-table-border", block.bc[0]);
       table.style.setProperty("--pages-table-border-dark", block.bc[1]);
@@ -365,6 +367,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const tr = document.createElement("tr");
       tr.dataset.id = row.id;
       if (row.hd) tr.dataset.header = "1";
+      if (row.h) tr.style.height = `${row.h}pt`;
+      if (row.hx) tr.style.height = `${row.hx}pt`;
       row.c.forEach((cell, cellIndex) => {
         if (cell.vm === "c") return;
         const td = document.createElement("td");
@@ -376,8 +380,15 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           td.style.setProperty("--pages-shading-dark", cell.bg[1]);
           td.classList.add("pages__cell--shaded");
         }
-        for (const inner of cell.b) td.append(this.block(inner));
-        if (!cell.b.length) td.append(this.paragraph({ id: "", r: [] }));
+        // An exact row is that tall whatever its cells hold, as a table row on its own is not.
+        const holder = row.hx ? document.createElement("div") : td;
+        if (row.hx) {
+          holder.className = "pages__cell-exact";
+          holder.style.height = `${row.hx}pt`;
+          td.append(holder);
+        }
+        for (const inner of cell.b) holder.append(this.block(inner));
+        if (!cell.b.length) holder.append(this.paragraph({ id: "", r: [] }));
         tr.append(td);
       });
       body.append(tr);
@@ -414,8 +425,19 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     for (const element of blocks) {
       const section = sections[Math.min(sectionIndex, sections.length - 1)];
       element.style.marginTop = "";
-      element.style.marginLeft = `${(widest - section.width) / 2 + section.left}px`;
-      if (element.tagName !== "TABLE") element.style.width = `${section.width - section.left - section.right}px`;
+      const start = (widest - section.width) / 2 + section.left;
+      const width = section.width - section.left - section.right;
+      if (element.tagName === "TABLE") {
+        // A table placed between the margins, or in from the leading one.
+        const room = Math.max(0, width - element.offsetWidth);
+        const offset = element.dataset.align === "center" ? room / 2
+          : element.dataset.align === "right" ? room
+          : Number(element.dataset.indent ?? 0) * PT;
+        element.style.marginLeft = `${start + offset}px`;
+      } else {
+        element.style.marginLeft = `${start}px`;
+        element.style.width = `${width}px`;
+      }
       if (element.dataset.sb) sectionIndex++;
     }
     const heights = blocks.map((element) => element.offsetHeight);

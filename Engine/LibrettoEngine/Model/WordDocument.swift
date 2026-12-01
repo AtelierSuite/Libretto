@@ -1487,6 +1487,10 @@ public struct Table: Equatable, Sendable, Identifiable {
     /// Six-digit RGB, if the borders have a colour of their own.
     public var borderColorHex: String?
     public var look = TableLook()
+    /// `w:jc`: where the table sits between the margins; `nil` at the leading one.
+    public var alignment: ParagraphAlignment?
+    /// `w:tblInd`: twips in from the leading margin.
+    public var indent: Int?
     public var leadingXML: [String] = []
     /// The table exactly as read, written back verbatim while its rows and
     /// columns are as they were.
@@ -1542,6 +1546,9 @@ public struct TableRow: Equatable, Sendable, Identifiable {
     public var exceptionsXML: String?
     public var preservedPropertiesXML: String?
     public var isHeader = false
+    /// `w:trHeight`, in twips: the least the row is, or, when exact, all it is.
+    public var height: Int?
+    public var isHeightExact = false
 
     public init(
         id: UUID = UUID(),

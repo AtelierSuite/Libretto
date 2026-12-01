@@ -622,12 +622,18 @@ private final class ReadContext {
         // An editable table holds only rows of cells; a kept one, read only to be drawn, may hold
         // them inside content controls.
         let rows = Self.unwrapped(element.children).filter { $0.name == "tr" }.map { row in
-            TableRow(
+            var result = TableRow(
                 cells: Self.unwrapped(row.children).filter { $0.name == "tc" }.map(cell),
                 exceptionsXML: row.firstChild(named: "tblPrEx").flatMap { serialize($0) },
                 preservedPropertiesXML: row.firstChild(named: "trPr").flatMap { serialize($0) },
                 isHeader: row.firstChild(named: "trPr")?.firstChild(named: "tblHeader") != nil
             )
+            if let height = row.firstChild(named: "trPr")?.firstChild(named: "trHeight"),
+               let value = height.attribute("val").flatMap({ Int($0) }), value > 0, height.attribute("hRule") != "auto" {
+                result.height = value
+                result.isHeightExact = height.attribute("hRule") == "exact"
+            }
+            return result
         }
         var table = Table(
             rows: rows, gridColumns: grid, preservedPropertiesXML: tblPr.flatMap { serialize($0) },
@@ -637,6 +643,12 @@ private final class ReadContext {
         table.borderColorHex = tblPr?.firstChild(named: "tblBorders").flatMap(PropertyReader.borderColor)
             ?? styles.tableBorderColor(styleID: styleID)
         table.look = PropertyReader.tableLook(tblPr?.firstChild(named: "tblLook"))
+        table.alignment = tblPr?.firstChild(named: "jc")?.attribute("val").flatMap(ParagraphAlignment.init(ooxml:))
+            .flatMap { $0 == .center || $0 == .trailing ? $0 : nil }
+        if let indent = tblPr?.firstChild(named: "tblInd"), indent.attribute("type").map({ $0 == "dxa" }) ?? true,
+           let width = indent.attribute("w").flatMap({ Int($0) }), width != 0 {
+            table.indent = width
+        }
         table.originalXML = serialize(element)
         table.originalRows = rows
         table.originalGrid = grid

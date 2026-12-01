@@ -356,6 +356,10 @@ body {
   box-sizing: border-box;
 }
 
+.pages__cell-exact {
+  overflow: hidden;
+}
+
 .pages__table--bordered td {
   border: 1px solid var(--pages-table-border, currentColor);
 }

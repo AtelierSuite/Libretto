@@ -234,9 +234,15 @@ struct WebRenderer {
         if let color = table.borderColorHex ?? document.styles.tableBorderColor(styleID: table.styleID) {
             output["bc"] = colors(color, isText: false)
         }
+        switch table.alignment {
+        case .center?: output["a"] = "center"
+        case .trailing?: output["a"] = "right"
+        default: if let indent = points(table.indent), indent > 0 { output["in"] = indent }
+        }
         output["rows"] = table.rows.enumerated().map { rowIndex, row -> [String: Any] in
             var rowOutput: [String: Any] = ["id": row.id.uuidString]
             if row.isHeader { rowOutput["hd"] = true }
+            if let height = points(row.height) { rowOutput[row.isHeightExact ? "hx" : "h"] = height }
             rowOutput["c"] = row.cells.enumerated().map { cellIndex, cell -> [String: Any] in
                 let appearance = appearances[rowIndex][cellIndex]
                 var cellOutput: [String: Any] = [
