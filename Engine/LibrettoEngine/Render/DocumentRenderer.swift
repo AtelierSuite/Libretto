@@ -197,6 +197,8 @@ public enum DocumentRenderer: Sendable {
         var attributes = base.merging(
             runAttributes(lastFormat, hyperlink: nil, revision: paragraph.markRevision, paragraph: paragraph, context: context)
         ) { _, run in run }
+        // A highlight or shading stops at the text; on the mark it would run on to the margin.
+        attributes[.backgroundColor] = nil
         if !pending.isEmpty { attributes[.librettoMarkers] = MarkersBox(pending) }
         output.append(NSAttributedString(string: "\n", attributes: attributes))
         return (output, [])
@@ -416,7 +418,7 @@ public enum DocumentRenderer: Sendable {
 
     private static let displayKeys: [NSAttributedString.Key] = [
         .font, .foregroundColor, .backgroundColor, .underlineStyle, .strikethroughStyle, .baselineOffset,
-        .underlineColor, .strikethroughColor, .kern, .strokeWidth, .strokeColor, .shadow, .librettoAllCaps, .librettoHidden,
+        .underlineColor, .strikethroughColor, .kern, .expansion, .strokeWidth, .strokeColor, .shadow, .librettoAllCaps, .librettoHidden,
     ]
 
     private static func restyleParagraph(
@@ -446,6 +448,10 @@ public enum DocumentRenderer: Sendable {
                 ),
                 range: runRange
             )
+        }
+        let last = NSMaxRange(range) - 1
+        if (storage.string as NSString).character(at: last) == TextCharacters.paragraphBreakUnit {
+            storage.removeAttribute(.backgroundColor, range: NSRange(location: last, length: 1))
         }
     }
 

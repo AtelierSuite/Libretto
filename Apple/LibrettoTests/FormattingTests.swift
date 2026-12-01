@@ -31,6 +31,27 @@ struct FormattingTests {
         #expect(controller.context.showsHiddenText)
     }
 
+    @Test("A run's underline colour, shading and character scale are read and drawn")
+    func underlineColourShadingAndScale() throws {
+        let rPr = try XMLLite.parse(Data("<rPr><u val=\"wave\" color=\"FF0000\"/><shd val=\"clear\" color=\"auto\" fill=\"FFE599\"/><w val=\"150\"/></rPr>".utf8))
+        let style = PropertyReader.runStyle(from: rPr)
+        #expect(style.underlineColorHex == "FF0000")
+        #expect(style.shadingHex == "FFE599")
+        #expect(style.characterScale == 150)
+        let context = RenderContext(document: WordDocument(), scheme: .light, images: ImageStore())
+        let attributes = Typography.runAttributes(style, paragraph: ParagraphProperties(), hyperlink: nil, context: context)
+        #expect((attributes[.underlineColor] as? UIColor) != nil)
+        #expect(attributes[.backgroundColor] != nil)
+        #expect(abs((attributes[.expansion] as? Double ?? 0) - log(1.5)) < 0.001)
+
+        // Shading on a paragraph's last run stops at its text rather than running on to the margin.
+        var shaded = Paragraph(text: "Shaded")
+        shaded.inlines[0].format.style.shadingHex = "FFE599"
+        let rendered = DocumentRenderer.render([.paragraph(shaded), .paragraph(Paragraph(text: "Next"))], context: context, finalSection: PageSetup())
+        #expect(rendered.string.attribute(.backgroundColor, at: 0, effectiveRange: nil) != nil)
+        #expect(rendered.string.attribute(.backgroundColor, at: 6, effectiveRange: nil) == nil)
+    }
+
     private func makeController(text: String) -> (DocumentTextController, EditorState, () -> WordDocument?) {
         var document = WordDocument()
         document.body = [.paragraph(Paragraph(text: text))]

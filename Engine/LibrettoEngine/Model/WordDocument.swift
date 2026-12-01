@@ -1384,6 +1384,12 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     public var imprint: Bool?
     /// Hidden text (`w:vanish`), kept in the file but left off the page.
     public var isHidden: Bool?
+    /// `w:u`'s colour, when it differs from the text's: six-digit RGB.
+    public var underlineColorHex: String?
+    /// `w:shd`'s fill behind the text: six-digit RGB.
+    public var shadingHex: String?
+    /// `w:w`: the width the letters are drawn at, as a percentage.
+    public var characterScale: Int?
 
     public enum VerticalPosition: String, Sendable {
         case superscript
@@ -1421,7 +1427,10 @@ public struct RunStyle: Equatable, Hashable, Sendable {
             shadow: other.shadow ?? shadow,
             emboss: other.emboss ?? emboss,
             imprint: other.imprint ?? imprint,
-            isHidden: other.isHidden ?? isHidden
+            isHidden: other.isHidden ?? isHidden,
+            underlineColorHex: other.underlineColorHex ?? underlineColorHex,
+            shadingHex: other.shadingHex ?? shadingHex,
+            characterScale: other.characterScale ?? characterScale
         )
     }
 
@@ -1446,7 +1455,10 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         shadow: Bool? = nil,
         emboss: Bool? = nil,
         imprint: Bool? = nil,
-        isHidden: Bool? = nil
+        isHidden: Bool? = nil,
+        underlineColorHex: String? = nil,
+        shadingHex: String? = nil,
+        characterScale: Int? = nil
     ) {
         self.characterStyleID = characterStyleID
         self.fontName = fontName
@@ -1469,6 +1481,9 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         self.emboss = emboss
         self.imprint = imprint
         self.isHidden = isHidden
+        self.underlineColorHex = underlineColorHex
+        self.shadingHex = shadingHex
+        self.characterScale = characterScale
     }
 }
 

@@ -785,6 +785,13 @@ public enum PropertyReader: Sendable {
             .flatMap(RunStyle.VerticalPosition.init(rawValue:))
         result.allCaps = isOn(rPr.firstChild(named: "caps"))
         result.isHidden = isOn(rPr.firstChild(named: "vanish")) ?? isOn(rPr.firstChild(named: "specVanish"))
+        if let color = rPr.firstChild(named: "u")?.attribute("color"), color != "auto" {
+            result.underlineColorHex = color.uppercased()
+        }
+        result.shadingHex = rPr.firstChild(named: "shd").flatMap(fill)
+        result.characterScale = rPr.firstChild(named: "w")?.attribute("val")
+            .flatMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "%"))) }
+            .flatMap { $0 > 0 && $0 != 100 ? min($0, 600) : nil }
         return result
     }
 

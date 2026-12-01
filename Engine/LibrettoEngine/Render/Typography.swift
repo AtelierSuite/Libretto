@@ -155,7 +155,7 @@ public enum Typography: Sendable {
         let font = self.font(for: style, styles: context.styles, scale: fontScale)
         attributes[.font] = font
 
-        let highlightHex = style.highlight.flatMap { highlightColors[$0] }
+        let highlightHex = style.highlight.flatMap { highlightColors[$0] } ?? style.shadingHex
         if let highlightHex {
             attributes[.backgroundColor] = AdaptiveColor.platformColor(hex: highlightHex, for: context.scheme, isText: false)
         }
@@ -164,7 +164,16 @@ public enum Typography: Sendable {
             hex: style.colorHex ?? (backgroundHex != nil ? "000000" : nil), on: backgroundHex, for: context.scheme
         ) ?? context.defaultTextColor
 
-        if style.underline == true { attributes[.underlineStyle] = underline(style.underlineStyle).rawValue }
+        if style.underline == true {
+            attributes[.underlineStyle] = underline(style.underlineStyle).rawValue
+            if let color = style.underlineColorHex {
+                attributes[.underlineColor] = AdaptiveColor.platformTextColor(hex: color, on: backgroundHex, for: context.scheme)
+            }
+        }
+        if let scale = style.characterScale {
+            // TextKit stretches letters by the log of the factor.
+            attributes[.expansion] = log(Double(scale) / 100)
+        }
         if style.isStruckThrough == true { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         if style.isDoubleStruckThrough == true { attributes[.strikethroughStyle] = NSUnderlineStyle.double.rawValue }
         switch style.verticalAlignment {

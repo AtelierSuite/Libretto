@@ -133,10 +133,14 @@ export class PageEditor extends EventTarget {
       if (look.sh) css.push("text-shadow:1px 1px 1px color-mix(in srgb, currentColor 45%, transparent)");
       if (look.c && !look.o) css.push(`color:${look.c[0]}`);
       if (look.hl) css.push(`background-color:${look.hl[0]}`);
+      if (look.sd) css.push(`background-color:${look.sd[0]}`);
+      if (look.uc) css.push(`text-decoration-color:${look.uc[0]}`);
       light.push(`.pages .r${index}{${css.join(";")}}`);
       const darkCSS = [];
       if (look.c && !look.o) darkCSS.push(`color:${look.c[1]}`);
       if (look.hl) darkCSS.push(`background-color:${look.hl[1]}`);
+      if (look.sd) darkCSS.push(`background-color:${look.sd[1]}`);
+      if (look.uc) darkCSS.push(`text-decoration-color:${look.uc[1]}`);
       if (darkCSS.length) dark.push(`.pages .r${index}{${darkCSS.join(";")}}`);
     });
     const darkRules = dark.join("\n");

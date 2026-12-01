@@ -331,6 +331,7 @@ struct WebRenderer {
         if style.isBold == true { look["b"] = true }
         if style.isItalic == true { look["i"] = true }
         if style.underline == true { look["u"] = style.underlineStyle ?? "single" }
+        if style.underline == true, let color = style.underlineColorHex { look["uc"] = textColors(color, on: background) }
         if style.isDoubleStruckThrough == true {
             look["x"] = 2
         } else if style.isStruckThrough == true {
@@ -338,7 +339,8 @@ struct WebRenderer {
         }
         let highlight = style.highlight.flatMap { RunStyle.highlightColors[$0] }
         if let highlight { look["hl"] = colors(highlight, isText: false) }
-        let behind = highlight ?? background
+        if highlight == nil, let shading = style.shadingHex { look["sd"] = colors(shading, isText: false) }
+        let behind = highlight ?? style.shadingHex ?? background
         if let text = style.colorHex ?? (behind != nil ? "000000" : nil) {
             look["c"] = textColors(text, on: behind)
         }
