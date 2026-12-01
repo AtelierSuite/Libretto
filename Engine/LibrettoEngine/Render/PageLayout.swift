@@ -1372,6 +1372,50 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
 
     // MARK: - List labels
 
+    /// A wavy underline drawn as a wave, which TextKit draws as a straight line.
+    public override func drawUnderline(
+        forGlyphRange glyphRange: NSRange, underlineType: NSUnderlineStyle, baselineOffset: CGFloat,
+        lineFragmentRect: CGRect, lineFragmentGlyphRange: NSRange, containerOrigin: CGPoint
+    ) {
+        let location = characterIndexForGlyph(at: glyphRange.location)
+        guard let storage = textStorage, location < storage.length,
+              storage.attribute(.librettoWavyUnderline, at: location, effectiveRange: nil) != nil,
+              let container = textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil),
+              let context = PlatformGraphics.currentContext else {
+            super.drawUnderline(
+                forGlyphRange: glyphRange, underlineType: underlineType, baselineOffset: baselineOffset,
+                lineFragmentRect: lineFragmentRect, lineFragmentGlyphRange: lineFragmentGlyphRange, containerOrigin: containerOrigin
+            )
+            return
+        }
+        let span = boundingRect(forGlyphRange: glyphRange, in: container)
+        let font = storage.attribute(.font, at: location, effectiveRange: nil) as? PlatformFont
+        let thickness = max(0.75, (font?.pointSize ?? 11) / 14)
+        let color = storage.attribute(.underlineColor, at: location, effectiveRange: nil) as? PlatformColor
+            ?? storage.attribute(.foregroundColor, at: location, effectiveRange: nil) as? PlatformColor ?? .black
+        // Just under the baseline, where the line glyphs are set on.
+        let y = containerOrigin.y + lineFragmentRect.minY + self.location(forGlyphAt: glyphRange.location).y + thickness * 2.5
+        let amplitude = thickness * 1.2
+        let wavelength = thickness * 4
+        let path = CGMutablePath()
+        var x = containerOrigin.x + span.minX
+        path.move(to: CGPoint(x: x, y: y))
+        while x < containerOrigin.x + span.maxX {
+            let step = min(wavelength / 2, containerOrigin.x + span.maxX - x)
+            path.addQuadCurve(
+                to: CGPoint(x: x + step, y: y),
+                control: CGPoint(x: x + step / 2, y: y + (Int((x - span.minX) / (wavelength / 2)) % 2 == 0 ? -amplitude : amplitude) * 2)
+            )
+            x += step
+        }
+        context.saveGState()
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(thickness)
+        context.addPath(path)
+        context.strokePath()
+        context.restoreGState()
+    }
+
     public override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
         if dropCaps.isEmpty {
             super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)

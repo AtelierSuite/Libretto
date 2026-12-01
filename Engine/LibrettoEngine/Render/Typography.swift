@@ -200,6 +200,7 @@ public enum Typography: Sendable {
 
         if style.underline == true {
             attributes[.underlineStyle] = underline(style.underlineStyle).rawValue
+            if style.underlineStyle?.lowercased().contains("wav") == true { attributes[.librettoWavyUnderline] = true }
             if let color = style.underlineColorHex {
                 attributes[.underlineColor] = AdaptiveColor.platformTextColor(hex: color, on: backgroundHex, for: context.scheme)
             }
