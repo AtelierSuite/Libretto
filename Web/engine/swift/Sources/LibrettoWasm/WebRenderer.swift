@@ -447,6 +447,7 @@ struct WebRenderer {
                 "title": section.titlePage,
             ]
             if let format = section.pageNumberFormat { output["nf"] = format }
+            if let start = section.pageNumberStart { output["ns"] = start }
             func texts(_ parts: [HeaderFooterKind: HeaderFooterText]) -> [String: Any] {
                 parts.reduce(into: [:]) { result, entry in
                     guard !entry.value.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }

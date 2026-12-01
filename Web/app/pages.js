@@ -534,6 +534,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
 
   drawPages(pages, sections, widest) {
     const doc = this.doc;
+    // A section that starts its numbers over counts from its start on its first page.
+    let counted = 0;
+    const numbers = pages.map((page, index) => {
+      const starts = index === 0 || pages[index - 1].section !== page.section;
+      const start = sections[page.section].ns;
+      counted = starts && start !== undefined ? start : counted + 1;
+      return counted;
+    });
     const sheets = pages.map((page, index) => {
       const setup = sections[page.section];
       const sheet = document.createElement("div");
@@ -544,7 +552,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       sheet.style.height = `${page.height}px`;
       const firstOfSection = index === 0 || pages[index - 1].section !== page.section;
       const kind = firstOfSection && setup.title ? "first" : doc.evenAndOdd && index % 2 === 1 ? "even" : "default";
-      const number = formatPageNumber(index + 1, setup.nf);
+      const number = formatPageNumber(numbers[index], setup.nf);
       for (const [part, isFooter] of [[setup.head, false], [setup.foot, true]]) {
         const text = part?.[kind] ?? (kind !== "default" ? null : part?.default);
         if (!text) continue;
