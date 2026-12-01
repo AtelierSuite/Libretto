@@ -287,8 +287,12 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     const image = document.createElement("img");
     image.className = "pages__picture";
     image.draggable = false;
-    image.alt = "";
+    image.alt = run.alt ?? "";
     image.style.width = `${run.w}pt`;
+    const turns = [];
+    if (run.rot) turns.push(`rotate(${run.rot}deg)`);
+    if (run.fh || run.fv) turns.push(`scale(${run.fh ? -1 : 1}, ${run.fv ? -1 : 1})`);
+    if (turns.length) image.style.transform = turns.join(" ");
     image.style.height = `${run.h}pt`;
     image.dataset.picture = run.id;
     if (run.crop) {

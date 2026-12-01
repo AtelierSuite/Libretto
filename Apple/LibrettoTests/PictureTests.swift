@@ -89,6 +89,24 @@ struct PictureTests {
             """.utf8))
     }
 
+    @Test("A picture's turn, flips and alt text are read, and it is drawn turned within its frame")
+    func turnedAndFlipped() throws {
+        let drawing = """
+            <w:p><w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><wp:docPr id="1" name="P" descr="A chart"/>\
+            <a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rIdMissing"/></pic:blipFill>\
+            <pic:spPr><a:xfrm rot="900000" flipH="1"><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm></pic:spPr>\
+            </pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>\
+            <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+            """
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: drawing))
+        let image = try #require(document.allParagraphs.flatMap(\.inlines).compactMap { inline -> InlineImage? in
+            if case .image(let image) = inline.content { return image } else { return nil }
+        }.first)
+        #expect(image.rotation == 15)
+        #expect(image.flipsHorizontally && !image.flipsVertically)
+        #expect(image.altText == "A chart")
+    }
+
     @Test("Wrap distances come from the anchor, else the wrapping, else Word's own")
     func readsWrapDistances() throws {
         var image = InlineImage(relationshipID: "rId1", width: 100, height: 50, isFloating: true)

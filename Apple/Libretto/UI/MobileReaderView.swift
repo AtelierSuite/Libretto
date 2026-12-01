@@ -48,7 +48,7 @@ struct MobileItem: Identifiable {
     enum Content {
         case paragraph(MobileParagraph)
         case spacer
-        case image(UIImage, width: CGFloat)
+        case image(UIImage, width: CGFloat, label: String? = nil)
         case table(MobileTable)
         /// A footnote or endnote, after the text: its number and its text.
         case note(number: String, text: String)
@@ -143,7 +143,7 @@ struct MobileLayout {
                            let picture = context.images.image(for: image, in: document.package, scheme: context.scheme) {
                             // An object's picture reaches past its frame as far as it is turned or has effects.
                             let width = image.object == nil ? image.width : picture.size.width
-                            items.append(MobileItem(id: "\(id)-image-\(offset)", content: .image(picture, width: width)))
+                            items.append(MobileItem(id: "\(id)-image-\(offset)", content: .image(picture, width: width, label: image.altText)))
                             lastWasSpacer = false
                         }
                     }
@@ -358,14 +358,14 @@ private struct MobileItemView: View {
             MobileParagraphView(paragraph: paragraph)
         case .spacer:
             Spacer().frame(height: 10)
-        case .image(let image, let width):
+        case .image(let image, let width, let label):
             Image(uiImage: image)
                 .resizable()
                 .scaledToFit()
                 .frame(maxWidth: width)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
-                .accessibilityLabel("Mobile.Picture")
+                .accessibilityLabel(label.map { Text($0) } ?? Text("Mobile.Picture"))
         case .table(let table):
             MobileTableView(table: table)
                 .padding(.vertical, 8)

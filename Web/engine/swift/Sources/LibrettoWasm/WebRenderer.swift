@@ -215,6 +215,10 @@ struct WebRenderer {
             if !image.crop.isEmpty {
                 output["crop"] = [image.crop.left, image.crop.top, image.crop.right, image.crop.bottom]
             }
+            if image.rotation.truncatingRemainder(dividingBy: 360) != 0 { output["rot"] = image.rotation }
+            if image.flipsHorizontally { output["fh"] = true }
+            if image.flipsVertically { output["fv"] = true }
+            if let alt = image.altText { output["alt"] = alt }
         }
         if image.isFloating {
             output["wrap"] = image.wrap.rawValue

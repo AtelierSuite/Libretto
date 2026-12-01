@@ -718,6 +718,12 @@ public struct InlineImage: Equatable, Sendable {
     }
     /// What is cut off each edge, as a fraction of the picture: left, top, right, bottom.
     public var crop = ImageCrop()
+    /// `a:xfrm`'s turn, in degrees clockwise, and whether it is mirrored across or upside down.
+    public var rotation: Double = 0
+    public var flipsHorizontally = false
+    public var flipsVertically = false
+    /// `wp:docPr`'s description, for assistive technology.
+    public var altText: String?
     /// Changed in Libretto, so its drawing is written afresh around the picture it holds.
     public var isEdited = false
     /// What the drawing is, when it is not a picture from an image part: a

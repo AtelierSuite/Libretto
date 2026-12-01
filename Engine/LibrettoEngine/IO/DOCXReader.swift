@@ -461,6 +461,13 @@ private final class ReadContext {
             func fraction(_ name: String) -> Double { (Double(source.attribute(name) ?? "") ?? 0) / 100_000 }
             image.crop = ImageCrop(left: fraction("l"), top: fraction("t"), right: fraction("r"), bottom: fraction("b"))
         }
+        if let transform = firstDescendant(named: "xfrm", in: container) {
+            image.rotation = (Double(transform.attribute("rot") ?? "") ?? 0) / 60_000
+            image.flipsHorizontally = ["1", "true"].contains(transform.attribute("flipH") ?? "")
+            image.flipsVertically = ["1", "true"].contains(transform.attribute("flipV") ?? "")
+        }
+        let properties = container.firstChild(named: "docPr")
+        image.altText = (properties?.attribute("descr") ?? properties?.attribute("title")).flatMap { $0.isEmpty ? nil : $0 }
         if container.name == "anchor" { DrawingReader.readPlacement(of: container, into: &image) }
         return image
     }

@@ -91,6 +91,40 @@ public final class ImageStore: @unchecked Sendable {
             lock.unlock()
             return drawn
         }
+        guard picture.rotation.truncatingRemainder(dividingBy: 360) != 0 || picture.flipsHorizontally || picture.flipsVertically else {
+            return croppedImage(for: picture, in: package)
+        }
+        let key = "\(picture.relationshipID)#\(picture.crop)#\(picture.rotation),\(picture.flipsHorizontally),\(picture.flipsVertically)"
+        lock.lock()
+        if let cached = images[key] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        guard let source = croppedImage(for: picture, in: package) else { return nil }
+        let size = CGSize(width: picture.width, height: picture.height)
+        let angle = picture.rotation * .pi / 180
+        // Turned about its centre, and made smaller if need be so all of it stays inside its frame.
+        let turned = CGRect(origin: .zero, size: size).applying(CGAffineTransform(rotationAngle: angle)).size
+        let fit = min(1, size.width / max(turned.width, 1), size.height / max(turned.height, 1))
+        let result = PlatformImage.drawn(size: size) { context in
+            context.translateBy(x: size.width / 2, y: size.height / 2)
+            context.rotate(by: angle)
+            context.scaleBy(x: (picture.flipsHorizontally ? -1 : 1) * fit, y: (picture.flipsVertically ? -1 : 1) * fit)
+            let frame = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
+            #if canImport(UIKit)
+            source.draw(in: frame)
+            #else
+            source.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            #endif
+        }
+        lock.lock()
+        images[key] = result
+        lock.unlock()
+        return result
+    }
+
+    private func croppedImage(for picture: InlineImage, in package: DocumentPackage) -> PlatformImage? {
         guard !picture.crop.isEmpty else { return image(forRelationship: picture.relationshipID, in: package) }
         let crop = picture.crop
         let key = "\(picture.relationshipID)#\(crop.left),\(crop.top),\(crop.right),\(crop.bottom)"
