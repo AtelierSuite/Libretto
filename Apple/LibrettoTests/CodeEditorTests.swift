@@ -274,6 +274,21 @@ struct CodeEditorTests {
             == SyntaxHighlighter.color(for: .keyword, scheme: .light))
     }
 
+    @Test("Typing inside a token colours the inserted text immediately during text storage editing")
+    func typingInsideTokenDoesNotFlashPlain() {
+        let (controller, _) = makeEditor("let greeting = \"hello\"")
+        let textView = controller.view.textView
+        let storage = textView.textStorage
+        let stringColor = SyntaxHighlighter.color(for: .string, scheme: .light)
+
+        let insertAt = ("let greeting = \"hel" as NSString).length
+        textView.selectedRange = NSRange(location: insertAt, length: 0)
+        textView.insertText("p")
+
+        let colorAtInserted = storage.attribute(.foregroundColor, at: insertAt, effectiveRange: nil) as? UIColor
+        #expect(colorAtInserted == stringColor)
+    }
+
     // MARK: - Indent
 
     @Test("The indent unit is what the file's lines are indented with", arguments: [

@@ -256,6 +256,8 @@ final class CodeEditor: NSObject, NSTextViewDelegate, @MainActor NSTextStorageDe
         // Colouring changes attributes only, which leave the colouring as it is.
         guard editedMask.contains(.editedCharacters) else { return }
         coloring.noteEdit(editedRange, changeInLength: delta)
+        // Colour inside processEditing so layout only ever sees the final colours, never an uncoloured flash.
+        coloring.apply(language, to: textStorage, scheme: scheme, plainColor: .textColor, wrapsEditing: false)
     }
 
     /// Marks the bracket beside the insertion point and its pair, behind the text.
