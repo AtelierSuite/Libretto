@@ -105,6 +105,7 @@ public enum PagesReader: Sendable {
         public static let paragraphStyle: UInt32 = 2022
         public static let listStyle: UInt32 = 2023
         public static let image: UInt32 = 3005
+        public static let group: UInt32 = 3008
         public static let shapeInfo: UInt32 = 2011
         public static let tableInfo: UInt32 = 6000
         public static let tableModel: UInt32 = 6001
@@ -614,6 +615,8 @@ public struct PagesConverter {
                 return []
             }
             placed = image
+        case PagesReader.Types.group:
+            return groupObjects(object.message, page: page)
         default:
             document.unsupportedFeatures.insert(.shapes)
             return []
@@ -629,6 +632,21 @@ public struct PagesConverter {
         (placed.wrap, placed.wrapSide, placed.wrapDistances) = Self.wrap(drawable?.message(3))
         if object.type == PagesReader.Types.image { mask(&placed, by: object.message) }
         return [placed]
+    }
+
+    /// What a `TSD.GroupArchive` holds, each placed from the group's corner, the group
+    /// where it sits on the page, and wrapped as the group is.
+    private mutating func groupObjects(_ message: ProtoMessage, page: Int) -> [InlineImage] {
+        let drawable = message.message(1)
+        let corner = drawable?.message(1)?.message(1)
+        let wrap = Self.wrap(drawable?.message(3))
+        return message.messages(2).flatMap { floatingObjects($0.optionalUInt(1), page: page) }.map { child in
+            var placed = child
+            placed.horizontalOffset += corner?.float(1) ?? 0
+            placed.verticalOffset += corner?.float(2) ?? 0
+            (placed.wrap, placed.wrapSide, placed.wrapDistances) = wrap
+            return placed
+        }
     }
 
     /// How text goes around a drawable, from its `TSD.ExteriorTextWrapArchive`:
