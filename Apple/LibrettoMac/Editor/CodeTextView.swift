@@ -15,10 +15,13 @@ final class CodeTextView: NSTextView {
 
     /// The words in the text, for completions, as it was last handed over.
     var words = CodeWordIndex()
-    private var offered: [CodeCompletion] = []
     private var autoComplete: Task<Void, Never>?
-    /// Set while completions are offered unasked, when none is chosen until one is picked.
-    private var isOfferingUnasked = false
+    private var isAccepting = false
+    private lazy var popup: CodeCompletionPopup = {
+        let popup = CodeCompletionPopup()
+        popup.onAccept = { [weak self] in self?.accept($0) }
+        return popup
+    }()
 
     // MARK: - Completions
 
@@ -30,47 +33,92 @@ final class CodeTextView: NSTextView {
         return range
     }
 
-    override func completions(forPartialWordRange charRange: NSRange, indexOfSelectedItem index: UnsafeMutablePointer<Int>) -> [String]? {
-        guard language != .plainText, charRange.location != NSNotFound else { return nil }
-        let prefix = (string as NSString).substring(with: charRange)
-        offered = CodeSuggestions.completions(for: prefix, language: language, words: words, limit: 20)
-        index.pointee = offered.isEmpty || isOfferingUnasked ? -1 : 0
-        return offered.isEmpty ? nil : offered.map(\.label)
+    /// Esc and Show Completions offer them with the first chosen.
+    override func complete(_ sender: Any?) {
+        showCompletions(selectingFirst: true)
+    }
+
+    /// Offers completions a moment after a word of two letters or more is typed,
+    /// or at once while they are already offered.
+    func suggestAfterTyping() {
+        autoComplete?.cancel()
+        guard !isAccepting, language != .plainText, rangeForUserCompletion.location != NSNotFound,
+              rangeForUserCompletion.length >= 2 || popup.isVisible else { return hideCompletions() }
+        if popup.isVisible { return showCompletions(selectingFirst: false) }
+        autoComplete = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled, self.window?.firstResponder === self,
+                  self.rangeForUserCompletion.length >= 2 else { return }
+            self.showCompletions(selectingFirst: false)
+        }
+    }
+
+    func hideCompletions() {
+        autoComplete?.cancel()
+        popup.hide()
+    }
+
+    private func showCompletions(selectingFirst: Bool) {
+        let range = rangeForUserCompletion
+        guard language != .plainText, range.location != NSNotFound, let window else { return hideCompletions() }
+        let prefix = (string as NSString).substring(with: range)
+        let completions = CodeSuggestions.completions(for: prefix, language: language, words: words, limit: 20)
+        let anchor = firstRect(forCharacterRange: range, actualRange: nil)
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        popup.show(
+            completions, under: anchor, in: window, font: font ?? .monospacedSystemFont(ofSize: 13, weight: .regular),
+            language: language, scheme: dark ? .dark : .light, selectingFirst: selectingFirst
+        )
     }
 
     /// A completion chosen goes in as its template says, indented as its line is.
-    override func insertCompletion(_ word: String, forPartialWordRange charRange: NSRange, movement: Int, isFinal flag: Bool) {
-        guard flag, movement != NSTextMovement.cancel.rawValue, let completion = offered.first(where: { $0.label == word }) else {
-            super.insertCompletion(word, forPartialWordRange: charRange, movement: movement, isFinal: flag)
-            return
-        }
-        // What was shown along the way gives way to the word as typed, then the completion replaces it.
-        let shown = NSRange(location: charRange.location, length: selectedRange().upperBound - charRange.location)
-        let typed = (string as NSString).substring(with: charRange)
-        let edit = CodeSuggestions.edit(
-            accepting: completion, replacing: NSRange(location: charRange.location, length: (typed as NSString).length),
-            in: (string as NSString).replacingCharacters(in: shown, with: typed) as NSString, indent: indentUnit
-        )
-        let range = NSRange(location: edit.range.location, length: shown.upperBound - edit.range.location)
-        guard shouldChangeText(in: range, replacementString: edit.replacement) else { return }
-        textStorage?.replaceCharacters(in: range, with: NSAttributedString(string: edit.replacement, attributes: typingAttributes))
+    private func accept(_ completion: CodeCompletion) {
+        let range = rangeForUserCompletion
+        hideCompletions()
+        guard range.location != NSNotFound else { return }
+        let edit = CodeSuggestions.edit(accepting: completion, replacing: range, in: string as NSString, indent: indentUnit)
+        guard shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return }
+        isAccepting = true
+        defer { isAccepting = false }
+        textStorage?.replaceCharacters(in: edit.range, with: NSAttributedString(string: edit.replacement, attributes: typingAttributes))
         didChangeText()
         setSelectedRange(edit.selection)
         scrollRangeToVisible(edit.selection)
     }
 
-    /// Offers completions a moment after a word of two letters or more is typed.
-    func suggestAfterTyping() {
-        autoComplete?.cancel()
-        guard language != .plainText, rangeForUserCompletion.location != NSNotFound, rangeForUserCompletion.length >= 2 else { return }
-        autoComplete = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard let self, !Task.isCancelled, self.window?.firstResponder === self,
-                  self.rangeForUserCompletion.length >= 2 else { return }
-            self.isOfferingUnasked = true
-            self.complete(nil)
-            self.isOfferingUnasked = false
+    /// While completions are offered, the arrows move through them, Return and Tab take the one chosen and Esc puts them away.
+    override func doCommand(by selector: Selector) {
+        guard popup.isVisible else { return super.doCommand(by: selector) }
+        switch selector {
+        case #selector(moveDown(_:)): popup.move(by: 1)
+        case #selector(moveUp(_:)): popup.move(by: -1)
+        case #selector(cancelOperation(_:)): hideCompletions()
+        case #selector(insertNewline(_:)), #selector(insertTab(_:)):
+            if let index = popup.selectedIndex {
+                accept(popup.completions[index])
+            } else {
+                hideCompletions()
+                super.doCommand(by: selector)
+            }
+        default:
+            hideCompletions()
+            super.doCommand(by: selector)
         }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        hideCompletions()
+        return super.resignFirstResponder()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        hideCompletions()
+        super.mouseDown(with: event)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { hideCompletions() }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     override func drawBackground(in rect: NSRect) {
