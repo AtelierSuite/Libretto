@@ -449,6 +449,10 @@ body {
   overflow-y: auto;
 }
 
+.app__code-editor {
+  grid-template-rows: 1fr auto;
+}
+
 /* Along the bottom on touch screens, over the text as it scrolls. */
 .app__code-symbols {
   grid-column: 1 / -1;
