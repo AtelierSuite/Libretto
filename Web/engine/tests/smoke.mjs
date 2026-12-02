@@ -175,6 +175,13 @@ test("opens source code in the code editor, colours it and saves it as it came",
   const out = new TextDecoder().decode(call("save").payload);
   assert.equal(out, "let answer = 43\r\n");
   assert.equal(call("save").result.fileName, "main.swift");
+  assert.ok(call("symbols").result.includes("{"));
+  const offered = call("suggest", { text: "let answer = 1\n    gu", caret: 21, indent: "    " }).result;
+  const guard = offered.find((item) => item.label === "guard let");
+  assert.ok(guard, JSON.stringify(offered));
+  assert.deepEqual([guard.start, guard.end, guard.caret], [19, 21, 29]);
+  assert.equal(guard.text, "guard let  else {\n        return\n    }");
+  assert.deepEqual(call("suggest", { text: "an", caret: 2 }).result.map((item) => item.label).includes("answer"), false);
 });
 
 test("gives pictures' bytes to the page", () => {

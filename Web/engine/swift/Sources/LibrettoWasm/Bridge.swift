@@ -169,6 +169,23 @@ final class Bridge {
             return SyntaxHighlighter.tokens(in: text, language: language).map { token -> [Any] in
                 [token.range.location, token.range.length, String(format: "#%06X", SyntaxHighlighter.rgb(for: token.kind, isDark: dark))]
             }
+        case "symbols":
+            return CodeSuggestions.symbols(for: session.document.sourceLanguage ?? .plainText)
+        case "suggest":
+            let text = (r["text"] as? String ?? session.text) as NSString
+            let caret = r["caret"] as? Int ?? 0
+            let language = session.document.sourceLanguage ?? .plainText
+            guard let range = CodeSuggestions.wordRange(before: caret, in: text, language: language) else { return [] }
+            let indent = (r["indent"] as? String).map { $0 == "\t" ? IndentUnit.tab : .spaces($0.count) } ?? .standard
+            let words = CodeWordIndex(text: text as String, language: language, skipping: range)
+            return CodeSuggestions.completions(for: text.substring(with: range), language: language, words: words).map { completion in
+                let edit = CodeSuggestions.edit(accepting: completion, replacing: range, in: text, indent: indent)
+                return [
+                    "label": completion.label, "kind": completion.kind.rawValue, "preview": completion.preview,
+                    "start": edit.range.location, "end": NSMaxRange(edit.range), "text": edit.replacement,
+                    "caret": edit.selection.location,
+                ] as [String: Any]
+            }
         case "setLanguage":
             let language = (r["language"] as? String).flatMap(SourceLanguage.init(rawValue:))
             session.document.sourceLanguage = language == .plainText ? nil : language

@@ -221,6 +221,7 @@ export class DocumentWindow {
     this.languageSelect.addEventListener("change", async () => {
       await this.engine.call("setLanguage", { language: this.languageSelect.value });
       this.code.highlight();
+      this.code.loadSymbols();
       this.code.focus();
     });
   }

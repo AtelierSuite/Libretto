@@ -37,8 +37,44 @@ export class CodeEditor extends EventTarget {
     this.colours = host.querySelector(".app__code-editor-colours");
     this.input = host.querySelector(".app__code-editor-input");
     this.input.setAttribute("aria-label", t("CodeEditor.TextFile"));
+    this.input.setAttribute("aria-autocomplete", "list");
 
-    this.input.addEventListener("input", () => {
+    // Completions for the word being typed, under the caret.
+    this.completions = document.createElement("ul");
+    this.completions.className = "ds-menu app__code-completions";
+    this.completions.id = "app-code-completions";
+    this.completions.setAttribute("role", "listbox");
+    this.completions.setAttribute("aria-label", t("CodeEditor.Suggestions"));
+    this.completions.hidden = true;
+    host.querySelector(".app__code-editor-stack").append(this.completions);
+    this.completions.addEventListener("pointerdown", (event) => event.preventDefault());
+    this.completions.addEventListener("click", (event) => {
+      const item = event.target.closest("[data-index]");
+      if (item) this.acceptCompletion(Number(item.dataset.index));
+    });
+    this.offered = [];
+    this.highlighted = -1;
+    this.suggestTimer = null;
+
+    // On touch screens, the language's symbols and a Tab key, along the bottom.
+    this.symbolBar = document.createElement("div");
+    this.symbolBar.className = "app__code-symbols";
+    this.symbolBar.setAttribute("role", "toolbar");
+    this.symbolBar.hidden = true;
+    host.append(this.symbolBar);
+    this.symbolBar.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("button")) event.preventDefault();
+    });
+    this.symbolBar.addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      this.insert(button.dataset.symbol ?? this.indentUnit());
+    });
+    this.touch = matchMedia("(pointer: coarse)");
+    this.touch.addEventListener("change", () => this.showSymbols());
+
+    this.input.addEventListener("input", (event) => {
+      this.scheduleSuggestions(event);
       this.changed = true;
       this.showText(this.input.value);
       this.scheduleSync();
@@ -48,7 +84,11 @@ export class CodeEditor extends EventTarget {
     });
     this.input.addEventListener("keydown", (event) => this.keyDown(event));
     for (const type of ["keyup", "click", "select"]) this.input.addEventListener(type, () => this.dispatchEvent(new CustomEvent("edited")));
-    this.input.addEventListener("blur", () => this.sync());
+    this.input.addEventListener("blur", () => {
+      this.hideCompletions();
+      this.sync();
+    });
+    this.input.addEventListener("click", () => this.hideCompletions());
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.highlight());
   }
 
@@ -62,6 +102,115 @@ export class CodeEditor extends EventTarget {
     this.showText(text);
     this.input.setSelectionRange(0, 0);
     this.highlight();
+    this.hideCompletions();
+    await this.loadSymbols();
+  }
+
+  /** Fetches the symbols the file's language uses most, for the touch bar. */
+  async loadSymbols() {
+    try {
+      this.symbols = await this.engine.call("symbols");
+    } catch {
+      this.symbols = [];
+    }
+    this.showSymbols();
+  }
+
+  showSymbols() {
+    const symbols = this.symbols ?? [];
+    this.symbolBar.hidden = !this.touch.matches || !symbols.length;
+    if (this.symbolBar.hidden) return;
+    const tab = `<button class="ds-button ds-button--ghost ds-button--xs" type="button" aria-label="${escapeAttribute(this.t("CodeEditor.InsertTab"))}">⇥</button>`;
+    this.symbolBar.innerHTML = tab + symbols.map((symbol) =>
+      `<button class="ds-button ds-button--ghost ds-button--xs app__code-symbol" type="button" data-symbol="${escapeAttribute(symbol)}">${escapeHTML(symbol)}</button>`).join("");
+  }
+
+  // MARK: - Completions
+
+  /** Asks for completions a moment after a letter of a word is typed; anything else puts them away. */
+  scheduleSuggestions(event) {
+    clearTimeout(this.suggestTimer);
+    const typedWord = event.inputType === "insertText" && /^[\p{L}\p{N}_$-]$/u.test(event.data ?? "");
+    if (!typedWord && !(event.inputType === "deleteContentBackward" && !this.completions.hidden)) {
+      this.hideCompletions();
+      return;
+    }
+    this.suggestTimer = setTimeout(() => this.suggest(), 120);
+  }
+
+  async suggest() {
+    const { selectionStart: caret, selectionEnd, value: text } = this.input;
+    if (caret !== selectionEnd || document.activeElement !== this.input) return this.hideCompletions();
+    let offered = [];
+    try {
+      offered = await this.engine.call("suggest", { text, caret, indent: this.indentUnit() });
+    } catch {
+      return;
+    }
+    if (text !== this.input.value || caret !== this.input.selectionStart) return;
+    const word = offered[0] ? text.slice(offered[0].start, caret).replace(/^\W+/u, "") : "";
+    if (!offered.length || word.length < 2) return this.hideCompletions();
+    this.offered = offered;
+    this.highlighted = 0;
+    this.completions.innerHTML = offered.map((item, index) => `
+      <li class="ds-menu__item" role="option" id="app-code-completion-${index}" data-index="${index}">
+        <span></span><span class="ds-menu__label">${escapeHTML(item.label)}</span>
+        <span class="ds-menu__shortcut">${item.kind === "snippet" && item.preview !== item.label ? escapeHTML(item.preview) : ""}</span><span></span>
+      </li>`).join("");
+    this.placeCompletions(caret);
+    this.completions.hidden = false;
+    this.input.setAttribute("aria-controls", this.completions.id);
+    this.input.setAttribute("aria-expanded", "true");
+    this.highlightCompletion(0);
+  }
+
+  /** Puts the list just under the caret, in the text's own coordinates. */
+  placeCompletions(caret) {
+    const text = this.input.value;
+    const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
+    const line = text.slice(0, lineStart).split("\n").length - 1;
+    let column = 0;
+    for (const character of text.slice(lineStart, caret)) column = character === "\t" ? (Math.floor(column / 4) + 1) * 4 : column + 1;
+    const style = getComputedStyle(this.input);
+    const lineHeight = parseFloat(style.lineHeight) || 20;
+    if (!this.characterWidth) {
+      const canvas = document.createElement("canvas").getContext("2d");
+      canvas.font = `${style.fontSize} ${style.fontFamily}`;
+      this.characterWidth = canvas.measureText("0000000000").width / 10 || 8;
+    }
+    this.completions.style.left = `${parseFloat(style.paddingLeft) + column * this.characterWidth}px`;
+    this.completions.style.top = `${parseFloat(style.paddingTop) + (line + 1) * lineHeight + 2}px`;
+  }
+
+  highlightCompletion(index) {
+    this.highlighted = index;
+    for (const item of this.completions.children) {
+      const on = Number(item.dataset.index) === index;
+      item.toggleAttribute("data-highlighted", on);
+      item.setAttribute("aria-selected", String(on));
+      if (on) item.scrollIntoView({ block: "nearest" });
+    }
+    this.input.setAttribute("aria-activedescendant", `app-code-completion-${index}`);
+  }
+
+  hideCompletions() {
+    clearTimeout(this.suggestTimer);
+    if (this.completions.hidden) return;
+    this.completions.hidden = true;
+    this.offered = [];
+    this.input.setAttribute("aria-expanded", "false");
+    this.input.removeAttribute("aria-activedescendant");
+  }
+
+  acceptCompletion(index) {
+    const item = this.offered[index];
+    this.hideCompletions();
+    if (!item) return;
+    this.input.focus();
+    this.input.setSelectionRange(item.start, item.end);
+    this.insert(item.text);
+    this.input.setSelectionRange(item.caret, item.caret);
+    this.dispatchEvent(new CustomEvent("edited"));
   }
 
   /** Lays the text out, keeping existing token colours shifted around the edit until fresh tokens arrive. */
@@ -140,6 +289,25 @@ export class CodeEditor extends EventTarget {
   }
 
   keyDown(event) {
+    if (!this.completions.hidden && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      const count = this.offered.length;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        this.highlightCompletion((this.highlighted + (event.key === "ArrowDown" ? 1 : count - 1)) % count);
+        return;
+      }
+      if ((event.key === "Tab" && !event.shiftKey) || event.key === "Enter") {
+        event.preventDefault();
+        this.acceptCompletion(this.highlighted);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        this.hideCompletions();
+        return;
+      }
+      if (event.key.startsWith("Arrow") || event.key === "Home" || event.key === "End") this.hideCompletions();
+    }
     if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault();
       const { selectionStart: start, selectionEnd: end, value } = this.input;
@@ -296,3 +464,9 @@ function shiftTokens(tokens, oldText, newText) {
   }
   return shifted;
 }
+
+function escapeHTML(text) {
+  return String(text).replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
+}
+
+const escapeAttribute = escapeHTML;
