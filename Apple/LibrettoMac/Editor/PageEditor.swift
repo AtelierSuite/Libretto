@@ -116,7 +116,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
         canvas.update(
             geometry: geometry, pages: pageCount,
             texts: WordDocumentHeaderFooter(
-                document: document, sections: layoutManager.sections.map(\.setup), pageSections: layoutManager.pageSections
+                document: document, layout: layoutManager, pages: pageCount
             ),
             notes: PageNotes(byPage: layoutManager.notesByPage, heights: layoutManager.noteHeights),
             floats: layoutManager.floatsByPage, lineNumbers: layoutManager.lineNumberMarks()

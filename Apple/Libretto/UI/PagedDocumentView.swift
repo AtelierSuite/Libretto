@@ -354,7 +354,8 @@ final class PageBackgroundView: UIView {
             }
             label.isHidden = false
             label.attributedText = HeaderFooterDrawing.attributed(
-                text, number: texts.pageNumber(forPage: page), of: count, format: section.pageNumberFormat, color: .secondaryLabel
+                text, number: texts.pageNumber(forPage: page), of: count, format: section.pageNumberFormat,
+                chapter: texts.chapterPrefix(forPage: page), color: .secondaryLabel
             )
             let width = shape.contentWidth
             let size = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))

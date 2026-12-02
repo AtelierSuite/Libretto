@@ -1114,6 +1114,12 @@ public enum PageSetupReader: Sendable {
         }
         setup.pageNumberFormat = sectPr.firstChild(named: "pgNumType")?.attribute("fmt").flatMap { $0 == "decimal" ? nil : $0 }
         setup.pageNumberStart = sectPr.firstChild(named: "pgNumType")?.attribute("start").flatMap { Int($0) }
+        if let numbers = sectPr.firstChild(named: "pgNumType"),
+           let level = numbers.attribute("chapStyle").flatMap({ Int($0) }), (1...9).contains(level) {
+            setup.chapterNumbering = PageSetup.ChapterNumbering(
+                headingLevel: level, separator: PageSetup.ChapterNumbering.separator(numbers.attribute("chapSep"))
+            )
+        }
         if let numbers = sectPr.firstChild(named: "lnNumType"),
            let countBy = numbers.attribute("countBy").flatMap({ Int($0) }), countBy > 0 {
             setup.lineNumbering = LineNumbering(

@@ -468,6 +468,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     let area = newPage();
     const flowTop = area.top;
     let cursor = flowTop; // where the last block ended
+    const headings = [];
     blocks.forEach((element, index) => {
       let top = Math.max(cursor, area.top);
       const startPage = () => {
@@ -506,6 +507,9 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         element.style.marginTop = top > cursor ? `${top - cursor}px` : "";
         cursor = top + height;
       }
+      if (element.dataset.h && element.dataset.l) {
+        headings.push({ page: pages.length - 1, level: Number(element.dataset.h), number: element.dataset.l.trim().replace(/[.):]+$/, "") });
+      }
       // A block taller than its page runs on over the gap; the next starts where it ends.
       while (cursor > area.bottom + 0.5) area = newPage();
       // A page break ending a paragraph, or a section that starts a new page, moves what follows on.
@@ -520,7 +524,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     });
     this.flow.style.top = `${flowTop}px`;
     this.flow.style.minHeight = `${Math.max(0, pages.at(-1).top + pages.at(-1).height - (sections[pages.at(-1).section].bottom) - flowTop)}px`;
-    this.drawPages(pages, sections, widest);
+    this.drawPages(pages, sections, widest, headings);
     const height = pages.at(-1).top + pages.at(-1).height;
     this.column.style.height = `${height}px`;
     this.sizer.style.width = `${widest * this.zoom}px`;
@@ -532,7 +536,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.dispatchEvent(new CustomEvent("pages", { detail: { count: pages.length } }));
   }
 
-  drawPages(pages, sections, widest) {
+  drawPages(pages, sections, widest, headings = []) {
     const doc = this.doc;
     // A section that starts its numbers over counts from its start on its first page.
     let counted = 0;
@@ -552,7 +556,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       sheet.style.height = `${page.height}px`;
       const firstOfSection = index === 0 || pages[index - 1].section !== page.section;
       const kind = firstOfSection && setup.title ? "first" : doc.evenAndOdd && index % 2 === 1 ? "even" : "default";
-      const number = formatPageNumber(numbers[index], setup.nf);
+      const chapter = setup.nc && headings.findLast((heading) => heading.page <= index && heading.level === setup.nc.l);
+      const number = (chapter ? chapter.number + setup.nc.s : "") + formatPageNumber(numbers[index], setup.nf);
       const borders = setup.pb;
       if (borders && (borders.d === "allPages" || (borders.d === "firstPage") === firstOfSection)) {
         const frame = document.createElement("div");

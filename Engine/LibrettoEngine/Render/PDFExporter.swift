@@ -48,7 +48,7 @@ public final class PrintedPages {
         // The pages as they settled, each section's at its own size.
         let geometry = layoutManager.geometry
         texts = WordDocumentHeaderFooter(
-            document: document, sections: layoutManager.sections.map(\.setup), pageSections: layoutManager.pageSections
+            document: document, layout: layoutManager, pages: pages
         )
         sizes = (0..<pages).map { geometry.shape($0).size }
         lineNumbers = layoutManager.lineNumberMarks()
@@ -116,7 +116,9 @@ public enum HeaderFooterDrawing: Sendable {
     }
 
     /// `number` is the page number to show, not the page's place in the document.
-    public static func attributed(_ text: HeaderFooterText, number: Int, of count: Int, format: String? = nil, color: PlatformColor)
+    public static func attributed(
+        _ text: HeaderFooterText, number: Int, of count: Int, format: String? = nil, chapter: String? = nil, color: PlatformColor
+    )
         -> NSAttributedString {
         let style = NSMutableParagraphStyle()
         switch text.alignment {
@@ -125,7 +127,7 @@ public enum HeaderFooterDrawing: Sendable {
         default: style.alignment = .natural
         }
         // Tabs in headers usually push text to the centre and right tab stops Word's styles define.
-        let resolved = text.resolved(page: number, of: count, format: format).replacingOccurrences(of: "\t", with: "    ")
+        let resolved = text.resolved(page: number, of: count, format: format, chapter: chapter).replacingOccurrences(of: "\t", with: "    ")
         return NSAttributedString(
             string: resolved, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style]
         )
@@ -135,12 +137,13 @@ public enum HeaderFooterDrawing: Sendable {
         let section = texts.section(forPage: page)
         let frames = frames(section, shape: shape)
         let number = texts.pageNumber(forPage: page)
+        let chapter = texts.chapterPrefix(forPage: page)
         if let header = texts.header(forPage: page) {
-            attributed(header, number: number, of: count, format: section.pageNumberFormat, color: color)
+            attributed(header, number: number, of: count, format: section.pageNumberFormat, chapter: chapter, color: color)
                 .draw(with: frames.header, options: [.usesLineFragmentOrigin], context: nil)
         }
         if let footer = texts.footer(forPage: page) {
-            let text = attributed(footer, number: number, of: count, format: section.pageNumberFormat, color: color)
+            let text = attributed(footer, number: number, of: count, format: section.pageNumberFormat, chapter: chapter, color: color)
             let height = text.boundingRect(
                 with: CGSize(width: frames.footer.width, height: .greatestFiniteMagnitude),
                 options: [.usesLineFragmentOrigin], context: nil

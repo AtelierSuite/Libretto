@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Libretto
 @testable import LibrettoEngine
 
@@ -40,6 +41,52 @@ struct HeaderFooterTests {
 
         reread.pageSetup.pageNumberFormat = nil
         #expect(!Fixtures.text(try Fixtures.written(reread), "word/document.xml").contains("pgNumType"))
+    }
+
+    @Test("A section numbering its pages by chapter leads them with the chapter heading's number")
+    func chapterPageNumbers() throws {
+        var parts = Fixtures.parts(body: Fixtures.body)
+        let main = Fixtures.text(parts, "word/document.xml").replacingOccurrences(
+            of: "<w:cols w:space=\"720\"/>", with: "<w:pgNumType w:chapStyle=\"1\" w:chapSep=\"enDash\"/><w:cols w:space=\"720\"/>"
+        )
+        parts["word/document.xml"] = Data(main.utf8)
+        let document = try DOCXReader.document(fromParts: parts)
+        #expect(document.pageSetup.chapterNumbering == PageSetup.ChapterNumbering(headingLevel: 1, separator: "\u{2013}"))
+
+        var texts = WordDocumentHeaderFooter(document: document)
+        texts.pageChapters = [1: "2"]
+        #expect(texts.chapterPrefix(forPage: 0) == nil)
+        #expect(texts.chapterPrefix(forPage: 1) == "2\u{2013}")
+        #expect(texts.header(forPage: 1).map {
+            HeaderFooterDrawing.attributed($0, number: 3, of: 5, chapter: texts.chapterPrefix(forPage: 1), color: .black).string
+        } == "Page 2\u{2013}3")
+        #expect(Fixtures.text(try Fixtures.written(document), "word/document.xml").contains("w:chapStyle=\"1\""))
+    }
+
+    @Test("Each page takes the number of the last chapter heading on or before it")
+    func chapterOfEachPage() throws {
+        let heading = { (text: String) in
+            "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>\(text)</w:t></w:r></w:p>"
+        }
+        let pageBreak = "<w:p><w:r><w:t>Text</w:t></w:r><w:r><w:br w:type=\"page\"/></w:r></w:p>"
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(
+            body: heading("Intro") + pageBreak + pageBreak + heading("Methods") + "<w:p><w:r><w:t>End</w:t></w:r></w:p>"
+        ))
+        document.pageSetup.chapterNumbering = PageSetup.ChapterNumbering(headingLevel: 1)
+        let context = RenderContext(document: document, scheme: .light, images: ImageStore())
+        let storage = NSTextStorage(
+            attributedString: DocumentRenderer.render(document.body, context: context, finalSection: document.pageSetup).string
+        )
+        let layout = PageLayoutManager(geometry: PageGeometry(setup: document.pageSetup, gap: 20))
+        layout.styles = document.styles
+        layout.sections = SectionLayout.spans(in: storage, final: document.pageSetup)
+        let container = PageTextContainer()
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        let pages = layout.layOutPages(in: container, startingWith: 1)
+        #expect(pages == 3)
+        let texts = WordDocumentHeaderFooter(document: document, layout: layout, pages: pages)
+        #expect((0..<3).map(texts.chapterPrefix(forPage:)) == ["1-", "1-", "2-"])
     }
 
     @Test("A section that starts its page numbers over is numbered from its start")
