@@ -449,6 +449,33 @@ body {
   overflow-y: auto;
 }
 
+/* Each completion in the editor's own face and colours; the chosen one lightly filled so its colours still read. */
+.app__code-editor .app__code-completion {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ds-spacing-02);
+  height: var(--ds-control-xs);
+  padding: 0 var(--ds-spacing-04) 0 var(--ds-spacing-03);
+  color: var(--ds-text-primary);
+  font: var(--ds-type-code);
+  white-space: pre;
+  cursor: default;
+}
+
+.app__code-completion[data-highlighted] {
+  background: var(--ds-layer-hover-02);
+}
+
+.app__code-completion-kind {
+  color: var(--ds-text-helper);
+}
+
+.app__code-completion-code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .app__code-editor {
   grid-template-rows: 1fr auto;
 }

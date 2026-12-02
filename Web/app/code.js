@@ -150,21 +150,33 @@ export class CodeEditor extends EventTarget {
     if (text !== this.input.value || caret !== this.input.selectionStart) return;
     const word = offered[0] ? text.slice(offered[0].start, caret).replace(/^\W+/u, "") : "";
     if (!offered.length || word.length < 2) return this.hideCompletions();
+    // A snippet shows the code it puts in, a keyword or word itself, each coloured as the code is.
+    const shown = offered.map((item) => (item.kind === "snippet" ? item.preview : item.label).replace(/\n/g, " "));
+    let tokens = [];
+    try {
+      tokens = await this.engine.call("highlight", { text: shown.join("\n"), dark: this.isDark });
+    } catch {}
+    if (text !== this.input.value || caret !== this.input.selectionStart) return;
     this.offered = offered;
     this.highlighted = 0;
-    this.completions.innerHTML = offered.map((item, index) => `
-      <li class="ds-menu__item" role="option" id="app-code-completion-${index}" data-index="${index}">
-        <span></span><span class="ds-menu__label">${escapeHTML(item.label)}</span>
-        <span class="ds-menu__shortcut">${item.kind === "snippet" && item.preview !== item.label ? escapeHTML(item.preview) : ""}</span><span></span>
-      </li>`).join("");
-    this.placeCompletions(caret);
+    let lineStart = 0;
+    this.completions.innerHTML = offered.map((item, index) => {
+      const line = shown[index];
+      const html = colouredHTML(line, tokens, lineStart);
+      lineStart += line.length + 1;
+      return `
+      <li class="app__code-completion" role="option" id="app-code-completion-${index}" data-index="${index}" aria-label="${escapeAttribute(line)}">
+        <span class="app__code-completion-kind" aria-hidden="true">${item.kind === "snippet" ? "{}" : ""}</span><span class="app__code-completion-code">${html}</span>
+      </li>`;
+    }).join("");
     this.completions.hidden = false;
+    this.placeCompletions(offered[0].start);
     this.input.setAttribute("aria-controls", this.completions.id);
     this.input.setAttribute("aria-expanded", "true");
     this.highlightCompletion(0);
   }
 
-  /** Puts the list just under the caret, in the text's own coordinates. */
+  /** Puts the list just under the word, its code lined up with the word's, in the text's own coordinates. */
   placeCompletions(caret) {
     const text = this.input.value;
     const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
@@ -178,7 +190,9 @@ export class CodeEditor extends EventTarget {
       canvas.font = `${style.fontSize} ${style.fontFamily}`;
       this.characterWidth = canvas.measureText("0000000000").width / 10 || 8;
     }
-    this.completions.style.left = `${parseFloat(style.paddingLeft) + column * this.characterWidth}px`;
+    const code = this.completions.querySelector(".app__code-completion-code");
+    const inset = code ? code.offsetLeft + this.completions.clientLeft : 0;
+    this.completions.style.left = `${Math.max(0, parseFloat(style.paddingLeft) + column * this.characterWidth - inset)}px`;
     this.completions.style.top = `${parseFloat(style.paddingTop) + (line + 1) * lineHeight + 2}px`;
   }
 
@@ -463,6 +477,20 @@ function shiftTokens(tokens, oldText, newText) {
     }
   }
   return shifted;
+}
+
+/** `line`, which starts at `offset` in the text `tokens` colour, as HTML coloured by them. */
+function colouredHTML(line, tokens, offset) {
+  let html = "";
+  let location = 0;
+  for (const [start, length, colour] of tokens) {
+    const from = start - offset;
+    if (from < location || from + length > line.length) continue;
+    if (from > location) html += escapeHTML(line.slice(location, from));
+    html += `<span style="color:${escapeAttribute(colour)}">${escapeHTML(line.slice(from, from + length))}</span>`;
+    location = from + length;
+  }
+  return html + escapeHTML(line.slice(location));
 }
 
 function escapeHTML(text) {
