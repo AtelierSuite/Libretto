@@ -202,7 +202,7 @@ public struct CodeWordIndex: Equatable, Sendable {
         func end(at index: Int) {
             defer { start = nil }
             guard let from = start, index - from >= 3, from < units.count else { return }
-            if let skip = range, NSLocationInRange(from, skip) || from == NSMaxRange(skip) { return }
+            if from == range?.location { return }
             if (0x30...0x39).contains(units[from]) { return }
             counts[String(decoding: units[from..<index], as: UTF16.self), default: 0] += 1
         }

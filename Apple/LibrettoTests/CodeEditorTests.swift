@@ -36,6 +36,20 @@ struct CodeEditorTests {
         #expect(document.sourceLanguage == language)
     }
 
+    @Test("The bar above the keyboard is there for code, not plain text, and a completion takes the typed word's place")
+    func suggestions() throws {
+        let (controller, latest) = makeEditor("    gu")
+        let textView = controller.view.textView
+        #expect(textView.inputAccessoryView is CodeSuggestionBar)
+        #expect(makeEditor("gu", language: .plainText).0.view.textView.inputAccessoryView == nil)
+        textView.selectedRange = NSRange(location: 6, length: 0)
+        controller.accept(CodeSuggestions.completions(for: "gu", language: .swift).first { $0.label == "guard let" }!)
+        #expect(textView.text == "    guard let  else {\n        return\n    }")
+        #expect(textView.selectedRange == NSRange(location: 14, length: 0))
+        controller.flush()
+        #expect(latest() != nil)
+    }
+
     /// Types `text` at the caret as the keyboard would, letting the editor step in.
     private func type(_ text: String, in controller: CodeEditorController) {
         let textView = controller.view.textView
