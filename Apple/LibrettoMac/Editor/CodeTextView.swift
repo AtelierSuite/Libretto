@@ -13,6 +13,66 @@ final class CodeTextView: NSTextView {
     /// lines are indented with, unless another is chosen.
     var indentUnit: IndentUnit = .standard
 
+    /// The words in the text, for completions, as it was last handed over.
+    var words = CodeWordIndex()
+    private var offered: [CodeCompletion] = []
+    private var autoComplete: Task<Void, Never>?
+    /// Set while completions are offered unasked, when none is chosen until one is picked.
+    private var isOfferingUnasked = false
+
+    // MARK: - Completions
+
+    override var rangeForUserCompletion: NSRange {
+        let selection = selectedRange()
+        guard selection.length == 0, !hasMarkedText(),
+              let range = CodeSuggestions.wordRange(before: selection.location, in: string as NSString, language: language)
+        else { return NSRange(location: NSNotFound, length: 0) }
+        return range
+    }
+
+    override func completions(forPartialWordRange charRange: NSRange, indexOfSelectedItem index: UnsafeMutablePointer<Int>) -> [String]? {
+        guard language != .plainText, charRange.location != NSNotFound else { return nil }
+        let prefix = (string as NSString).substring(with: charRange)
+        offered = CodeSuggestions.completions(for: prefix, language: language, words: words, limit: 20)
+        index.pointee = offered.isEmpty || isOfferingUnasked ? -1 : 0
+        return offered.isEmpty ? nil : offered.map(\.label)
+    }
+
+    /// A completion chosen goes in as its template says, indented as its line is.
+    override func insertCompletion(_ word: String, forPartialWordRange charRange: NSRange, movement: Int, isFinal flag: Bool) {
+        guard flag, movement != NSTextMovement.cancel.rawValue, let completion = offered.first(where: { $0.label == word }) else {
+            super.insertCompletion(word, forPartialWordRange: charRange, movement: movement, isFinal: flag)
+            return
+        }
+        // What was shown along the way gives way to the word as typed, then the completion replaces it.
+        let shown = NSRange(location: charRange.location, length: selectedRange().upperBound - charRange.location)
+        let typed = (string as NSString).substring(with: charRange)
+        let edit = CodeSuggestions.edit(
+            accepting: completion, replacing: NSRange(location: charRange.location, length: (typed as NSString).length),
+            in: (string as NSString).replacingCharacters(in: shown, with: typed) as NSString, indent: indentUnit
+        )
+        let range = NSRange(location: edit.range.location, length: shown.upperBound - edit.range.location)
+        guard shouldChangeText(in: range, replacementString: edit.replacement) else { return }
+        textStorage?.replaceCharacters(in: range, with: NSAttributedString(string: edit.replacement, attributes: typingAttributes))
+        didChangeText()
+        setSelectedRange(edit.selection)
+        scrollRangeToVisible(edit.selection)
+    }
+
+    /// Offers completions a moment after a word of two letters or more is typed.
+    func suggestAfterTyping() {
+        autoComplete?.cancel()
+        guard language != .plainText, rangeForUserCompletion.location != NSNotFound, rangeForUserCompletion.length >= 2 else { return }
+        autoComplete = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled, self.window?.firstResponder === self,
+                  self.rangeForUserCompletion.length >= 2 else { return }
+            self.isOfferingUnasked = true
+            self.complete(nil)
+            self.isOfferingUnasked = false
+        }
+    }
+
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         guard let lineRect = currentLineRect(), lineRect.intersects(rect) else { return }

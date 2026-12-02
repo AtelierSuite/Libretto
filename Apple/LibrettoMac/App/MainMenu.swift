@@ -128,6 +128,7 @@ enum MainMenu {
             item("Mac.Menu.SelectAll", #selector(NSText.selectAll(_:)), "a"),
             .separator(),
             item("CodeEditor.ToggleComment", #selector(CodeTextView.toggleComment(_:)), "/"),
+            item("CodeEditor.ShowCompletions", #selector(NSTextView.complete(_:)), "\u{1b}", []),
             .separator(),
             with(find), with(spelling), with(substitutions),
         ])
