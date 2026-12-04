@@ -441,6 +441,67 @@ body {
   background: color-mix(in srgb, var(--ds-accent) 35%, transparent);
 }
 
+/* Under the caret, scrolling with the text. */
+.app__code-completions {
+  position: absolute;
+  z-index: 10;
+  max-height: calc(var(--ds-control-xs) * 8 + var(--ds-spacing-02) * 2);
+  overflow-y: auto;
+}
+
+/* Each completion in the editor's own face and colours; the chosen one lightly filled so its colours still read. */
+.app__code-editor .app__code-completion {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ds-spacing-02);
+  height: var(--ds-control-xs);
+  padding: 0 var(--ds-spacing-04) 0 var(--ds-spacing-03);
+  color: var(--ds-text-primary);
+  font: var(--ds-type-code);
+  white-space: pre;
+  cursor: default;
+}
+
+.app__code-completion[data-highlighted] {
+  background: var(--ds-layer-hover-02);
+}
+
+.app__code-completion-kind {
+  color: var(--ds-text-helper);
+}
+
+.app__code-completion-code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app__code-editor {
+  grid-template-rows: 1fr auto;
+}
+
+/* Along the bottom on touch screens, over the text as it scrolls. */
+.app__code-symbols {
+  grid-column: 1 / -1;
+  position: sticky;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  gap: var(--ds-spacing-02);
+  padding: var(--ds-spacing-02) var(--ds-spacing-03);
+  overflow-x: auto;
+  background: var(--ds-layer-01);
+  border-top: 1px solid var(--ds-border-subtle-01);
+}
+
+.app__code-symbols[hidden] {
+  display: none;
+}
+
+.app__code-symbol {
+  min-width: var(--ds-control-xs);
+}
+
 /* MARK: - Start screen */
 
 .app__start {

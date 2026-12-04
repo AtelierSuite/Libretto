@@ -235,6 +235,42 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return (shapes, owners)
     }
 
+    /// The number of the last chapter heading on or before each page, where its section numbers pages by chapter.
+    public func pageChapters(pages: Int) -> [Int: String] {
+        let levels = Set(sections.compactMap { $0.setup.chapterNumbering?.headingLevel })
+        guard !levels.isEmpty, let storage = textStorage else { return [:] }
+        let string = storage.string as NSString
+        var headings: [(page: Int, level: Int, number: String)] = []
+        storage.enumerateAttribute(.librettoListLabel, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let label = value as? ListLabelBox else { return }
+            var location = range.location
+            while location < NSMaxRange(range) {
+                let paragraphRange = string.paragraphRange(for: NSRange(location: location, length: 0))
+                defer { location = NSMaxRange(paragraphRange) }
+                guard paragraphRange.location >= range.location,
+                      let box = storage.attribute(.librettoParagraph, at: paragraphRange.location, effectiveRange: nil) as? ParagraphBox
+                else { continue }
+                let properties = box.paragraph.properties
+                let level = styles.resolvedParagraphProperties(properties).outlineLevel.map { $0 + 1 }
+                    ?? styles.headingLevel(ofStyle: properties.styleID)
+                guard let level, levels.contains(level) else { continue }
+                let glyph = glyphIndexForCharacter(at: paragraphRange.location)
+                guard glyph < numberOfGlyphs else { continue }
+                let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                let number = label.text.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".):")))
+                headings.append((geometry.page(containing: line.midY), level, number))
+            }
+        }
+        var chapters: [Int: String] = [:]
+        for page in 0..<pages {
+            let section = page < pageSections.count ? pageSections[page] : sections.count - 1
+            guard sections.indices.contains(section), let level = sections[section].setup.chapterNumbering?.headingLevel,
+                  let heading = headings.last(where: { $0.page <= page && $0.level == level }) else { continue }
+            chapters[page] = heading.number
+        }
+        return chapters
+    }
+
     /// The section break a paragraph mark is, if it is one: the section it starts.
     private func sectionStarted(byMarkAt index: Int) -> SectionSpan? {
         guard let ending = sections.firstIndex(where: { $0.end == index }), ending + 1 < sections.count else { return nil }

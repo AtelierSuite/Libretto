@@ -1496,3 +1496,15 @@ private struct Scanner {
         return topLevel
     }
 }
+
+extension SourceLanguage {
+    /// The language's keywords and built-in type names, as completions offer them.
+    public var keywords: Set<String> {
+        let rules = CodeRules(self)
+        let words = rules.keywords.union(rules.types)
+        return rules.ignoresCase ? Set(words.map { $0.uppercased() }) : words
+    }
+
+    /// Whether the language's keywords are the same in any case, as SQL's are.
+    public var keywordsIgnoreCase: Bool { CodeRules(self).ignoresCase }
+}

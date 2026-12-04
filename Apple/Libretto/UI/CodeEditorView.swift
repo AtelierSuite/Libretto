@@ -70,6 +70,9 @@ final class CodeEditorController: NSObject, UITextViewDelegate, @MainActor NSTex
     private var typing: CodeTyping
     /// The bracket beside the caret and the one it pairs with, while there is such a pair.
     private(set) var matchedBrackets: [Int] = []
+    /// The words in the text, for completions, as it was last handed over.
+    private var words = CodeWordIndex()
+    private var suggestionBar: CodeSuggestionBar?
 
     /// Hands a changed document to whoever owns it.
     var onChange: ((WordDocument) -> Void)?
@@ -97,7 +100,55 @@ final class CodeEditorController: NSObject, UITextViewDelegate, @MainActor NSTex
         textView.textStorage.delegate = self
         textView.language = language
         textView.editor = self
+        let symbols = CodeSuggestions.symbols(for: language)
+        if !symbols.isEmpty {
+            let bar = CodeSuggestionBar(symbols: symbols)
+            bar.onTab = { [weak self] in self?.insertTab() }
+            bar.onSymbol = { [weak self] symbol in self?.textView.insertText(symbol) }
+            bar.onCompletion = { [weak self] completion in self?.accept(completion) }
+            textView.inputAccessoryView = bar
+            suggestionBar = bar
+        }
         setText(text)
+    }
+
+    // MARK: - Suggestions
+
+    /// The word being typed before the caret, if completions can finish it.
+    private var typedWord: NSRange? {
+        let selection = textView.selectedRange
+        guard selection.length == 0, textView.markedTextRange == nil else { return nil }
+        return CodeSuggestions.wordRange(before: selection.location, in: textView.text as NSString, language: language)
+    }
+
+    private func refreshWords() {
+        guard suggestionBar != nil else { return }
+        words = CodeWordIndex(text: textView.text, language: language, skipping: typedWord)
+    }
+
+    private func updateSuggestions() {
+        guard let suggestionBar else { return }
+        guard textView.isFirstResponder, let range = typedWord else {
+            suggestionBar.show([])
+            return
+        }
+        let prefix = (textView.text as NSString).substring(with: range)
+        suggestionBar.show(CodeSuggestions.completions(for: prefix, language: language, words: words, limit: 10))
+    }
+
+    /// Puts a completion in place of the word being typed.
+    func accept(_ completion: CodeCompletion) {
+        guard let range = typedWord else { return }
+        let edit = CodeSuggestions.edit(
+            accepting: completion, replacing: range, in: textView.text as NSString, indent: indentUnit
+        )
+        isEditing = true
+        textView.selectedRange = edit.range
+        textView.insertText(edit.replacement)
+        textView.selectedRange = edit.selection
+        isEditing = false
+        typing.selectionDidChange(edit.selection, in: textView.text as NSString)
+        updateSuggestions()
     }
 
     /// Takes a document from the owner, showing its text if it is not the
@@ -196,6 +247,7 @@ final class CodeEditorController: NSObject, UITextViewDelegate, @MainActor NSTex
         textView.selectedRange = NSRange(location: location, length: min(selection.length, length - location))
         typing.reset()
         textDidChange()
+        refreshWords()
     }
 
     private func highlight() {
@@ -233,6 +285,7 @@ final class CodeEditorController: NSObject, UITextViewDelegate, @MainActor NSTex
     private func sync() {
         syncTask?.cancel()
         syncTask = nil
+        refreshWords()
         document.body = PlainText.body(from: textView.text, format: PlainText.codeFormat)
         // A character the file's encoding cannot write makes it UTF-8, as it is saved.
         document.textEncoding = document.textEncoding.fitting(textView.text)
@@ -259,6 +312,7 @@ final class CodeEditorController: NSObject, UITextViewDelegate, @MainActor NSTex
         }
         textView.selectedRange = edit.selection
         isEditing = false
+        updateSuggestions()
         return false
     }
 
@@ -267,20 +321,24 @@ final class CodeEditorController: NSObject, UITextViewDelegate, @MainActor NSTex
         textView.typingAttributes = view.textAttributes
         textDidChange()
         scheduleSync()
+        if !isEditing { updateSuggestions() }
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
         if !isEditing { typing.selectionDidChange(textView.selectedRange, in: textView.text as NSString) }
         view.selectionDidChange()
         matchBrackets()
+        if !isEditing { updateSuggestions() }
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) {
         matchBrackets()
+        updateSuggestions()
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {
         matchBrackets()
+        updateSuggestions()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {

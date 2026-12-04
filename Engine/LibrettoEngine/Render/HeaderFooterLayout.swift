@@ -17,6 +17,7 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
         public var pageNumberFormat: String?
         /// The number the section's first page takes; `nil` to carry on from the section before.
         public var pageNumberStart: Int?
+        public var chapterNumbering: PageSetup.ChapterNumbering?
         public var pageBorders: PageBorders?
 
         public init(
@@ -27,6 +28,7 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
             footerDistance: CGFloat = 35,
             pageNumberFormat: String? = nil,
             pageNumberStart: Int? = nil,
+            chapterNumbering: PageSetup.ChapterNumbering? = nil,
             pageBorders: PageBorders? = nil
         ) {
             self.headers = headers
@@ -36,6 +38,7 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
             self.footerDistance = footerDistance
             self.pageNumberFormat = pageNumberFormat
             self.pageNumberStart = pageNumberStart
+            self.chapterNumbering = chapterNumbering
             self.pageBorders = pageBorders
         }
     }
@@ -43,6 +46,8 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
     public var sections: [Section] = [Section()]
     /// Which section each page is in, as laid out; pages past the end are in the last.
     public var pageSections: [Int] = []
+    /// The number of the chapter heading each page is in, where its section leads page numbers with one.
+    public var pageChapters: [Int: String] = [:]
     public var evenAndOdd = false
 
     public init() {}
@@ -59,7 +64,7 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
                 headers: headers, footers: footers, titlePage: setup.headerFooters.titlePage,
                 headerDistance: CGFloat(setup.headerDistance) / 20, footerDistance: CGFloat(setup.footerDistance) / 20,
                 pageNumberFormat: setup.pageNumberFormat, pageNumberStart: setup.pageNumberStart,
-                pageBorders: setup.pageBorders
+                chapterNumbering: setup.chapterNumbering, pageBorders: setup.pageBorders
             )
         }
         if sections.isEmpty { sections = [Section()] }
@@ -80,6 +85,12 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
     /// the section's start on the first page of a section that starts over.
     public func pageNumber(forPage index: Int) -> Int {
         pageNumbers(count: index + 1).last ?? 1
+    }
+
+    /// What leads page `index`'s number, such as `2-`, if its section numbers pages by chapter.
+    public func chapterPrefix(forPage index: Int) -> String? {
+        guard let numbering = section(forPage: index).chapterNumbering, let chapter = pageChapters[index] else { return nil }
+        return chapter + numbering.separator
     }
 
     /// The numbers the first `count` pages show, worked out in one pass.
@@ -140,3 +151,13 @@ public struct PageNotes: Equatable {
         self.heights = heights
     }
 }
+
+#if canImport(UIKit) || canImport(AppKit)
+extension WordDocumentHeaderFooter {
+    /// The headers and footers for the pages as `layout` set them.
+    public init(document: WordDocument, layout: PageLayoutManager, pages: Int) {
+        self.init(document: document, sections: layout.sections.map(\.setup), pageSections: layout.pageSections)
+        pageChapters = layout.pageChapters(pages: pages)
+    }
+}
+#endif

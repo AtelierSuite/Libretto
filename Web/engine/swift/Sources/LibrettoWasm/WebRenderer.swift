@@ -448,6 +448,7 @@ struct WebRenderer {
             ]
             if let format = section.pageNumberFormat { output["nf"] = format }
             if let start = section.pageNumberStart { output["ns"] = start }
+            if let chapters = section.chapterNumbering { output["nc"] = ["l": chapters.headingLevel, "s": chapters.separator] }
             if let borders = section.pageBorders {
                 var sides: [String: Any] = [:]
                 for (side, key) in [(PageBorders.Side.top, "t"), (.left, "l"), (.bottom, "b"), (.right, "r")] {

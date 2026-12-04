@@ -180,6 +180,7 @@ final class CodeEditor: NSObject, NSTextViewDelegate, @MainActor NSTextStorageDe
         language = new
         typing.language = new
         (textView as? CodeTextView)?.language = new
+        refreshWords()
         highlight()
         matchBrackets()
     }
@@ -242,6 +243,15 @@ final class CodeEditor: NSObject, NSTextViewDelegate, @MainActor NSTextStorageDe
         typing.reset()
         highlight()
         matchBrackets()
+        refreshWords()
+    }
+
+    private func refreshWords() {
+        guard let codeView = textView as? CodeTextView else { return }
+        let typed = codeView.rangeForUserCompletion
+        codeView.words = CodeWordIndex(
+            text: textView.string, language: language, skipping: typed.location == NSNotFound ? nil : typed
+        )
     }
 
     private func highlight() {
@@ -312,6 +322,7 @@ final class CodeEditor: NSObject, NSTextViewDelegate, @MainActor NSTextStorageDe
     func textDidChange(_ notification: Notification) {
         highlight()
         matchBrackets()
+        if !isEditing { (textView as? CodeTextView)?.suggestAfterTyping() }
         syncTask?.cancel()
         syncTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
@@ -323,6 +334,7 @@ final class CodeEditor: NSObject, NSTextViewDelegate, @MainActor NSTextStorageDe
     private func sync() {
         syncTask?.cancel()
         syncTask = nil
+        refreshWords()
         document.body = PlainText.body(from: textView.string, format: PlainText.codeFormat)
         // A character the file's encoding cannot write makes it UTF-8, as it is saved.
         document.textEncoding = document.textEncoding.fitting(textView.string)

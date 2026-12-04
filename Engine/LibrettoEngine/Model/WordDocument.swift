@@ -1713,6 +1713,9 @@ public struct PageSetup: Equatable, Sendable {
     public var pageNumberFormat: String?
     /// `w:pgNumType`'s `w:start`: the number the section's first page takes, or `nil` to carry on counting.
     public var pageNumberStart: Int?
+    /// `w:pgNumType`'s `w:chapStyle` and `w:chapSep`: page numbers led by the last chapter heading's number.
+    /// Kept in the section's XML, so not written back from here.
+    public var chapterNumbering: ChapterNumbering?
     /// `w:pgBorders`: lines around the pages. Kept in the section's XML, so not written back from here.
     public var pageBorders: PageBorders?
     /// `w:lnNumType`: numbers beside the lines. Kept in the section's XML, so not written back from here.
@@ -1721,6 +1724,28 @@ public struct PageSetup: Equatable, Sendable {
     public var original: PageSetupValues?
 
     public var isLandscape: Bool { width > height }
+
+    /// Page numbers such as 2-5: the number of the last heading at `headingLevel`, then `separator`.
+    public struct ChapterNumbering: Equatable, Sendable {
+        public var headingLevel: Int
+        public var separator: String
+
+        public init(headingLevel: Int, separator: String = "-") {
+            self.headingLevel = headingLevel
+            self.separator = separator
+        }
+
+        /// `w:chapSep`'s value as the character it stands for.
+        public static func separator(_ value: String?) -> String {
+            switch value {
+            case "period": return "."
+            case "colon": return ":"
+            case "emDash": return "\u{2014}"
+            case "enDash": return "\u{2013}"
+            default: return "-"
+            }
+        }
+    }
 
     public struct PageSetupValues: Equatable, Sendable {
         public var width, height, marginTop, marginBottom, marginLeft, marginRight: Int
@@ -1900,8 +1925,8 @@ public struct HeaderFooterText: Equatable, Sendable {
     public static let pageCountPlaceholder = "{NUMPAGES}"
 
     /// The text page `page` shows, its number in a list format such as `lowerRoman`.
-    public func resolved(page: Int, of count: Int, format: String? = nil) -> String {
-        text.replacingOccurrences(of: Self.pageNumberPlaceholder, with: ListCounter.format(page, as: format ?? "decimal"))
+    public func resolved(page: Int, of count: Int, format: String? = nil, chapter: String? = nil) -> String {
+        text.replacingOccurrences(of: Self.pageNumberPlaceholder, with: (chapter ?? "") + ListCounter.format(page, as: format ?? "decimal"))
             .replacingOccurrences(of: Self.pageCountPlaceholder, with: String(count))
     }
 
