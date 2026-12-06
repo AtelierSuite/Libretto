@@ -32,3 +32,8 @@ playground.xcworkspace
 # Web app build output (Web/build.sh)
 Web/build/
 Web/dist/
+
+# Windows app build output (Windows/build.ps1)
+Windows/build/
+Windows/Libretto/bin/
+Windows/Libretto/obj/
