@@ -86,7 +86,7 @@ final class Bridge {
 
         // Editing the text
         case "edit":
-            session.edit(r["blocks"] as? [[String: Any]] ?? [], newStep: r["step"] as? Bool ?? false)
+            session.edit(r["blocks"] as? [[String: Any]] ?? [], newStep: r["step"] as? Bool ?? false, author: r["author"] as? String)
             return ["labels": session.changedLabels()]
         case "undo":
             session.undo()
@@ -139,9 +139,35 @@ final class Bridge {
             guard let cell = (r["cell"] as? String).flatMap(UUID.init(uuidString:)) else { throw Failure(message: "No cell.") }
             table(r["op"] as? String ?? "", cell: cell)
 
+        // Links and comments
+        case "link":
+            let (start, end) = try selection(r)
+            guard let address = r["address"] as? String, !address.trimmed.isEmpty else { throw Failure(message: "No address.") }
+            session.makeLink(address: address, text: r["text"] as? String, from: start, to: end)
+        case "unlink":
+            let (start, end) = try selection(r)
+            session.removeLink(from: start, to: end)
+        case "comment":
+            let id = r["id"] as? String ?? ""
+            let text = r["text"] as? String ?? ""
+            switch r["op"] as? String {
+            case "add":
+                let (start, end) = try selection(r)
+                session.addComment(text, author: r["author"] as? String, from: start, to: end)
+            case "reply": session.reply(to: id, text: text, author: r["author"] as? String)
+            case "edit": session.editComment(id, text: text)
+            case "resolve": session.setCommentDone(id, r["done"] as? Bool ?? true)
+            case "delete": session.deleteComment(id)
+            default: throw Failure(message: "Unknown comment operation.")
+            }
+            return info()
+
         // The document
         case "revisions":
             session.acceptAllRevisions(r["accept"] as? Bool ?? true)
+        case "revision":
+            let (start, end) = try selection(r)
+            session.resolveRevisions(accept: r["accept"] as? Bool ?? true, from: start, to: end)
         case "trackChanges":
             session.setTrackRevisions(r["on"] as? Bool ?? false)
         case "pageSetup":
@@ -276,6 +302,17 @@ final class Bridge {
                     properties.keepLines = value as? Bool
                 case "pageBreakBefore":
                     properties.pageBreakBefore = value as? Bool
+                case "borders":
+                    let sides = value as? [String: [String: Any]] ?? [:]
+                    func line(_ side: String) -> BorderLine? {
+                        guard let edge = sides[side] else { return nil }
+                        let hex = (edge["c"] as? String).map { String($0.replacingOccurrences(of: "#", with: "").suffix(6)).uppercased() }
+                        return BorderLine(
+                            size: max(2, Int(((edge["w"] as? Double) ?? 0.5) * 8)), colorHex: hex, space: Int((edge["p"] as? Double) ?? 1)
+                        )
+                    }
+                    let borders = ParagraphBorders(top: line("t"), left: line("l"), bottom: line("b"), right: line("r"))
+                    properties.borders = borders.isEmpty ? nil : borders
                 case "shading":
                     properties.shadingHex = (value as? String).map { String($0.replacingOccurrences(of: "#", with: "").suffix(6)).uppercased() }
                 default:
@@ -323,6 +360,7 @@ final class Bridge {
     private func info() -> [String: Any] {
         let file = session.file
         let document = session.document
+        let commentRanges = session.commentRanges()
         var used = Set<String>()
         WebSession.forEachParagraph(in: document.body) { paragraph in
             if let id = paragraph.properties.styleID { used.insert(id) }
@@ -345,7 +383,16 @@ final class Bridge {
             },
             "fonts": document.fontNames,
             "comments": document.comments.map { comment -> [String: Any] in
-                ["id": comment.id, "author": comment.author, "date": comment.date ?? "", "text": comment.text, "done": comment.isDone]
+                var output: [String: Any] = [
+                    "id": comment.id, "author": comment.author, "date": comment.date ?? "", "text": comment.text, "done": comment.isDone,
+                ]
+                if comment.parentParaID != nil { output["reply"] = true }
+                if let range = commentRanges[comment.id] {
+                    output["a"] = ["p": range.start.paragraph.uuidString, "o": range.start.offset]
+                    output["f"] = ["p": range.end.paragraph.uuidString, "o": range.end.offset]
+                    output["quote"] = range.quote.count > 140 ? String(range.quote.prefix(140)) + "…" : range.quote
+                }
+                return output
             },
             "notes": document.notes.map { ["kind": $0.kind.rawValue, "id": $0.id, "text": $0.text] },
             "unsupported": document.unsupportedFeatures.readOnlyFeatures.map(\.label).sorted(),

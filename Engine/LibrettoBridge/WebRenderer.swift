@@ -197,16 +197,34 @@ struct WebRenderer {
             case .shape(let shape):
                 output["obj"] = "shape"
                 output["text"] = shape.text
+                output["shape"] = Self.describe(shape)
                 if let fill = shape.fillHex { output["fill"] = colors(fill, isText: false) }
                 if let line = shape.lineHex { output["line"] = colors(line, isText: false) }
             case .chart(let chart):
                 output["obj"] = "chart"
                 output["text"] = chart.title ?? ""
+                var described: [String: Any] = [
+                    "kind": chart.kind.rawValue, "cats": chart.categories, "stacked": chart.isStacked,
+                    "series": chart.series.map { series -> [String: Any] in
+                        var described: [String: Any] = ["n": series.name, "v": series.values]
+                        if let color = series.colorHex { described["c"] = color }
+                        if let kind = series.kind { described["k"] = kind.rawValue }
+                        if !series.pointColorsHex.isEmpty {
+                            described["pc"] = Dictionary(uniqueKeysWithValues: series.pointColorsHex.map { (String($0.key), $0.value) })
+                        }
+                        return described
+                    },
+                ]
+                if let title = chart.title { described["title"] = title }
+                if let legend = chart.legend { described["legend"] = legend.rawValue }
+                output["chart"] = described
             case .diagram(let shapes):
                 output["obj"] = "diagram"
+                output["diagram"] = shapes.map(Self.describe)
                 output["text"] = shapes.map(\.text).filter { !$0.isEmpty }.joined(separator: " · ")
             case .group(let group):
                 output["obj"] = "diagram"
+                output["group"] = ["w": group.width, "h": group.height, "shapes": group.shapes.map(Self.describe)] as [String: Any]
                 output["text"] = group.shapes.map(\.text).filter { !$0.isEmpty }.joined(separator: " · ")
             }
         } else {
@@ -223,6 +241,108 @@ struct WebRenderer {
         if image.isFloating {
             output["wrap"] = image.wrap.rawValue
             if let alignment = image.alignment { output["align"] = alignment.rawValue }
+            output["fx"] = image.horizontalOffset
+            output["fy"] = image.verticalOffset
+            if image.isHorizontalFromPage { output["fp"] = true }
+            output["fa"] = image.verticalAnchor.rawValue
+            let distances = image.wrapDistances
+            output["wd"] = [distances.top, distances.bottom, distances.left, distances.right]
+            output["ws"] = image.wrapSide.rawValue
+            if image.wrap.followsOutline {
+                // What text keeps clear of, line by line, from the picture's top left corner.
+                let outline = (image.wrapPolygon ?? .frame).exclusions(
+                    x: 0, y: 0, width: image.width, height: image.height,
+                    left: distances.left, right: distances.right, through: image.wrap == .through
+                )
+                output["wb"] = outline.map { [$0.minX, $0.minY, $0.maxX, $0.maxY] }
+            }
+        }
+        return output
+    }
+
+    /// A shape as the host needs it to draw it as the Mac does.
+    private static func describe(_ shape: ShapeSpec) -> [String: Any] {
+        var output: [String: Any] = ["g": shape.geometry, "lw": shape.lineWidth, "text": shape.text]
+        if let fill = shape.fillHex { output["fill"] = fill }
+        if let line = shape.lineHex { output["line"] = line }
+        if shape.fillAlpha != 1 { output["fa"] = shape.fillAlpha }
+        if shape.lineAlpha != 1 { output["la"] = shape.lineAlpha }
+        if let dashes = shape.lineDashes, !dashes.isEmpty { output["dash"] = dashes }
+        if shape.hasRoundCaps { output["caps"] = true }
+        func head(_ end: ShapeLineEnd?) -> [String: Any]? {
+            end.map { ["k": $0.kind.rawValue, "w": $0.width, "l": $0.length] }
+        }
+        if let start = head(shape.lineStart) { output["ls"] = start }
+        if let end = head(shape.lineEnd) { output["le"] = end }
+        if let color = shape.textColorHex { output["tc"] = color }
+        if let size = shape.fontSize { output["fs"] = size }
+        if shape.isTextBox { output["tb"] = true }
+        if let frame = shape.frame { output["frame"] = [frame.x, frame.y, frame.width, frame.height] }
+        if shape.rotation.truncatingRemainder(dividingBy: 360) != 0 { output["rot"] = shape.rotation }
+        if shape.flipsHorizontally { output["fh"] = true }
+        if shape.flipsVertically { output["fv"] = true }
+        if shape.textDirection != .horizontal { output["td"] = shape.textDirection.rawValue }
+        if let anchor = shape.textAnchor { output["ta"] = anchor.rawValue }
+        if let insets = shape.textInsets { output["ti"] = [insets.left, insets.top, insets.right, insets.bottom] }
+        if let gradient = shape.gradient {
+            var described: [String: Any] = [
+                "stops": gradient.stops.map { [$0.position, $0.colorHex, $0.alpha] as [Any] },
+                "turns": gradient.turnsWithShape,
+            ]
+            switch gradient.kind {
+            case .linear(let angle, let scaled): described["lin"] = [angle, scaled ? 1 : 0]
+            case .path(let focus, _): described["path"] = [focus.left, focus.top, focus.right, focus.bottom]
+            }
+            output["grad"] = described
+        }
+        if let pattern = shape.pattern {
+            var cells = ""
+            for y in 0..<8 {
+                for x in 0..<8 { cells += ShapePattern.isForeground(pattern.preset, x: x, y: y).map { $0 ? "1" : "0" } ?? "?" }
+            }
+            output["pat"] = ["fg": pattern.foregroundHex, "bg": pattern.backgroundHex, "cells": cells]
+        }
+        if let shadow = shape.shadow {
+            output["shadow"] = [
+                "b": shadow.blur, "x": shadow.offset.x, "y": shadow.offset.y, "c": shadow.colorHex, "a": shadow.alpha,
+                "t": shadow.turnsWithShape,
+            ] as [String: Any]
+        }
+        if let glow = shape.glow { output["glow"] = ["r": glow.radius, "c": glow.colorHex, "a": glow.alpha] as [String: Any] }
+        if let outline = shape.outline {
+            output["outline"] = [
+                "w": outline.width, "h": outline.height,
+                "e": outline.elements.map { element -> [Any] in
+                    switch element {
+                    case .move(let to): return ["M", to.x, to.y]
+                    case .line(let to): return ["L", to.x, to.y]
+                    case .quadCurve(let to, let control): return ["Q", to.x, to.y, control.x, control.y]
+                    case .curve(let to, let first, let second): return ["C", to.x, to.y, first.x, first.y, second.x, second.y]
+                    case .close: return ["Z"]
+                    }
+                },
+            ] as [String: Any]
+        }
+        if let paragraphs = shape.formattedParagraphs {
+            output["paras"] = paragraphs.map { paragraph -> [String: Any] in
+                var described: [String: Any] = [
+                    "sb": paragraph.spaceBefore, "sa": paragraph.spaceAfter,
+                    "runs": paragraph.runs.map { run -> [String: Any] in
+                        var described: [String: Any] = ["t": run.style.allCaps == true ? run.text.uppercased() : run.text]
+                        if run.style.isBold == true { described["b"] = true }
+                        if run.style.isItalic == true { described["i"] = true }
+                        if run.style.underline == true { described["u"] = true }
+                        if run.style.isStruckThrough == true { described["x"] = true }
+                        if let font = run.style.fontName { described["f"] = font }
+                        if let size = run.style.fontSize { described["z"] = Double(size) / 2 }
+                        if let color = run.style.colorHex { described["c"] = color }
+                        return described
+                    },
+                ]
+                if let alignment = paragraph.alignment { described["al"] = alignment.rawValue }
+                if let multiple = paragraph.lineHeightMultiple { described["lh"] = multiple }
+                return described
+            }
         }
         return output
     }
