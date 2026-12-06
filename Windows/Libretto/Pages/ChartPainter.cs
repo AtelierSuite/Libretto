@@ -1,0 +1,280 @@
+using System.Numerics;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Geometry;
+using Microsoft.Graphics.Canvas.Text;
+using Windows.Foundation;
+using Windows.UI;
+using Windows.UI.Text;
+
+namespace Libretto.Pages;
+
+/// Draws a chart from its values as the Mac draws it: title, plot, axes and legend. Everything here is in points.
+static class ChartPainter
+{
+    static readonly Color[] Palette = new[] { "4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "264478", "9E480E" }.Select(Tone.Hex).ToArray();
+    static readonly Color White = Color.FromArgb(255, 255, 255, 255), Black = Color.FromArgb(255, 0, 0, 0), Ink = Color.FromArgb(255, 85, 85, 85);
+    static readonly Color Grid = Color.FromArgb(255, 217, 217, 217), Axis = Color.FromArgb(255, 128, 128, 128);
+
+    public static void Draw(CanvasDrawingSession session, Picture picture, Rect frame)
+    {
+        if (picture.Chart is not { } chart || picture.Width <= 0 || picture.Height <= 0) return;
+        var before = session.Transform;
+        session.Transform = Matrix3x2.CreateScale((float)(frame.Width / picture.Width), (float)(frame.Height / picture.Height)) * Matrix3x2.CreateTranslation((float)frame.X, (float)frame.Y) * before;
+        try
+        {
+            new Drawing(session, chart).Draw(new Rect(0, 0, picture.Width, picture.Height));
+        }
+        finally
+        {
+            session.Transform = before;
+        }
+    }
+
+    sealed class Drawing(CanvasDrawingSession session, Chart chart)
+    {
+        string KindOf(int index) => chart.AllSeries[index].Kind ?? chart.Kind;
+
+        Color SeriesColor(int index) => chart.AllSeries[index].Color ?? Palette[index % Palette.Length];
+
+        Color SliceColor(int index) =>
+            chart.AllSeries.Count > 0 && chart.AllSeries[0].PointColors.TryGetValue(index, out var own) ? own : Palette[index % Palette.Length];
+
+        static CanvasTextFormat Format(float size, bool bold = false, CanvasHorizontalAlignment alignment = CanvasHorizontalAlignment.Left) => new()
+        {
+            FontFamily = "Segoe UI", FontSize = size, WordWrapping = CanvasWordWrapping.NoWrap, HorizontalAlignment = alignment,
+            FontWeight = new FontWeight { Weight = (ushort)(bold ? 700 : 400) },
+        };
+
+        Size Measure(string text, float size, bool bold = false)
+        {
+            using var format = Format(size, bold);
+            using var layout = new CanvasTextLayout(session, text, format, 0, 0);
+            return new Size(layout.LayoutBounds.Width, layout.LayoutBounds.Height);
+        }
+
+        void Label(string text, double x, double y, CanvasHorizontalAlignment alignment = CanvasHorizontalAlignment.Center, double width = 60)
+        {
+            using var format = Format(8, false, alignment);
+            var left = alignment == CanvasHorizontalAlignment.Center ? x - width / 2 : alignment == CanvasHorizontalAlignment.Right ? x - width : x;
+            session.DrawText(text, new Rect(left, y, width, 11), Ink, format);
+        }
+
+        static string Number(double value) => value.ToString("#,0.##", System.Globalization.CultureInfo.CurrentCulture);
+
+        public void Draw(Rect bounds)
+        {
+            session.FillRectangle(bounds, White);
+            var area = new Rect(bounds.X + 8, bounds.Y + 8, Math.Max(0, bounds.Width - 16), Math.Max(0, bounds.Height - 16));
+            if (chart.Title is { } title)
+            {
+                var size = Measure(title, 11, true);
+                using var format = Format(11, true);
+                session.DrawText(title, (float)(area.X + area.Width / 2 - size.Width / 2), (float)area.Y, Black, format);
+                area = new Rect(area.X, area.Y + size.Height + 6, area.Width, Math.Max(0, area.Height - size.Height - 6));
+            }
+            var round = chart.Kind is "pie" or "doughnut";
+            var names = round ? chart.Categories : chart.AllSeries.Select(series => series.Name).ToList();
+            if (chart.Legend is { } position && names.Count > 0) area = DrawLegend(names, position, area, round);
+            if (round) DrawPie(area);
+            else if (chart.Kind == "radar") DrawRadar(area);
+            else DrawAxes(area);
+        }
+
+        /// The legend, in a row above or below the plot or a column beside it; what is left for the plot.
+        Rect DrawLegend(List<string> names, string position, Rect area, bool round)
+        {
+            var widths = names.Select(name => Measure(name, 8).Width + 16).ToList();
+            void Key(int index, double x, double y)
+            {
+                session.FillRectangle((float)x, (float)y + 2, 7, 7, round ? SliceColor(index) : SeriesColor(index));
+                using var format = Format(8);
+                session.DrawText(names[index], (float)x + 10, (float)y, Ink, format);
+            }
+            if (position is "b" or "t")
+            {
+                var y = position == "b" ? area.Bottom - 12 : area.Y;
+                var x = area.X + area.Width / 2 - widths.Sum() / 2;
+                for (var index = 0; index < names.Count; index++)
+                {
+                    Key(index, x, y);
+                    x += widths[index];
+                }
+                return new Rect(area.X, position == "t" ? area.Y + 18 : area.Y, area.Width, Math.Max(0, area.Height - 18));
+            }
+            var column = Math.Min(widths.Count > 0 ? widths.Max() : 0, area.Width / 3);
+            var left = position == "r" ? area.Right - column : area.X;
+            var top = area.Y + area.Height / 2 - names.Count * 13 / 2.0;
+            for (var index = 0; index < names.Count; index++)
+            {
+                Key(index, left, top);
+                top += 13;
+            }
+            return new Rect(position == "l" ? area.X + column + 6 : area.X, area.Y, Math.Max(0, area.Width - column - 6), area.Height);
+        }
+
+        /// A round number of steps from zero to past the largest value.
+        static (double Top, double Step) Scale(double maximum)
+        {
+            if (maximum <= 0) return (1, 0.2);
+            var rough = maximum / 5;
+            var magnitude = Math.Pow(10, Math.Floor(Math.Log10(rough)));
+            var step = new[] { 1.0, 2, 2.5, 5, 10 }.Select(factor => factor * magnitude).Where(candidate => candidate >= rough).DefaultIfEmpty(rough).First();
+            return (Math.Ceiling(maximum / step) * step, step);
+        }
+
+        void Line(double x1, double y1, double x2, double y2, Color color, float width) =>
+            session.DrawLine((float)x1, (float)y1, (float)x2, (float)y2, color, width);
+
+        CanvasGeometry Path(IReadOnlyList<Vector2> points, bool closed)
+        {
+            using var builder = new CanvasPathBuilder(session);
+            builder.BeginFigure(points[0]);
+            for (var index = 1; index < points.Count; index++) builder.AddLine(points[index]);
+            builder.EndFigure(closed ? CanvasFigureLoop.Closed : CanvasFigureLoop.Open);
+            return CanvasGeometry.CreatePath(builder);
+        }
+
+        void DrawRadar(Rect area)
+        {
+            var count = Math.Max(chart.Categories.Count, chart.AllSeries.Select(series => series.Values.Length).DefaultIfEmpty(0).Max());
+            if (count <= 2) return;
+            var (top, step) = Scale(chart.AllSeries.SelectMany(series => series.Values).DefaultIfEmpty(0).Max());
+            var center = new Vector2((float)(area.X + area.Width / 2), (float)(area.Y + area.Height / 2) + 4);
+            var radius = (float)Math.Max(1, Math.Min(area.Width, area.Height) / 2 - 14);
+            Vector2 Point(int index, double fraction)
+            {
+                var angle = index / (double)count * 2 * Math.PI - Math.PI / 2;
+                return new Vector2(center.X + (float)(Math.Cos(angle) * radius * fraction), center.Y + (float)(Math.Sin(angle) * radius * fraction));
+            }
+            for (var value = step; value <= top + step / 2; value += step)
+            {
+                using var ring = Path(Enumerable.Range(0, count).Select(index => Point(index, value / top)).ToList(), true);
+                session.DrawGeometry(ring, Grid, 0.5f);
+            }
+            for (var index = 0; index < count; index++)
+            {
+                var outer = Point(index, 1);
+                session.DrawLine(center, outer, Grid, 0.5f);
+                if (index < chart.Categories.Count) Label(chart.Categories[index], outer.X, outer.Y >= center.Y ? outer.Y + 2 : outer.Y - 12);
+            }
+            for (var seriesIndex = 0; seriesIndex < chart.AllSeries.Count; seriesIndex++)
+            {
+                var points = chart.AllSeries[seriesIndex].Values.Take(count).Select((value, index) => Point(index, Math.Max(0, value) / top)).ToList();
+                if (points.Count == 0) continue;
+                using var path = Path(points, true);
+                session.DrawGeometry(path, SeriesColor(seriesIndex), 2);
+            }
+        }
+
+        void DrawPie(Rect area)
+        {
+            var values = chart.AllSeries.Count > 0 ? chart.AllSeries[0].Values.Select(value => Math.Max(0, value)).ToList() : new List<double>();
+            var total = values.Sum();
+            if (total <= 0) return;
+            var radius = (float)Math.Min(area.Width, area.Height) / 2;
+            var center = new Vector2((float)(area.X + area.Width / 2), (float)(area.Y + area.Height / 2));
+            var angle = -MathF.PI / 2;
+            for (var index = 0; index < values.Count; index++)
+            {
+                var sweep = (float)(values[index] / total) * 2 * MathF.PI;
+                if (sweep <= 0) continue;
+                using var slice = sweep >= 2 * MathF.PI - 0.001f ? CanvasGeometry.CreateCircle(session, center, radius) : Slice(center, radius, angle, sweep);
+                session.FillGeometry(slice, SliceColor(index));
+                session.DrawGeometry(slice, White, 1);
+                angle += sweep;
+            }
+            if (chart.Kind == "doughnut") session.FillCircle(center, radius / 2, White);
+        }
+
+        CanvasGeometry Slice(Vector2 center, float radius, float start, float sweep)
+        {
+            using var builder = new CanvasPathBuilder(session);
+            builder.BeginFigure(center);
+            builder.AddLine(center + new Vector2(MathF.Cos(start), MathF.Sin(start)) * radius);
+            builder.AddArc(center, radius, radius, start, sweep);
+            builder.EndFigure(CanvasFigureLoop.Closed);
+            return CanvasGeometry.CreatePath(builder);
+        }
+
+        void DrawAxes(Rect area)
+        {
+            var count = Math.Max(chart.Categories.Count, chart.AllSeries.Select(series => series.Values.Length).DefaultIfEmpty(0).Max());
+            if (count <= 0) return;
+            var maximum = chart.Stacked
+                ? Enumerable.Range(0, count).Max(index => chart.AllSeries.Sum(series => Math.Max(0, index < series.Values.Length ? series.Values[index] : 0)))
+                : chart.AllSeries.SelectMany(series => series.Values).DefaultIfEmpty(0).Max();
+            var (top, step) = Scale(maximum);
+            var horizontal = chart.Kind == "bar";
+            var plot = new Rect(area.X + (horizontal ? 50 : 28), area.Y + 4, Math.Max(1, area.Width - (horizontal ? 54 : 32)), Math.Max(1, area.Height - 18));
+            for (var value = 0.0; value <= top + step / 2; value += step)
+            {
+                var fraction = value / top;
+                if (horizontal)
+                {
+                    var x = plot.X + plot.Width * fraction;
+                    Label(Number(value), x, plot.Bottom + 3);
+                    Line(x, plot.Y, x, plot.Bottom, Grid, 0.5f);
+                }
+                else
+                {
+                    var y = plot.Bottom - plot.Height * fraction;
+                    Label(Number(value), plot.X - 3, y - 5, CanvasHorizontalAlignment.Right, 26);
+                    Line(plot.X, y, plot.Right, y, Grid, 0.5f);
+                }
+            }
+            var band = (horizontal ? plot.Height : plot.Width) / count;
+            for (var index = 0; index < count && index < chart.Categories.Count; index++)
+            {
+                if (horizontal) Label(chart.Categories[index], plot.X - 3, plot.Y + band * (index + 0.5) - 5, CanvasHorizontalAlignment.Right, 46);
+                else Label(chart.Categories[index], plot.X + band * (index + 0.5), plot.Bottom + 3, CanvasHorizontalAlignment.Center, band);
+            }
+            double At(double value) => value / top;
+            // Columns first, then areas and lines over them, as a combined chart draws them.
+            var columns = Enumerable.Range(0, chart.AllSeries.Count).Where(index => KindOf(index) is "column" or "bar").ToList();
+            if (columns.Count > 0)
+            {
+                var barWidth = band * 0.7 / Math.Max(1, chart.Stacked ? 1 : columns.Count);
+                var stacks = new double[count];
+                for (var order = 0; order < columns.Count; order++)
+                {
+                    var series = chart.AllSeries[columns[order]];
+                    for (var index = 0; index < series.Values.Length && index < count; index++)
+                    {
+                        var value = Math.Max(0, series.Values[index]);
+                        var from = chart.Stacked ? stacks[index] : 0;
+                        var start = band * index + band * 0.15 + (chart.Stacked ? 0 : order * barWidth);
+                        var rect = horizontal
+                            ? new Rect(plot.X + plot.Width * At(from), plot.Y + start, plot.Width * At(value), barWidth)
+                            : new Rect(plot.X + start, plot.Bottom - plot.Height * At(from + value), barWidth, plot.Height * At(value));
+                        session.FillRectangle(rect, SeriesColor(columns[order]));
+                        stacks[index] += value;
+                    }
+                }
+            }
+            var others = Enumerable.Range(0, chart.AllSeries.Count).Where(index => !columns.Contains(index)).OrderBy(index => KindOf(index) == "area" ? 0 : 1).ToList();
+            foreach (var seriesIndex in others)
+            {
+                var kind = KindOf(seriesIndex);
+                var points = chart.AllSeries[seriesIndex].Values
+                    .Select((value, index) => new Vector2((float)(plot.X + band * (index + 0.5)), (float)(plot.Bottom - plot.Height * At(value)))).ToList();
+                if (points.Count == 0) continue;
+                var color = SeriesColor(seriesIndex);
+                if (kind == "area")
+                {
+                    var outline = new List<Vector2>(points) { new(points[^1].X, (float)plot.Bottom), new(points[0].X, (float)plot.Bottom) };
+                    using var path = Path(outline, true);
+                    session.FillGeometry(path, Color.FromArgb(166, color.R, color.G, color.B));
+                    continue;
+                }
+                if (kind == "line" && points.Count > 1)
+                {
+                    using var path = Path(points, false);
+                    session.DrawGeometry(path, color, 2);
+                }
+                foreach (var point in points) session.FillCircle(point, 2.5f, color);
+            }
+            Line(plot.X, plot.Y, plot.X, plot.Bottom, Axis, 0.75f);
+            Line(plot.X, plot.Bottom, plot.Right, plot.Bottom, Axis, 0.75f);
+        }
+    }
+}

@@ -44,7 +44,7 @@ The base app works end to end: start screen, new documents and text files, openi
 │             ▲  JSON requests + transferable bytes                                         │
 │             ▼                                                                            │
 │ Engine worker (engine/worker.js)                                                         │
-│   libretto-engine.wasm: Engine/LibrettoEngine + engine/swift/Sources/LibrettoWasm        │
+│   libretto-engine.wasm: Engine/LibrettoEngine + Engine/LibrettoBridge                    │
 │   engine/wasi.js: clocks, randomness, console; no file system, no network                │
 ├──────────────────────────────────────────────────────────────────────────────────────────┤
 │ Service worker (sw.js): caches every file listed in build/version.json at install and    │

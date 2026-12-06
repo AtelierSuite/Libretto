@@ -1,0 +1,485 @@
+using Microsoft.Graphics.Canvas;
+using Windows.Foundation;
+
+namespace Libretto.Pages;
+
+public sealed class PageInfo
+{
+    public int Section, Number;
+    public float X, Top, Width, Height;
+    public bool FirstOfSection;
+    internal readonly List<Placement> Placements = new();
+    internal readonly List<Decoration> Decorations = new();
+    internal readonly List<FloatPlacement> Floats = new();
+}
+
+/// A picture set in the page, clear of the lines of text.
+sealed class FloatPlacement
+{
+    public Picture Picture = null!;
+    public Rect Rect;
+    public bool Behind;
+    public Paragraph Paragraph = null!;
+    public int Offset;
+}
+
+/// Some of a paragraph's lines, where they fall among the pages.
+sealed class Placement
+{
+    public ParagraphBox Box = null!;
+    public int Page, FirstLine, LineCount;
+    public float X, Top;
+
+    public float Bottom
+    {
+        get
+        {
+            var last = FirstLine + LineCount - 1;
+            return Top + Box.LineTop[last] + Box.LineHeight[last] - Box.LineTop[FirstLine];
+        }
+    }
+}
+
+sealed class Decoration
+{
+    public Rect Rect;
+    public Tone Tone;
+}
+
+/// Lays the document's blocks out in pages: a paragraph breaks between its lines and a table between its rows.
+sealed class PageLayout
+{
+    public const float Gap = 20;
+    const float PX = ParagraphBox.PX;
+    const float CellPadding = 5.4f * PX, CellInset = 1.5f * PX, TableAfter = 8 * PX;
+    static readonly Tone DefaultBorder = new(Windows.UI.Color.FromArgb(255, 0, 0, 0), Windows.UI.Color.FromArgb(255, 200, 200, 200));
+
+    public readonly List<PageInfo> Pages = new();
+    public readonly Dictionary<Paragraph, List<Placement>> Placed = new();
+    public float Width, Height;
+
+    readonly DocModel doc;
+    readonly ICanvasResourceCreator device;
+    PageInfo page = null!;
+    float areaTop, areaBottom, areaX, areaWidth, cursor;
+    /// Where text keeps clear of the floating pictures on the page being filled; `Across` keeps it from either side.
+    readonly List<(Rect Rect, bool Across)> exclusions = new();
+    int section;
+
+    public PageLayout(DocModel doc, ICanvasResourceCreator device, float codeWidth)
+    {
+        this.doc = doc;
+        this.device = device;
+        if (doc.IsCode) LayoutCode(codeWidth);
+        else LayoutPages();
+    }
+
+    Section SectionAt(int index) => doc.Sections.Count == 0 ? new Section() : doc.Sections[Math.Min(index, doc.Sections.Count - 1)];
+
+    void NewPage()
+    {
+        var setup = SectionAt(section);
+        var top = Pages.Count == 0 ? Gap : page.Top + page.Height + Gap;
+        var first = Pages.Count == 0 || page.Section != Math.Min(section, Math.Max(0, doc.Sections.Count - 1));
+        page = new PageInfo
+        {
+            Section = Math.Min(section, Math.Max(0, doc.Sections.Count - 1)), Top = top,
+            Width = (float)setup.Width * PX, Height = (float)setup.Height * PX, FirstOfSection = first,
+        };
+        page.X = (Width - page.Width) / 2;
+        Pages.Add(page);
+        areaTop = top + (float)setup.Top * PX;
+        areaBottom = top + (float)(setup.Height - setup.Bottom) * PX;
+        areaX = page.X + (float)setup.Left * PX;
+        areaWidth = Math.Max(48, (float)(setup.Width - setup.Left - setup.Right) * PX);
+        cursor = areaTop;
+        exclusions.Clear();
+    }
+
+    void LayoutPages()
+    {
+        Width = doc.Sections.Count == 0 ? 612 * PX : (float)doc.Sections.Max(setup => setup.Width) * PX;
+        NewPage();
+        for (var index = 0; index < doc.Blocks.Count; index++)
+        {
+            var block = doc.Blocks[index];
+            var isLast = index == doc.Blocks.Count - 1;
+            switch (block)
+            {
+                case Paragraph paragraph:
+                    var box = Ensure(paragraph, areaWidth);
+                    if (paragraph.PageBreakBefore && cursor > areaTop) NewPage();
+                    if (paragraph.KeepNext && !isLast && cursor > areaTop && box.Height < (areaBottom - areaTop) / 2)
+                    {
+                        var following = doc.Blocks[index + 1] is Paragraph next ? Ensure(next, areaWidth) : null;
+                        var needed = box.Height + (following != null ? following.Before + following.LineHeight[0] : 24);
+                        if (cursor + needed > areaBottom + 0.5f) NewPage();
+                    }
+                    Flow(box);
+                    if (paragraph.SectionBreak != null)
+                    {
+                        section++;
+                        if (SectionAt(section).Start != "continuous" && !isLast) NewPage();
+                    }
+                    else if (paragraph.EndsInPageBreak && !isLast)
+                    {
+                        NewPage();
+                    }
+                    break;
+                case Table table:
+                    FlowTable(table);
+                    break;
+                case Preserved preserved:
+                    preserved.Shown.Container = block.Container;
+                    Flow(Ensure(preserved.Shown, areaWidth));
+                    break;
+            }
+        }
+        Height = page.Top + page.Height + Gap;
+        var counted = 0;
+        for (var index = 0; index < Pages.Count; index++)
+        {
+            var start = SectionAt(Pages[index].Section).NumberStart;
+            counted = Pages[index].FirstOfSection && start != null ? start.Value : counted + 1;
+            Pages[index].Number = counted;
+        }
+    }
+
+    void LayoutCode(float width)
+    {
+        const float gutter = 56, margin = 16;
+        Width = width;
+        page = new PageInfo { Width = width, X = 0, Top = 0 };
+        Pages.Add(page);
+        areaX = gutter;
+        areaWidth = Math.Max(120, width - gutter - margin);
+        areaBottom = float.MaxValue;
+        cursor = 8;
+        foreach (var block in doc.Blocks)
+        {
+            if (block is not Paragraph paragraph) continue;
+            var box = Ensure(paragraph, areaWidth);
+            Place(box, 0, box.LineCount, areaX, cursor);
+            cursor += box.Height;
+        }
+        Height = cursor + 8;
+        page.Height = Height;
+    }
+
+    ParagraphBox Ensure(Paragraph paragraph, float width)
+    {
+        if (paragraph.Box == null || Math.Abs(paragraph.Box.Width - width) > 0.5f) paragraph.Box = new ParagraphBox(paragraph, doc, width, device);
+        return paragraph.Box;
+    }
+
+    void Place(ParagraphBox box, int firstLine, int lineCount, float x, float top)
+    {
+        var placement = new Placement { Box = box, Page = Pages.Count - 1, FirstLine = firstLine, LineCount = lineCount, X = x, Top = top };
+        page.Placements.Add(placement);
+        if (!Placed.TryGetValue(box.Paragraph, out var list)) Placed[box.Paragraph] = list = new List<Placement>(1);
+        list.Add(placement);
+    }
+
+    static bool MakesRoom(Picture picture) => picture.Wrap == "topAndBottom" && picture.VerticalAnchor is null or "paragraph";
+
+    /// Sets a paragraph's floating picture in the page, the paragraph's text starting at `y`.
+    void PlaceFloat(Paragraph paragraph, int offset, float y, bool reserved, float x, float width, bool excludes)
+    {
+        var picture = paragraph.Runs[paragraph.Locate(offset, true).Index].Picture!;
+        var size = new Size(picture.Width * PX, picture.Height * PX);
+        if (size.Width > page.Width)
+        {
+            size.Height *= page.Width / size.Width;
+            size.Width = page.Width;
+        }
+        var kept = ShapePainter.Past(picture, false);
+        var origin = picture.FromPage ? page.X : x;
+        var span = picture.FromPage ? page.Width : width;
+        var left = picture.Align switch
+        {
+            "center" => origin + (span - size.Width) / 2,
+            "right" => origin + span - size.Width,
+            "left" or "both" => origin,
+            _ => origin + picture.OffsetX * PX,
+        };
+        var top = picture.VerticalAnchor switch
+        {
+            "margin" => areaTop + picture.OffsetY * PX,
+            "page" => page.Top + picture.OffsetY * PX,
+            _ => reserved ? y + kept.Top * PX : y + picture.OffsetY * PX,
+        };
+        var placed = new Rect(left, top, size.Width, size.Height);
+        page.Floats.Add(new FloatPlacement { Picture = picture, Rect = placed, Behind = picture.Wrap == "behindText", Paragraph = paragraph, Offset = offset });
+        if (!excludes) return;
+        var frame = new Rect(placed.X - kept.Left * PX, placed.Y - kept.Top * PX, placed.Width + (kept.Left + kept.Right) * PX, placed.Height + (kept.Top + kept.Bottom) * PX);
+        double above = picture.Distances[0] * PX, below = picture.Distances[1] * PX, before = picture.Distances[2] * PX, after = picture.Distances[3] * PX;
+        // Text kept to one side leaves the other bare, out to the edge of the text.
+        (double From, double To) Sided(double from, double to)
+        {
+            if (picture.Side is not ("left" or "right" or "largest")) return (from, to);
+            var keepsLeft = picture.Side == "left" || (picture.Side == "largest" && frame.X - before - x >= x + width - frame.Right - after);
+            return keepsLeft ? (from, Math.Max(to, x + width + 1)) : (Math.Min(from, x - 1), to);
+        }
+        switch (picture.Wrap)
+        {
+            case "tight" or "through" when picture.Bands is { Length: > 0 } bands:
+                // Line by line, clear of where the outline crosses it. A sliver too narrow for words is left empty.
+                double unitX = frame.Width / Math.Max(picture.Width, 0.01), unitY = frame.Height / Math.Max(picture.Height, 0.01);
+                foreach (var band in bands)
+                {
+                    double from = frame.X + band[0] * unitX, to = frame.X + band[2] * unitX;
+                    if (from - x < 72 * PX) from = x - 1;
+                    if (x + width - to < 72 * PX) to = x + width + 1;
+                    (from, to) = Sided(from, to);
+                    exclusions.Add((new Rect(from, frame.Y + band[1] * unitY, Math.Max(0, to - from), Math.Max(0, (band[3] - band[1]) * unitY)), false));
+                }
+                break;
+            case "square" or "tight" or "through":
+                var (left0, right0) = Sided(frame.X - before, frame.Right + after);
+                exclusions.Add((new Rect(left0, frame.Y - above, right0 - left0, frame.Height + above + below), false));
+                break;
+            case "topAndBottom" when !reserved:
+                exclusions.Add((new Rect(x - 1, frame.Y - above, width + 2, frame.Height + above + below), true));
+                break;
+        }
+    }
+
+    void Flow(ParagraphBox box)
+    {
+        var floats = new List<(Picture Picture, int Offset)>();
+        var at = 0;
+        foreach (var run in box.Paragraph.Runs)
+        {
+            if (run.Picture is { Floats: true } floating) floats.Add((floating, at));
+            at += run.Length;
+        }
+        var fresh = cursor <= areaTop + 0.5f;
+        var y = cursor + box.Before;
+        var floatsBefore = page.Floats.Count;
+        var exclusionsBefore = exclusions.Count;
+        if (floats.Count > 0)
+        {
+            // A picture kept above and below text, down from its paragraph: the paragraph's first line makes room for it.
+            var reserve = 0f;
+            foreach (var (picture, _) in floats)
+            {
+                if (!MakesRoom(picture)) continue;
+                var kept = ShapePainter.Past(picture, false);
+                reserve = Math.Max(reserve, (float)(picture.OffsetY + kept.Top + picture.Height + kept.Bottom + picture.Distances[1]) * PX);
+            }
+            foreach (var (picture, offset) in floats) PlaceFloat(box.Paragraph, offset, y, MakesRoom(picture), areaX, areaWidth, true);
+            if (reserve > 0) exclusions.Add((new Rect(areaX - 1, y, areaWidth + 2, reserve), true));
+        }
+        var bands = new List<Band>();
+        foreach (var (rect, _) in exclusions)
+        {
+            if (rect.Bottom <= y) continue;
+            bands.Add(new Band((float)rect.Y - y, (float)rect.Bottom - y, (float)rect.X - areaX, (float)rect.Right - areaX));
+        }
+        box.Wrap(bands.ToArray());
+
+        var line = 0;
+        var count = box.LineCount;
+        var origin = y;
+        while (line < count)
+        {
+            var fit = 0;
+            while (line + fit < count && origin + box.LineTop[line + fit] + box.LineHeight[line + fit] <= areaBottom + 0.5f) fit++;
+            while (fit > 0 && line + fit < count && box.LineTop[line + fit] == box.LineTop[line + fit - 1]) fit--;
+            if (fit < count - line)
+            {
+                // Not one line alone at the foot of a page or the head of the next.
+                if (line == 0 && fit < 2 && !fresh) fit = 0;
+                else if (count - line - fit == 1 && fit > 2) fit--;
+            }
+            if (fit == 0)
+            {
+                if (fresh) fit = 1;
+                else if (line == 0)
+                {
+                    // The whole paragraph starts the next page, its pictures with it.
+                    page.Floats.RemoveRange(floatsBefore, page.Floats.Count - floatsBefore);
+                    exclusions.RemoveRange(exclusionsBefore, exclusions.Count - exclusionsBefore);
+                    NewPage();
+                    Flow(box);
+                    return;
+                }
+                else
+                {
+                    NewPage();
+                    fresh = true;
+                    origin = areaTop - box.LineTop[line];
+                    continue;
+                }
+            }
+            Place(box, line, fit, areaX, origin + box.LineTop[line]);
+            line += fit;
+            if (line < count)
+            {
+                NewPage();
+                fresh = true;
+                origin = areaTop - box.LineTop[line];
+            }
+        }
+        cursor = origin + box.TextHeight + box.After;
+    }
+
+    sealed class TableShape
+    {
+        public float[] Columns = [];
+        public float[] RowHeights = [];
+        public float Width;
+    }
+
+    TableShape Measure(Table table, float available)
+    {
+        var shape = new TableShape();
+        var count = Math.Max(table.Columns.Length, table.Rows.Count == 0 ? 0 : table.Rows.Max(row => row.Cells.Sum(cell => cell.Span)));
+        shape.Columns = new float[count];
+        for (var index = 0; index < count; index++) shape.Columns[index] = index < table.Columns.Length ? (float)table.Columns[index] * PX : 72 * PX;
+        var total = shape.Columns.Sum();
+        if (total > available && total > 0)
+        {
+            for (var index = 0; index < count; index++) shape.Columns[index] *= available / total;
+            total = available;
+        }
+        shape.Width = total;
+        shape.RowHeights = new float[table.Rows.Count];
+        for (var rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
+        {
+            var row = table.Rows[rowIndex];
+            float height = 0;
+            var column = 0;
+            foreach (var cell in row.Cells)
+            {
+                var width = CellWidth(shape, column, cell.Span);
+                column += cell.Span;
+                if (cell.Merge != "c") height = Math.Max(height, MathF.Ceiling(MeasureBlocks(cell.Blocks, Math.Max(24, width - CellPadding * 2), true)) + CellInset * 2);
+            }
+            if (row.Height is { } minimum) height = Math.Max(height, (float)minimum * PX);
+            if (row.ExactHeight is { } exact) height = (float)exact * PX;
+            shape.RowHeights[rowIndex] = Math.Max(height, 14 * PX) + (rowIndex == table.Rows.Count - 1 ? PX : 0);
+        }
+        return shape;
+    }
+
+    static float CellWidth(TableShape shape, int column, int span)
+    {
+        float width = 0;
+        for (var index = column; index < Math.Min(shape.Columns.Length, column + span); index++) width += shape.Columns[index];
+        return width;
+    }
+
+    float MeasureBlocks(List<Block> blocks, float width, bool tight = false)
+    {
+        float height = 0, floor = 0;
+        foreach (var block in blocks)
+        {
+            switch (block)
+            {
+                case Paragraph paragraph:
+                    var box = Ensure(paragraph, width);
+                    // A floating picture set down from its paragraph: the cell is tall enough to hold it.
+                    foreach (var run in paragraph.Runs)
+                    {
+                        if (run.Picture is { Floats: true, VerticalAnchor: null or "paragraph" } picture) floor = Math.Max(floor, height + box.Before + (float)(picture.OffsetY + picture.Height) * PX);
+                    }
+                    height += box.Height;
+                    break;
+                case Preserved preserved: height += Ensure(preserved.Shown, width).Height; break;
+                case Table table: height += Measure(table, width).RowHeights.Sum(); break;
+            }
+        }
+        if (tight && blocks.Count > 0 && blocks[^1] is Paragraph last) height -= Ensure(last, width).After;
+        return Math.Max(height, floor);
+    }
+
+    float TableX(Table table, TableShape shape, float x, float available) => table.Align switch
+    {
+        "center" => x + Math.Max(0, available - shape.Width) / 2,
+        "right" => x + Math.Max(0, available - shape.Width),
+        _ => x + (float)table.Indent * PX,
+    };
+
+    void FlowTable(Table table)
+    {
+        var shape = Measure(table, areaWidth);
+        for (var rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
+        {
+            var height = shape.RowHeights[rowIndex];
+            if (cursor + height > areaBottom + 0.5f && cursor > areaTop) NewPage();
+            PlaceRow(table, shape, rowIndex, TableX(table, shape, areaX, areaWidth), cursor);
+            cursor += height;
+        }
+        cursor += TableAfter;
+    }
+
+    void PlaceRow(Table table, TableShape shape, int rowIndex, float x, float y)
+    {
+        var row = table.Rows[rowIndex];
+        var height = shape.RowHeights[rowIndex];
+        var border = table.BorderColor ?? DefaultBorder;
+        var column = 0;
+        var cellX = x;
+        const float line = 0.75f;
+        foreach (var cell in row.Cells)
+        {
+            var width = CellWidth(shape, column, cell.Span);
+            if (cell.Background is { } background) page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, width, height), Tone = background });
+            if (table.Borders)
+            {
+                page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, line, height), Tone = border });
+                if (cell.Merge != "c") page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, width, line), Tone = border });
+            }
+            PlaceBlocks(cell.Blocks, cellX + CellPadding, y + CellInset, Math.Max(24, width - CellPadding * 2));
+            cellX += width;
+            column += cell.Span;
+        }
+        if (table.Borders)
+        {
+            page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, line, height + line), Tone = border });
+            var last = rowIndex == table.Rows.Count - 1;
+            var nextStartsPage = !last && cursor + height + shape.RowHeights[rowIndex + 1] > areaBottom + 0.5f;
+            if (last || nextStartsPage) page.Decorations.Add(new Decoration { Rect = new Rect(x, y + height, cellX - x, line), Tone = border });
+        }
+    }
+
+    void PlaceBlocks(List<Block> blocks, float x, float y, float width)
+    {
+        foreach (var block in blocks)
+        {
+            switch (block)
+            {
+                case Paragraph paragraph:
+                    var box = Ensure(paragraph, width);
+                    box.Wrap([]);
+                    var offset = 0;
+                    foreach (var run in paragraph.Runs)
+                    {
+                        if (run.Picture is { Floats: true }) PlaceFloat(paragraph, offset, y + box.Before, false, x, width, false);
+                        offset += run.Length;
+                    }
+                    Place(box, 0, box.LineCount, x, y + box.Before);
+                    y += box.Height;
+                    break;
+                case Preserved preserved:
+                    var shown = Ensure(preserved.Shown, width);
+                    shown.Wrap([]);
+                    Place(shown, 0, shown.LineCount, x, y + shown.Before);
+                    y += shown.Height;
+                    break;
+                case Table table:
+                    var shape = Measure(table, width);
+                    var saved = cursor;
+                    cursor = float.MinValue / 2;
+                    for (var rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
+                    {
+                        PlaceRow(table, shape, rowIndex, TableX(table, shape, x, width), y);
+                        y += shape.RowHeights[rowIndex];
+                    }
+                    cursor = saved;
+                    break;
+            }
+        }
+    }
+}

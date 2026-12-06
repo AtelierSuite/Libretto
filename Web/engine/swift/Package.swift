@@ -24,7 +24,7 @@ let package = Package(
         .executableTarget(
             name: "LibrettoWasm",
             dependencies: [
-                .product(name: "LibrettoEngine", package: "Engine"),
+                .product(name: "LibrettoBridge", package: "Engine"),
             ],
             linkerSettings: [
                 // A reactor: no main entry point, just the exported functions.

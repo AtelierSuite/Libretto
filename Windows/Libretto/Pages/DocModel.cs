@@ -1,0 +1,897 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Windows.UI;
+
+namespace Libretto.Pages;
+
+/// A colour for light appearance and its counterpart for dark, as the engine pairs them.
+public readonly record struct Tone(Color Light, Color Dark)
+{
+    public Color For(bool dark) => dark ? Dark : Light;
+
+    public static Tone? Parse(JsonElement parent, string key)
+    {
+        if (!parent.TryGetProperty(key, out var pair) || pair.ValueKind != JsonValueKind.Array || pair.GetArrayLength() < 2) return null;
+        return new Tone(Hex(pair[0].GetString()), Hex(pair[1].GetString()));
+    }
+
+    public static Color Hex(string? text)
+    {
+        var hex = (text ?? "").TrimStart('#');
+        if (hex.Length < 6 || !uint.TryParse(hex[^6..], System.Globalization.NumberStyles.HexNumber, null, out var value)) return Color.FromArgb(255, 0, 0, 0);
+        return Color.FromArgb(255, (byte)(value >> 16), (byte)(value >> 8), (byte)value);
+    }
+}
+
+public sealed class RunLook
+{
+    public string? Family;
+    public double Size = 11;
+    public bool Bold, Italic, Caps, SmallCaps, Outline;
+    public string? Underline;
+    public Tone? UnderlineColor, Highlight, Shade, Color;
+    public int Strike;
+    public string? Vertical;
+    public double Position, Spacing;
+    public string? Stack;
+
+    public static RunLook Parse(JsonElement e)
+    {
+        var look = new RunLook();
+        if (e.TryGetProperty("f", out var f)) look.Stack = f.GetString();
+        look.Family = Fonts.Resolve(look.Stack);
+        if (e.TryGetProperty("z", out var z)) look.Size = z.GetDouble();
+        look.Bold = On(e, "b");
+        look.Italic = On(e, "i");
+        look.Caps = On(e, "caps");
+        look.SmallCaps = On(e, "sc");
+        look.Outline = On(e, "o");
+        if (e.TryGetProperty("u", out var u)) look.Underline = u.GetString();
+        if (e.TryGetProperty("x", out var x)) look.Strike = x.GetInt32();
+        if (e.TryGetProperty("v", out var v)) look.Vertical = v.GetString();
+        if (e.TryGetProperty("pos", out var pos)) look.Position = pos.GetDouble();
+        if (e.TryGetProperty("ls", out var ls)) look.Spacing = ls.GetDouble();
+        look.UnderlineColor = Tone.Parse(e, "uc");
+        look.Highlight = Tone.Parse(e, "hl");
+        look.Shade = Tone.Parse(e, "sd");
+        look.Color = Tone.Parse(e, "c");
+        return look;
+    }
+
+    static bool On(JsonElement e, string key) => e.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.True;
+
+    public RunLook Clone() => (RunLook)MemberwiseClone();
+
+    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Underline}|{UnderlineColor}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}";
+}
+
+public enum RunKind { Text, Tab, Break, Page, Column, Image, Token }
+
+public sealed class Picture
+{
+    public string? Id;
+    public double Width, Height;
+    public string? Object, Text;
+    public Tone? Fill, Line;
+    /// How text goes around it, when it floats: square, tight, through, topAndBottom, behindText, inFrontOfText.
+    public string? Wrap;
+    public string? Align, VerticalAnchor, Side;
+    public double OffsetX, OffsetY;
+    public bool FromPage;
+    public double[] Distances = [0, 0, 9, 9];
+    /// What text keeps clear of when it wraps to the picture's outline: left, top, right, bottom, in points from its corner.
+    public double[][]? Bands;
+    public Chart? Chart;
+    public List<Shape>? Shapes;
+    /// The size the shapes' frames are in, for a group; none when there is one shape filling the picture.
+    public double GroupWidth, GroupHeight;
+    public bool IsDiagram;
+
+    public bool Floats => Wrap != null && Wrap != "inline";
+
+    public static Picture Parse(JsonElement r)
+    {
+        var picture = new Picture
+        {
+            Width = r.GetProperty("w").GetDouble(), Height = r.GetProperty("h").GetDouble(),
+            Id = r.TryGetProperty("id", out var id) ? id.GetString() : null,
+            Object = r.TryGetProperty("obj", out var kind) ? kind.GetString() : null,
+            Text = r.TryGetProperty("text", out var text) ? text.GetString() : null,
+            Fill = Tone.Parse(r, "fill"), Line = Tone.Parse(r, "line"),
+            Wrap = r.TryGetProperty("wrap", out var wrap) ? wrap.GetString() : null,
+            Align = r.TryGetProperty("align", out var align) ? align.GetString() : null,
+            VerticalAnchor = r.TryGetProperty("fa", out var anchor) ? anchor.GetString() : null,
+            Side = r.TryGetProperty("ws", out var side) ? side.GetString() : null,
+            OffsetX = r.TryGetProperty("fx", out var x) ? x.GetDouble() : 0,
+            OffsetY = r.TryGetProperty("fy", out var y) ? y.GetDouble() : 0,
+            FromPage = r.TryGetProperty("fp", out _),
+        };
+        if (r.TryGetProperty("wd", out var distances) && distances.GetArrayLength() == 4) picture.Distances = distances.EnumerateArray().Select(value => value.GetDouble()).ToArray();
+        if (r.TryGetProperty("wb", out var bands)) picture.Bands = bands.EnumerateArray().Select(band => band.EnumerateArray().Select(value => value.GetDouble()).ToArray()).Where(band => band.Length == 4).ToArray();
+        if (r.TryGetProperty("chart", out var chart)) picture.Chart = Chart.Parse(chart);
+        if (r.TryGetProperty("shape", out var shape)) picture.Shapes = [Shape.Parse(shape)];
+        else if (r.TryGetProperty("group", out var group))
+        {
+            picture.GroupWidth = group.GetProperty("w").GetDouble();
+            picture.GroupHeight = group.GetProperty("h").GetDouble();
+            picture.Shapes = group.GetProperty("shapes").EnumerateArray().Select(Shape.Parse).ToList();
+        }
+        else if (r.TryGetProperty("diagram", out var diagram))
+        {
+            picture.IsDiagram = true;
+            picture.Shapes = diagram.EnumerateArray().Select(Shape.Parse).ToList();
+        }
+        return picture;
+    }
+}
+
+/// A chart, from the values the document keeps of it.
+public sealed class Chart
+{
+    public sealed class Series
+    {
+        public string Name = "";
+        public double[] Values = [];
+        public Color? Color;
+        public string? Kind;
+        public Dictionary<int, Color> PointColors = new();
+    }
+
+    public string Kind = "column";
+    public string? Title, Legend;
+    public List<string> Categories = new();
+    public List<Series> AllSeries = new();
+    public bool Stacked;
+
+    public static Chart Parse(JsonElement e)
+    {
+        var chart = new Chart
+        {
+            Kind = e.GetProperty("kind").GetString() ?? "column",
+            Title = e.TryGetProperty("title", out var title) ? title.GetString() : null,
+            Legend = e.TryGetProperty("legend", out var legend) ? legend.GetString() : null,
+            Stacked = e.TryGetProperty("stacked", out var stacked) && stacked.ValueKind == JsonValueKind.True,
+            Categories = e.GetProperty("cats").EnumerateArray().Select(name => name.GetString() ?? "").ToList(),
+        };
+        foreach (var item in e.GetProperty("series").EnumerateArray())
+        {
+            var series = new Series
+            {
+                Name = item.GetProperty("n").GetString() ?? "",
+                Values = item.GetProperty("v").EnumerateArray().Select(value => value.ValueKind == JsonValueKind.Number ? value.GetDouble() : 0).ToArray(),
+                Color = item.TryGetProperty("c", out var color) ? Tone.Hex(color.GetString()) : null,
+                Kind = item.TryGetProperty("k", out var kind) ? kind.GetString() : null,
+            };
+            if (item.TryGetProperty("pc", out var points))
+            {
+                foreach (var point in points.EnumerateObject()) if (int.TryParse(point.Name, out var index)) series.PointColors[index] = Tone.Hex(point.Value.GetString());
+            }
+            chart.AllSeries.Add(series);
+        }
+        return chart;
+    }
+}
+
+public sealed class ShapeRun
+{
+    public string Text = "";
+    public bool Bold, Italic, Underline, Strike;
+    public string? Family;
+    public double? Size;
+    public Color? Color;
+}
+
+public sealed class ShapeParagraph
+{
+    public List<ShapeRun> Runs = new();
+    public string? Align;
+    public double Before, After;
+    public double? LineMultiple;
+}
+
+/// A shape, text box or line as the document describes it.
+public sealed class Shape
+{
+    public string Geometry = "rect", Text = "";
+    public Color? Fill, Line, TextColor;
+    public double FillAlpha = 1, LineAlpha = 1, LineWidth = 1, Rotation;
+    public double[]? Dashes, Frame, Insets, GradientFocus;
+    public bool RoundCaps, IsTextBox, FlipsHorizontally, FlipsVertically, GradientTurns = true, GradientScaled, ShadowTurns;
+    public (string Kind, double Width, double Length)? Start, End;
+    public double? FontSize, GradientAngle;
+    public string? Direction, Anchor, PatternCells;
+    public List<(double Position, Color Color)>? Stops;
+    public Color PatternFore, PatternBack, ShadowColor, GlowColor;
+    public double ShadowBlur, ShadowX, ShadowY, GlowRadius;
+    public bool HasShadow, HasGlow;
+    public double OutlineWidth, OutlineHeight;
+    public List<(char Kind, double[] Values)>? Outline;
+    public List<ShapeParagraph>? Paragraphs;
+
+    public bool IsLine => Outline == null && Geometry is "line" or "straightConnector1" or "bentConnector3" or "curvedConnector3";
+
+    static Color? Hex(JsonElement e, string key, double alpha = 1)
+    {
+        if (!e.TryGetProperty(key, out var value) || value.GetString() is not { } text) return null;
+        var color = Tone.Hex(text);
+        return Windows.UI.Color.FromArgb((byte)Math.Round(Math.Clamp(alpha, 0, 1) * 255), color.R, color.G, color.B);
+    }
+
+    static double Number(JsonElement e, string key, double fallback = 0) => e.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : fallback;
+
+    static double[]? Numbers(JsonElement e, string key) =>
+        e.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Array ? value.EnumerateArray().Select(item => item.GetDouble()).ToArray() : null;
+
+    static bool Flag(JsonElement e, string key) => e.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.False;
+
+    static (string, double, double)? Head(JsonElement e, string key) =>
+        e.TryGetProperty(key, out var head) ? (head.GetProperty("k").GetString() ?? "arrow", Number(head, "w", 3), Number(head, "l", 3)) : null;
+
+    public static Shape Parse(JsonElement e)
+    {
+        var shape = new Shape
+        {
+            Geometry = e.TryGetProperty("g", out var geometry) ? geometry.GetString() ?? "rect" : "rect",
+            Text = e.TryGetProperty("text", out var text) ? text.GetString() ?? "" : "",
+            FillAlpha = Number(e, "fa", 1), LineAlpha = Number(e, "la", 1), LineWidth = Number(e, "lw", 1), Rotation = Number(e, "rot"),
+            Dashes = Numbers(e, "dash"), Frame = Numbers(e, "frame"), Insets = Numbers(e, "ti"),
+            RoundCaps = Flag(e, "caps"), IsTextBox = Flag(e, "tb"), FlipsHorizontally = Flag(e, "fh"), FlipsVertically = Flag(e, "fv"),
+            Start = Head(e, "ls"), End = Head(e, "le"),
+            FontSize = e.TryGetProperty("fs", out var size) ? size.GetDouble() : null,
+            Direction = e.TryGetProperty("td", out var direction) ? direction.GetString() : null,
+            Anchor = e.TryGetProperty("ta", out var anchor) ? anchor.GetString() : null,
+        };
+        shape.Fill = Hex(e, "fill", shape.FillAlpha);
+        shape.Line = Hex(e, "line", shape.LineAlpha);
+        shape.TextColor = Hex(e, "tc");
+        if (e.TryGetProperty("grad", out var gradient))
+        {
+            shape.Stops = gradient.GetProperty("stops").EnumerateArray().Select(stop =>
+            {
+                var color = Tone.Hex(stop[1].GetString());
+                return (stop[0].GetDouble(), Windows.UI.Color.FromArgb((byte)Math.Round(Math.Clamp(stop[2].GetDouble(), 0, 1) * 255), color.R, color.G, color.B));
+            }).ToList();
+            shape.GradientTurns = Flag(gradient, "turns");
+            if (Numbers(gradient, "lin") is { Length: 2 } linear)
+            {
+                shape.GradientAngle = linear[0];
+                shape.GradientScaled = linear[1] != 0;
+            }
+            shape.GradientFocus = Numbers(gradient, "path");
+        }
+        if (e.TryGetProperty("pat", out var pattern))
+        {
+            shape.PatternCells = pattern.GetProperty("cells").GetString();
+            shape.PatternFore = Hex(pattern, "fg") ?? default;
+            shape.PatternBack = Hex(pattern, "bg") ?? default;
+        }
+        if (e.TryGetProperty("shadow", out var shadow))
+        {
+            shape.HasShadow = true;
+            shape.ShadowBlur = Number(shadow, "b");
+            shape.ShadowX = Number(shadow, "x");
+            shape.ShadowY = Number(shadow, "y");
+            shape.ShadowColor = Hex(shadow, "c", Number(shadow, "a", 1)) ?? default;
+            shape.ShadowTurns = Flag(shadow, "t");
+        }
+        if (e.TryGetProperty("glow", out var glow))
+        {
+            shape.HasGlow = true;
+            shape.GlowRadius = Number(glow, "r");
+            shape.GlowColor = Hex(glow, "c", Number(glow, "a", 1)) ?? default;
+        }
+        if (e.TryGetProperty("outline", out var outline))
+        {
+            shape.OutlineWidth = Number(outline, "w");
+            shape.OutlineHeight = Number(outline, "h");
+            shape.Outline = outline.GetProperty("e").EnumerateArray().Select(element =>
+                ((element[0].GetString() ?? "Z")[0], element.EnumerateArray().Skip(1).Select(value => value.GetDouble()).ToArray())).ToList();
+        }
+        if (e.TryGetProperty("paras", out var paragraphs))
+        {
+            shape.Paragraphs = paragraphs.EnumerateArray().Select(paragraph => new ShapeParagraph
+            {
+                Align = paragraph.TryGetProperty("al", out var align) ? align.GetString() : null,
+                Before = Number(paragraph, "sb"), After = Number(paragraph, "sa"),
+                LineMultiple = paragraph.TryGetProperty("lh", out var multiple) ? multiple.GetDouble() : null,
+                Runs = paragraph.GetProperty("runs").EnumerateArray().Select(run => new ShapeRun
+                {
+                    Text = run.GetProperty("t").GetString() ?? "",
+                    Bold = Flag(run, "b"), Italic = Flag(run, "i"), Underline = Flag(run, "u"), Strike = Flag(run, "x"),
+                    Family = run.TryGetProperty("f", out var family) ? family.GetString() : null,
+                    Size = run.TryGetProperty("z", out var points) ? points.GetDouble() : null,
+                    Color = Hex(run, "c"),
+                }).ToList(),
+            }).ToList();
+        }
+        return shape;
+    }
+}
+
+public sealed class Run
+{
+    public int? Reference;
+    public int[]? Markers;
+    public int Style;
+    public RunKind Kind;
+    public string Text = "";
+    public JsonObject? Patch;
+    public string? Link, Revision, RevisionAuthor;
+    /// A change this session made while changes were tracked, which the engine has yet to hear of.
+    public string? Track;
+    /// The link is one the engine has yet to hear of.
+    public bool LinkChanged;
+    public Picture? Picture;
+    /// The token's text as the engine drew it, by which it knows it untouched.
+    public string? TokenText;
+    /// Typed by the input method and not yet settled.
+    public bool Composing;
+
+    public int Length => Kind is RunKind.Text or RunKind.Token ? Text.Length : 1;
+
+    public Run Clone() => new()
+    {
+        Reference = Reference, Markers = null, Style = Style, Kind = Kind, Text = Text, Patch = (JsonObject?)Patch?.DeepClone(),
+        Link = Link, Revision = Revision, RevisionAuthor = RevisionAuthor, Track = Track, LinkChanged = LinkChanged, Picture = Picture,
+        TokenText = TokenText,
+    };
+
+    public JsonObject Json()
+    {
+        var json = new JsonObject();
+        if (Reference is { } reference) json["r"] = reference;
+        if (Markers != null) json["m"] = new JsonArray(Markers.Select(marker => (JsonNode)marker).ToArray());
+        if (Patch != null) json["p"] = Patch.DeepClone();
+        if (Track != null) json["rv"] = Track;
+        if (LinkChanged) json["href"] = Link ?? "";
+        switch (Kind)
+        {
+            case RunKind.Text: json["t"] = Text; break;
+            case RunKind.Tab: json["k"] = "tab"; break;
+            case RunKind.Break: json["k"] = "br"; break;
+            case RunKind.Page: json["k"] = "page"; break;
+            case RunKind.Column: json["k"] = "col"; break;
+            case RunKind.Image: json["k"] = "img"; break;
+            case RunKind.Token:
+                json["k"] = "tok";
+                json["t"] = Text;
+                json["same"] = true;
+                break;
+        }
+        return json;
+    }
+}
+
+public abstract class Block
+{
+    public string Id = "";
+    public List<Block>? Container;
+    public TableCell? Cell;
+    public bool Dirty;
+
+    public abstract JsonObject Json();
+
+    /// What the engine reads back: the block's ID alone where nothing in it changed.
+    public JsonObject EditJson() => Dirty ? Json() : new JsonObject { ["id"] = Id };
+
+    public void Touch()
+    {
+        Dirty = true;
+        for (var cell = Cell; cell != null; cell = cell.Table.Cell) cell.Table.Dirty = true;
+    }
+}
+
+public sealed class ParagraphLook
+{
+    public string Align = "left";
+    public double Left, Right, First, Before, After;
+    public double? LineMultiple, LineExact, LineAtLeast;
+    public bool ListItem;
+    public Tone? Background;
+    public Dictionary<char, (double Width, Tone Color, double Space)>? Borders;
+    public string Raw = "";
+
+    public static ParagraphLook Parse(JsonElement e)
+    {
+        var look = new ParagraphLook { Raw = e.GetRawText() };
+        if (e.TryGetProperty("a", out var a)) look.Align = a.GetString() ?? "left";
+        look.Left = Number(e, "il");
+        look.Right = Number(e, "ir");
+        look.First = Number(e, "fi");
+        look.Before = Number(e, "sb");
+        look.After = Number(e, "sa");
+        if (e.TryGetProperty("lm", out var lm)) look.LineMultiple = lm.GetDouble();
+        if (e.TryGetProperty("le", out var le)) look.LineExact = le.GetDouble();
+        if (e.TryGetProperty("ll", out var ll)) look.LineAtLeast = ll.GetDouble();
+        look.ListItem = e.TryGetProperty("li", out var li) && li.ValueKind == JsonValueKind.True;
+        look.Background = Tone.Parse(e, "bg");
+        if (e.TryGetProperty("bd", out var borders))
+        {
+            look.Borders = new();
+            foreach (var edge in borders.EnumerateObject())
+            {
+                look.Borders[edge.Name[0]] = (edge.Value.GetProperty("w").GetDouble(), Tone.Parse(edge.Value, "c") ?? default, edge.Value.GetProperty("p").GetDouble());
+            }
+        }
+        return look;
+    }
+
+    static double Number(JsonElement e, string key) => e.TryGetProperty(key, out var value) ? value.GetDouble() : 0;
+}
+
+public sealed class Paragraph : Block
+{
+    /// The paragraph this one was split from, until the engine has been told of it.
+    public string? Origin;
+    public ParagraphLook Look = new();
+    public string? Label;
+    public int LabelStyle;
+    public string? StyleId;
+    public int Heading;
+    public bool PageBreakBefore, KeepNext;
+    public string? SectionBreak;
+    public List<Run> Runs = new();
+    public int[]? Markers;
+    /// The paragraph's mark, when it is a tracked change: who made it, and what the engine has yet to hear of it ("" for no longer one).
+    public string? MarkRevision, MarkAuthor, MarkTrack;
+    public ParagraphBox? Box;
+    /// Colours over the text, for source code: start, length, colour.
+    public List<(int Start, int Length, Color Color)>? Tints;
+
+    public int Length => Runs.Sum(run => run.Length);
+    public bool EndsInPageBreak => Runs.Count > 0 && Runs[^1].Kind == RunKind.Page;
+
+    public string Text
+    {
+        get
+        {
+            var builder = new StringBuilder();
+            foreach (var run in Runs) builder.Append(run.Kind switch
+            {
+                RunKind.Text or RunKind.Token => run.Text,
+                RunKind.Tab => "\t",
+                RunKind.Break => "\u2028",
+                _ => "\uFFFC",
+            });
+            return builder.ToString();
+        }
+    }
+
+    public void Changed()
+    {
+        Box = null;
+        Touch();
+    }
+
+    public override JsonObject Json()
+    {
+        var json = new JsonObject { ["k"] = "p", ["r"] = new JsonArray(Runs.Select(run => (JsonNode)run.Json()).ToArray()) };
+        if (Origin != null)
+        {
+            json["id"] = Origin;
+            json["nid"] = Id;
+        }
+        else
+        {
+            json["id"] = Id;
+        }
+        if (Markers != null) json["m"] = new JsonArray(Markers.Select(marker => (JsonNode)marker).ToArray());
+        if (MarkTrack != null) json["mrv"] = MarkTrack;
+        return json;
+    }
+
+    /// The run holding the unit at `offset`, and how far into it. At a boundary, the run before unless `after`.
+    public (int Index, int Inside) Locate(int offset, bool after = false)
+    {
+        var start = 0;
+        for (var index = 0; index < Runs.Count; index++)
+        {
+            var length = Runs[index].Length;
+            if (offset < start + length || (!after && offset == start + length && length > 0) || index == Runs.Count - 1)
+            {
+                return (index, Math.Clamp(offset - start, 0, length));
+            }
+            start += length;
+        }
+        return (-1, 0);
+    }
+
+    /// Makes `offset` a boundary between runs, and returns the index of the run that starts there.
+    public int SplitAt(int offset)
+    {
+        var start = 0;
+        for (var index = 0; index < Runs.Count; index++)
+        {
+            var run = Runs[index];
+            if (offset == start) return index;
+            if (offset < start + run.Length)
+            {
+                // Only text divides; a field cut in two is text from then on.
+                var inside = offset - start;
+                var tail = run.Clone();
+                tail.Kind = RunKind.Text;
+                tail.Text = run.Text[inside..];
+                run.Kind = RunKind.Text;
+                run.Text = run.Text[..inside];
+                Runs.Insert(index + 1, tail);
+                return index + 1;
+            }
+            start += run.Length;
+        }
+        return Runs.Count;
+    }
+
+    public void Delete(int from, int to)
+    {
+        if (to <= from) return;
+        var first = SplitAt(from);
+        var last = SplitAt(to);
+        // What shows nothing, such as a field's own code, isn't deleted by deleting what follows it.
+        while (first < last && Runs[first].Length == 0) first++;
+        var markers = Runs.Skip(first).Take(last - first).SelectMany(run => run.Markers ?? []).ToArray();
+        var emptied = last > first && Runs.Count == last - first ? Runs[first].Clone() : null;
+        Runs.RemoveRange(first, last - first);
+        if (emptied != null) Runs.Add(Hollow(emptied));
+        if (markers.Length > 0)
+        {
+            // What the removed text carried, such as a bookmark, stays where it was.
+            if (first < Runs.Count) Runs[first].Markers = [.. markers, .. Runs[first].Markers ?? []];
+            else Markers = [.. markers, .. Markers ?? []];
+        }
+        Changed();
+    }
+
+    /// A run with nothing in it, which keeps the look of the text that was there for what is typed next.
+    public static Run Hollow(Run like)
+    {
+        var run = like.Clone();
+        run.Kind = RunKind.Text;
+        run.Text = "";
+        run.Picture = null;
+        run.Link = null;
+        return run;
+    }
+
+    /// Puts text in at `offset`, in the look of the text it lands in, or of `typing` when given.
+    public void Insert(int offset, string text, Run? typing = null, bool composing = false)
+    {
+        if (text.Length == 0) return;
+        if (typing == null && !composing && Runs.Count > 0)
+        {
+            var (index, inside) = Locate(offset);
+            var run = Runs[index];
+            if (run.Kind == RunKind.Text && !run.Composing)
+            {
+                run.Text = run.Text.Insert(inside, text);
+                Changed();
+                return;
+            }
+        }
+        var at = SplitAt(offset);
+        var template = typing ?? (at > 0 ? Runs[at - 1] : at < Runs.Count ? Runs[at] : null);
+        var inserted = template?.Clone() ?? new Run();
+        inserted.Kind = RunKind.Text;
+        inserted.Text = text;
+        inserted.Picture = null;
+        inserted.Composing = composing;
+        Runs.Insert(at, inserted);
+        Changed();
+    }
+
+    public void InsertRun(int offset, Run run)
+    {
+        Runs.Insert(SplitAt(offset), run);
+        Changed();
+    }
+
+    /// The run whose look text typed at `offset` takes.
+    public Run? RunAt(int offset)
+    {
+        if (Runs.Count == 0) return null;
+        var (index, _) = Locate(offset);
+        return Runs[index];
+    }
+}
+
+public sealed class TableCell
+{
+    public string Id = "";
+    public Table Table = null!;
+    public List<Block> Blocks = new();
+    public int Span = 1;
+    public string? Merge;
+    public Tone? Background;
+}
+
+public sealed class TableRow
+{
+    public string Id = "";
+    public bool Header;
+    public double? Height, ExactHeight;
+    public List<TableCell> Cells = new();
+}
+
+public sealed class Table : Block
+{
+    public double[] Columns = [];
+    public bool Borders;
+    public Tone? BorderColor;
+    public string? Align;
+    public double Indent;
+    public List<TableRow> Rows = new();
+
+    public override JsonObject Json() => new()
+    {
+        ["k"] = "t", ["id"] = Id,
+        ["rows"] = new JsonArray(Rows.Select(row => (JsonNode)new JsonObject
+        {
+            ["id"] = row.Id,
+            ["c"] = new JsonArray(row.Cells.Select(cell => (JsonNode)new JsonObject
+            {
+                ["id"] = cell.Id,
+                ["b"] = new JsonArray(cell.Blocks.Select(block => (JsonNode)block.EditJson()).ToArray()),
+            }).ToArray()),
+        }).ToArray()),
+    };
+}
+
+public sealed class Preserved : Block
+{
+    public Paragraph Shown = new();
+
+    public override JsonObject Json() => new() { ["k"] = "x", ["id"] = Id };
+}
+
+public sealed class Section
+{
+    public double Width = 612, Height = 792, Top = 72, Bottom = 72, Left = 72, Right = 72, HeaderDistance = 36, FooterDistance = 36;
+    public string Start = "nextPage";
+    public bool TitlePage;
+    public string? NumberFormat;
+    public int? NumberStart;
+    public Dictionary<string, (string Text, string Align)> Headers = new(), Footers = new();
+
+    public static Section Parse(JsonElement e)
+    {
+        var section = new Section
+        {
+            Width = e.GetProperty("w").GetDouble(), Height = e.GetProperty("h").GetDouble(),
+            Top = e.GetProperty("mt").GetDouble(), Bottom = e.GetProperty("mb").GetDouble(),
+            Left = e.GetProperty("ml").GetDouble(), Right = e.GetProperty("mr").GetDouble(),
+            HeaderDistance = e.GetProperty("hd").GetDouble(), FooterDistance = e.GetProperty("fd").GetDouble(),
+            Start = e.GetProperty("start").GetString() ?? "nextPage",
+            TitlePage = e.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.True,
+        };
+        if (e.TryGetProperty("nf", out var format)) section.NumberFormat = format.GetString();
+        if (e.TryGetProperty("ns", out var start)) section.NumberStart = start.GetInt32();
+        foreach (var (key, into) in new[] { ("head", section.Headers), ("foot", section.Footers) })
+        {
+            if (!e.TryGetProperty(key, out var parts) || parts.ValueKind != JsonValueKind.Object) continue;
+            foreach (var part in parts.EnumerateObject())
+            {
+                into[part.Name] = (part.Value.GetProperty("t").GetString() ?? "", part.Value.GetProperty("a").GetString() ?? "left");
+            }
+        }
+        return section;
+    }
+}
+
+/// The document as the engine last drew it, with what has been typed since.
+public sealed class DocModel
+{
+    public List<Block> Blocks = new();
+    public List<RunLook> Looks = new();
+    public List<Section> Sections = new();
+    public bool EvenAndOdd;
+    public ParagraphLook DefaultParagraph = new();
+    public int DefaultRun;
+    /// Plain text or source code: one paragraph a line, no pages.
+    public bool IsCode;
+    readonly Dictionary<string, int> lookIndex = new();
+
+    public static DocModel Parse(JsonElement e)
+    {
+        var doc = new DocModel();
+        foreach (var look in e.GetProperty("runStyles").EnumerateArray()) doc.Looks.Add(RunLook.Parse(look));
+        foreach (var section in e.GetProperty("sections").EnumerateArray()) doc.Sections.Add(Section.Parse(section));
+        doc.EvenAndOdd = e.TryGetProperty("evenAndOdd", out var even) && even.ValueKind == JsonValueKind.True;
+        if (e.TryGetProperty("defaults", out var defaults))
+        {
+            doc.DefaultParagraph = ParagraphLook.Parse(defaults.GetProperty("s"));
+            doc.DefaultRun = defaults.GetProperty("r").GetInt32();
+        }
+        foreach (var block in e.GetProperty("blocks").EnumerateArray()) doc.Blocks.Add(doc.ParseBlock(block, doc.Blocks, null));
+        if (doc.Blocks.Count == 0) doc.Blocks.Add(new Paragraph { Id = Guid.NewGuid().ToString().ToUpperInvariant(), Container = doc.Blocks });
+        return doc;
+    }
+
+    Block ParseBlock(JsonElement e, List<Block> container, TableCell? cell)
+    {
+        var id = e.GetProperty("id").GetString() ?? "";
+        switch (e.GetProperty("k").GetString())
+        {
+            case "t":
+                var table = new Table { Id = id, Container = container, Cell = cell };
+                table.Columns = e.GetProperty("w").EnumerateArray().Select(width => width.GetDouble()).ToArray();
+                table.Borders = e.GetProperty("b").GetBoolean();
+                table.BorderColor = Tone.Parse(e, "bc");
+                if (e.TryGetProperty("a", out var align)) table.Align = align.GetString();
+                if (e.TryGetProperty("in", out var indent)) table.Indent = indent.GetDouble();
+                foreach (var rowJson in e.GetProperty("rows").EnumerateArray())
+                {
+                    var row = new TableRow { Id = rowJson.GetProperty("id").GetString() ?? "" };
+                    row.Header = rowJson.TryGetProperty("hd", out _);
+                    if (rowJson.TryGetProperty("h", out var height)) row.Height = height.GetDouble();
+                    if (rowJson.TryGetProperty("hx", out var exact)) row.ExactHeight = exact.GetDouble();
+                    foreach (var cellJson in rowJson.GetProperty("c").EnumerateArray())
+                    {
+                        var tableCell = new TableCell { Id = cellJson.GetProperty("id").GetString() ?? "", Table = table };
+                        if (cellJson.TryGetProperty("span", out var span)) tableCell.Span = span.GetInt32();
+                        if (cellJson.TryGetProperty("vm", out var merge)) tableCell.Merge = merge.GetString();
+                        tableCell.Background = Tone.Parse(cellJson, "bg");
+                        foreach (var inner in cellJson.GetProperty("b").EnumerateArray())
+                        {
+                            tableCell.Blocks.Add(ParseBlock(inner, tableCell.Blocks, tableCell));
+                        }
+                        row.Cells.Add(tableCell);
+                    }
+                    table.Rows.Add(row);
+                }
+                return table;
+            case "x":
+                var preserved = new Preserved { Id = id, Container = container, Cell = cell };
+                preserved.Shown.Runs.Add(new Run { Text = e.GetProperty("t").GetString() ?? "", Style = DefaultRun });
+                preserved.Shown.Look = DefaultParagraph;
+                return preserved;
+            default:
+                return ParseParagraph(e, id, container, cell);
+        }
+    }
+
+    Paragraph ParseParagraph(JsonElement e, string id, List<Block> container, TableCell? cell)
+    {
+        var paragraph = new Paragraph { Id = id, Container = container, Cell = cell };
+        paragraph.Look = ParagraphLook.Parse(e.GetProperty("s"));
+        if (e.TryGetProperty("l", out var label)) paragraph.Label = label.GetString();
+        if (e.TryGetProperty("ls", out var labelStyle)) paragraph.LabelStyle = labelStyle.GetInt32();
+        if (e.TryGetProperty("st", out var style)) paragraph.StyleId = style.GetString();
+        if (e.TryGetProperty("h", out var heading)) paragraph.Heading = heading.GetInt32();
+        paragraph.PageBreakBefore = e.TryGetProperty("pb", out _);
+        paragraph.KeepNext = e.TryGetProperty("kn", out _);
+        if (e.TryGetProperty("sb", out var section)) paragraph.SectionBreak = section.GetString();
+        if (e.TryGetProperty("rev", out var mark))
+        {
+            paragraph.MarkRevision = mark.GetProperty("k").GetString();
+            paragraph.MarkAuthor = mark.TryGetProperty("a", out var who) ? who.GetString() : null;
+        }
+        if (e.TryGetProperty("m", out var trailing)) paragraph.Markers = trailing.EnumerateArray().Select(marker => marker.GetInt32()).ToArray();
+        foreach (var r in e.GetProperty("r").EnumerateArray())
+        {
+            var run = new Run { Reference = r.GetProperty("r").GetInt32(), Style = r.GetProperty("s").GetInt32() };
+            if (r.TryGetProperty("m", out var markers)) run.Markers = markers.EnumerateArray().Select(marker => marker.GetInt32()).ToArray();
+            if (r.TryGetProperty("t", out var text)) run.Text = text.GetString() ?? "";
+            if (r.TryGetProperty("href", out var link)) run.Link = link.GetString();
+            if (r.TryGetProperty("rev", out var revision))
+            {
+                run.Revision = revision.GetProperty("k").GetString();
+                run.RevisionAuthor = revision.TryGetProperty("a", out var author) ? author.GetString() : null;
+            }
+            run.Kind = (r.TryGetProperty("k", out var kind) ? kind.GetString() : null) switch
+            {
+                "tab" => RunKind.Tab, "br" => RunKind.Break, "page" => RunKind.Page, "col" => RunKind.Column,
+                "img" => RunKind.Image, "tok" => RunKind.Token, _ => RunKind.Text,
+            };
+            if (run.Kind == RunKind.Token)
+            {
+                run.TokenText = run.Text;
+            }
+            if (run.Kind == RunKind.Image)
+            {
+                run.Picture = Picture.Parse(r);
+            }
+            paragraph.Runs.Add(run);
+        }
+        return paragraph;
+    }
+
+    /// The index of a look like `look`, adding it if the document has none.
+    public int LookIndex(RunLook look)
+    {
+        if (lookIndex.Count == 0) for (var index = 0; index < Looks.Count; index++) lookIndex.TryAdd(Looks[index].Key, index);
+        if (lookIndex.TryGetValue(look.Key, out var found)) return found;
+        Looks.Add(look);
+        lookIndex[look.Key] = Looks.Count - 1;
+        return Looks.Count - 1;
+    }
+
+    /// Every paragraph that can be typed in, in reading order.
+    public List<Paragraph> Flatten()
+    {
+        var result = new List<Paragraph>();
+        void Visit(List<Block> blocks)
+        {
+            foreach (var block in blocks)
+            {
+                if (block is Paragraph paragraph) result.Add(paragraph);
+                else if (block is Table table) foreach (var row in table.Rows) foreach (var cell in row.Cells) Visit(cell.Blocks);
+            }
+        }
+        Visit(Blocks);
+        return result;
+    }
+
+    /// What changed since the engine last heard, as its `edit` command reads it.
+    public JsonArray EditBlocks()
+    {
+        var blocks = new JsonArray(Blocks.Select(block => (JsonNode)block.EditJson()).ToArray());
+        void Settle(List<Block> list)
+        {
+            foreach (var block in list)
+            {
+                block.Dirty = false;
+                if (block is Paragraph paragraph) paragraph.Origin = null;
+                else if (block is Table table) foreach (var row in table.Rows) foreach (var cell in row.Cells) Settle(cell.Blocks);
+            }
+        }
+        Settle(Blocks);
+        return blocks;
+    }
+}
+
+public static class Fonts
+{
+    static HashSet<string>? installed;
+    static readonly Dictionary<string, string?> resolved = new();
+
+    static readonly Dictionary<string, string[]> Substitutes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Helvetica"] = ["Arial"], ["Helvetica Neue"] = ["Arial"], ["Times"] = ["Times New Roman"], ["Courier"] = ["Courier New"],
+        ["Menlo"] = ["Consolas"], ["Monaco"] = ["Consolas"], ["SF Mono"] = ["Consolas"], ["Palatino"] = ["Palatino Linotype"],
+        ["Hiragino Sans"] = ["Yu Gothic"], ["Hiragino Kaku Gothic ProN"] = ["Yu Gothic"], ["Hiragino Mincho ProN"] = ["Yu Mincho"],
+        ["PingFang SC"] = ["Microsoft YaHei"], ["PingFang TC"] = ["Microsoft JhengHei"], ["Apple SD Gothic Neo"] = ["Malgun Gothic"],
+        ["Carlito"] = ["Calibri"], ["Caladea"] = ["Cambria"], ["Liberation Serif"] = ["Times New Roman"],
+        ["Liberation Sans"] = ["Arial"], ["Liberation Mono"] = ["Courier New"],
+        ["serif"] = ["Times New Roman"], ["monospace"] = ["Consolas"], ["sans-serif"] = ["Segoe UI"], ["system-ui"] = ["Segoe UI"],
+    };
+
+    public static IEnumerable<string> Installed
+    {
+        get
+        {
+            Load();
+            return installed!.OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase);
+        }
+    }
+
+    static void Load()
+    {
+        if (installed != null) return;
+        installed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var name in Microsoft.Graphics.Canvas.Text.CanvasTextFormat.GetSystemFontFamilies()) installed.Add(name);
+        }
+        catch
+        {
+        }
+    }
+
+    /// The first installed family in a CSS font stack, or what stands in for it here.
+    public static string? Resolve(string? stack)
+    {
+        if (string.IsNullOrEmpty(stack)) return null;
+        if (resolved.TryGetValue(stack, out var known)) return known;
+        Load();
+        string? result = null;
+        foreach (var part in stack.Split(','))
+        {
+            var name = part.Trim().Trim('"');
+            if (name.Length == 0) continue;
+            if (installed!.Contains(name)) { result = name; break; }
+            if (Substitutes.TryGetValue(name, out var stand) && stand.FirstOrDefault(installed.Contains) is { } substitute) { result = substitute; break; }
+        }
+        resolved[stack] = result;
+        return result;
+    }
+}

@@ -29,6 +29,8 @@ final class WebSession {
     private var redoStack: [WordDocument] = []
     /// When typing last added an undo step, so that a run of typing undoes as one.
     private var lastTypingStep: Date?
+    /// When this session's tracked changes are dated, so that they run together.
+    private let revisionDate = Reviewer.now
 
     /// Counts edits, so the page knows to draw again and to autosave.
     private(set) var contentVersion = 0
@@ -122,12 +124,15 @@ final class WebSession {
     /// Typing joins the undo step of the typing before it, unless `newStep`
     /// says this edit starts one: the page says so after a Return, a paste or
     /// a move of the caret elsewhere.
-    func edit(_ blocks: [[String: Any]], newStep: Bool = false) {
+    func edit(_ blocks: [[String: Any]], newStep: Bool = false, author: String? = nil) {
         var originals: [UUID: Block] = [:]
         var rows: [UUID: TableRow] = [:]
         var cells: [UUID: TableCell] = [:]
         Self.index(document.body, blocks: &originals, rows: &rows, cells: &cells)
-        var reader = Reader(references: references, originals: originals, rows: rows, cells: cells)
+        var reader = Reader(
+            references: references, originals: originals, rows: rows, cells: cells, package: document.package,
+            linkStyleID: linkStyleID, author: author ?? Reviewer.name, date: revisionDate
+        )
         var body = reader.blocks(blocks)
         if body.isEmpty { body = [.paragraph(Paragraph())] }
         // A table must be followed by a paragraph, which Word insists on.
@@ -136,6 +141,7 @@ final class WebSession {
         if newStep { lastTypingStep = nil }
         recordUndo(typing: true)
         document.body = body
+        if reader.package != document.package { document.package = reader.package }
         changed()
     }
 
@@ -163,6 +169,34 @@ final class WebSession {
         let cells: [UUID: TableCell]
         /// Markers already placed: a run the browser split carries its markers twice.
         var placedMarkers: Set<Int> = []
+        /// Who typed what the page marks as a tracked change, and when.
+        var author: String?
+        var date: String?
+        /// The package, which links pasted in are added to.
+        var package: DocumentPackage
+        var linkStyleID: String?
+        private var links: [String: Hyperlink] = [:]
+
+        init(
+            references: [Inline], originals: [UUID: Block], rows: [UUID: TableRow], cells: [UUID: TableCell],
+            package: DocumentPackage, linkStyleID: String? = nil, author: String? = nil, date: String? = nil
+        ) {
+            self.references = references
+            self.originals = originals
+            self.rows = rows
+            self.cells = cells
+            self.package = package
+            self.linkStyleID = linkStyleID
+            self.author = author
+            self.date = date
+        }
+
+        private mutating func hyperlink(to address: String) -> Hyperlink {
+            if let known = links[address] { return known }
+            let link = WebSession.hyperlink(to: address, in: &package)
+            links[address] = link
+            return link
+        }
 
         mutating func blocks(_ list: [[String: Any]]) -> [Block] {
             Self.uniquing(list.compactMap { block($0) })
@@ -208,6 +242,17 @@ final class WebSession {
             } else {
                 paragraph = Paragraph()
             }
+            // A host that keeps its own paragraphs names the ones it splits off itself.
+            if let newID = (json["nid"] as? String).flatMap(UUID.init(uuidString:)) {
+                paragraph = paragraph.splitCopy()
+                paragraph.id = newID
+                paragraph.markRevision = nil
+            }
+            // The paragraph's mark, put in or taken out while changes were tracked; empty for neither.
+            if let mark = json["mrv"] as? String {
+                paragraph.markRevision = mark.isEmpty ? nil
+                    : Revision(kind: mark == "del" ? .deletion : .insertion, author: author, date: date)
+            }
             var inlines: [Inline] = []
             var last: Inline?
             for run in json["r"] as? [[String: Any]] ?? [] {
@@ -217,6 +262,17 @@ final class WebSession {
                 let reference = (run["r"] as? Int).flatMap { references.indices.contains($0) ? references[$0] : nil }
                 var template = reference ?? last ?? Inline(.text(""))
                 if let patch = run["p"] as? [String: Any] { Self.apply(patch, to: &template.format.style) }
+                if let mark = run["rv"] as? String {
+                    template.revision = Revision(kind: mark == "del" ? .deletion : .insertion, author: author, date: date)
+                }
+                if let address = run["href"] as? String {
+                    if address.isEmpty {
+                        template.hyperlink = nil
+                    } else {
+                        template.hyperlink = hyperlink(to: address)
+                        if let linkStyleID { template.format.style.characterStyleID = linkStyleID }
+                    }
+                }
                 let kind = run["k"] as? String
                 let text = run["t"] as? String ?? ""
                 switch kind {
@@ -616,9 +672,10 @@ final class WebSession {
         recordUndo()
         Self.mapParagraphs(in: &document.body) { paragraph in
             guard paragraph.id == position.paragraph else { return }
-            var (inlines, selected) = split(paragraph.inlines, at: position.offset..<position.offset)
-            let format = (selected.lowerBound > 0 ? inlines[selected.lowerBound - 1].format : inlines.first?.format) ?? RunFormat()
-            inlines.insert(Inline(.image(image), format: format), at: selected.lowerBound)
+            var inlines = paragraph.inlines
+            let index = cut(&inlines, at: position.offset)
+            let format = (index > 0 ? inlines[index - 1].format : inlines.first?.format) ?? RunFormat()
+            inlines.insert(Inline(.image(image), format: format), at: index)
             paragraph.inlines = InlineNormalizer.normalized(inlines)
         }
         changed()
@@ -660,7 +717,341 @@ final class WebSession {
         editTable(containing: cellID) { table, _, _ in table.rows = [] }
     }
 
+    /// Divides the text at `offset` and returns the index of the inline that
+    /// starts there: before the markers at that place, or after them.
+    private func cut(_ inlines: inout [Inline], at offset: Int, afterMarkers: Bool = false) -> Int {
+        var location = 0
+        var index = 0
+        while index < inlines.count {
+            let inline = inlines[index]
+            let length = length(of: inline)
+            if length == 0 {
+                if location == offset, !afterMarkers { return index }
+                index += 1
+                continue
+            }
+            if offset <= location { return index }
+            if offset < location + length, case .text(let text) = inline.content {
+                let utf16 = Array(text.utf16)
+                var head = inline
+                var tail = inline
+                head.content = .text(String(decoding: utf16[..<(offset - location)], as: UTF16.self))
+                tail.content = .text(String(decoding: utf16[(offset - location)...], as: UTF16.self))
+                inlines.replaceSubrange(index...index, with: [head, tail])
+                return index + 1
+            }
+            location += length
+            index += 1
+        }
+        return inlines.count
+    }
+
+    /// Two places in reading order.
+    private func ordered(_ first: TextPosition, _ second: TextPosition) -> (TextPosition, TextPosition) {
+        if first.paragraph == second.paragraph {
+            return first.offset <= second.offset ? (first, second) : (second, first)
+        }
+        var order: [UUID] = []
+        Self.forEachParagraph(in: document.body) { order.append($0.id) }
+        let a = order.firstIndex(of: first.paragraph) ?? 0
+        let b = order.firstIndex(of: second.paragraph) ?? 0
+        return a <= b ? (first, second) : (second, first)
+    }
+
+    // MARK: - Links
+
+    private var linkStyleID: String? {
+        document.styles.styles.values.first { $0.kind == .character && $0.name == "Hyperlink" }?.id
+    }
+
+    /// An address as typed, as the link Word reads: a bookmark for `#name`,
+    /// mail for an address with `@`, the web for the rest.
+    static func hyperlink(to address: String, in package: inout DocumentPackage) -> Hyperlink {
+        let trimmed = address.trimmed
+        if trimmed.hasPrefix("#") {
+            let anchor = String(trimmed.dropFirst())
+            return Hyperlink(
+                relationshipID: nil, anchor: anchor, url: nil,
+                attributesXML: " w:anchor=\"\(XMLLite.escape(anchor))\" w:history=\"1\""
+            )
+        }
+        var target = "https://" + trimmed
+        if trimmed.range(of: #"^[A-Za-z][A-Za-z0-9+.\-]*:"#, options: .regularExpression) != nil {
+            target = trimmed
+        } else if trimmed.contains("@"), !trimmed.contains("/") {
+            target = "mailto:" + trimmed
+        }
+        let id = package.unusedRelationshipID()
+        package.addedLinks[id] = target
+        return Hyperlink(relationshipID: id, anchor: nil, url: URL(string: target), attributesXML: " r:id=\"\(id)\" w:history=\"1\"")
+    }
+
+    /// Links the selected text to `address`. Given `text`, the selection is
+    /// replaced by it; with nothing selected, it goes in as the link.
+    func makeLink(address: String, text: String?, from first: TextPosition, to second: TextPosition) {
+        let (start, end) = ordered(first, second)
+        let before = document
+        let link = Self.hyperlink(to: address, in: &document.package)
+        let style = linkStyleID
+        func linked(_ format: RunFormat) -> RunFormat {
+            var format = format
+            if let style { format.style.characterStyleID = style }
+            return format
+        }
+        if let text, !text.isEmpty, start.paragraph == end.paragraph, !text.contains("\n") {
+            recordUndo()
+            Self.mapParagraphs(in: &document.body) { paragraph in
+                guard paragraph.id == start.paragraph else { return }
+                var inlines = paragraph.inlines
+                let upper = cut(&inlines, at: end.offset)
+                let lower = cut(&inlines, at: start.offset, afterMarkers: true)
+                let removed = lower < upper ? Array(inlines[lower..<upper]) : []
+                let like = removed.first { !$0.content.isMarker } ?? (lower > 0 ? inlines[lower - 1] : inlines.first)
+                var kept = removed.filter { $0.content.isMarker }
+                kept.insert(Inline(.text(text), format: linked(like?.format ?? RunFormat()), hyperlink: link), at: 0)
+                inlines.replaceSubrange(lower..<max(lower, upper), with: kept)
+                paragraph.inlines = InlineNormalizer.normalized(inlines)
+            }
+            changed()
+        } else {
+            editInlines(from: start, to: end) { inline in
+                inline.hyperlink = link
+                inline.format = linked(inline.format)
+            }
+        }
+        if let index = undoStack.indices.last, undoStack[index] != before { undoStack[index] = before }
+    }
+
+    /// Unlinks the selected text, leaving it.
+    func removeLink(from start: TextPosition, to end: TextPosition) {
+        let styles = document.styles
+        editInlines(from: start, to: end) { inline in
+            inline.hyperlink = nil
+            if let style = inline.format.style.characterStyleID, styles.styles[style]?.name == "Hyperlink" {
+                inline.format.style.characterStyleID = nil
+            }
+        }
+    }
+
+    private func editInlines(from start: TextPosition, to end: TextPosition, _ change: (inout Inline) -> Void) {
+        let ranges = selectedRanges(from: start, to: end)
+        guard !ranges.isEmpty else { return }
+        recordUndo()
+        Self.mapParagraphs(in: &document.body) { paragraph in
+            guard let range = ranges[paragraph.id], !range.isEmpty else { return }
+            var (inlines, selected) = split(paragraph.inlines, at: range)
+            for index in selected where !inlines[index].content.isMarker { change(&inlines[index]) }
+            paragraph.inlines = InlineNormalizer.normalized(inlines)
+        }
+        changed()
+    }
+
+    // MARK: - Comments
+
+    /// Where each comment's text starts and ends, by comment ID.
+    func commentRanges() -> [String: (start: TextPosition, end: TextPosition, quote: String)] {
+        var starts: [String: TextPosition] = [:]
+        var quotes: [String: String] = [:]
+        var open: Set<String> = []
+        var result: [String: (start: TextPosition, end: TextPosition, quote: String)] = [:]
+        Self.forEachParagraph(in: document.body) { paragraph in
+            var location = 0
+            for id in open { quotes[id, default: ""] += " " }
+            for inline in paragraph.inlines {
+                if let (kind, id) = CommentAnchors.marker(inline) {
+                    if kind == "commentRangeStart" {
+                        starts[id] = TextPosition(paragraph: paragraph.id, offset: location)
+                        open.insert(id)
+                    } else if kind == "commentRangeEnd", let start = starts[id] {
+                        open.remove(id)
+                        result[id] = (start, TextPosition(paragraph: paragraph.id, offset: location), quotes[id] ?? "")
+                    }
+                }
+                if case .text(let text) = inline.content { for id in open { quotes[id, default: ""] += text } }
+                location += length(of: inline)
+            }
+        }
+        return result
+    }
+
+    private func anchor(_ comment: Comment, from start: TextPosition, to end: TextPosition) {
+        let referenceStyle = document.styles.styles["CommentReference"] != nil ? "CommentReference" : nil
+        Self.mapParagraphs(in: &document.body) { paragraph in
+            guard paragraph.id == start.paragraph || paragraph.id == end.paragraph else { return }
+            var inlines = paragraph.inlines
+            if paragraph.id == end.paragraph {
+                let index = cut(&inlines, at: end.offset)
+                inlines.insert(contentsOf: CommentAnchors.end(comment.id, referenceStyleID: referenceStyle), at: index)
+            }
+            if paragraph.id == start.paragraph {
+                let index = cut(&inlines, at: start.offset, afterMarkers: true)
+                inlines.insert(CommentAnchors.start(comment.id), at: index)
+            }
+            paragraph.inlines = inlines
+        }
+        document.comments.append(comment)
+    }
+
+    private func newComment(_ text: String, author: String?) -> Comment {
+        let name = author?.trimmed.isEmpty == false ? author!.trimmed : Reviewer.name
+        let initials = String(name.split(separator: " ").prefix(3).compactMap(\.first)).uppercased()
+        return Comment(
+            id: document.unusedCommentID(), author: name, initials: initials, date: Reviewer.now,
+            text: text, paraID: document.unusedCommentParaID()
+        )
+    }
+
+    func addComment(_ text: String, author: String?, from first: TextPosition, to second: TextPosition) {
+        let (start, end) = ordered(first, second)
+        guard start != end else { return }
+        recordUndo()
+        anchor(newComment(text, author: author), from: start, to: end)
+        changed()
+    }
+
+    /// Replies to a comment, on the same text.
+    func reply(to parentID: String, text: String, author: String?) {
+        guard let index = document.comments.firstIndex(where: { $0.id == parentID }),
+              let range = commentRanges()[parentID] else { return }
+        recordUndo()
+        if document.comments[index].paraID == nil { document.comments[index].paraID = document.unusedCommentParaID() }
+        var reply = newComment(text, author: author)
+        reply.parentParaID = document.comments[index].paraID
+        anchor(reply, from: range.start, to: range.end)
+        changed()
+    }
+
+    func editComment(_ id: String, text: String) {
+        guard let index = document.comments.firstIndex(where: { $0.id == id }) else { return }
+        recordUndo()
+        document.comments[index].text = text
+        changed()
+    }
+
+    /// Resolves a comment, and its replies with it, or opens them again.
+    func setCommentDone(_ id: String, _ isDone: Bool) {
+        guard let index = document.comments.firstIndex(where: { $0.id == id }) else { return }
+        recordUndo()
+        if document.comments[index].paraID == nil { document.comments[index].paraID = document.unusedCommentParaID() }
+        let paraID = document.comments[index].paraID
+        for other in document.comments.indices
+        where document.comments[other].id == id || document.comments[other].parentParaID == paraID {
+            if document.comments[other].paraID == nil { document.comments[other].paraID = document.unusedCommentParaID() }
+            document.comments[other].isDone = isDone
+        }
+        changed()
+    }
+
+    /// Deletes a comment, its replies, and the markers that tie them to the text.
+    func deleteComment(_ id: String) {
+        guard let comment = document.comments.first(where: { $0.id == id }) else { return }
+        var ids: Set<String> = [id]
+        if let paraID = comment.paraID {
+            for reply in document.comments where reply.parentParaID == paraID { ids.insert(reply.id) }
+        }
+        recordUndo()
+        document.comments.removeAll { ids.contains($0.id) }
+        Self.mapParagraphs(in: &document.body) { paragraph in
+            let kept = paragraph.inlines.filter { inline in CommentAnchors.marker(inline).map { !ids.contains($0.id) } ?? true }
+            if kept.count != paragraph.inlines.count { paragraph.inlines = kept }
+        }
+        changed()
+    }
+
     // MARK: - Document
+
+    /// Accepts or rejects the changes in the selection, or the change at the caret.
+    func resolveRevisions(accept: Bool, from first: TextPosition, to second: TextPosition) {
+        let (start, end) = ordered(first, second)
+        let before = document.body
+        var body = document.body
+        // Paragraphs whose marks are changes to settle too: the one the insertion point ends, or those selected through.
+        var marks: Set<UUID> = []
+        if start == end {
+            Self.mapParagraphs(in: &body) { paragraph in
+                guard paragraph.id == start.paragraph else { return }
+                var location = 0
+                var found: Int?
+                for (index, inline) in paragraph.inlines.enumerated() {
+                    let length = length(of: inline)
+                    if length > 0, inline.revision != nil, start.offset >= location, start.offset <= location + length {
+                        found = index
+                        if start.offset < location + length { break }
+                    }
+                    location += length
+                }
+                guard let found, let revision = paragraph.inlines[found].revision else {
+                    if start.offset >= location, paragraph.markRevision != nil { marks.insert(paragraph.id) }
+                    return
+                }
+                func same(_ index: Int) -> Bool {
+                    paragraph.inlines[index].revision == revision || paragraph.inlines[index].content.isMarker
+                }
+                var lower = found
+                var upper = found + 1
+                while lower > 0, same(lower - 1) { lower -= 1 }
+                while upper < paragraph.inlines.count, same(upper) { upper += 1 }
+                var inlines = paragraph.inlines
+                inlines.replaceSubrange(lower..<upper, with: Revisions.resolve(Array(inlines[lower..<upper]), accept: accept))
+                paragraph.inlines = InlineNormalizer.normalized(inlines)
+            }
+        } else {
+            let ranges = selectedRanges(from: start, to: end)
+            Self.mapParagraphs(in: &body) { paragraph in
+                guard let range = ranges[paragraph.id], !range.isEmpty else { return }
+                var (inlines, selected) = split(paragraph.inlines, at: range)
+                inlines.replaceSubrange(selected, with: Revisions.resolve(Array(inlines[selected]), accept: accept))
+                paragraph.inlines = InlineNormalizer.normalized(inlines)
+                if paragraph.id != end.paragraph, paragraph.markRevision != nil { marks.insert(paragraph.id) }
+            }
+        }
+        if !marks.isEmpty { Self.resolveMarks(of: marks, in: &body, accept: accept) }
+        guard body != before else { return }
+        recordUndo()
+        document.body = body
+        changed()
+    }
+
+    /// Settles the changes that are paragraphs' marks: a mark that goes joins its paragraph to the next,
+    /// which keeps its own formatting, as when every change is settled.
+    private static func resolveMarks(of ids: Set<UUID>, in blocks: inout [Block], accept: Bool) {
+        var result: [Block] = []
+        var joining: Paragraph?
+        for block in blocks {
+            switch block {
+            case .paragraph(var paragraph):
+                if let previous = joining {
+                    paragraph.inlines = InlineNormalizer.normalized(previous.inlines + paragraph.inlines)
+                    paragraph.originalXML = nil
+                    joining = nil
+                }
+                if ids.contains(paragraph.id), let mark = paragraph.markRevision {
+                    paragraph.markRevision = nil
+                    paragraph.originalXML = nil
+                    if accept != mark.kind.adds {
+                        joining = paragraph
+                        continue
+                    }
+                }
+                result.append(.paragraph(paragraph))
+            case .table(var table):
+                if let previous = joining { result.append(.paragraph(previous)) }
+                joining = nil
+                for row in table.rows.indices {
+                    for cell in table.rows[row].cells.indices {
+                        resolveMarks(of: ids, in: &table.rows[row].cells[cell].blocks, accept: accept)
+                    }
+                }
+                result.append(.table(table))
+            case .preserved:
+                if let previous = joining { result.append(.paragraph(previous)) }
+                joining = nil
+                result.append(block)
+            }
+        }
+        if let previous = joining { result.append(.paragraph(previous)) }
+        blocks = result
+    }
 
     func acceptAllRevisions(_ accept: Bool) {
         recordUndo()

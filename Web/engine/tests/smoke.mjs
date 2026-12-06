@@ -198,6 +198,103 @@ test("gives pictures' bytes to the page", () => {
   assert.equal(payload.length, png.length);
 });
 
+test("links text, comments on it and resolves tracked changes one at a time", () => {
+  call("new", { name: "Review.docx" });
+  const [first] = render().blocks;
+  call("edit", { blocks: [{ k: "p", id: first.id, r: [{ t: "See the site for more." }] }] });
+  const at = (o) => ({ p: first.id, o });
+
+  call("link", { a: at(8), f: at(12), address: "example.com" });
+  let runs = render().blocks[0].r;
+  assert.deepEqual(runs.map((run) => run.t), ["See the ", "site", " for more."]);
+  assert.equal(runs[1].href, "https://example.com");
+  call("link", { a: at(8), f: at(12), address: "example.com/docs", text: "manual" });
+  runs = render().blocks[0].r;
+  assert.equal(runs[1].t, "manual");
+  assert.equal(runs[1].href, "https://example.com/docs");
+  call("unlink", { a: at(8), f: at(14) });
+  assert.ok(render().blocks[0].r.every((run) => !run.href));
+  assert.deepEqual(texts(), ["See the manual for more."]);
+
+  let { result } = call("comment", { op: "add", a: at(0), f: at(3), text: "Why?", author: "Ada Lovelace" });
+  assert.equal(result.comments.length, 1);
+  assert.equal(result.comments[0].author, "Ada Lovelace");
+  assert.equal(result.comments[0].quote, "See");
+  assert.deepEqual([result.comments[0].a.o, result.comments[0].f.o], [0, 3]);
+  const id = result.comments[0].id;
+  result = call("comment", { op: "reply", id, text: "Because.", author: "Bo" }).result;
+  assert.equal(result.comments[1].reply, true);
+  result = call("comment", { op: "resolve", id, done: true }).result;
+  assert.ok(result.comments.every((comment) => comment.done));
+  result = call("comment", { op: "edit", id, text: "Why not?" }).result;
+  assert.equal(result.comments[0].text, "Why not?");
+  const reopened = call("open", { name: "Review.docx" }, call("save", { keep: true }).payload).result;
+  assert.deepEqual(reopened.comments.map((comment) => comment.text), ["Why not?", "Because."]);
+  assert.equal(reopened.comments[0].quote, "See");
+  result = call("comment", { op: "delete", id: reopened.comments[0].id }).result;
+  assert.equal(result.comments.length, 0);
+  assert.deepEqual(texts(), ["See the manual for more."]);
+
+  // Typing while changes are tracked: the page marks what went in and what came out.
+  const block = render().blocks[0];
+  const reference = block.r[0].r;
+  call("edit", { author: "Ada", blocks: [{ k: "p", id: block.id, r: [
+    { r: reference, t: "See " }, { r: reference, t: "the ", rv: "del" }, { r: reference, t: "our ", rv: "ins" }, { r: reference, t: "manual for more." },
+  ] }] });
+  runs = render().blocks[0].r;
+  assert.deepEqual(runs.map((run) => run.rev?.k ?? ""), ["", "del", "ins", ""]);
+  assert.equal(runs[1].rev.a, "Ada");
+  const here = (o) => ({ p: render().blocks[0].id, o });
+  call("revision", { accept: false, a: here(5) });
+  assert.deepEqual(texts(), ["See the our manual for more."]);
+  assert.deepEqual(render().blocks[0].r.map((run) => run.rev?.k ?? ""), ["", "ins", ""]);
+  call("revision", { accept: true, a: here(4), f: here(12) });
+  assert.deepEqual(texts(), ["See the our manual for more."]);
+  assert.equal(call("info").result.hasRevisions, false);
+
+  // Pasted text brings its own look and links.
+  const plain = render().blocks[0];
+  call("edit", { blocks: [{ k: "p", id: plain.id, r: [
+    { r: plain.r[0].r, t: "See " }, { r: plain.r[0].r, t: "bold", p: { b: true }, href: "example.org" }, { r: plain.r[0].r, t: " text", href: "" },
+  ] }] });
+  const doc = render();
+  runs = doc.blocks[0].r;
+  assert.equal(doc.runStyles[runs[1].s].b, true);
+  assert.equal(runs[1].href, "https://example.org");
+  assert.ok(!runs[2].href);
+});
+
+test("tracks paragraphs joined and split, and settles each mark on its own", () => {
+  call("new", { name: "Marks.docx" });
+  const [first] = render().blocks;
+  const second = "11111111-2222-4333-8444-555555555555";
+  const third = "22222222-3333-4444-8555-666666666666";
+  // Two paragraphs split off the first while changes are tracked: their marks went in.
+  call("edit", { author: "Ada", blocks: [
+    { k: "p", id: first.id, nid: second, mrv: "ins", r: [{ t: "One" }] },
+    { k: "p", id: first.id, nid: third, mrv: "ins", r: [{ t: "Two" }] },
+    { k: "p", id: first.id, r: [{ t: "Three" }] },
+  ] });
+  let blocks = render().blocks;
+  assert.deepEqual(blocks.map((block) => block.rev?.k), ["ins", "ins", undefined]);
+  // Rejecting the mark at the end of the first joins it to the second; the other stays a change.
+  call("revision", { accept: false, a: { p: blocks[0].id, o: 3 } });
+  assert.deepEqual(texts(), ["OneTwo", "Three"]);
+  blocks = render().blocks;
+  assert.equal(blocks[0].rev?.k, "ins");
+  call("revision", { accept: true, a: { p: blocks[0].id, o: 6 } });
+  assert.deepEqual(texts(), ["OneTwo", "Three"]);
+  blocks = render().blocks;
+  assert.equal(blocks[0].rev, undefined);
+  // A mark taken out stays until it is accepted, and a selection through it settles it.
+  call("edit", { author: "Ada", blocks: [{ k: "p", id: blocks[0].id, mrv: "del", r: [{ t: "OneTwo" }] }, { id: blocks[1].id }] });
+  blocks = render().blocks;
+  assert.equal(blocks[0].rev?.k, "del");
+  assert.deepEqual(texts(), ["OneTwo", "Three"]);
+  call("revision", { accept: true, a: { p: blocks[0].id, o: 2 }, f: { p: blocks[1].id, o: 1 } });
+  assert.deepEqual(texts(), ["OneTwoThree"]);
+});
+
 test("reports a malformed request rather than trapping", () => {
   const { response } = engine.call({ cmd: "nonsense" });
   assert.equal(response.ok, false);
