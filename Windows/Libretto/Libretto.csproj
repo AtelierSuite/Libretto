@@ -28,8 +28,17 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <StringsDir Condition="'$(StringsDir)' == ''">$(MSBuildProjectDirectory)\..\build\strings</StringsDir>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <SatelliteResourceLanguages>en;ja;ko;zh-Hans;zh-Hant</SatelliteResourceLanguages>
+  </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.*" />
+    <!-- The parts of the Windows App SDK the app uses, not the whole SDK with its AI and ML runtimes. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="1.*" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="1.*" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.*" />
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.*" />
   </ItemGroup>
@@ -39,4 +48,11 @@
     <Content Include="$(EngineDir)\*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(StringsDir)\*.json" Link="Strings\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- WinUI's own strings only in the languages the app has, and none of the runtime's debugger support. -->
+  <Target Name="DropUnusedPublishFiles" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(Configuration)' == 'Release'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.mui' and !$([System.Text.RegularExpressions.Regex]::IsMatch('%(RelativePath)', '(?i)^(en-us|en-gb|ja-jp|ko-kr|zh-cn|zh-tw)[\\/]'))" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Filename)%(Extension)', '(?i)^(createdump\.exe|mscordbi\.dll|mscordaccore.*\.dll|Microsoft\.DiaSymReader\.Native\..*\.dll)$'))" />
+    </ItemGroup>
+  </Target>
 </Project>

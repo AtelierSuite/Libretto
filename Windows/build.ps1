@@ -27,6 +27,43 @@ function Invoke-Checked([string]$command, [string[]]$arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$command failed ($LASTEXITCODE)." }
 }
 
+# The DLLs a PE file imports, delay-loaded ones included.
+function Get-DllImports([string]$path) {
+    $bytes = [IO.File]::ReadAllBytes($path)
+    $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+    $sectionCount = [BitConverter]::ToUInt16($bytes, $pe + 6)
+    $optional = $pe + 24
+    $directories = $optional + $(if ([BitConverter]::ToUInt16($bytes, $optional) -eq 0x20B) { 112 } else { 96 })
+    $sections = $optional + [BitConverter]::ToUInt16($bytes, $pe + 20)
+    $offset = {
+        param($rva)
+        for ($i = 0; $i -lt $sectionCount; $i++) {
+            $s = $sections + 40 * $i
+            $start = [BitConverter]::ToUInt32($bytes, $s + 12)
+            if ($rva -ge $start -and $rva -lt $start + [Math]::Max([BitConverter]::ToUInt32($bytes, $s + 8), [BitConverter]::ToUInt32($bytes, $s + 16))) {
+                return $rva - $start + [BitConverter]::ToUInt32($bytes, $s + 20)
+            }
+        }
+        -1
+    }
+    $name = {
+        param($rva)
+        $at = & $offset $rva
+        $end = [Array]::IndexOf($bytes, [byte]0, $at)
+        [Text.Encoding]::ASCII.GetString($bytes, $at, $end - $at)
+    }
+    # Import directory (1): 20-byte entries, name at +12. Delay-load directory (13): 32-byte entries, name at +4.
+    foreach ($table in @(@{ Index = 1; Size = 20; Name = 12 }, @{ Index = 13; Size = 32; Name = 4 })) {
+        $rva = [BitConverter]::ToUInt32($bytes, $directories + 8 * $table.Index)
+        if ($rva -eq 0) { continue }
+        $at = & $offset $rva
+        while ($at -ge 0 -and ($nameRva = [BitConverter]::ToUInt32($bytes, $at + $table.Name)) -ne 0) {
+            & $name $nameRva
+            $at += $table.Size
+        }
+    }
+}
+
 if (-not $SkipStrings -and (-not $SkipEngine -or -not (Test-Path $stringsDir))) {
     Write-Host "Converting strings..."
     $catalogues = @(
@@ -73,6 +110,20 @@ foreach ($architecture in $Architecture) {
             if ($redistributable) { Copy-Item (Join-Path $redistributable.FullName "*.dll") $engine }
         }
         Copy-Item (Join-Path $scratch "$triple\release\LibrettoCore.dll") $engine
+
+        # Only the runtime DLLs LibrettoCore.dll loads, directly or through another of them.
+        $staged = @{}
+        Get-ChildItem $engine -Filter *.dll | ForEach-Object { $staged[$_.Name.ToLowerInvariant()] = $_.FullName }
+        $needed = @{ "librettocore.dll" = $true }
+        $queue = [Collections.Generic.Queue[string]]::new()
+        $queue.Enqueue("librettocore.dll")
+        while ($queue.Count -gt 0) {
+            foreach ($import in Get-DllImports $staged[$queue.Dequeue()]) {
+                $name = $import.ToLowerInvariant()
+                if ($staged.ContainsKey($name) -and -not $needed.ContainsKey($name)) { $needed[$name] = $true; $queue.Enqueue($name) }
+            }
+        }
+        $staged.Keys | Where-Object { -not $needed.ContainsKey($_) } | ForEach-Object { Remove-Item -Force $staged[$_] }
     }
 
     Write-Host "Building the app for $architecture..."

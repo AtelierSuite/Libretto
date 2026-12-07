@@ -30,7 +30,7 @@ public static partial class Loc
         {
             try
             {
-                table = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(Path.Combine(folder, $"app-{code}.json"))) ?? new();
+                table = JsonSerializer.Deserialize(File.ReadAllText(Path.Combine(folder, $"app-{code}.json")), AppJson.Default.DictionaryStringString) ?? new();
                 Language = code;
                 return;
             }
