@@ -18,7 +18,7 @@ public sealed partial class MainWindow
     {
         try
         {
-            return JsonSerializer.Deserialize<List<string>>(File.ReadAllText(RecentStore)) ?? new();
+            return JsonSerializer.Deserialize(File.ReadAllText(RecentStore), AppJson.Default.ListString) ?? new();
         }
         catch
         {
@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(RecentStore)!);
-            File.WriteAllText(RecentStore, JsonSerializer.Serialize(recents));
+            File.WriteAllText(RecentStore, JsonSerializer.Serialize(recents, AppJson.Default.ListString));
         }
         catch
         {
