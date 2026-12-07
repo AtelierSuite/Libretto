@@ -29,7 +29,9 @@
     <StringsDir Condition="'$(StringsDir)' == ''">$(MSBuildProjectDirectory)\..\build\strings</StringsDir>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.*" />
+    <!-- The parts of the Windows App SDK the app uses, not the whole SDK with its AI and ML runtimes. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="1.*" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="1.*" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.*" />
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.*" />
   </ItemGroup>
