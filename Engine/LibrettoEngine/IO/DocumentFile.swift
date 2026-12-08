@@ -25,7 +25,8 @@ extension UTType {
 /// A `.docm` opens like any other document. Its macros are kept, and saved
 /// back with it, but Libretto never runs them. Plain text and source code open
 /// in the code editor and save back as text, with syntax colouring only for
-/// source code. A Markdown file keeps only the formatting Markdown has. A
+/// source code. A Markdown file opens as its source in the code editor too, and keeps
+/// only the formatting Markdown has when edited as rich text. A
 /// Pages document saves its edits back into itself, as far as `PagesWriter`
 /// can; one from Pages '09, or a page layout one, is only read, and is saved
 /// as a Word document to keep changes.
@@ -58,8 +59,6 @@ public enum DocumentFile: Sendable {
             var document = PlainText.document(from: data, format: PlainText.codeFormat)
             document.sourceLanguage = language
             return document
-        } else if contentType.conforms(to: .markdownDocument) {
-            return MarkdownReader.document(from: data)
         } else if contentType.conforms(to: .plainText) {
             return PlainText.document(from: data)
         } else if contentType.conforms(to: .pagesDocument) || contentType.conforms(to: .pagesPackage) {
@@ -89,6 +88,8 @@ public enum DocumentFile: Sendable {
     #if canImport(UniformTypeIdentifiers)
     /// The file a document is saved as, in a type.
     public static func fileWrapper(for document: WordDocument, contentType: UTType) throws -> FileWrapper {
+        // Markdown source keeps its formatting in a format that can hold it.
+        let document = contentType.conforms(to: .plainText) ? document : document.readingMarkdown
         // A Pages document is saved back into itself, and is never overwritten with something Pages cannot open.
         if contentType.conforms(to: .pagesDocument) || contentType.conforms(to: .pagesPackage) {
             return try PagesWriter.fileWrapper(for: document, asPackage: contentType.conforms(to: .pagesPackage))
@@ -97,7 +98,8 @@ public enum DocumentFile: Sendable {
         var text = document
         text.body = Revisions.resolve(document.body, accept: true)
         if contentType.conforms(to: .markdownDocument) {
-            return FileWrapper(regularFileWithContents: MarkdownWriter.data(from: text))
+            let data = document.sourceLanguage != nil ? PlainText.data(from: text) : MarkdownWriter.data(from: text)
+            return FileWrapper(regularFileWithContents: data)
         }
         if contentType.conforms(to: .plainText) || document.sourceLanguage != nil
             || SourceLanguage(contentType: contentType, filename: nil) != nil {
@@ -165,10 +167,10 @@ extension DocumentFile {
             }
         }
 
-        /// Whether the format keeps no more than text, and opens in the code editor.
+        /// Whether the format opens in the code editor: plain text, source code and Markdown.
         public var isText: Bool {
             switch self {
-            case .plainText, .source: return true
+            case .plainText, .source, .markdown: return true
             default: return false
             }
         }
@@ -180,7 +182,9 @@ extension DocumentFile {
         case .word, .macroEnabledWord:
             return try DOCXReader.document(from: data)
         case .markdown:
-            return MarkdownReader.document(from: data)
+            var document = PlainText.document(from: data, format: PlainText.codeFormat)
+            document.sourceLanguage = .markdown
+            return document
         case .pages:
             return try PagesReader.document(from: data)
         case .plainText:
@@ -195,6 +199,8 @@ extension DocumentFile {
     /// A document's file, in a format: a Pages document is saved back into
     /// itself, as a single file.
     public static func data(for document: WordDocument, format: Format) throws -> Data {
+        // Markdown source keeps its formatting in a format that can hold it.
+        let document = format.isText ? document : document.readingMarkdown
         if format == .pages {
             return try PagesWriter.data(for: document)
         }
@@ -203,7 +209,7 @@ extension DocumentFile {
         text.body = Revisions.resolve(document.body, accept: true)
         switch format {
         case .markdown:
-            return MarkdownWriter.data(from: text)
+            return document.sourceLanguage != nil ? PlainText.data(from: text) : MarkdownWriter.data(from: text)
         case .plainText, .source:
             return PlainText.data(from: text)
         case .macroEnabledWord:
