@@ -770,20 +770,32 @@ public enum MarkdownWriter: Sendable {
         var open: [String] = []
         // Whitespace held back, to go after any markers that close before it.
         var pending = ""
-        var previous = MarkdownMarks()
 
-        for span in spans {
+        let effective = spans.reduce(into: [MarkdownMarks]()) { result, span in
             var marks = formatted ? span.marks : MarkdownMarks()
             if !marks.code, span.text.allSatisfy(\.isWhitespace) {
                 // Whitespace takes on the emphasis around it, saving a needless close and reopen.
+                let previous = result.last ?? MarkdownMarks()
                 for (keyPath, _) in markers { marks[keyPath: keyPath] = previous[keyPath: keyPath] }
             }
-            previous = marks
-            let wanted = markers.filter { marks[keyPath: $0.0] }.map(\.1)
-            let kept = zip(open, wanted).prefix { $0 == $1 }.count
+            result.append(marks)
+        }
+
+        for (position, span) in spans.enumerated() {
+            let marks = effective[position]
+            let wanted = Set(markers.filter { marks[keyPath: $0.0] }.map(\.1))
+            let kept = open.prefix { wanted.contains($0) }.count
+            // What opens together nests with the longest lasting outermost.
+            let opening = markers.filter { wanted.contains($0.1) && !open[..<kept].contains($0.1) }
+                .map { marker in
+                    (marker.1, effective[position...].prefix { $0[keyPath: marker.0] }.count)
+                }
+                .enumerated()
+                .sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
+                .map(\.element.0)
 
             var text = Substring(span.text)
-            if kept < open.count || kept < wanted.count {
+            if kept < open.count || !opening.isEmpty {
                 output += open[kept...].reversed().joined()
                 open.removeSubrange(kept...)
                 output += pending
@@ -794,8 +806,8 @@ public enum MarkdownWriter: Sendable {
                     output += leading
                     text = text.dropFirst(leading.count)
                 }
-                output += wanted[kept...].joined()
-                open += wanted[kept...]
+                output += opening.joined()
+                open += opening
             } else {
                 output += pending
                 pending = ""
