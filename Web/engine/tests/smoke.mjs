@@ -150,10 +150,14 @@ test("saves as Markdown and plain text", () => {
   assert.ok(txt.startsWith("Changed\n"), txt);
 });
 
-test("opens Markdown with its headings and emphasis", () => {
+test("opens Markdown as its source and edits it as rich text with its headings and emphasis", () => {
   const source = new TextEncoder().encode("# Title\n\nSome *emphasis* and **strength**.\n\n- one\n- two\n");
   const { result } = call("open", { name: "Notes.md" }, source);
   assert.equal(result.format, "md");
+  assert.equal(result.isMarkdown, true);
+  assert.equal(result.isText, true);
+  assert.equal(call("text").result.text, "# Title\n\nSome *emphasis* and **strength**.\n\n- one\n- two");
+  assert.equal(call("markdownMode", { mode: "rich" }).result.isText, false);
   const doc = render();
   assert.equal(doc.blocks[0].h, 1);
   const runs = doc.blocks[1].r;
