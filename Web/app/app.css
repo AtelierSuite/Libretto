@@ -124,6 +124,7 @@ body {
 .app.is-empty #toolbar > :not(.ds-toolbar__title):not(.ds-toolbar__spacer),
 .app.is-empty .app__pages,
 .app.is-empty .app__code,
+.app.is-empty .app__preview,
 .app.is-empty .app__accessory > .app__find,
 .app.is-empty .app__status > :not(.ds-status-bar__spacer),
 .app.is-empty .app__inspector {
@@ -134,6 +135,13 @@ body {
 .app.is-text #toolbar > .app__rich,
 .app:not(.is-text) #toolbar > .app__plain,
 .app.is-text .app__zoom {
+  display: none;
+}
+
+/* Markdown files switch between source, preview and rich text; a preview has nothing to edit. */
+.app:not(.is-markdown) #toolbar > .app__markdown,
+.app.is-preview #toolbar > :is(.app__rich, .app__plain, .ds-toolbar__separator.app__markdown, [data-command="undo"], [data-command="redo"], [data-command="find"]),
+.app.is-preview .app__zoom {
   display: none;
 }
 
@@ -187,8 +195,17 @@ body {
 }
 
 .app__pages[hidden],
-.app__code[hidden] {
+.app__code[hidden],
+.app__preview[hidden] {
   display: none;
+}
+
+.app__preview {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: var(--ds-background);
 }
 
 .pages {
