@@ -37,6 +37,7 @@ public enum CodeSuggestions {
     public static func symbols(for language: SourceLanguage) -> [String] {
         switch language {
         case .plainText, .diff: return []
+        case .markdown: return ["#", "*", "_", "`", "-", "[", "]", "(", ")", ">", "!", "|", "~", ":", "<", "\\"]
         case .swift: return ["{", "}", "(", ")", "[", "]", ".", ":", "=", "\"", "!", "?", "->", "_", "<", ">", "&", "|", "+", "-", "*", "/", "\\", "@", "#"]
         case .python: return ["(", ")", ":", "[", "]", ".", ",", "=", "\"", "'", "_", "#", "{", "}", "+", "-", "*", "/", "<", ">", "%", "@", "\\"]
         case .javaScript, .typeScript:
@@ -101,7 +102,7 @@ public enum CodeSuggestions {
     public static func completions(
         for prefix: String, language: SourceLanguage, words: CodeWordIndex = CodeWordIndex(), limit: Int = 12
     ) -> [CodeCompletion] {
-        guard !prefix.isEmpty, language != .plainText else { return [] }
+        guard !prefix.isEmpty, language != .plainText, language != .markdown else { return [] }
         let ignoresCase = language.keywordsIgnoreCase
         func matches(_ candidate: String, exactCase: Bool) -> Bool {
             let key = Self.key(candidate)
