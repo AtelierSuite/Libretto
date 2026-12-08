@@ -38,7 +38,7 @@ struct DocumentExport: Transferable, Sendable {
         .exportingCondition { $0.sourceExtension == nil }
 
         FileRepresentation(exportedContentType: .pdf) { export in
-            let document = export.document
+            let document = export.document.readingMarkdown
             let data = await MainActor.run { PDFExporter.data(from: document) }
             return SentTransferredFile(try export.write(extension: "pdf") { data })
         }
