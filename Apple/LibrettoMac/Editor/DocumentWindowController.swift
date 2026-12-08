@@ -15,6 +15,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     private let inspector: InspectorViewController
     private let splitViewController = NSSplitViewController()
     private var stateObserver: NSObjectProtocol?
+    private var markdownPreview: MarkdownPreview?
+    /// Whether a Markdown file's source is shown as it reads.
+    private var isPreviewingMarkdown = false
 
     private var libretto: Document? { document as? Document }
     /// The page editor, unless the window shows the code editor.
@@ -74,6 +77,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     override var document: AnyObject? {
         didSet {
             refreshNotice()
+            showMarkdownModeItem()
             updateToolbarState()
             window?.toolbar?.validateVisibleItems()
             if codeEditor != nil {
@@ -103,13 +107,14 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         if content.sourceLanguage != nil {
             if let codeEditor {
                 codeEditor.update(document: content, scheme: scheme)
+                showSourceOrPreview()
                 return
             }
             pageEditor = nil
             let editor = CodeEditor(document: content, scheme: scheme)
             editor.onChange = { [weak self] new, scope in self?.editorChanged(new, scope: scope) }
             codeEditor = editor
-            editorHost.show(editor.view)
+            showSourceOrPreview()
             inspector.editor = nil
             setInspectorShown(false)
         } else {
@@ -119,6 +124,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
                 return
             }
             codeEditor = nil
+            isPreviewingMarkdown = false
             let editor = PageEditor(document: content, scheme: scheme, state: state)
             editor.onChange = { [weak self] new, scope in self?.editorChanged(new, scope: scope) }
             pageEditor = editor
@@ -128,7 +134,70 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
             refreshNotice()
         }
         updateToolbarState()
-        window?.makeFirstResponder(pageEditor?.textView ?? codeEditor?.textView)
+        window?.makeFirstResponder(pageEditor?.textView ?? (isPreviewingMarkdown ? nil : codeEditor?.textView))
+    }
+
+    // MARK: - Markdown
+
+    private var markdownMode: MarkdownMode? {
+        guard libretto?.isMarkdown == true else { return nil }
+        if codeEditor == nil { return .richText }
+        return isPreviewingMarkdown ? .preview : .source
+    }
+
+    /// The code editor, or for a Markdown file being previewed, how its source reads.
+    private func showSourceOrPreview() {
+        guard let codeEditor else { return }
+        if isPreviewingMarkdown, libretto?.isMarkdown == true {
+            let preview = markdownPreview ?? MarkdownPreview()
+            markdownPreview = preview
+            preview.show(PlainText.text(of: codeEditor.document), title: libretto?.displayName ?? "")
+            editorHost.show(preview.view)
+        } else {
+            editorHost.show(codeEditor.view)
+        }
+        updateToolbarState()
+    }
+
+    /// Shows a Markdown file as its source, as it reads, or as rich text to
+    /// edit, turning the document from source into rich text and back as it goes.
+    private func setMarkdownMode(_ mode: MarkdownMode) {
+        guard let libretto, libretto.isMarkdown, mode != markdownMode else { return updateToolbarState() }
+        pageEditor?.flush()
+        codeEditor?.flush()
+        if mode == .richText {
+            let (rich, kept) = MarkdownEditing.richText(from: libretto.content)
+            libretto.markdownKept = kept
+            isPreviewingMarkdown = false
+            libretto.apply(rich, scope: .other)
+            documentReplaced(rich)
+        } else {
+            isPreviewingMarkdown = mode == .preview
+            if codeEditor == nil {
+                let source = MarkdownEditing.source(from: libretto.content, kept: libretto.markdownKept)
+                libretto.apply(source, scope: .other)
+                documentReplaced(source)
+            } else {
+                showSourceOrPreview()
+                window?.makeFirstResponder(isPreviewingMarkdown ? markdownPreview?.view : codeEditor?.textView)
+            }
+        }
+    }
+
+    @objc func showMarkdownSource(_ sender: Any?) { setMarkdownMode(.source) }
+    @objc func showMarkdownPreview(_ sender: Any?) { setMarkdownMode(.preview) }
+    @objc func showMarkdownRichText(_ sender: Any?) { setMarkdownMode(.richText) }
+
+    @objc private func markdownSegment(_ sender: NSSegmentedControl) {
+        guard MarkdownMode.allCases.indices.contains(sender.selectedSegment) else { return }
+        setMarkdownMode(MarkdownMode.allCases[sender.selectedSegment])
+    }
+
+    /// Puts the Markdown switch in a toolbar saved before it was one of its items.
+    private func showMarkdownModeItem() {
+        guard libretto?.isMarkdown == true, let toolbar = window?.toolbar,
+              !toolbar.items.contains(where: { $0.itemIdentifier == Item.markdownMode }) else { return }
+        toolbar.insertItem(withItemIdentifier: Item.markdownMode, at: 0)
     }
 
     private func editorChanged(_ new: WordDocument, scope: EditScope) {
@@ -345,16 +414,19 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     private var pageScrollView: NSScrollView? { pageEditor?.canvas.enclosingScrollView }
 
     @objc func zoomIn(_ sender: Any?) {
+        if isPreviewingMarkdown, let view = markdownPreview?.view { return view.pageZoom = min(view.pageZoom * 1.1, 3) }
         if let codeEditor { return codeEditor.adjustPointSize(by: 1) }
         pageScrollView?.animator().magnification *= 1.25
     }
 
     @objc func zoomOut(_ sender: Any?) {
+        if isPreviewingMarkdown, let view = markdownPreview?.view { return view.pageZoom = max(view.pageZoom / 1.1, 0.5) }
         if let codeEditor { return codeEditor.adjustPointSize(by: -1) }
         pageScrollView?.animator().magnification /= 1.25
     }
 
     @objc func actualSize(_ sender: Any?) {
+        if isPreviewingMarkdown, let view = markdownPreview?.view { return view.pageZoom = 1 }
         if let codeEditor { return codeEditor.resetPointSize() }
         pageScrollView?.animator().magnification = 1
     }
@@ -368,7 +440,16 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         if window?.isVisible == true { item.animator().isCollapsed = !isShown } else { item.isCollapsed = !isShown }
     }
 
-    func validateMenuItem(_ item: NSMenuItem) -> Bool { validate(item.action) }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let modes: [Selector: MarkdownMode] = [
+            #selector(showMarkdownSource(_:)): .source, #selector(showMarkdownPreview(_:)): .preview,
+            #selector(showMarkdownRichText(_:)): .richText,
+        ]
+        if let action = item.action, let mode = modes[action] {
+            item.state = markdownMode == mode ? .on : .off
+        }
+        return validate(item.action)
+    }
 
     private func validate(_ action: Selector?) -> Bool {
         switch action {
@@ -376,7 +457,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
              #selector(addComment(_:)), #selector(showFormatInspector(_:)):
             return pageEditor != nil && libretto?.isInViewingMode == false
         case #selector(goToLine(_:)):
-            return codeEditor != nil
+            return codeEditor != nil && !isPreviewingMarkdown
+        case #selector(showMarkdownSource(_:)), #selector(showMarkdownPreview(_:)), #selector(showMarkdownRichText(_:)):
+            return markdownMode != nil
         case #selector(showUnsupportedFeatures(_:)):
             return libretto.map { !$0.content.unsupportedFeatures.isEmpty || !$0.fontSubstitutions.isEmpty } == true
         default:
@@ -396,6 +479,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         static let track = NSToolbarItem.Identifier("track")
         static let unsupported = NSToolbarItem.Identifier("unsupported")
         static let language = NSToolbarItem.Identifier("language")
+        static let markdownMode = NSToolbarItem.Identifier("markdownMode")
     }
 
     /// The items that only do something to pages, hidden while editing source code.
@@ -404,13 +488,14 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     ]
 
     private var languageButton: NSPopUpButton?
+    private var markdownControl: NSSegmentedControl?
     private var fontControl: NSSegmentedControl?
     private var alignmentControl: NSSegmentedControl?
     private var trackItem: NSToolbarItem?
 
     /// Quick formatting on the left, what can be added on the right; the rest of the formatting is in the inspector.
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Item.style, Item.font, .flexibleSpace, Item.insert, Item.comment, Item.track,
+        [Item.markdownMode, Item.style, Item.font, .flexibleSpace, Item.insert, Item.comment, Item.track,
          Item.unsupported, Item.language, .inspectorTrackingSeparator, .flexibleSpace, .toggleInspector]
     }
 
@@ -424,6 +509,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         let item = makeToolbarItem(identifier)
         if Self.pageItems.contains(identifier) { item?.isHidden = codeEditor != nil }
         if identifier == Item.language { item?.isHidden = codeEditor == nil }
+        if identifier == Item.markdownMode { item?.isHidden = markdownMode == nil }
         return item
     }
 
@@ -499,6 +585,20 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
             item.view = popUp
             updateToolbarState()
             return item
+        case Item.markdownMode:
+            let control = NSSegmentedControl(
+                labels: MarkdownMode.allCases.map(\.label), trackingMode: .selectOne,
+                target: self, action: #selector(markdownSegment(_:))
+            )
+            for (index, mode) in MarkdownMode.allCases.enumerated() {
+                control.setImage(NSImage(systemSymbolName: mode.symbolName, accessibilityDescription: nil), forSegment: index)
+                control.setImageScaling(.scaleProportionallyDown, forSegment: index)
+            }
+            control.setAccessibilityIdentifier("markdownMode")
+            markdownControl = control
+            let item = group(identifier, label: String(localized: "Markdown.Mode"), control: control)
+            updateToolbarState()
+            return item
         case Item.unsupported:
             return button(identifier, label: String(localized: "Toolbar.UnsupportedFeatures.Label"),
                           symbol: "exclamationmark.triangle", action: #selector(showUnsupportedFeatures(_:)))
@@ -564,6 +664,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         for item in window?.toolbar?.items ?? [] {
             if Self.pageItems.contains(item.itemIdentifier) { item.isHidden = codeEditor != nil }
             if item.itemIdentifier == Item.language { item.isHidden = codeEditor == nil }
+            if item.itemIdentifier == Item.markdownMode { item.isHidden = markdownMode == nil }
+        }
+        if let markdownControl, let mode = markdownMode {
+            markdownControl.selectedSegment = MarkdownMode.allCases.firstIndex(of: mode) ?? 0
         }
         if let languageButton, let codeEditor {
             languageButton.selectItem(at: SourceLanguage.allCases.firstIndex(of: codeEditor.language) ?? 0)
@@ -644,6 +748,7 @@ final class EditorHostViewController: NSViewController {
     }
 
     func show(_ editor: NSView) {
+        guard editor !== editorView else { return }
         editorView?.removeFromSuperview()
         editorView = editor
         editor.translatesAutoresizingMaskIntoConstraints = false

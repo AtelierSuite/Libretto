@@ -22,6 +22,13 @@ final class Document: NSDocument {
     var onReplace: ((WordDocument) -> Void)?
     /// Hands over what the editor holds that it has not yet, before the document is read for saving.
     var flushEditor: (() -> Void)?
+    /// What a Markdown file being edited as rich text was made from, so it saves as that source until changed.
+    var markdownKept: MarkdownEditing.Kept?
+
+    /// Whether the file is Markdown, as its source or being edited as rich text.
+    var isMarkdown: Bool {
+        content.sourceLanguage == .markdown || content.sourceLanguage == nil && markdownKept != nil
+    }
 
     override init() {
         super.init()
@@ -65,6 +72,7 @@ final class Document: NSDocument {
         let read = try DocumentFile.read(fileWrapper, contentType: type)
         MainActor.assumeIsolated {
             content = read
+            markdownKept = nil
             fontSubstitutions = Typography.fontSubstitutions(in: read)
             undoManager?.removeAllActions()
             onReplace?(read)
@@ -86,11 +94,16 @@ final class Document: NSDocument {
     // MARK: - Writing
 
     override func fileWrapper(ofType typeName: String) throws -> FileWrapper {
+        let type = UTType(typeName) ?? .openXMLDocument
         let content = MainActor.assumeIsolated {
             flushEditor?()
+            // Markdown being edited as rich text is saved as its source.
+            if self.content.sourceLanguage == nil, type.conforms(to: .markdownDocument) {
+                return MarkdownEditing.source(from: self.content, kept: markdownKept)
+            }
             return self.content
         }
-        return try DocumentFile.fileWrapper(for: content, contentType: UTType(typeName) ?? .openXMLDocument)
+        return try DocumentFile.fileWrapper(for: content, contentType: type)
     }
 
     /// Pages only where there is a Pages document to write the edits back into.
@@ -129,7 +142,7 @@ final class Document: NSDocument {
         panel.allowedContentTypes = [.pdf]
         panel.nameFieldStringValue = (displayName ?? String(localized: "Document.DefaultName")) + ".pdf"
         guard let window = windowControllers.first?.window else { return }
-        let document = content
+        let document = content.readingMarkdown
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             do {
@@ -142,7 +155,7 @@ final class Document: NSDocument {
 
     override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
         flushEditor?()
-        guard let pdf = PDFDocument(data: PDFExporter.data(from: content)),
+        guard let pdf = PDFDocument(data: PDFExporter.data(from: content.readingMarkdown)),
               let operation = pdf.printOperation(for: printInfo, scalingMode: .pageScaleDownToFit, autoRotate: true)
         else { throw CocoaError(.fileWriteUnknown) }
         operation.jobTitle = displayName
