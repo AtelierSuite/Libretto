@@ -9,6 +9,8 @@ struct LibrettoDocument: FileDocument {
     static let writableContentTypes = DocumentFile.writableContentTypes
 
     var document: WordDocument
+    /// What a Markdown file being edited as rich text was made from, so it saves as that source until changed.
+    var markdownKept: MarkdownEditing.Kept?
 
     /// What the opened file used that Libretto cannot edit. Empty for anything we
     /// authored ourselves.
@@ -28,12 +30,21 @@ struct LibrettoDocument: FileDocument {
         fontSubstitutions = Typography.fontSubstitutions(in: document)
     }
 
+    /// Whether the file is Markdown, as its source or being edited as rich text.
+    var isMarkdown: Bool {
+        document.sourceLanguage == .markdown || document.sourceLanguage == nil && markdownKept != nil
+    }
+
     init(configuration: ReadConfiguration) throws {
         document = try DocumentFile.read(configuration.file, contentType: configuration.contentType)
         fontSubstitutions = Typography.fontSubstitutions(in: document)
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        try DocumentFile.fileWrapper(for: document, contentType: configuration.contentType)
+        var saved = document
+        if document.sourceLanguage == nil, configuration.contentType.conforms(to: .markdownDocument) {
+            saved = MarkdownEditing.source(from: document, kept: markdownKept)
+        }
+        return try DocumentFile.fileWrapper(for: saved, contentType: configuration.contentType)
     }
 }

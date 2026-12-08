@@ -272,6 +272,7 @@ public sealed partial class MainWindow : Window
         {
             ToolTipService.SetToolTip(button, Loc.T(key));
         }
+        BuildMarkdownTools();
         foreach (var level in ZoomLevels) ZoomBox.Items.Add(new ComboBoxItem { Content = $"{level}%", Tag = level });
         ZoomBox.SelectedIndex = Array.IndexOf(ZoomLevels, 100);
         ZoomBox.SelectionChanged += (_, _) =>
@@ -307,6 +308,7 @@ public sealed partial class MainWindow : Window
 
     async Task Perform(string command)
     {
+        if (previewing && !PreviewCommands.Contains(command)) await SetMarkdownMode("source");
         var look = view.Current();
         var focus = true;
         switch (command)
@@ -459,8 +461,8 @@ public sealed partial class MainWindow : Window
     void ShowState()
     {
         var state = engine.State;
-        UndoButton.IsEnabled = state?.CanUndo ?? false;
-        RedoButton.IsEnabled = state?.CanRedo ?? false;
+        UndoButton.IsEnabled = !previewing && (state?.CanUndo ?? false);
+        RedoButton.IsEnabled = !previewing && (state?.CanRedo ?? false);
         TitleText.Text = fileName;
         SubtitleText.Text = state?.Edited == true ? "— " + Loc.T("Web.Document.Edited") : "";
         Title = fileName.Length > 0 ? $"{fileName} - Libretto" : "Libretto";
@@ -510,6 +512,7 @@ public sealed partial class MainWindow : Window
         BuildStyleMenu();
         WordsText.Text = isText ? "" : Loc.T("Mobile.WordCount", Info.GetProperty("wordCount").GetInt32());
         inspector.ShowInfo();
+        ShowMarkdownMode();
         ShowState();
         ShowSelection();
         ShowStatus();

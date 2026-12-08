@@ -37,6 +37,8 @@ const PAPERS = [
   { key: "Web.PageSetup.Paper.A5", width: 419.55, height: 595.3 },
   { key: "Web.PageSetup.Paper.B5", width: 515.9, height: 728.5 },
 ];
+/** What a Markdown preview, which can't be edited, still offers. */
+const PREVIEW_COMMANDS = new Set(["new", "newText", "open", "close", "save", "saveAs", "rename", "toggleInspector", "fullScreen", "about", "downloadApp"]);
 const HIGHLIGHTS = ["yellow", "green", "cyan", "magenta", "red", "blue", "lightGray", "darkYellow"];
 
 const ICONS = {
@@ -129,6 +131,10 @@ export class DocumentWindow {
     return Boolean(this.engine.info?.isText);
   }
 
+  get isPreview() {
+    return Boolean(this.document) && this.markdownView === "preview";
+  }
+
   // MARK: - Building
 
   build() {
@@ -138,6 +144,12 @@ export class DocumentWindow {
       <div class="ds-toolbar" id="toolbar">
         <div class="ds-toolbar__title" data-overflow="never"><span class="app__title"></span><span class="ds-toolbar__subtitle app__subtitle"></span></div>
         <div class="ds-toolbar__separator"></div>
+        <div class="ds-segmented ds-segmented--xs app__markdown" role="radiogroup" data-overflow-label="${escapeHTML(t("Markdown.Mode"))}" aria-label="${escapeHTML(t("Markdown.Mode"))}">
+          <button class="ds-segmented__segment" role="radio" data-markdown="source" aria-checked="true">${escapeHTML(t("Markdown.Mode.Source"))}</button>
+          <button class="ds-segmented__segment" role="radio" data-markdown="preview" aria-checked="false">${escapeHTML(t("Markdown.Mode.Preview"))}</button>
+          <button class="ds-segmented__segment" role="radio" data-markdown="rich" aria-checked="false">${escapeHTML(t("Markdown.Mode.RichText"))}</button>
+        </div>
+        <div class="ds-toolbar__separator app__markdown"></div>
         <button class="ds-button ds-button--ghost ds-button--icon" data-command="undo">${icon("undo")}</button>
         <button class="ds-button ds-button--ghost ds-button--icon" data-command="redo">${icon("redo")}</button>
         <div class="ds-toolbar__separator app__rich"></div>
@@ -182,6 +194,7 @@ export class DocumentWindow {
       <div class="ds-window__content app__content">
         <div class="app__pages"></div>
         <div class="app__code" hidden></div>
+        <iframe class="app__preview" sandbox="allow-popups allow-popups-to-escape-sandbox" hidden></iframe>
         <section class="app__start" hidden></section>
         <div class="app__drop" aria-hidden="true"><p class="ds-heading-03"></p></div>
       </div>
@@ -203,6 +216,8 @@ export class DocumentWindow {
     this.zoomSelect = this.root.querySelector(".app__zoom select");
     this.styleSelect = this.root.querySelector(".app__style-select");
     this.languageSelect = this.root.querySelector(".app__language-select");
+    this.preview = this.root.querySelector(".app__preview");
+    this.preview.title = t("Markdown.Mode.Preview");
     this.root.querySelector(".app__drop p").textContent = t("Web.Drop");
 
     this.buildToolbar();
@@ -248,6 +263,10 @@ export class DocumentWindow {
       button.setAttribute("aria-label", button.title);
       button.addEventListener("mousedown", (event) => event.preventDefault());
       button.addEventListener("click", () => this.align(button.dataset.align));
+    }
+    for (const button of toolbar.querySelectorAll("[data-markdown]")) {
+      button.addEventListener("mousedown", (event) => event.preventDefault());
+      button.addEventListener("click", () => this.setMarkdownView(button.dataset.markdown).catch((error) => this.showMessage(error.message, "error")));
     }
     this.toolbarOverflow = attachToolbarOverflow(toolbar, { label: t("Toolbar.More"), before: toolbar.querySelector("#inspector-toggle") });
   }
@@ -301,7 +320,7 @@ export class DocumentWindow {
     const rich = hasDocument && !this.isText;
     const look = this.look ?? {};
     const inTable = rich && Boolean(look.cell);
-    return {
+    const commands = {
       new: { label: t("Mac.Menu.New"), shortcut: shortcut("N"), run: () => this.newDocument() },
       newText: { label: t("Web.Menu.NewTextFile"), run: () => this.newDocument({ text: true }) },
       open: { label: t("Mac.Menu.Open"), shortcut: shortcut("O"), run: () => this.openPicked() },
@@ -367,6 +386,10 @@ export class DocumentWindow {
         run: () => window.open(`${APP_STORE_URL}?platform=${appStorePlatform === "mac" ? "mac" : "iphone"}`, "_blank", "noopener"),
       },
     };
+    if (this.isPreview) {
+      for (const [id, command] of Object.entries(commands)) if (!PREVIEW_COMMANDS.has(id)) command.enabled = false;
+    }
+    return commands;
   }
 
   stepZoom(direction) {
@@ -522,7 +545,8 @@ export class DocumentWindow {
   // MARK: - Editing
 
   focusEditor() {
-    if (this.isText) this.code.focus();
+    if (this.isPreview) this.preview.focus();
+    else if (this.isText) this.code.focus();
     else this.pages.focus();
   }
 
@@ -744,7 +768,7 @@ export class DocumentWindow {
       return;
     }
     const look = this.look ?? {};
-    const panes = this.isText
+    const panes = this.isText || this.isPreview
       ? [["document", t("Web.Inspector.Document")]]
       : [["text", t("Format.Section.Text")], ["paragraph", t("Panel.Paragraph.Title")], ["document", t("Web.Inspector.Document")],
         ...(look.cell ? [["table", t("Panel.Table.Title")]] : [])];
@@ -802,11 +826,14 @@ export class DocumentWindow {
       body = section(t("Table.Section.RowsColumns"), `<span class="ds-form__label"></span><span class="ds-form__control app__inspector-buttons">${["rowAbove", "rowBelow", "columnBefore", "columnAfter"].map(button).join("")}</span>`
         + `<span class="ds-form__label"></span><span class="ds-form__control app__inspector-buttons">${["deleteRow", "deleteColumn"].map(button).join("")}</span>`)
         + section(t("Table.Section.Table"), `<span class="ds-form__label"></span><span class="ds-form__control app__inspector-buttons">${["headerRow", "deleteTable"].map(button).join("")}</span>`);
-    } else if (this.isText) {
-      body = section(t("CodeEditor.TextFile"),
-        row(t("Mac.Toolbar.Language"), `<span class="ds-caption">${escapeHTML(info.languages?.find((entry) => entry.id === info.language)?.name ?? "")}</span>`)
-        + row(t("Mac.CodeEditor.Encoding"), `<span class="ds-caption">${escapeHTML(info.encoding ?? "")}</span>`)
-        + row(t("Mac.CodeEditor.LineEndings"), `<span class="ds-caption">${escapeHTML((info.lineEnding ?? "").toUpperCase())}</span>`));
+    } else if (this.isText || this.isPreview) {
+      // Markdown previewed from rich text has no encoding or line endings of its own yet.
+      const rows = [
+        [t("Mac.Toolbar.Language"), info.languages?.find((entry) => entry.id === info.language)?.name],
+        [t("Mac.CodeEditor.Encoding"), info.encoding],
+        [t("Mac.CodeEditor.LineEndings"), info.lineEnding?.toUpperCase()],
+      ].filter(([, value]) => value).map(([label, value]) => row(label, `<span class="ds-caption">${escapeHTML(value)}</span>`)).join("");
+      body = rows ? section(t("CodeEditor.TextFile"), rows) : "";
     } else {
       const setup = info.pageSetup;
       const portrait = setup.width <= setup.height;
@@ -924,18 +951,22 @@ export class DocumentWindow {
   bindEngine() {
     this.engine.addEventListener("state", () => this.update());
     this.engine.addEventListener("document", () => {
+      // A Markdown file switching between source and rich text: show the editor for it before it's drawn.
+      if (this.document && this.layoutIsText !== this.isText) this.layoutEditor();
       this.updateTitle();
       this.updateStyles();
       this.renderInspector();
     });
-    this.engine.addEventListener("content", async (event) => {
+    this.engine.addEventListener("content", (event) => {
       if (!this.document && !event.detail.isNew) return;
-      if (this.isText) {
-        await this.code.load();
-      } else {
-        await this.pages.refresh({ keepSelection: !event.detail.isNew });
-      }
-      this.updateLook();
+      this.drawing = (async () => {
+        if (this.isText) {
+          await this.code.load();
+        } else {
+          await this.pages.refresh({ keepSelection: !event.detail.isNew });
+        }
+        this.updateLook();
+      })();
     });
     this.engine.addEventListener("fatal", () => this.showMessage(t("Web.Error.Engine"), "error", {
       action: { label: t("Web.Error.Reload"), run: () => location.reload() },
@@ -1052,7 +1083,7 @@ export class DocumentWindow {
     const page = this.root.querySelector(".app__status-page");
     const words = this.root.querySelector(".app__status-words");
     const encoding = this.root.querySelector(".app__status-encoding");
-    if (!this.document || !info) {
+    if (!this.document || !info || this.isPreview) {
       page.textContent = words.textContent = encoding.textContent = "";
       return;
     }
@@ -1075,6 +1106,7 @@ export class DocumentWindow {
     this.subtitleElement.textContent = this.document ? (edited ? t("Web.Document.Edited") : this.document.handle ? t("Web.Document.Saved") : "") : "";
     document.title = this.document ? `${name}${edited ? " — " + t("Web.Document.Edited") : ""}` : "Libretto";
     this.root.classList.toggle("is-text", this.isText);
+    this.root.classList.toggle("is-markdown", Boolean(this.document && this.engine.info?.isMarkdown));
   }
 
   // MARK: - Messages
@@ -1353,7 +1385,9 @@ export class DocumentWindow {
     this.document = null;
     this.look = null;
     this.root.classList.add("is-empty");
-    this.root.classList.remove("is-text");
+    this.root.classList.remove("is-text", "is-markdown", "is-preview");
+    this.markdownView = null;
+    this.preview.hidden = true;
     this.toolbarOverflow.layout();
     this.start.hidden = false;
     this.findForm.hidden = true;
@@ -1419,12 +1453,9 @@ export class DocumentWindow {
   showDocument(record) {
     this.document = record;
     this.keptVersion = this.engine.state?.version;
+    this.markdownView = this.engine.info?.isMarkdown ? (this.isText ? "source" : "rich") : null;
     this.root.classList.remove("is-empty");
-    this.root.classList.toggle("is-text", this.isText);
-    this.root.querySelector(".app__pages").hidden = this.isText;
-    this.root.querySelector(".app__code").hidden = !this.isText;
-    // The toolbar's items come back without the toolbar resizing, so its overflow needs laying out again.
-    this.toolbarOverflow.layout();
+    this.layoutEditor();
     this.start.hidden = true;
     this.banners.replaceChildren();
     this.findForm.hidden = true;
@@ -1443,6 +1474,54 @@ export class DocumentWindow {
     });
   }
 
+  /** Shows the pages, the code editor or the Markdown preview, whichever the document is in. */
+  layoutEditor() {
+    const preview = this.isPreview;
+    this.layoutIsText = this.isText;
+    this.root.classList.toggle("is-text", this.isText);
+    this.root.classList.toggle("is-markdown", Boolean(this.engine.info?.isMarkdown));
+    this.root.classList.toggle("is-preview", preview);
+    this.root.querySelector(".app__pages").hidden = this.isText || preview;
+    this.root.querySelector(".app__code").hidden = !this.isText || preview;
+    this.preview.hidden = !preview;
+    for (const button of this.root.querySelectorAll("#toolbar [data-markdown]")) {
+      button.setAttribute("aria-checked", String(button.dataset.markdown === this.markdownView));
+    }
+    // The toolbar's items come back without the toolbar resizing, so its overflow needs laying out again.
+    this.toolbarOverflow.layout();
+  }
+
+  /** Shows a Markdown file as source, as a read-only preview, or as rich text on pages. */
+  async setMarkdownView(view) {
+    if (!this.document || !this.engine.info?.isMarkdown || view === this.markdownView) return;
+    await this.flushEdits();
+    if (view === "preview") {
+      const { page } = await this.engine.call("markdownHTML");
+      // A new frame each time: a sandboxed frame that has been navigated may not draw a new srcdoc.
+      const frame = this.preview.cloneNode(false);
+      // Links open in a new tab: the sandbox lets nothing in the page run or navigate the app.
+      frame.srcdoc = page.replace("<head>", '<head><base target="_blank">');
+      this.preview.replaceWith(frame);
+      this.preview = frame;
+      this.findForm.hidden = true;
+    } else if ((view === "source") !== this.isText) {
+      this.markdownView = view;
+      await this.engine.call("markdownMode", { mode: view === "rich" ? "rich" : "source" });
+      await this.drawing;
+    }
+    this.markdownView = view;
+    this.layoutEditor();
+    this.updateStatus();
+    this.renderInspector();
+    requestAnimationFrame(() => {
+      this.focusEditor();
+      if (view === "rich") {
+        const first = this.pages.flow.querySelector("p[data-id]");
+        if (first) this.pages.select({ p: first.dataset.id, o: 0 });
+      }
+    });
+  }
+
   async flushAutosave() {
     if (this.autosaveTimer) {
       clearTimeout(this.autosaveTimer);
@@ -1453,7 +1532,7 @@ export class DocumentWindow {
 
   /** Every edit typed so far, with the engine. */
   async flushEdits() {
-    if (!this.document) return;
+    if (!this.document || this.isPreview) return;
     if (this.isText) await this.code.sync();
     else await this.pages.sync();
   }

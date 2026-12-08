@@ -66,6 +66,7 @@ public enum SourceLanguage: String, CaseIterable, Sendable {
     case less
     case lua
     case makefile
+    case markdown
     case objectiveC
     case perl
     case php
@@ -91,7 +92,7 @@ public enum SourceLanguage: String, CaseIterable, Sendable {
         .shellScript, .objectiveCSource, .objectiveCPlusPlusSource, .cPlusPlusSource, .cPlusPlusHeader, .cSource,
         .cHeader, .cSharpSource, .javaSource, .kotlinSource, .goSource, .rustSource, .rubyScript, .phpScript,
         .perlScript, .sqlSource, .luaSource, .dartSource, .scalaSource, .rSource, .zigSource, .elixirSource,
-        .haskellSource, .graphQLSource, .dockerfile, .makefile, .diff, .jsonWithComments, .json5, .json, .yaml, .toml,
+        .haskellSource, .graphQLSource, .dockerfile, .makefile, .diff, .markdownDocument, .jsonWithComments, .json5, .json, .yaml, .toml,
         .ini, .javaProperties, .interfaceBuilderDocument, .storyboard, .msBuildProject, .propertyList, .svg, .xml,
         .mpeg2TransportStream,
     ]
@@ -121,6 +122,7 @@ public enum SourceLanguage: String, CaseIterable, Sendable {
         case .less: return "Less"
         case .lua: return "Lua"
         case .makefile: return "Makefile"
+        case .markdown: return "Markdown"
         case .objectiveC: return "Objective-C"
         case .perl: return "Perl"
         case .php: return "PHP"
@@ -164,6 +166,7 @@ public enum SourceLanguage: String, CaseIterable, Sendable {
         case .less: return ["less"]
         case .lua: return ["lua"]
         case .makefile: return ["mk", "mak"]
+        case .markdown: return ["md", "markdown", "mdown", "mkd"]
         case .objectiveC: return ["m", "mm"]
         case .perl: return ["pl", "pm"]
         case .php: return ["php", "phtml"]
@@ -239,13 +242,13 @@ public enum SourceLanguage: String, CaseIterable, Sendable {
             (.goSource, .go), (.rustSource, .rust), (.rubyScript, .ruby), (.phpScript, .php), (.sqlSource, .sql),
             (.perlScript, .perl), (.luaSource, .lua), (.dartSource, .dart), (.scalaSource, .scala), (.rSource, .r),
             (.zigSource, .zig), (.elixirSource, .elixir), (.haskellSource, .haskell), (.graphQLSource, .graphQL),
-            (.dockerfile, .dockerfile), (.makefile, .makefile), (.diff, .diff),
+            (.dockerfile, .dockerfile), (.makefile, .makefile), (.diff, .diff), (.markdownDocument, .markdown),
             (.yaml, .yaml), (.toml, .toml), (.ini, .ini), (.javaProperties, .ini), (.propertyList, .xml),
             (.svg, .xml), (.xml, .xml), (.shellScript, .shell),
         ]
         if let language = types.first(where: { contentType.conforms(to: $0.0) })?.1 {
             self = language
-        } else if contentType.conforms(to: .plainText) && !contentType.conforms(to: .markdownDocument) {
+        } else if contentType.conforms(to: .plainText) {
             self = .plainText
         } else {
             return nil

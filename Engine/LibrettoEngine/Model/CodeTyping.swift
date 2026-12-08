@@ -79,12 +79,43 @@ public struct CodeTyping: Sendable {
         }
     }
 
+    /// Return in a Markdown list item starts the next item, numbered on from
+    /// it; in an empty one it ends the list, leaving the line blank.
+    private static func continuedListItem(_ lead: String, line: NSRange, at caret: Int, in text: NSString) -> CodeEdit? {
+        guard case .item(let kind, _, let contentOffset, let itemText)? = Markdown.lineStart(lead) else { return nil }
+        let characters = Array(lead)
+        guard contentOffset <= characters.count else { return nil }
+        let indent = String(characters.prefix { $0 == " " || $0 == "\t" })
+        let marker = String(characters[indent.count..<contentOffset]).trimmingCharacters(in: .whitespaces)
+        var task = ""
+        var body = itemText
+        for box in ["[ ] ", "[x] ", "[X] "] where itemText.hasPrefix(box) {
+            task = "[ ] "
+            body = String(itemText.dropFirst(box.count))
+        }
+        let trailing = text.substring(with: NSRange(location: caret, length: NSMaxRange(line) - caret))
+        if body.trimmingCharacters(in: .whitespaces).isEmpty, trailing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let start = line.location
+            return CodeEdit(range: NSRange(location: start, length: caret - start), replacement: "",
+                            selection: NSRange(location: start, length: 0))
+        }
+        let next: String
+        if kind == .numbered, let number = Int(marker.dropLast()) {
+            next = "\(number + 1)\(marker.last!)"
+        } else {
+            next = marker
+        }
+        let replacement = "\n" + indent + next + " " + task
+        return CodeEdit(range: NSRange(location: caret, length: 0), replacement: replacement,
+                        selection: NSRange(location: caret + (replacement as NSString).length, length: 0))
+    }
+
     private func proposedEdit(
         replacing range: NSRange, with typed: String, in text: NSString, tokens: [SyntaxToken]
     ) -> CodeEdit? {
         let units = Array(typed.utf16)
-        // A diff is lines of text, whatever they were cut from.
-        let isCode = language != .plainText && language != .diff
+        // A diff is lines of text, whatever they were cut from, and Markdown is prose.
+        let isCode = language != .plainText && language != .diff && language != .markdown
         let before = range.location > 0 ? text.character(at: range.location - 1) : nil
         let after = NSMaxRange(range) < text.length ? text.character(at: NSMaxRange(range)) : nil
 
@@ -92,6 +123,9 @@ public struct CodeTyping: Sendable {
             let line = text.lineRange(for: NSRange(location: range.location, length: 0))
             let lead = text.substring(with: NSRange(location: line.location, length: range.location - line.location))
             let indent = String(lead.prefix { $0 == " " || $0 == "\t" })
+            if language == .markdown, range.length == 0, let edit = Self.continuedListItem(lead, line: line, at: range.location, in: text) {
+                return edit
+            }
             if isCode, let before, let after, Self.closer(for: before) == after,
                !Self.isLiteral(at: range.location - 1, in: text, tokens: tokens) {
                 // Return between brackets: the closer goes down a line, and the caret onto an indented one between.

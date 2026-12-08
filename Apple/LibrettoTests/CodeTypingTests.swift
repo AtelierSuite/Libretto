@@ -111,6 +111,18 @@ struct CodeTypingTests {
         #expect(type(["\n"], into: "{|}", language: .plainText) == "{\n|}")
     }
 
+    @Test("Return in a Markdown list item starts the next, and in an empty one ends the list")
+    func markdownLists() {
+        #expect(type(["\n"], into: "- one|", language: .markdown) == "- one\n- |")
+        #expect(type(["\n"], into: "  * one|", language: .markdown) == "  * one\n  * |")
+        #expect(type(["\n"], into: "9. nine|", language: .markdown) == "9. nine\n10. |")
+        #expect(type(["\n"], into: "- [x] done|", language: .markdown) == "- [x] done\n- [ ] |")
+        #expect(type(["\n"], into: "- one\n- |", language: .markdown) == "- one\n|")
+        #expect(type(["\n"], into: "- |one", language: .markdown) == "- \n- |one")
+        #expect(type(["\n"], into: "Text|", language: .markdown) == "Text\n|")
+        #expect(type(["("], into: "|", language: .markdown) == "(|")
+    }
+
     @Test("The bracket beside the caret is matched, before it first")
     func matches() {
         #expect(match("f(a, b)|") == [")@6", "(@1"])

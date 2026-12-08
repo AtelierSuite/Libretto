@@ -387,14 +387,27 @@ public enum MarkdownReader: Sendable {
         var document = WordDocument()
         var parser = Parser(numbering: document.numbering)
         parser.parse(text.components(separatedBy: "\n"))
-        if !parser.blocks.isEmpty { document.body = parser.blocks.map(block(from:)) }
+        let pageSetup = document.pageSetup
+        if !parser.blocks.isEmpty { document.body = parser.blocks.map { block(from: $0, pageSetup: pageSetup) } }
         document.numbering = parser.numbering
         return document
     }
 
-    private static func block(from pending: Parser.Pending) -> Block {
+    private static func block(from pending: Parser.Pending, pageSetup: PageSetup) -> Block {
         var properties = ParagraphProperties()
         switch pending.kind {
+        case .table(let rows):
+            let columns = rows.first?.count ?? 1
+            let width = (pageSetup.width - pageSetup.marginLeft - pageSetup.marginRight) / max(1, columns)
+            return .table(Table(
+                rows: rows.enumerated().map { index, cells in
+                    TableRow(cells: cells.map { text in
+                        TableCell(blocks: [.paragraph(Paragraph(inlines: MarkdownInlineReader.inlines(text)))])
+                    }, isHeader: index == 0)
+                },
+                gridColumns: Array(repeating: width, count: columns), preservedPropertiesXML: nil,
+                styleID: nil, hasBorders: true
+            ))
         case .paragraph:
             break
         case .heading(let level):
@@ -421,6 +434,8 @@ public enum MarkdownReader: Sendable {
             case item(ListReference)
             /// One line of a code block, kept exactly.
             case code
+            /// A table's rows of cells, the first its header.
+            case table([[String]])
         }
 
         struct Pending {
@@ -524,6 +539,21 @@ public enum MarkdownReader: Sendable {
                     blocks.append(Pending(kind: .item(ListReference(numberingID: numberingID, level: level)), text: item))
                     open = .item
                 case nil:
+                    if items.isEmpty ? open == .none || wasAfterBlank : wasAfterBlank && indent < items.last!,
+                       index < lines.count, let header = Self.tableCells(text),
+                       let columns = Self.delimiterColumns(lines[index]), columns == header.count {
+                        endList()
+                        var rows = [header]
+                        index += 1
+                        while index < lines.count, !lines[index].allSatisfy(\.isWhitespace), lines[index].contains("|"),
+                              let row = Self.tableCells(lines[index]) {
+                            rows.append(Array((row + Array(repeating: "", count: columns)).prefix(columns)))
+                            index += 1
+                        }
+                        blocks.append(Pending(kind: .table(rows), text: ""))
+                        open = .none
+                        continue
+                    }
                     if let last = items.last {
                         if case .item? = blocks.last?.kind, indent >= last || (open == .item && !wasAfterBlank) {
                             blocks[blocks.count - 1].text += "\n" + text
@@ -540,6 +570,46 @@ public enum MarkdownReader: Sendable {
                     }
                 }
             }
+        }
+
+        /// A table row's cells, or `nil` for a line with no `|` to part them.
+        static func tableCells(_ line: String) -> [String]? {
+            var text = line.trimmingCharacters(in: .whitespaces)
+            guard text.contains("|") else { return nil }
+            if text.hasPrefix("|") { text.removeFirst() }
+            if text.hasSuffix("|"), !text.hasSuffix("\\|") { text.removeLast() }
+            var cells: [String] = []
+            var cell = ""
+            var escaped = false
+            var inCode = false
+            for character in text {
+                if escaped {
+                    if character != "|" { cell.append("\\") }
+                    cell.append(character)
+                    escaped = false
+                } else if character == "\\" {
+                    escaped = true
+                } else if character == "`" {
+                    inCode.toggle()
+                    cell.append(character)
+                } else if character == "|", !inCode {
+                    cells.append(cell.trimmingCharacters(in: .whitespaces))
+                    cell = ""
+                } else {
+                    cell.append(character)
+                }
+            }
+            if escaped { cell.append("\\") }
+            cells.append(cell.trimmingCharacters(in: .whitespaces))
+            return cells
+        }
+
+        /// How many columns a table's delimiter row, such as `|---|:--:|`, has, if the line is one.
+        static func delimiterColumns(_ line: String) -> Int? {
+            guard line.contains("-"), let cells = tableCells(line), cells.allSatisfy({ cell in
+                cell.contains("-") && cell.allSatisfy { ":-".contains($0) }
+            }) else { return nil }
+            return cells.count
         }
 
         /// Adds a line to the paragraph or quote before it.
@@ -681,7 +751,8 @@ public enum MarkdownWriter: Sendable {
     private static func table(_ table: Table) -> String {
         let rows = table.rows.map { row in
             "| " + row.cells.map { cell in
-                cell.plainText.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "|", with: "\\|")
+                cell.blocks.flatMap(\.paragraphs).map { markdown(spans(of: $0.inlines)) }.joined(separator: " ")
+                    .replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "|", with: "\\|")
             }.joined(separator: " | ") + " |"
         }
         guard let header = rows.first else { return "" }
@@ -770,20 +841,32 @@ public enum MarkdownWriter: Sendable {
         var open: [String] = []
         // Whitespace held back, to go after any markers that close before it.
         var pending = ""
-        var previous = MarkdownMarks()
 
-        for span in spans {
+        let effective = spans.reduce(into: [MarkdownMarks]()) { result, span in
             var marks = formatted ? span.marks : MarkdownMarks()
             if !marks.code, span.text.allSatisfy(\.isWhitespace) {
                 // Whitespace takes on the emphasis around it, saving a needless close and reopen.
+                let previous = result.last ?? MarkdownMarks()
                 for (keyPath, _) in markers { marks[keyPath: keyPath] = previous[keyPath: keyPath] }
             }
-            previous = marks
-            let wanted = markers.filter { marks[keyPath: $0.0] }.map(\.1)
-            let kept = zip(open, wanted).prefix { $0 == $1 }.count
+            result.append(marks)
+        }
+
+        for (position, span) in spans.enumerated() {
+            let marks = effective[position]
+            let wanted = Set(markers.filter { marks[keyPath: $0.0] }.map(\.1))
+            let kept = open.prefix { wanted.contains($0) }.count
+            // What opens together nests with the longest lasting outermost.
+            let opening = markers.filter { wanted.contains($0.1) && !open[..<kept].contains($0.1) }
+                .map { marker in
+                    (marker.1, effective[position...].prefix { $0[keyPath: marker.0] }.count)
+                }
+                .enumerated()
+                .sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
+                .map(\.element.0)
 
             var text = Substring(span.text)
-            if kept < open.count || kept < wanted.count {
+            if kept < open.count || !opening.isEmpty {
                 output += open[kept...].reversed().joined()
                 open.removeSubrange(kept...)
                 output += pending
@@ -794,8 +877,8 @@ public enum MarkdownWriter: Sendable {
                     output += leading
                     text = text.dropFirst(leading.count)
                 }
-                output += wanted[kept...].joined()
-                open += wanted[kept...]
+                output += opening.joined()
+                open += opening
             } else {
                 output += pending
                 pending = ""

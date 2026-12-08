@@ -54,7 +54,7 @@ public enum SyntaxHighlighter: Sendable {
     /// `[[`. Plain text has none.
     public static func quotes(for language: SourceLanguage) -> Set<UInt16> {
         switch language {
-        case .plainText, .diff: return []
+        case .plainText, .diff, .markdown: return []
         case .html, .xml, .css, .scss, .less: return [0x22, 0x27]
         default:
             return Set(CodeRules(language).strings.filter { $0.closing == nil }.compactMap { $0.delimiter.utf16.first })
@@ -321,6 +321,9 @@ fileprivate struct ScanState: Equatable, Sendable {
     var isSelector: Bool?
     var oldLinesLeft = 0
     var newLinesLeft = 0
+    /// Markdown: the fence of the code block under way, if any.
+    var fenceUnit: UInt16 = 0
+    var fenceLength = 0
 }
 
 // MARK: - Languages
@@ -599,12 +602,12 @@ private struct CodeRules {
             keywords = Self.graphQL
             attributePrefix = "@"
             variablePrefixes = "$"
-        case .plainText, .html, .css, .less, .scss, .xml, .diff:
+        case .plainText, .html, .css, .less, .scss, .xml, .diff, .markdown:
             // HTML, XML and CSS and its dialects are scanned on their own; their comments are here for commenting
             // lines out, with SCSS's and Less's `//`.
             lineComments = language == .scss || language == .less ? ["//"] : []
             blockComment = switch language {
-            case .html, .xml: (open: "<!--", close: "-->")
+            case .html, .xml, .markdown: (open: "<!--", close: "-->")
             case .css, .scss, .less: cStyle
             default: nil
             }
@@ -871,6 +874,7 @@ private struct Scanner {
         case .html: scanHTML(all, from: start?.index ?? 0)
         case .xml: scanHTML(all, isXML: true, from: start?.index ?? 0)
         case .diff: scanDiff(all, from: start ?? Checkpoint(index: 0, reach: -1, tokenCount: 0))
+        case .markdown: scanMarkdown(all, from: start ?? Checkpoint(index: 0, reach: -1, tokenCount: 0))
         case .css, .scss, .less:
             let dialect: CSSDialect = language == .scss ? .scss : language == .less ? .less : .css
             scanCSS(all, dialect: dialect, from: start ?? Checkpoint(index: 0, reach: -1, tokenCount: 0))
@@ -1360,6 +1364,213 @@ private struct Scanner {
         position = countStart
         while position < end, isDigit(units[position]) { position += 1 }
         return Int(word(countStart..<position)) ?? 0
+    }
+
+    // MARK: Markdown
+
+    /// Markdown, a line at a time: headings, code blocks and spans, the
+    /// marks of quotes and list items, links, and emphasis within a line.
+    mutating func scanMarkdown(_ range: Range<Int>, from start: Checkpoint? = nil) {
+        let end = range.upperBound
+        var index = start?.index ?? range.lowerBound
+        var fenceUnit = start?.state.fenceUnit ?? 0
+        var fenceLength = start?.state.fenceLength ?? 0
+        while index < end {
+            if start != nil, checkpoint(index, ScanState(fenceUnit: fenceUnit, fenceLength: fenceLength)) { return }
+            let stop = lineEnd(from: index, before: end)
+            var position = index
+            while position < stop, position - index < 4, units[position] == 0x20 { position += 1 }
+            let indented = position - index >= 4 || (position < stop && units[position] == 0x09)
+            let run = runLength(from: position, before: stop)
+
+            if fenceUnit != 0 {
+                add(index..<stop, .string)
+                if !indented, position < stop, units[position] == fenceUnit, run >= fenceLength,
+                   isBlank(from: position + run, before: stop) {
+                    fenceUnit = 0
+                    fenceLength = 0
+                }
+            } else if indented {
+                // Indented code, or more of a list item, which the line alone cannot tell apart.
+                scanMarkdownInlines(from: position, before: stop)
+            } else if position < stop, units[position] == Self.ascii("`") || units[position] == Self.ascii("~"), run >= 3,
+                      units[position] == Self.ascii("~") || first("`", from: position + run, before: stop) == nil {
+                fenceUnit = units[position]
+                fenceLength = run
+                add(index..<stop, .string)
+            } else if position < stop, units[position] == Self.ascii("#"), run <= 6,
+                      position + run == stop || isSpace(units[position + run]) {
+                add(position..<stop, .keyword)
+            } else if isMarkdownRule(from: position, before: stop) {
+                add(position..<stop, .comment)
+            } else {
+                scanMarkdownBlockStart(from: position, before: stop)
+            }
+            index = stop
+            if index < end { index += matches("\r\n", at: index) ? 2 : 1 }
+        }
+    }
+
+    /// Quote marks and a list item's marker, then the line's inlines.
+    private mutating func scanMarkdownBlockStart(from start: Int, before end: Int) {
+        var position = start
+        while position < end, units[position] == Self.ascii(">") {
+            add(position..<(position + 1), .comment)
+            position += 1
+            while position < end, units[position] == 0x20 { position += 1 }
+        }
+        let markerStart = position
+        if position < end, units[position] == Self.ascii("-") || units[position] == Self.ascii("+")
+            || units[position] == Self.ascii("*") {
+            position += 1
+        } else {
+            while position < end, isDigit(units[position]), position - markerStart < 9 { position += 1 }
+            if position > markerStart, position < end, units[position] == Self.ascii(".") || units[position] == Self.ascii(")") {
+                position += 1
+            } else {
+                position = markerStart
+            }
+        }
+        if position > markerStart, position == end || isSpace(units[position]) {
+            add(markerStart..<position, .tag)
+            while position < end, units[position] == 0x20 { position += 1 }
+            if position + 2 < end, units[position] == Self.ascii("["), units[position + 2] == Self.ascii("]"),
+               [0x20, Self.ascii("x"), Self.ascii("X")].contains(units[position + 1]) {
+                add(position..<(position + 3), .tag)
+                position += 3
+            }
+        } else {
+            position = markerStart
+        }
+        if position < end, units[position] == Self.ascii("="), runLength(from: position, before: end) + position == end {
+            add(position..<end, .keyword)
+            return
+        }
+        scanMarkdownInlines(from: position, before: end)
+    }
+
+    private mutating func scanMarkdownInlines(from start: Int, before end: Int) {
+        var index = start
+        while index < end {
+            let current = units[index]
+            switch current {
+            case Self.ascii("\\"):
+                index += 2
+            case Self.ascii("`"):
+                let run = runLength(from: index, before: end)
+                var close = index + run
+                while close < end {
+                    if units[close] == current {
+                        let closing = runLength(from: close, before: end)
+                        if closing == run { break }
+                        close += closing
+                    } else {
+                        close += 1
+                    }
+                }
+                if close < end {
+                    add(index..<(close + run), .string)
+                    index = close + run
+                } else {
+                    index += run
+                }
+            case Self.ascii("!"), Self.ascii("["):
+                let open = current == Self.ascii("!") ? index + 1 : index
+                guard open < end, units[open] == Self.ascii("["), let close = first("]", from: open + 1, before: end) else {
+                    index += 1
+                    continue
+                }
+                let after = close + 1
+                if after < end, units[after] == Self.ascii("("), let target = first(")", from: after + 1, before: end) {
+                    add(index..<after, .property)
+                    add(after..<(target + 1), .string)
+                    index = target + 1
+                } else if after < end, units[after] == Self.ascii("["), let label = first("]", from: after + 1, before: end) {
+                    add(index..<after, .property)
+                    add(after..<(label + 1), .string)
+                    index = label + 1
+                } else if after < end, units[after] == Self.ascii(":"), index == start {
+                    // A link reference definition.
+                    add(index..<after, .property)
+                    add((after + 1)..<end, .string)
+                    index = end
+                } else {
+                    index = close + 1
+                }
+            case Self.ascii("<"):
+                guard let next = unit(index + 1), isLetter(next) || next == Self.ascii("/") || next == Self.ascii("!"),
+                      let close = first(">", from: index + 1, before: end) else {
+                    index += 1
+                    continue
+                }
+                let isLink = first(":", from: index + 1, before: close) != nil && first(" ", from: index + 1, before: close) == nil
+                add(index..<(close + 1), isLink ? .string : .tag)
+                index = close + 1
+            case Self.ascii("*"), Self.ascii("_"), Self.ascii("~"):
+                let run = runLength(from: index, before: end)
+                let before = index > start ? units[index - 1] : 0x20
+                let isWordUnderscore = current == Self.ascii("_") && isNamePart(before)
+                guard run <= 3, !isWordUnderscore, index + run < end, !isSpace(units[index + run]),
+                      current != Self.ascii("~") || run == 2,
+                      let close = emphasisClose(current, length: run, from: index + run, before: end) else {
+                    index += run
+                    continue
+                }
+                let kind: SyntaxKind = current == Self.ascii("~") ? .variable : run >= 2 ? .type : .attribute
+                add(index..<(close + run), kind)
+                index = close + run
+            default:
+                index += 1
+            }
+        }
+    }
+
+    /// Where a run of `length` of `unit` closes emphasis, after something that is not space.
+    private mutating func emphasisClose(_ unit: UInt16, length: Int, from start: Int, before end: Int) -> Int? {
+        var index = start + 1
+        while index < end {
+            if units[index] == unit {
+                let run = runLength(from: index, before: end)
+                let after = index + run < end ? units[index + run] : 0x20
+                if run == length, !isSpace(units[index - 1]), unit != Self.ascii("_") || !isNamePart(after) { return index }
+                index += run
+            } else {
+                if units[index] == Self.ascii("`") { return nil }
+                index += 1
+            }
+        }
+        return nil
+    }
+
+    private mutating func runLength(from index: Int, before end: Int) -> Int {
+        guard index < end else { return 0 }
+        let first = units[index]
+        var position = index
+        while position < end, units[position] == first { position += 1 }
+        return position - index
+    }
+
+    private mutating func isBlank(from index: Int, before end: Int) -> Bool {
+        var position = index
+        while position < end {
+            if !isSpace(units[position]) { return false }
+            position += 1
+        }
+        return true
+    }
+
+    /// `---`, `***` or `___`, spaced or not.
+    private mutating func isMarkdownRule(from index: Int, before end: Int) -> Bool {
+        guard index < end else { return false }
+        let mark = units[index]
+        guard mark == Self.ascii("-") || mark == Self.ascii("*") || mark == Self.ascii("_") else { return false }
+        var count = 0
+        var position = index
+        while position < end {
+            if units[position] == mark { count += 1 } else if units[position] != 0x20 && units[position] != 0x09 { return false }
+            position += 1
+        }
+        return count >= 3
     }
 
     // MARK: CSS

@@ -26,6 +26,8 @@ struct DocumentView: View {
     @State private var hasUnsavedChanges = false
     /// Whether a Pages document has changes saving it as one would not keep.
     @State private var hasUnsavablePagesChanges = false
+    /// Whether a Markdown file's source is shown as it reads.
+    @State private var isPreviewingMarkdown = false
     /// The mode this window was last in, so it comes back the same way.
     @SceneStorage("viewMode") private var storedMode: String?
     @Environment(\.undoManager) private var undoManager
@@ -45,7 +47,9 @@ struct DocumentView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // Code is edited as text: there is nothing to format.
-            if !isCode {
+            if isPreviewingMarkdown, isCode {
+                EmptyView()
+            } else if !isCode {
                 if state.viewMode == .page {
                     if !state.isFinding {
                         FloatingActionBar(state: state, namespace: panelTransition)
@@ -170,7 +174,10 @@ struct DocumentView: View {
 
     @ViewBuilder
     private var content: some View {
-        if let language = document.document.sourceLanguage {
+        if isPreviewingMarkdown, document.isMarkdown, isCode {
+            MarkdownPreviewView(text: PlainText.text(of: document.document))
+                .ignoresSafeArea(edges: .bottom)
+        } else if let language = document.document.sourceLanguage {
             CodeEditorView(document: wordDocument, language: language, state: state)
                 .ignoresSafeArea(edges: .bottom)
         } else {
@@ -265,6 +272,53 @@ struct DocumentView: View {
         document.document = changed
     }
 
+    private var markdownMode: MarkdownMode {
+        if !isCode { return .richText }
+        return isPreviewingMarkdown ? .preview : .source
+    }
+
+    /// Shows a Markdown file as its source, as it reads, or as rich text to
+    /// edit, turning the document from source into rich text and back as it goes.
+    private func setMarkdownMode(_ mode: MarkdownMode) {
+        guard mode != markdownMode else { return }
+        state.codeEditor?.flush()
+        state.controller?.flush()
+        state.presentedPanel = nil
+        state.pendingScope = .other
+        if mode == .richText {
+            let (rich, kept) = MarkdownEditing.richText(from: document.document)
+            document.markdownKept = kept
+            document.document = rich
+            isPreviewingMarkdown = false
+            setMode(.page)
+        } else {
+            if !isCode {
+                document.document = MarkdownEditing.source(from: document.document, kept: document.markdownKept)
+            }
+            isPreviewingMarkdown = mode == .preview
+        }
+    }
+
+    /// Switches a Markdown file between its source, its preview and rich text.
+    @ViewBuilder
+    private var markdownModePicker: some View {
+        if document.isMarkdown {
+            Menu {
+                Picker(selection: Binding(get: { markdownMode }, set: { setMarkdownMode($0) })) {
+                    ForEach(MarkdownMode.allCases) { mode in
+                        Label(mode.label, systemImage: mode.symbolName).tag(mode)
+                    }
+                } label: {
+                    Text("Markdown.Mode")
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label("Markdown.Mode", systemImage: markdownMode.symbolName)
+            }
+            .accessibilityIdentifier("markdownMode")
+        }
+    }
+
     /// Opens a panel, on the pages, where panels act on the selection.
     private func openPanel(_ panel: EditorPanel) {
         setMode(.page)
@@ -273,7 +327,10 @@ struct DocumentView: View {
 
     /// Opens the find bar. The reader has none, so find goes to the pages.
     private func find() {
-        if isCode {
+        if isPreviewingMarkdown {
+            setMarkdownMode(.source)
+            DispatchQueue.main.async { state.codeEditor?.showFind() }
+        } else if isCode {
             state.codeEditor?.showFind()
         } else if state.viewMode == .page, let controller = state.controller {
             controller.showFind()
@@ -342,6 +399,10 @@ struct DocumentView: View {
     @ToolbarContentBuilder
     private var navigationToolbar: some ToolbarContent {
         if horizontalSizeClass == .regular {
+            if document.isMarkdown {
+                ToolbarItem(placement: .primaryAction) { markdownModePicker }
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+            }
             ToolbarItemGroup(placement: .primaryAction) { editButtons }
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItemGroup(placement: .primaryAction) { undoButtons }
@@ -359,6 +420,9 @@ struct DocumentView: View {
                 }
             }
         } else {
+            if document.isMarkdown {
+                ToolbarItem(placement: .primaryAction) { markdownModePicker }
+            }
             ToolbarItemGroup(placement: .primaryAction) { undoButtons }
             ToolbarItem(placement: .primaryAction) {
                 moreMenu {
@@ -590,7 +654,9 @@ struct DocumentView: View {
 
     private var export: DocumentExport {
         DocumentExport(
-            document: document.document,
+            // Markdown being edited as rich text is still a Markdown file.
+            document: document.isMarkdown && !isCode
+                ? MarkdownEditing.source(from: document.document, kept: document.markdownKept) : document.document,
             name: fileName.map { ($0 as NSString).deletingPathExtension } ?? String(localized: "Document.DefaultName")
         )
     }

@@ -568,8 +568,8 @@ struct SyntaxHighlighterTests {
         #expect(SourceLanguage(contentType: .plainText, filename: "notes.txt") == .plainText)
         #expect(SourceLanguage(contentType: .plainText, filename: "NOTES.TXT") == .plainText)
         #expect(SourceLanguage(contentType: .plainText, filename: nil) == .plainText)
-        #expect(SourceLanguage(contentType: .markdownDocument, filename: "README.md") == nil)
-        #expect(SourceLanguage(contentType: .markdownDocument, filename: nil) == nil)
+        #expect(SourceLanguage(contentType: .markdownDocument, filename: "README.md") == .markdown)
+        #expect(SourceLanguage(contentType: .markdownDocument, filename: nil) == .markdown)
         #expect(SourceLanguage(contentType: .openXMLDocument, filename: nil) == nil)
     }
 
@@ -652,6 +652,19 @@ struct SyntaxHighlighterTests {
         .haskell: "{- block\n comment -} main :: IO () -- c\nmain = foldl' f 0 \"a\"\n",
         .graphQL: "\"\"\"\ndoc\n\"\"\" type Query @key { user(id: $id): User } # c\n",
         .diff: "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@ f\n x\n--- y\n+++ z\n\\ No newline at end of file\n w\n",
+        .markdown: """
+            # Title
+            > Quote with **bold**, *it*, ~~del~~ and `code`
+            - [x] task [link](https://a.b) ![img](i.png) <https://c.d> <b>
+            [ref]: https://r.example
+            ```swift
+            let x = 1
+            ```
+            ~~~
+            raw
+            ~~~
+            ---
+            """,
     ]
 
     /// Pieces that open and close what spans lines, and the rest.
@@ -731,6 +744,10 @@ struct SyntaxHighlighterTests {
             ]),
             (.css, "a { color: red }\nb { color: blue }\nc { margin: 0 }\n", [
                 ("b {", "b"), ("c {", "/* c {"), ("margin", "*/ margin"), ("b", "b {"),
+            ]),
+            (.markdown, "# Head\npara **bold**\nmore *it*\nend\n", [
+                ("para", "```\npara"), ("end", "```\nend"), ("```\npara", "para"),
+                ("para", "~~~\npara"), ("```\nend", "~~~\nend"), ("~~~\npara", "para"),
             ]),
         ]
         for (language, start, edits) in cases {

@@ -1075,6 +1075,29 @@ final class WebSession {
     /// The whole text of a plain text or source file.
     var text: String { PlainText.text(of: document) }
 
+    /// Turns Markdown source into rich text to edit, or rich text back into
+    /// source. Neither can be undone across, and neither is an edit to the
+    /// file unless the rich text was changed.
+    func setMarkdownRichText(_ rich: Bool) {
+        guard file.format == .markdown, (document.sourceLanguage == nil) != rich else { return }
+        let wasEdited = isEdited
+        var unchanged = true
+        if rich {
+            let (document, kept) = MarkdownEditing.richText(from: document)
+            self.document = document
+            file.markdownKept = kept
+        } else {
+            unchanged = file.markdownKept.map { MarkdownEditing.isUnchanged(document, kept: $0) } ?? false
+            document = MarkdownEditing.source(from: document, kept: file.markdownKept)
+            file.markdownKept = nil
+        }
+        undoStack.removeAll()
+        redoStack.removeAll()
+        lastTypingStep = nil
+        changed()
+        if !wasEdited, unchanged { savedVersion = contentVersion }
+    }
+
     /// Replaces the text of a plain text or source file.
     func setText(_ text: String) {
         guard text != self.text else { return }
