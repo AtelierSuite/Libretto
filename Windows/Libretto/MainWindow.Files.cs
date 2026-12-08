@@ -140,6 +140,7 @@ public sealed partial class MainWindow
 
     async Task Loaded()
     {
+        previewing = false;
         Notice.IsOpen = false;
         HideFind();
         await view.Refresh(keepSelection: false);
