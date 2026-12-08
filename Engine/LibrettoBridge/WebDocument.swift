@@ -32,8 +32,14 @@ struct WebDocument {
         data.starts(with: [0x50, 0x4B]) ? .word : .plainText
     }
 
-    /// Whether the document opens in the code editor: plain text and source code.
-    var isText: Bool { format?.isText ?? false }
+    /// Whether the document is in the code editor: plain text, source code,
+    /// and Markdown unless it is being edited as rich text.
+    var isText: Bool {
+        format == .markdown ? document.sourceLanguage != nil : format?.isText ?? false
+    }
+
+    /// What Markdown being edited as rich text was made from.
+    var markdownKept: MarkdownEditing.Kept?
 
     /// Whether a Pages document can take its edits back. One from Pages '09, or
     /// a page layout one, is only read, and saved as a Word document.
@@ -73,7 +79,10 @@ struct WebDocument {
     }
 
     func data(as format: DocumentFile.Format) throws -> Data {
-        try DocumentFile.data(for: document, format: format)
+        // Markdown being edited as rich text is saved as its source.
+        let saved = self.format == .markdown && document.sourceLanguage == nil && format.isText
+            ? MarkdownEditing.source(from: document, kept: markdownKept) : document
+        return try DocumentFile.data(for: saved, format: format)
     }
 }
 

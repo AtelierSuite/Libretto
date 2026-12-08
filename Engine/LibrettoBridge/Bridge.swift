@@ -51,6 +51,7 @@ final class Bridge {
                 // A new text file opens in the code editor, as one opened would.
                 document.body = PlainText.body(from: "")
                 if case .source(let language) = format { document.sourceLanguage = language }
+                if format == .markdown { document.sourceLanguage = .markdown }
                 var file = WebDocument(document: document, fileName: name)
                 file.format = format
                 session = WebSession(file: file)
@@ -212,6 +213,13 @@ final class Bridge {
                     "caret": edit.selection.location,
                 ] as [String: Any]
             }
+        case "markdownHTML":
+            let text = r["text"] as? String ?? PlainText.text(of: session.document.sourceLanguage != nil
+                ? session.document : MarkdownEditing.source(from: session.document, kept: session.file.markdownKept))
+            return ["html": MarkdownHTML.body(from: text), "page": MarkdownHTML.page(from: text, title: session.file.fileName)]
+        case "markdownMode":
+            session.setMarkdownRichText(r["mode"] as? String == "rich")
+            return info()
         case "setLanguage":
             let language = (r["language"] as? String).flatMap(SourceLanguage.init(rawValue:))
             session.document.sourceLanguage = language == .plainText ? nil : language
@@ -372,6 +380,7 @@ final class Bridge {
                 ["key": format.key, "extension": format.fileExtension, "mime": format.mimeType, "fileName": file.fileName(for: format)]
             },
             "isText": file.isText,
+            "isMarkdown": file.format == .markdown,
             "hasMacros": document.hasMacros,
             "trackRevisions": document.trackRevisions,
             "hasRevisions": Revisions.contains(document.body),
