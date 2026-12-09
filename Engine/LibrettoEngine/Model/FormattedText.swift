@@ -154,7 +154,10 @@ public enum FormattedText: Sendable {
         output.append(current)
         return output
     }
+}
 
+#if canImport(UIKit) || canImport(AppKit)
+extension FormattedText {
     /// The paragraphs as a list shows them, in its own font: bold, italic, struck through and linked where they are.
     public static func attributed(_ paragraphs: [Paragraph], styles: StyleSheet) -> AttributedString {
         var result = AttributedString()
@@ -185,3 +188,4 @@ extension Comment {
         paragraphs.isEmpty ? AttributedString(text) : FormattedText.attributed(paragraphs, styles: styles)
     }
 }
+#endif
