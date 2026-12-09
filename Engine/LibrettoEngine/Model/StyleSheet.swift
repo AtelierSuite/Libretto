@@ -33,6 +33,9 @@ public struct StyleSheet: Equatable, Sendable {
         public var hasTableBorders = false
         /// Six-digit RGB of the table style's borders.
         public var tableBorderColorHex: String?
+        /// A table style's lines and cell margins for the whole table.
+        public var tableBorders: TableBorders?
+        public var tableCellMargins: CellMargins?
         /// A table style's formatting for parts of the table, by `w:tblStylePr`
         /// type, with what the style says of the whole table as `wholeTable`.
         public var tableConditions: [TableCondition.Kind: TableCondition] = [:]
@@ -139,6 +142,15 @@ public struct StyleSheet: Equatable, Sendable {
 
     public func tableHasBorders(styleID: String?) -> Bool {
         chain(from: styleID).contains { $0.hasTableBorders }
+    }
+
+    /// A table style's lines and cell margins, with what it inherits from the styles it is based on.
+    public func tableBorders(styleID: String?) -> TableBorders? {
+        chain(from: styleID).compactMap(\.tableBorders).reduce(nil) { ($0 ?? TableBorders()).merged(with: $1) }
+    }
+
+    public func tableCellMargins(styleID: String?) -> CellMargins? {
+        chain(from: styleID).compactMap(\.tableCellMargins).reduce(nil) { ($0 ?? CellMargins()).merged(with: $1) }
     }
 
     public func tableBorderColor(styleID: String?) -> String? {
@@ -361,6 +373,9 @@ public struct TableCondition: Equatable, Sendable {
     public var paragraphProperties = ParagraphProperties()
     /// Six-digit RGB cell shading.
     public var fillHex: String?
+    /// The lines of the cells in this part of the table.
+    public var borders: TableBorders?
+    public var verticalAlignment: TableCell.VerticalAlignment?
 
     /// `w:tblStylePr` types, in the order Word applies them, each over the
     /// ones before it.
@@ -375,18 +390,24 @@ public struct TableCondition: Equatable, Sendable {
         TableCondition(
             runStyle: runStyle.merged(with: other.runStyle),
             paragraphProperties: paragraphProperties.merged(with: other.paragraphProperties),
-            fillHex: other.fillHex ?? fillHex
+            fillHex: other.fillHex ?? fillHex,
+            borders: other.borders.map { (borders ?? TableBorders()).merged(with: $0) } ?? borders,
+            verticalAlignment: other.verticalAlignment ?? verticalAlignment
         )
     }
 
     public init(
         runStyle: RunStyle = RunStyle(),
         paragraphProperties: ParagraphProperties = ParagraphProperties(),
-        fillHex: String? = nil
+        fillHex: String? = nil,
+        borders: TableBorders? = nil,
+        verticalAlignment: TableCell.VerticalAlignment? = nil
     ) {
         self.runStyle = runStyle
         self.paragraphProperties = paragraphProperties
         self.fillHex = fillHex
+        self.borders = borders
+        self.verticalAlignment = verticalAlignment
     }
 }
 

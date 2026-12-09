@@ -1541,6 +1541,10 @@ public struct Table: Equatable, Sendable, Identifiable {
     public var alignment: ParagraphAlignment?
     /// `w:tblInd`: twips in from the leading margin.
     public var indent: Int?
+    /// `w:tblBorders`: the table's own lines, around it and between its cells.
+    public var borders: TableBorders?
+    /// `w:tblCellMar`: the room between each cell's edges and its text.
+    public var cellMargins: CellMargins?
     public var leadingXML: [String] = []
     /// The table exactly as read, written back verbatim while its rows and
     /// columns are as they were.
@@ -1599,6 +1603,8 @@ public struct TableRow: Equatable, Sendable, Identifiable {
     /// `w:trHeight`, in twips: the least the row is, or, when exact, all it is.
     public var height: Int?
     public var isHeightExact = false
+    /// `w:tblPrEx`'s borders: the table's lines as this row has them instead.
+    public var borders: TableBorders?
 
     public init(
         id: UUID = UUID(),
@@ -1623,10 +1629,20 @@ public struct TableCell: Equatable, Sendable, Identifiable {
     public var verticalMerge: VerticalMerge?
     /// Six-digit RGB background.
     public var shadingHex: String?
+    /// `w:tcBorders`: the cell's own lines.
+    public var borders: TableBorders?
+    /// `w:vAlign`: where the text sits in a cell taller than it; `nil` at the top.
+    public var verticalAlignment: VerticalAlignment?
+    /// `w:tcMar`: the room between the cell's edges and its text.
+    public var margins: CellMargins?
 
     public enum VerticalMerge: Sendable {
         case restart
         case `continue`
+    }
+
+    public enum VerticalAlignment: String, Sendable {
+        case top, center, bottom
     }
 
     public var plainText: String {
@@ -1647,6 +1663,47 @@ public struct TableCell: Equatable, Sendable, Identifiable {
         self.gridSpan = gridSpan
         self.verticalMerge = verticalMerge
         self.shadingHex = shadingHex
+    }
+}
+
+/// A table's or a cell's lines, side by side. A side missing is one nothing is said of;
+/// one that is `nil` is said to have no line.
+public struct TableBorders: Equatable, Hashable, Sendable {
+    public enum Side: String, CaseIterable, Sendable {
+        case top, left, bottom, right
+        /// Between the rows and between the columns of a table.
+        case insideH, insideV
+    }
+
+    public var sides: [Side: BorderLine?] = [:]
+
+    public init(sides: [Side: BorderLine?] = [:]) {
+        self.sides = sides
+    }
+
+    /// These lines with `other`'s over them, side by side.
+    public func merged(with other: TableBorders?) -> TableBorders {
+        TableBorders(sides: sides.merging(other?.sides ?? [:]) { _, new in new })
+    }
+
+    public var hasVisibleLine: Bool { sides.values.contains { $0 != nil } }
+}
+
+/// The room between a cell's edges and its text, in twips; `nil` where nothing is said.
+public struct CellMargins: Equatable, Hashable, Sendable {
+    public var top, left, bottom, right: Int?
+
+    public init(top: Int? = nil, left: Int? = nil, bottom: Int? = nil, right: Int? = nil) {
+        self.top = top
+        self.left = left
+        self.bottom = bottom
+        self.right = right
+    }
+
+    public func merged(with other: CellMargins?) -> CellMargins {
+        CellMargins(
+            top: other?.top ?? top, left: other?.left ?? left, bottom: other?.bottom ?? bottom, right: other?.right ?? right
+        )
     }
 }
 

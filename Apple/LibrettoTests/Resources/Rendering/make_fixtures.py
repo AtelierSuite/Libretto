@@ -114,6 +114,38 @@ def table():
     return body, f"<w:sectPr>{LETTER}</w:sectPr>", {}
 
 
+def table_borders():
+    """A thick outside border with thin dotted inside ones, a cell with only a line beneath it,
+    one that has none, text centred and set at the foot of a tall row, and margins of the cell's own."""
+    def border(name, val, size=4, colour="auto"):
+        return f'<w:{name} w:val="{val}" w:sz="{size}" w:space="0" w:color="{colour}"/>'
+
+    def cell(text, extra=""):
+        return f'<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/>{extra}</w:tcPr>{p(text)}</w:tc>'
+
+    outside = "".join(border(side, "single", 18, "1F3864") for side in ("top", "left", "bottom", "right"))
+    inside = border("insideH", "dotted", 4, "7F7F7F") + border("insideV", "dotted", 4, "7F7F7F")
+    under = "<w:tcBorders>" + border("bottom", "double", 6, "C00000") + "</w:tcBorders>"
+    bare = ("<w:tcBorders>" + "".join(f'<w:{side} w:val="nil"/>' for side in ("top", "left", "bottom", "right"))
+            + "</w:tcBorders>")
+    margins = ('<w:tcMar><w:top w:w="240" w:type="dxa"/><w:left w:w="480" w:type="dxa"/>'
+               '<w:bottom w:w="240" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tcMar>')
+    rows = (f'<w:tr>{cell("Thick outside")}{cell("Dotted inside")}{cell("A double line beneath", under)}</w:tr>'
+            f'<w:tr><w:trPr><w:trHeight w:val="1200" w:hRule="atLeast"/></w:trPr>{cell("At the top")}'
+            f'{cell("In the middle", "<w:vAlign w:val=" + chr(34) + "center" + chr(34) + "/>")}'
+            f'{cell("At the foot", "<w:vAlign w:val=" + chr(34) + "bottom" + chr(34) + "/>")}</w:tr>'
+            f'<w:tr>{cell("Margins of its own", margins)}{cell("No lines of its own", bare)}{cell("The last cell")}</w:tr>')
+    plain = (f'<w:tr>{cell("No lines at all")}{cell("Only gridlines")}{cell("On screen")}</w:tr>')
+    body = (p("Cell borders", "Heading1")
+            + f'<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders>{outside}{inside}</w:tblBorders></w:tblPr>'
+              '<w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>'
+            + rows + "</w:tbl>" + p("A table with no lines:")
+            + '<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/></w:tblPr>'
+              '<w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>'
+            + plain + "</w:tbl>" + p("After the tables."))
+    return body, f"<w:sectPr>{LETTER}</w:sectPr>", {}
+
+
 def pages():
     footer = '<w:footerReference w:type="default" r:id="rIdFooter"/>'
     body = (p("First page", "Heading1") + p(LOREM)
@@ -255,7 +287,7 @@ def shapes():
     return body, f"<w:sectPr>{LETTER}</w:sectPr>", {}
 
 
-FIXTURES = {"text": text, "table": table, "pages": pages, "floating-picture": floating_picture, "shapes": shapes}
+FIXTURES = {"text": text, "table": table, "table-borders": table_borders, "pages": pages, "floating-picture": floating_picture, "shapes": shapes}
 
 
 def write(name, body, section, media):

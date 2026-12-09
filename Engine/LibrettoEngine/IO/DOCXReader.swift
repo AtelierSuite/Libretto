@@ -643,6 +643,7 @@ private final class ReadContext {
                 preservedPropertiesXML: row.firstChild(named: "trPr").flatMap { serialize($0) },
                 isHeader: row.firstChild(named: "trPr")?.firstChild(named: "tblHeader") != nil
             )
+            result.borders = row.firstChild(named: "tblPrEx")?.firstChild(named: "tblBorders").map(PropertyReader.tableBorders)
             if let height = row.firstChild(named: "trPr")?.firstChild(named: "trHeight"),
                let value = height.attribute("val").flatMap({ Int($0) }), value > 0, height.attribute("hRule") != "auto" {
                 result.height = value
@@ -657,6 +658,8 @@ private final class ReadContext {
         )
         table.borderColorHex = tblPr?.firstChild(named: "tblBorders").flatMap(PropertyReader.borderColor)
             ?? styles.tableBorderColor(styleID: styleID)
+        table.borders = tblPr?.firstChild(named: "tblBorders").map(PropertyReader.tableBorders)
+        table.cellMargins = tblPr?.firstChild(named: "tblCellMar").map(PropertyReader.cellMargins)
         table.look = PropertyReader.tableLook(tblPr?.firstChild(named: "tblLook"))
         table.alignment = tblPr?.firstChild(named: "jc")?.attribute("val").flatMap(ParagraphAlignment.init(ooxml:))
             .flatMap { $0 == .center || $0 == .trailing ? $0 : nil }
@@ -683,6 +686,10 @@ private final class ReadContext {
             cell.verticalMerge = merge.attribute("val") == "restart" ? .restart : .continue
         }
         cell.shadingHex = tcPr?.firstChild(named: "shd").flatMap(PropertyReader.fill)
+        cell.borders = tcPr?.firstChild(named: "tcBorders").map(PropertyReader.tableBorders)
+        cell.verticalAlignment = tcPr?.firstChild(named: "vAlign")?.attribute("val")
+            .flatMap(TableCell.VerticalAlignment.init(rawValue:))
+        cell.margins = tcPr?.firstChild(named: "tcMar").map(PropertyReader.cellMargins)
         return cell
     }
 }
@@ -842,6 +849,32 @@ public enum PropertyReader: Sendable {
         return result
     }
 
+    /// `w:tblBorders` or `w:tcBorders`: each side that is named, with its line or with none.
+    public static func tableBorders(_ element: XMLElement) -> TableBorders {
+        var borders = TableBorders()
+        let names: [(String, TableBorders.Side)] = [
+            ("top", .top), ("left", .left), ("start", .left), ("bottom", .bottom), ("right", .right), ("end", .right),
+            ("insideH", .insideH), ("insideV", .insideV),
+        ]
+        for (name, side) in names {
+            guard let line = element.firstChild(named: name) else { continue }
+            borders.sides[side] = .some(borderLine(line))
+        }
+        return borders
+    }
+
+    /// `w:tblCellMar` or `w:tcMar`, where they are measured in twips.
+    public static func cellMargins(_ element: XMLElement) -> CellMargins {
+        func twips(_ names: [String]) -> Int? {
+            names.lazy.compactMap { element.firstChild(named: $0) }.first.flatMap { side in
+                (side.attribute("type") ?? "dxa") == "dxa" ? side.attribute("w").flatMap { Int($0) } : nil
+            }
+        }
+        return CellMargins(
+            top: twips(["top"]), left: twips(["left", "start"]), bottom: twips(["bottom"]), right: twips(["right", "end"])
+        )
+    }
+
     /// The colour of the first border that has one.
     public static func borderColor(_ borders: XMLElement) -> String? {
         borders.children.lazy.compactMap { border -> String? in
@@ -985,10 +1018,14 @@ public enum StyleReader: Sendable {
         if let borders = element.firstDescendant(atPath: "tblPr/tblBorders") {
             style.hasTableBorders = PropertyReader.hasVisibleBorders(borders)
             style.tableBorderColorHex = PropertyReader.borderColor(borders)
+            style.tableBorders = PropertyReader.tableBorders(borders)
         }
+        style.tableCellMargins = element.firstDescendant(atPath: "tblPr/tblCellMar").map(PropertyReader.cellMargins)
         if kind == .table {
             var whole = TableCondition(runStyle: style.runStyle, paragraphProperties: style.paragraphProperties)
             whole.fillHex = element.firstDescendant(atPath: "tcPr/shd").flatMap(PropertyReader.fill)
+            whole.verticalAlignment = element.firstDescendant(atPath: "tcPr/vAlign")?.attribute("val")
+                .flatMap(TableCell.VerticalAlignment.init(rawValue:))
             style.tableConditions[.wholeTable] = whole
             for part in element.children(named: "tblStylePr") {
                 guard let type = part.attribute("type").flatMap(TableCondition.Kind.init(rawValue:)) else { continue }
@@ -998,6 +1035,9 @@ public enum StyleReader: Sendable {
                     condition.paragraphProperties = PropertyReader.paragraphProperties(from: pPr)
                 }
                 condition.fillHex = part.firstDescendant(atPath: "tcPr/shd").flatMap(PropertyReader.fill)
+                condition.borders = part.firstDescendant(atPath: "tcPr/tcBorders").map(PropertyReader.tableBorders)
+                condition.verticalAlignment = part.firstDescendant(atPath: "tcPr/vAlign")?.attribute("val")
+                    .flatMap(TableCell.VerticalAlignment.init(rawValue:))
                 style.tableConditions[type] = condition
             }
         }

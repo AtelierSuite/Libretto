@@ -199,6 +199,13 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
         let start = widths.prefix(session.position.column).reduce(0, +)
         let width = widths.dropFirst(session.position.column).prefix(max(1, table.rows[session.position.row].cells[index].gridSpan))
             .reduce(0, +)
+        let appearances = TableStyling.resolvedAppearances(of: table, styles: context.styles)
+        if appearances.indices.contains(session.position.row), appearances[session.position.row].indices.contains(index) {
+            let margins = appearances[session.position.row][index].margins
+            session.editor.textContainerInset = UIEdgeInsets(
+                top: margins.top, left: margins.left, bottom: margins.bottom, right: margins.right
+            )
+        }
         let fitted = session.editor.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         session.editor.frame = CGRect(
             x: rowRect.minX + start + 0.5, y: rowRect.minY, width: width, height: max(rowRect.height, fitted.height)
