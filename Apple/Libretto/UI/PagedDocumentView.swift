@@ -18,6 +18,7 @@ final class PagedDocumentView: UIView, UIScrollViewDelegate, UIGestureRecognizer
     private var geometry: PageGeometry?
     private var pages = 0
     private var texts = WordDocumentHeaderFooter()
+    private var headers: HeaderFooterRenderer?
     private var notes = PageNotes()
     private var floats: [Int: [PageLayoutManager.PlacedFloat]] = [:]
     private var lineNumbers: [Int: [PageLayoutManager.LineNumberMark]] = [:]
@@ -55,12 +56,15 @@ final class PagedDocumentView: UIView, UIScrollViewDelegate, UIGestureRecognizer
     // MARK: - Pages
 
     func update(
-        geometry: PageGeometry, pages: Int, texts: WordDocumentHeaderFooter, notes: PageNotes = PageNotes(),
+        geometry: PageGeometry, pages: Int, texts: WordDocumentHeaderFooter, context: RenderContext,
+        notes: PageNotes = PageNotes(),
         floats: [Int: [PageLayoutManager.PlacedFloat]] = [:], lineNumbers: [Int: [PageLayoutManager.LineNumberMark]] = [:]
     ) {
         let changed = geometry != self.geometry
-        guard changed || pages != self.pages || texts != self.texts || notes != self.notes || floats != self.floats
-            || lineNumbers != self.lineNumbers
+        let restyled = headers.map { !$0.matches(context) } ?? true
+        if restyled || texts != self.texts { headers = HeaderFooterRenderer(context: context) }
+        guard changed || restyled || pages != self.pages || texts != self.texts || notes != self.notes
+            || floats != self.floats || lineNumbers != self.lineNumbers
         else { return }
         self.lineNumbers = lineNumbers
         self.geometry = geometry
@@ -103,7 +107,7 @@ final class PagedDocumentView: UIView, UIScrollViewDelegate, UIGestureRecognizer
 
         for (index, page) in pageViews.enumerated() {
             page.frame = geometry.pageFrame(index).offsetBy(dx: Self.inset, dy: Self.inset)
-            page.configure(texts, page: index, of: pages, shape: geometry.shape(index))
+            page.configure(texts, page: index, of: pages, shape: geometry.shape(index), headers: headers)
             page.configureNotes(notes.byPage[index] ?? [], height: notes.heights[index] ?? 0, shape: geometry.shape(index))
             page.configureFloats(floats[index] ?? [])
             page.configureLineNumbers(lineNumbers[index] ?? [], shape: geometry.shape(index))
@@ -250,6 +254,43 @@ private final class FloatsView: UIView {
     }
 }
 
+/// A page's header and footer, drawn as the document formats them.
+private final class HeadersView: UIView {
+    struct Content: Equatable {
+        var texts: WordDocumentHeaderFooter
+        var page: Int
+        var count: Int
+        var shape: PageGeometry.Shape
+    }
+
+    private var content: Content?
+    private var renderer: HeaderFooterRenderer?
+
+    init() {
+        super.init(frame: .zero)
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    func show(_ content: Content, with renderer: HeaderFooterRenderer?) {
+        guard renderer !== self.renderer || content != self.content else { return }
+        self.content = content
+        self.renderer = renderer
+        setNeedsDisplay()
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let content else { return }
+        renderer?.draw(content.texts, page: content.page, of: content.count, shape: content.shape)
+    }
+}
+
 /// The lines a section draws around its pages, and the numbers beside its lines.
 private final class PageBordersView: UIView {
     var borders: (PageBorders, PageGeometry.Shape)? {
@@ -290,8 +331,7 @@ private final class PageBordersView: UIView {
 
 final class PageBackgroundView: UIView {
     private let bordersView = PageBordersView()
-    private let headerLabel = UILabel()
-    private let footerLabel = UILabel()
+    private let headersView = HeadersView()
     private let notesView = NotesView()
     private let behindView = FloatsView(behindText: true)
 
@@ -304,12 +344,7 @@ final class PageBackgroundView: UIView {
         layer.shadowOffset = CGSize(width: 0, height: 2)
         addSubview(bordersView)
         addSubview(behindView)
-        for label in [headerLabel, footerLabel] {
-            label.font = HeaderFooterDrawing.font
-            label.textColor = .secondaryLabel
-            label.numberOfLines = 0
-            addSubview(label)
-        }
+        addSubview(headersView)
         addSubview(notesView)
     }
 
@@ -338,33 +373,16 @@ final class PageBackgroundView: UIView {
         fatalError("init(coder:) is not used")
     }
 
-    func configure(_ texts: WordDocumentHeaderFooter, page: Int, of count: Int, shape: PageGeometry.Shape) {
+    func configure(
+        _ texts: WordDocumentHeaderFooter, page: Int, of count: Int, shape: PageGeometry.Shape, headers: HeaderFooterRenderer?
+    ) {
         layer.shadowPath = UIBezierPath(rect: bounds).cgPath
         bordersView.frame = bounds
         let borders = texts.pageBorders(forPage: page)
         if bordersView.borders.map({ $0.0 != borders || $0.1 != shape }) ?? (borders != nil) {
             bordersView.borders = borders.map { ($0, shape) }
         }
-        let section = texts.section(forPage: page)
-        for (label, text, isFooter) in [(headerLabel, texts.header(forPage: page), false),
-                                        (footerLabel, texts.footer(forPage: page), true)] {
-            guard let text else {
-                label.isHidden = true
-                continue
-            }
-            label.isHidden = false
-            label.attributedText = HeaderFooterDrawing.attributed(
-                text, number: texts.pageNumber(forPage: page), of: count, format: section.pageNumberFormat,
-                chapter: texts.chapterPrefix(forPage: page), color: .secondaryLabel
-            )
-            let width = shape.contentWidth
-            let size = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-            let height = min(size.height, isFooter ? shape.margins.bottom : shape.margins.top)
-            // Word measures the header down from the top edge, the footer up from the bottom.
-            let y = isFooter
-                ? bounds.height - section.footerDistance - height
-                : section.headerDistance
-            label.frame = CGRect(x: shape.margins.left, y: y, width: width, height: height)
-        }
+        headersView.frame = bounds
+        headersView.show(HeadersView.Content(texts: texts, page: page, count: count, shape: shape), with: headers)
     }
 }

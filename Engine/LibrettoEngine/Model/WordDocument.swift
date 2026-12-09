@@ -1989,10 +1989,42 @@ public enum HeaderFooterKind: String, CaseIterable, Sendable {
     case even
 }
 
-/// A header or footer, reduced to the text it shows. `{PAGE}` stands for the
-/// page number field, which is filled in per page.
+/// Text set across the page behind everything else, such as DRAFT.
+public struct Watermark: Equatable, Sendable {
+    public var text: String
+    public var fontName: String?
+    /// Six-digit RGB.
+    public var colorHex: String
+    public var opacity: Double
+    /// Degrees clockwise.
+    public var rotation: Double
+    /// The room it is fitted to, in points.
+    public var width: Double
+    public var height: Double
+
+    public init(
+        text: String, fontName: String? = nil, colorHex: String = "C0C0C0", opacity: Double = 0.5, rotation: Double = 0,
+        width: Double = 0, height: Double = 0
+    ) {
+        self.text = text
+        self.fontName = fontName
+        self.colorHex = colorHex
+        self.opacity = opacity
+        self.rotation = rotation
+        self.width = width
+        self.height = height
+    }
+}
+
+/// A header or footer: what it holds, as the pages draw it, and the text of it,
+/// which is what is edited. `{PAGE}` stands for the page number field, which is filled in per page.
 public struct HeaderFooterText: Equatable, Sendable {
     public var text: String
+    /// The part's content as read, drawn while the text is as it was; empty for one made in Libretto.
+    public var blocks: [Block] = []
+    /// The part it was read from, whose relationships its pictures and links go by.
+    public var partPath: String?
+    public var watermark: Watermark?
     public var alignment: ParagraphAlignment = .leading
     public var isFooter = false
     /// The part's first paragraph's and first run's properties, kept when the
@@ -2004,6 +2036,12 @@ public struct HeaderFooterText: Equatable, Sendable {
     public var hasRichContent = false
     /// Changed in Libretto, so its part is written afresh from the text.
     public var isEdited = false
+
+    /// Whether it shows nothing on the page: no text, and nothing else it would draw.
+    public var isBlank: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && watermark == nil
+            && (isEdited || blocks.isEmpty || !hasRichContent)
+    }
 
     public static let pageNumberPlaceholder = "{PAGE}"
     public static let pageCountPlaceholder = "{NUMPAGES}"

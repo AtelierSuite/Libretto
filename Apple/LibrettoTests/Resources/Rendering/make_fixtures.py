@@ -287,10 +287,59 @@ def shapes():
     return body, f"<w:sectPr>{LETTER}</w:sectPr>", {}
 
 
-FIXTURES = {"text": text, "table": table, "table-borders": table_borders, "pages": pages, "floating-picture": floating_picture, "shapes": shapes}
+def header():
+    """A header with a logo, a rule beneath it and words pushed to the right, a watermark behind the page,
+    and a footer whose table holds the document's name and page 1 of 1."""
+    logo = ('<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
+            '<wp:extent cx="914400" cy="304800"/><wp:docPr id="1" name="Logo"/><a:graphic>'
+            f'<a:graphicData uri="{PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="logo.png"/><pic:cNvPicPr/>'
+            '</pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+            '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="304800"/></a:xfrm>'
+            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+            '</wp:inline></w:drawing></w:r>')
+    watermark = ('<w:r><w:pict><v:shape id="PowerPlusWaterMarkObject1" type="#_x0000_t136" '
+                 'style="position:absolute;margin-left:0;margin-top:0;width:412pt;height:165pt;rotation:315;z-index:-251658752" '
+                 'fillcolor="silver" stroked="f"><v:fill opacity=".5"/>'
+                 '<v:textpath style="font-family:&quot;Helvetica&quot;;font-size:1pt" string="DRAFT"/></v:shape></w:pict></w:r>')
+    head = (f'<w:hdr xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{WP}" xmlns:a="{A}" xmlns:pic="{PIC}" '
+            'xmlns:v="urn:schemas-microsoft-com:vml">'
+            '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="8" w:space="4" w:color="1F3864"/></w:pBdr>'
+            '<w:tabs><w:tab w:val="right" w:pos="9360"/></w:tabs></w:pPr>' + logo
+            + '<w:r><w:tab/></w:r><w:r><w:rPr><w:b/><w:color w:val="1F3864"/><w:sz w:val="28"/></w:rPr><w:t>Quarterly Report</w:t></w:r>'
+            + watermark + '</w:p></w:hdr>')
+
+    def cell(content, align):
+        return (f'<w:tc><w:tcPr><w:tcW w:w="4680" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:jc w:val="{align}"/></w:pPr>'
+                f'{content}</w:p></w:tc>')
+
+    def field(code):
+        return (f'<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>{code}</w:instrText></w:r>'
+                '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>9</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>')
+    foot = (f'<w:ftr xmlns:w="{W}"><w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders>'
+            '<w:top w:val="single" w:sz="4" w:space="0" w:color="7F7F7F"/></w:tblBorders></w:tblPr>'
+            '<w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="4680"/></w:tblGrid><w:tr>'
+            + cell('<w:r><w:rPr><w:i/><w:sz w:val="18"/></w:rPr><w:t>Confidential</w:t></w:r>', "left")
+            + cell('<w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">Page </w:t></w:r>' + field("PAGE")
+                   + '<w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve"> of </w:t></w:r>'
+                   + '<w:fldSimple w:instr=" NUMPAGES "><w:r><w:t>9</w:t></w:r></w:fldSimple>', "right")
+            + '</w:tr></w:tbl><w:p/></w:ftr>')
+    body = p("Headers and footers", "Heading1") + p(LOREM) + p(LOREM)
+    section = ('<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader1"/>'
+               f'<w:footerReference w:type="default" r:id="rIdFooter2"/>{LETTER}</w:sectPr>')
+    rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            f'<Relationship Id="rIdLogo" Type="{REL}/image" Target="media/logo.png"/></Relationships>')
+    parts = {"word/header1.xml": head, "word/footer2.xml": foot, "word/_rels/header1.xml.rels": rels,
+             "word/media/logo.png": png(90, 30, (31, 56, 100))}
+    extra = [f'<Relationship Id="rIdHeader1" Type="{REL}/header" Target="header1.xml"/>',
+             f'<Relationship Id="rIdFooter2" Type="{REL}/footer" Target="footer2.xml"/>']
+    return body, section, {}, parts, extra
 
 
-def write(name, body, section, media):
+FIXTURES = {"header": header, "text": text, "table": table, "table-borders": table_borders, "pages": pages, "floating-picture": floating_picture, "shapes": shapes}
+
+
+def write(name, body, section, media, parts=None, extra_rels=None):
     footer = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:ftr xmlns:w="{W}">'
               '<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t xml:space="preserve">Page </w:t></w:r>'
               '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r>'
@@ -309,6 +358,11 @@ def write(name, body, section, media):
     if "rIdFooter" in body + section:
         rels.append(f'<Relationship Id="rIdFooter" Type="{REL}/footer" Target="footer1.xml"/>')
         overrides.append('<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>')
+    rels += extra_rels or []
+    for part in parts or {}:
+        kind = "header" if "/header" in part else "footer" if "/footer" in part else None
+        if kind and part.endswith(".xml"):
+            overrides.append(f'<Override PartName="/{part}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml"/>')
     for index, media_name in enumerate(sorted(media), 1):
         rels.append(f'<Relationship Id="rIdImage{index}" Type="{REL}/image" Target="media/{media_name}"/>')
     content_types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -339,6 +393,8 @@ def write(name, body, section, media):
             entry(archive, "word/footer1.xml", footer)
         for media_name, data in media.items():
             entry(archive, "word/media/" + media_name, data)
+        for part, data in (parts or {}).items():
+            entry(archive, part, data)
     print("wrote", path)
 
 

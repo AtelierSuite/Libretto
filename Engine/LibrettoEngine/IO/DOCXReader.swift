@@ -58,6 +58,16 @@ public enum DOCXReader: Sendable {
         if parts.keys.contains(where: { $0.lowercased().hasSuffix("vbaproject.bin") }) { report.insert(.macros) }
 
 
+        // Another part's content, read as the body's is, by that part's own relationships.
+        func reader(forPartAt path: String, root: XMLElement) -> ReadContext {
+            let relationships = Self.relationships(at: DOCXPaths.relationshipsPath(for: path), in: parts)
+            let context = ReadContext(
+                namespaces: root.namespaceDeclarations, relationships: relationships, styles: styles,
+                drawings: DrawingObjectReader.Package(parts: parts, relationships: relationships, documentPath: path)
+            )
+            context.linePitch = linePitch
+            return context
+        }
         // Every header and footer a section refers to, by relationship, the last section's and the others'.
         var headerFooters: [String: HeaderFooterText] = [:]
         let sections = [pageSetup] + blocks.compactMap { block -> PageSetup? in
@@ -67,11 +77,14 @@ public enum DOCXReader: Sendable {
             section.headerFooters.headers.values.map { ($0, false) } + section.headerFooters.footers.values.map { ($0, true) }
         }
         for (id, isFooter) in references where headerFooters[id] == nil {
-            guard let relationship = relationships[id],
-                  let data = parts[DOCXPaths.resolve(relationship.target, relativeTo: documentPath)],
-                  let xml = try? XMLLite.parse(data) else { continue }
+            guard let relationship = relationships[id], !relationship.isExternal else { continue }
+            let path = DOCXPaths.resolve(relationship.target, relativeTo: documentPath)
+            guard let xml = parts[path].flatMap({ try? XMLLite.parse($0) }) else { continue }
             var text = HeaderFooterReader.text(from: xml)
             text.isFooter = isFooter
+            text.blocks = reader(forPartAt: path, root: xml).blocks(from: xml.children).blocks
+            text.partPath = path
+            text.watermark = HeaderFooterReader.watermark(in: xml)
             headerFooters[id] = text
         }
         let evenAndOdd = PropertyReader.isOn(settings?.firstChild(named: "evenAndOddHeaders")) ?? false
@@ -93,16 +106,6 @@ public enum DOCXReader: Sendable {
         document.originalTrackRevisions = tracksRevisions
         document.evenAndOddHeaders = evenAndOdd
         document.originalEvenAndOddHeaders = evenAndOdd
-        // Another part's content, read as the body's is, by that part's own relationships.
-        func reader(forPartAt path: String, root: XMLElement) -> ReadContext {
-            let relationships = Self.relationships(at: DOCXPaths.relationshipsPath(for: path), in: parts)
-            let context = ReadContext(
-                namespaces: root.namespaceDeclarations, relationships: relationships, styles: styles,
-                drawings: DrawingObjectReader.Package(parts: parts, relationships: relationships, documentPath: path)
-            )
-            context.linePitch = linePitch
-            return context
-        }
         for kind in NoteKind.allCases {
             guard let path = document.package.path(ofPartOfType: OOXML.notesType(kind)),
                   let root = parts[path].flatMap({ try? XMLLite.parse($0) }) else { continue }
@@ -1352,6 +1355,65 @@ public enum HeaderFooterReader: Sendable {
             .flatMap { XMLLite.serialize($0, inheritedNamespaces: namespaces) }
         text.hasRichContent = paragraphs.contains { $0.name != "p" } || paragraphs.contains { containsDrawing($0) }
         return text
+    }
+
+    /// What a header or footer draws: its content as read, or, once its text is changed or
+    /// where it was made in Libretto, the paragraphs that text is written as.
+    public static func blocks(of text: HeaderFooterText, styles: StyleSheet) -> [Block] {
+        if !text.isEdited, !text.blocks.isEmpty { return text.blocks }
+        let styleName = text.isFooter ? "footer" : "header"
+        let styleID = styles.styles.values.first { $0.kind == .paragraph && $0.name.lowercased() == styleName }?.id
+        let declarations = OOXML.standardNamespaces.sorted { $0.key < $1.key }.map { " xmlns:\($0.key)=\"\($0.value)\"" }.joined()
+        guard let root = try? XMLLite.parse(Data(
+            "<w:hdr\(declarations)>\(HeaderFooterWriter.paragraphsXML(text, styleID: styleID))</w:hdr>".utf8
+        )) else { return [] }
+        let context = ReadContext(
+            namespaces: root.namespaceDeclarations, relationships: [:], styles: styles,
+            drawings: DrawingObjectReader.Package(parts: [:], relationships: [:], documentPath: "")
+        )
+        return context.blocks(from: root.children).blocks
+    }
+
+    /// The text watermark a header carries: an old-style shape whose outline is the text itself.
+    public static func watermark(in root: XMLElement) -> Watermark? {
+        func find(_ element: XMLElement, shape: XMLElement?) -> (XMLElement, XMLElement)? {
+            if element.name == "textpath", let shape, element.attribute("string")?.isEmpty == false { return (shape, element) }
+            let shape = element.name == "shape" ? element : shape
+            for child in element.children {
+                if let found = find(child, shape: shape) { return found }
+            }
+            return nil
+        }
+        guard let (shape, path) = find(root, shape: nil), let text = path.attribute("string") else { return nil }
+        func declarations(_ style: String?) -> [String: String] {
+            var result: [String: String] = [:]
+            for declaration in (style ?? "").split(separator: ";") {
+                let pair = declaration.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                if pair.count == 2 { result[pair[0].lowercased()] = pair[1] }
+            }
+            return result
+        }
+        let style = declarations(shape.attribute("style"))
+        var watermark = Watermark(text: text)
+        watermark.width = style["width"].flatMap(ReadContext.points(fromCSS:)) ?? 0
+        watermark.height = style["height"].flatMap(ReadContext.points(fromCSS:)) ?? 0
+        watermark.rotation = style["rotation"].flatMap { Double($0) } ?? 0
+        watermark.fontName = declarations(path.attribute("style"))["font-family"]?
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+        if let color = shape.attribute("fillcolor")?.split(separator: " ").first.map(String.init) {
+            let names = ["silver": "C0C0C0", "black": "000000", "red": "FF0000", "gray": "808080", "blue": "0000FF"]
+            let hex = color.hasPrefix("#") ? String(color.dropFirst()).uppercased() : names[color.lowercased()]
+            if let hex, hex.count == 6 { watermark.colorHex = hex }
+            if let hex, hex.count == 3 { watermark.colorHex = hex.map { "\($0)\($0)" }.joined() }
+        }
+        if let opacity = shape.firstChild(named: "fill")?.attribute("opacity") {
+            if opacity.hasSuffix("f") {
+                watermark.opacity = (Double(opacity.dropLast()) ?? 32_768) / 65_536
+            } else if let value = Double(opacity) {
+                watermark.opacity = value
+            }
+        }
+        return watermark
     }
 
     private static func firstTextRun(in element: XMLElement) -> XMLElement? {

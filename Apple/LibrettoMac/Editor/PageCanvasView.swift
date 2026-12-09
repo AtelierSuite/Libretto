@@ -14,6 +14,7 @@ final class PageCanvasView: NSView {
     private var geometry: PageGeometry?
     private var pages = 0
     private var texts = WordDocumentHeaderFooter()
+    private var headers: HeaderFooterRenderer?
     private var notes = PageNotes()
     private var floats: [Int: [PageLayoutManager.PlacedFloat]] = [:]
     private var lineNumbers: [Int: [PageLayoutManager.LineNumberMark]] = [:]
@@ -37,10 +38,12 @@ final class PageCanvasView: NSView {
     override var isFlipped: Bool { true }
 
     func update(
-        geometry: PageGeometry, pages: Int, texts: WordDocumentHeaderFooter, notes: PageNotes,
+        geometry: PageGeometry, pages: Int, texts: WordDocumentHeaderFooter, context: RenderContext, notes: PageNotes,
         floats: [Int: [PageLayoutManager.PlacedFloat]] = [:], lineNumbers: [Int: [PageLayoutManager.LineNumberMark]] = [:]
     ) {
-        guard geometry != self.geometry || pages != self.pages || texts != self.texts || notes != self.notes
+        let restyled = headers.map { !$0.matches(context) } ?? true
+        if restyled || texts != self.texts { headers = HeaderFooterRenderer(context: context) }
+        guard restyled || geometry != self.geometry || pages != self.pages || texts != self.texts || notes != self.notes
             || floats != self.floats || lineNumbers != self.lineNumbers else { return }
         self.lineNumbers = lineNumbers
         self.geometry = geometry
@@ -108,7 +111,7 @@ final class PageCanvasView: NSView {
                 PageBorderDrawing.draw(borders, shape: shape, scheme: dark ? .dark : .light, automatic: .labelColor)
             }
             PageLayoutManager.drawLineNumbers(lineNumbers[index] ?? [], shape: shape, color: ink)
-            HeaderFooterDrawing.draw(texts, page: index, of: pages, shape: shape, color: ink)
+            headers?.draw(texts, page: index, of: pages, shape: shape)
             if let pageNotes = notes.byPage[index], let height = notes.heights[index] {
                 PageLayoutManager.drawNotes(pageNotes, in: CGRect(
                     x: shape.margins.left, y: shape.margins.top + shape.contentHeight - height,

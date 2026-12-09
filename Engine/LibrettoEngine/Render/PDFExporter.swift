@@ -26,10 +26,12 @@ public final class PrintedPages {
     private let container: NSTextContainer
     private let texts: WordDocumentHeaderFooter
     private let lineNumbers: [Int: [PageLayoutManager.LineNumberMark]]
+    private let headers: HeaderFooterRenderer
 
     public init(document: WordDocument) {
         let context = RenderContext(document: document, scheme: .light, images: ImageStore())
         let rendered = DocumentRenderer.render(document.body, context: context, finalSection: document.pageSetup)
+        headers = HeaderFooterRenderer(context: context)
 
         storage = NSTextStorage(attributedString: rendered.string)
         if let language = document.sourceLanguage {
@@ -79,7 +81,7 @@ public final class PrintedPages {
             PageBorderDrawing.draw(borders, shape: shape, scheme: .light, automatic: .black)
         }
         PageLayoutManager.drawLineNumbers(lineNumbers[page] ?? [], shape: shape, color: .darkGray)
-        HeaderFooterDrawing.draw(texts, page: page, of: count, shape: shape, color: .darkGray)
+        headers.draw(texts, page: page, of: count, shape: shape)
         if let notes = layoutManager.notesByPage[page], let height = layoutManager.noteHeights[page] {
             PageLayoutManager.drawNotes(notes, in: CGRect(
                 x: shape.margins.left, y: shape.margins.top + shape.contentHeight - height,
@@ -98,63 +100,6 @@ public final class PrintedPages {
     }
 }
 
-/// The header and footer, drawn as plain text in the page's margins.
-public enum HeaderFooterDrawing: Sendable {
-    public static var font: PlatformFont { .systemFont(ofSize: 9) }
-
-    public static func frames(_ section: WordDocumentHeaderFooter.Section, shape: PageGeometry.Shape) -> (header: CGRect, footer: CGRect) {
-        let header = CGRect(
-            x: shape.margins.left, y: section.headerDistance,
-            width: shape.contentWidth, height: max(12, shape.margins.top - section.headerDistance)
-        )
-        let footerHeight: CGFloat = 24
-        let footer = CGRect(
-            x: shape.margins.left, y: shape.size.height - section.footerDistance - footerHeight,
-            width: shape.contentWidth, height: footerHeight
-        )
-        return (header, footer)
-    }
-
-    /// `number` is the page number to show, not the page's place in the document.
-    public static func attributed(
-        _ text: HeaderFooterText, number: Int, of count: Int, format: String? = nil, chapter: String? = nil, color: PlatformColor
-    )
-        -> NSAttributedString {
-        let style = NSMutableParagraphStyle()
-        switch text.alignment {
-        case .center: style.alignment = .center
-        case .trailing: style.alignment = .right
-        default: style.alignment = .natural
-        }
-        // Tabs in headers usually push text to the centre and right tab stops Word's styles define.
-        let resolved = text.resolved(page: number, of: count, format: format, chapter: chapter).replacingOccurrences(of: "\t", with: "    ")
-        return NSAttributedString(
-            string: resolved, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style]
-        )
-    }
-
-    public static func draw(_ texts: WordDocumentHeaderFooter, page: Int, of count: Int, shape: PageGeometry.Shape, color: PlatformColor) {
-        let section = texts.section(forPage: page)
-        let frames = frames(section, shape: shape)
-        let number = texts.pageNumber(forPage: page)
-        let chapter = texts.chapterPrefix(forPage: page)
-        if let header = texts.header(forPage: page) {
-            attributed(header, number: number, of: count, format: section.pageNumberFormat, chapter: chapter, color: color)
-                .draw(with: frames.header, options: [.usesLineFragmentOrigin], context: nil)
-        }
-        if let footer = texts.footer(forPage: page) {
-            let text = attributed(footer, number: number, of: count, format: section.pageNumberFormat, chapter: chapter, color: color)
-            let height = text.boundingRect(
-                with: CGSize(width: frames.footer.width, height: .greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin], context: nil
-            ).height
-            var frame = frames.footer
-            frame.origin.y = frame.maxY - ceil(height)
-            frame.size.height = ceil(height)
-            text.draw(with: frame, options: [.usesLineFragmentOrigin], context: nil)
-        }
-    }
-}
 /// The lines a section draws around its pages.
 public enum PageBorderDrawing: Sendable {
     /// Draws into the current context, the page's top-left corner at the origin.

@@ -14,6 +14,9 @@ public struct FieldEnvironment {
     public var characterCount = 0
     /// The file's name, with its extension.
     public var fileName: String?
+    /// What a page number field with no format of its own shows, where every paragraph is on one
+    /// page, as a header's are: the number as its section formats it.
+    public var pageNumberText: String?
 
     public init(
         pageOfParagraph: @escaping (Paragraph.ID) -> Int? = { _ in nil },
@@ -200,6 +203,7 @@ public enum Fields: Sendable {
         let format = value(after: "\\*")
         switch type {
         case "PAGE":
+            if format == nil, let text = environment.pageNumberText { return text }
             return environment.pageOfParagraph(paragraph.id).map { number($0, format) }
         case "NUMPAGES", "SECTIONPAGES":
             return number(environment.pageCount, format)

@@ -128,6 +128,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
             texts: WordDocumentHeaderFooter(
                 document: document, layout: layoutManager, pages: pageCount
             ),
+            context: context,
             notes: PageNotes(byPage: layoutManager.notesByPage, heights: layoutManager.noteHeights),
             floats: layoutManager.floatsByPage, lineNumbers: layoutManager.lineNumberMarks()
         )
