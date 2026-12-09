@@ -25,6 +25,8 @@ public struct RenderContext: Sendable {
     public var defaultTabInterval: CGFloat = 36
     /// Whether hidden text is shown, dotted underneath, rather than left off the page.
     public var showsHiddenText = false
+    /// Points between the lines of the document grid the text is laid on, if it is laid on one.
+    public var linePitch: CGFloat?
 
     public init(document: WordDocument, scheme: ColorScheme, images: ImageStore) {
         styles = document.styles
@@ -36,6 +38,7 @@ public struct RenderContext: Sendable {
         self.images = images
         noteNumbers = NoteNumbering.numbers(in: document)
         defaultTabInterval = CGFloat(document.defaultTabStop) / 20
+        linePitch = document.pageSetup.linePitch.map { CGFloat($0) / 20 }
     }
 
     public var defaultTextColor: PlatformColor { scheme == .dark ? .white : .black }
@@ -461,7 +464,28 @@ public enum Typography: Sendable {
         style.tailIndent = -max(0, indents.right)
         style.paragraphSpacingBefore = CGFloat(resolved.spacingBefore ?? 0) / 20
         style.paragraphSpacing = CGFloat(resolved.spacingAfter ?? 0) / 20
-        if let spacing = resolved.lineSpacing {
+        // On a document grid a line is as many of the grid's lines tall as its type needs.
+        var gridLine: CGFloat?
+        if let pitch = context.linePitch, pitch > 0, resolved.snapsToGrid != false, resolved.lineSpacing?.rule != .exact {
+            let font = self.font(
+                for: context.styles.resolvedRunStyle(
+                    RunStyle(), paragraphStyleID: direct.styleID ?? context.styles.defaultParagraphStyleID
+                ),
+                styles: context.styles
+            )
+            let natural = font.ascender - font.descender + font.leading
+            gridLine = max(1, ((natural - 0.5) / pitch).rounded(.up)) * pitch
+        }
+        if let gridLine {
+            switch resolved.lineSpacing {
+            case let spacing? where spacing.rule == .atLeast:
+                style.minimumLineHeight = max(gridLine, CGFloat(spacing.line) / 20)
+            case let spacing?:
+                style.minimumLineHeight = gridLine * max(1, CGFloat(spacing.line) / 240)
+            case nil:
+                style.minimumLineHeight = gridLine
+            }
+        } else if let spacing = resolved.lineSpacing {
             switch spacing.rule {
             case .auto:
                 // Word's single spacing is a little looser than TextKit's.

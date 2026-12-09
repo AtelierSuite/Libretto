@@ -365,6 +365,8 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
     public var tabStops: [TabStop]?
     /// A large initial letter, from `w:framePr`'s drop cap: dropped into the text or set in the margin.
     public var dropCap: DropCap?
+    /// `w:snapToGrid`: whether lines keep to the section's document grid, where it has one.
+    public var snapsToGrid: Bool?
 
     /// Overlays `other`'s set values onto these, as a style inherits.
     public func merged(with other: ParagraphProperties) -> ParagraphProperties {
@@ -388,7 +390,8 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
             shadingHex: other.shadingHex ?? shadingHex,
             borders: other.borders ?? borders,
             tabStops: tabStops,
-            dropCap: other.dropCap ?? dropCap
+            dropCap: other.dropCap ?? dropCap,
+            snapsToGrid: other.snapsToGrid ?? snapsToGrid
         )
         if let added = other.tabStops {
             var stops = tabStops ?? []
@@ -421,7 +424,8 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         shadingHex: String? = nil,
         borders: ParagraphBorders? = nil,
         tabStops: [TabStop]? = nil,
-        dropCap: DropCap? = nil
+        dropCap: DropCap? = nil,
+        snapsToGrid: Bool? = nil
     ) {
         self.styleID = styleID
         self.alignment = alignment
@@ -443,6 +447,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         self.borders = borders
         self.tabStops = tabStops
         self.dropCap = dropCap
+        self.snapsToGrid = snapsToGrid
     }
 }
 
@@ -1739,6 +1744,9 @@ public struct PageSetup: Equatable, Sendable {
     public var pageBorders: PageBorders?
     /// `w:lnNumType`: numbers beside the lines. Kept in the section's XML, so not written back from here.
     public var lineNumbering: LineNumbering?
+    /// `w:docGrid`'s line pitch, in twips, where the section lays its lines on a grid.
+    /// Kept in the section's XML, so not written back from here.
+    public var linePitch: Int?
     public var preservedXML: String?
     public var original: PageSetupValues?
 

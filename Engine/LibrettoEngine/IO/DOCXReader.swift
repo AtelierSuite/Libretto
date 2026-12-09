@@ -19,8 +19,13 @@ public enum DOCXReader: Sendable {
                 .flatMap { parts[DOCXPaths.resolve($0.target, relativeTo: documentPath)] }
         }
 
+        let root = try XMLLite.parse(documentData)
+        let bodies = root.children(named: "body")
+        guard !bodies.isEmpty else { throw DOCXError.missingBody }
+        let linePitch = (bodies.last?.children.last).flatMap { $0.name == "sectPr" ? PageSetupReader.pageSetup(from: $0).linePitch : nil }
+
         var styles = part(ofType: OOXML.stylesType).flatMap { try? XMLLite.parse($0) }
-            .map(StyleReader.styleSheet(from:)) ?? StyleSheet()
+            .map { StyleReader.styleSheet(from: $0, linePitch: linePitch) } ?? StyleSheet()
         let settings = part(ofType: OOXML.settingsType).flatMap { try? XMLLite.parse($0) }
         if let theme = part(ofType: OOXML.themeType).flatMap({ try? XMLLite.parse($0) }) {
             StyleReader.readThemeFonts(theme, language: settings?.firstChild(named: "themeFontLang"), into: &styles)
@@ -28,15 +33,12 @@ public enum DOCXReader: Sendable {
         let numbering = part(ofType: OOXML.numberingType).flatMap { try? XMLLite.parse($0) }
             .map(StyleReader.numbering(from:)) ?? NumberingDefinitions()
 
-        let root = try XMLLite.parse(documentData)
-        let bodies = root.children(named: "body")
-        guard !bodies.isEmpty else { throw DOCXError.missingBody }
-
         let context = ReadContext(
             namespaces: root.namespaceDeclarations, relationships: relationships, styles: styles,
             drawings: DrawingObjectReader.Package(parts: parts, relationships: relationships, documentPath: documentPath)
         )
         context.textBoxChains = DrawingObjectReader.textBoxChains(in: root)
+        context.linePitch = linePitch
         // Some writers split the body in two. Rather than lose what the
         // later ones hold, Libretto reads them as one, ending with the last
         // one's section; it writes back the single body the format allows.
@@ -138,6 +140,8 @@ private final class ReadContext {
     let drawings: DrawingObjectReader.Package
     /// The document's linked text boxes, by the `id` they share.
     var textBoxChains: [String: (content: XMLElement?, areas: [Int: ShapeFrame])] = [:]
+    /// The document grid's line pitch, which spacing measured in lines counts in.
+    var linePitch: Int?
     var report = UnsupportedFeatureReport()
 
     init(
@@ -211,6 +215,13 @@ private final class ReadContext {
             .map { " \($0.key)=\"\(XMLLite.escape($0.value))\"" }.joined()
         if let pPr = element.firstChild(named: "pPr") {
             paragraph.properties = PropertyReader.paragraphProperties(from: pPr)
+            PropertyReader.applyCharacterUnits(
+                from: pPr, to: &paragraph.properties,
+                fontSize: styles.resolvedRunStyle(
+                    RunStyle(), paragraphStyleID: paragraph.properties.styleID ?? styles.defaultParagraphStyleID
+                ).fontSize ?? 22,
+                linePitch: linePitch
+            )
             paragraph.originalProperties = paragraph.properties
             paragraph.preservedPropertiesXML = serialize(pPr)
             if let sectPr = pPr.firstChild(named: "sectPr") {
@@ -719,6 +730,7 @@ public enum PropertyReader: Sendable {
         result.widowControl = isOn(pPr.firstChild(named: "widowControl"))
         result.contextualSpacing = isOn(pPr.firstChild(named: "contextualSpacing"))
         result.suppressesLineNumbers = isOn(pPr.firstChild(named: "suppressLineNumbers"))
+        result.snapsToGrid = isOn(pPr.firstChild(named: "snapToGrid"))
         result.shadingHex = pPr.firstChild(named: "shd").flatMap(fill)
         if let pBdr = pPr.firstChild(named: "pBdr") {
             var borders = ParagraphBorders()
@@ -741,6 +753,31 @@ public enum PropertyReader: Sendable {
             result.dropCap = DropCap(inMargin: kind == "margin", lines: frame.attribute("lines").flatMap { Int($0) } ?? 3)
         }
         return result
+    }
+
+    /// Indents measured in characters and spacing measured in lines, which win over the measures beside
+    /// them, as those measures: a character is as wide as the paragraph's type is high, and a line as
+    /// tall as the document grid's, or 12 points without one.
+    public static func applyCharacterUnits(
+        from pPr: XMLElement, to properties: inout ParagraphProperties, fontSize: Int, linePitch: Int?
+    ) {
+        func hundredths(_ element: XMLElement?, _ names: [String]) -> Int? {
+            names.lazy.compactMap { element?.attribute($0) }.first.flatMap { Int($0) }.flatMap { $0 == 0 ? nil : $0 }
+        }
+        let ind = pPr.firstChild(named: "ind")
+        // Half-points to twips is tenfold; hundredths of a character make that a tenth.
+        func characters(_ value: Int) -> Int { Int((Double(value) * Double(fontSize) / 10).rounded()) }
+        if let left = hundredths(ind, ["leftChars", "startChars"]) { properties.indentLeft = characters(left) }
+        if let right = hundredths(ind, ["rightChars", "endChars"]) { properties.indentRight = characters(right) }
+        if let hanging = hundredths(ind, ["hangingChars"]) {
+            properties.indentFirstLine = -characters(hanging)
+        } else if let first = hundredths(ind, ["firstLineChars"]) {
+            properties.indentFirstLine = characters(first)
+        }
+        let spacing = pPr.firstChild(named: "spacing")
+        func lines(_ value: Int) -> Int { Int((Double(value) * Double(linePitch ?? 240) / 100).rounded()) }
+        if let before = hundredths(spacing, ["beforeLines"]) { properties.spacingBefore = lines(before) }
+        if let after = hundredths(spacing, ["afterLines"]) { properties.spacingAfter = lines(after) }
     }
 
     /// A border, unless it says there is none.
@@ -857,7 +894,7 @@ extension RunStyle {
 }
 
 public enum StyleReader: Sendable {
-    public static func styleSheet(from root: XMLElement) -> StyleSheet {
+    public static func styleSheet(from root: XMLElement, linePitch: Int? = nil) -> StyleSheet {
         var sheet = StyleSheet()
         if let defaults = root.firstChild(named: "docDefaults") {
             if let rPr = defaults.firstDescendant(atPath: "rPrDefault/rPr") {
@@ -884,6 +921,17 @@ public enum StyleReader: Sendable {
                 default: break
                 }
             }
+        }
+        // Measures in characters need each style's type size, which its ancestors may give.
+        for element in root.children(named: "style") {
+            guard let id = element.attribute("styleId"), var style = sheet.styles[id], style.kind == .paragraph,
+                  let pPr = element.firstChild(named: "pPr") else { continue }
+            PropertyReader.applyCharacterUnits(
+                from: pPr, to: &style.paragraphProperties,
+                fontSize: sheet.resolvedRunStyle(RunStyle(), paragraphStyleID: id).fontSize ?? 22, linePitch: linePitch
+            )
+            style.originalParagraphProperties = style.paragraphProperties
+            sheet.styles[id] = style
         }
         return sheet
     }
@@ -1207,6 +1255,10 @@ public enum PageSetupReader: Sendable {
                 )
             }
             if !result.lines.isEmpty { setup.pageBorders = result }
+        }
+        if let grid = sectPr.firstChild(named: "docGrid"), ["lines", "linesAndChars", "snapToChars"].contains(grid.attribute("type") ?? ""),
+           let pitch = value(grid, "linePitch"), pitch > 0 {
+            setup.linePitch = pitch
         }
         setup.originalHeaderFooters = setup.headerFooters
         return setup

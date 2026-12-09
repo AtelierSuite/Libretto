@@ -36,6 +36,7 @@ public enum DocumentRenderer: Sendable {
         var finalParagraph = Paragraph()
         var trailing: [Inline] = []
         let columnWidths = finalSection.map { columnWidths(of: blocks, finalSection: $0) } ?? []
+        let linePitches = finalSection.map { linePitches(of: blocks, finalSection: $0) } ?? []
 
         for (index, block) in blocks.enumerated() {
             let isLast = index == blocks.count - 1
@@ -43,6 +44,7 @@ public enum DocumentRenderer: Sendable {
             if index < columnWidths.count, let width = columnWidths[index] {
                 context.contentWidth = min(context.contentWidth, width)
             }
+            if index < linePitches.count { context.linePitch = linePitches[index] }
             switch block {
             case .paragraph(let paragraph):
                 let label = labeler.label(for: paragraph.properties)
@@ -73,6 +75,17 @@ public enum DocumentRenderer: Sendable {
             widths[index] = section.columnFrames(width: section.contentWidth).map { CGFloat($0.width) }.min()
         }
         return widths
+    }
+
+    /// The line pitch of each block's section's document grid, where it has one.
+    private static func linePitches(of blocks: [Block], finalSection: PageSetup) -> [CGFloat?] {
+        var section = finalSection
+        var pitches = [CGFloat?](repeating: nil, count: blocks.count)
+        for index in blocks.indices.reversed() {
+            if case .paragraph(let paragraph) = blocks[index], let own = paragraph.section { section = own }
+            pitches[index] = section.linePitch.map { CGFloat($0) / 20 }
+        }
+        return pitches
     }
 
     // MARK: - Paragraphs

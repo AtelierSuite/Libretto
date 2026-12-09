@@ -168,10 +168,12 @@ public enum DOCXPatcher: Sendable {
                 if new.spacingBefore != old.spacingBefore {
                     spacing.setWordAttribute("before", new.spacingBefore.map(String.init))
                     spacing.setWordAttribute("beforeAutospacing", nil)
+                    spacing.setWordAttribute("beforeLines", nil)
                 }
                 if new.spacingAfter != old.spacingAfter {
                     spacing.setWordAttribute("after", new.spacingAfter.map(String.init))
                     spacing.setWordAttribute("afterAutospacing", nil)
+                    spacing.setWordAttribute("afterLines", nil)
                 }
                 if new.lineSpacing != old.lineSpacing {
                     spacing.setWordAttribute("line", new.lineSpacing.map { String($0.line) })
@@ -183,15 +185,16 @@ public enum DOCXPatcher: Sendable {
                 || new.indentFirstLine != old.indentFirstLine {
                 let ind = child("ind", of: pPr)
                 if new.indentLeft != old.indentLeft {
-                    ind.setWordAttribute("start", nil)
+                    for name in ["start", "leftChars", "startChars"] { ind.setWordAttribute(name, nil) }
                     ind.setWordAttribute("left", new.indentLeft.map(String.init))
                 }
                 if new.indentRight != old.indentRight {
-                    ind.setWordAttribute("end", nil)
+                    for name in ["end", "rightChars", "endChars"] { ind.setWordAttribute(name, nil) }
                     ind.setWordAttribute("right", new.indentRight.map(String.init))
                 }
                 if new.indentFirstLine != old.indentFirstLine {
                     let first = new.indentFirstLine ?? 0
+                    for name in ["firstLineChars", "hangingChars"] { ind.setWordAttribute(name, nil) }
                     ind.setWordAttribute("firstLine", new.indentFirstLine != nil && first >= 0 ? String(first) : nil)
                     ind.setWordAttribute("hanging", first < 0 ? String(-first) : nil)
                 }
