@@ -54,9 +54,11 @@ public final class ImageStore: @unchecked Sendable {
     public func image(forRelationship id: String, in package: DocumentPackage) -> PlatformImage? {
         lock.lock()
         defer { lock.unlock() }
-        if let cached = images[id] { return cached }
+        // Each part numbers its relationships for itself.
+        let key = package.documentPath + "|" + id
+        if let cached = images[key] { return cached }
         guard let data = package.data(forRelationship: id), let image = PlatformImage(data: data) else { return nil }
-        images[id] = image
+        images[key] = image
         return image
     }
 
@@ -97,7 +99,7 @@ public final class ImageStore: @unchecked Sendable {
         guard picture.rotation.truncatingRemainder(dividingBy: 360) != 0 || picture.flipsHorizontally || picture.flipsVertically else {
             return croppedImage(for: picture, in: package)
         }
-        let key = "\(picture.relationshipID)#\(picture.crop)#\(picture.rotation),\(picture.flipsHorizontally),\(picture.flipsVertically)"
+        let key = "\(package.documentPath)|\(picture.relationshipID)#\(picture.crop)#\(picture.rotation),\(picture.flipsHorizontally),\(picture.flipsVertically)"
         lock.lock()
         if let cached = images[key] {
             lock.unlock()
@@ -130,7 +132,7 @@ public final class ImageStore: @unchecked Sendable {
     private func croppedImage(for picture: InlineImage, in package: DocumentPackage) -> PlatformImage? {
         guard !picture.crop.isEmpty else { return image(forRelationship: picture.relationshipID, in: package) }
         let crop = picture.crop
-        let key = "\(picture.relationshipID)#\(crop.left),\(crop.top),\(crop.right),\(crop.bottom)"
+        let key = "\(package.documentPath)|\(picture.relationshipID)#\(crop.left),\(crop.top),\(crop.right),\(crop.bottom)"
         lock.lock()
         if let cached = images[key] {
             lock.unlock()

@@ -31,18 +31,45 @@ public enum NoteLayout: Sendable {
         return footnotes + endnotes.map { (max(0, text.length - 1), $0) }
     }
 
-    /// A note as drawn: its number raised, then its text, in the document's note style.
+    /// A note as drawn: its number raised, then its text, formatted as it is in the document.
     public static func attributed(_ note: Note, number: String, context: RenderContext) -> NSAttributedString {
         let styleName = "\(note.kind.rawValue) text"
         let styleID = context.styles.styles.values.first { $0.kind == .paragraph && $0.name.lowercased() == styleName }?.id
         var style = context.styles.resolvedRunStyle(RunStyle(), paragraphStyleID: styleID)
         if styleID == nil { style.fontSize = 20 }
-        let font = Typography.font(for: style, styles: context.styles)
+        var font = Typography.font(for: style, styles: context.styles)
         let color = context.defaultTextColor
-        let result = NSMutableAttributedString(string: number, attributes: [
+        let result = NSMutableAttributedString()
+        if note.paragraphs.isEmpty {
+            result.append(NSAttributedString(string: " " + note.text, attributes: [.font: font, .foregroundColor: color]))
+        } else {
+            var context = context
+            if let path = context.package.path(ofPartOfType: OOXML.notesType(note.kind)) {
+                context.package = context.package.seen(fromPartAt: path)
+            }
+            result.append(formatted(note.paragraphs, context: context))
+            if result.length > 0, let first = result.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont { font = first }
+            if !result.string.hasPrefix(" ") { result.insert(NSAttributedString(string: " ", attributes: [.font: font]), at: 0) }
+        }
+        result.insert(NSAttributedString(string: number, attributes: [
             .font: font.withSize(font.pointSize * 0.7), .foregroundColor: color, .baselineOffset: font.pointSize * 0.35,
-        ])
-        result.append(NSAttributedString(string: " " + note.text, attributes: [.font: font, .foregroundColor: color]))
+        ]), at: 0)
+        return result
+    }
+
+    /// Paragraphs outside the body, a note's or a comment's, as text in their own formatting.
+    public static func formatted(_ paragraphs: [Paragraph], context: RenderContext) -> NSAttributedString {
+        let result = NSMutableAttributedString(
+            attributedString: DocumentRenderer.render(paragraphs.map(Block.paragraph), context: context).string
+        )
+        while result.string.hasSuffix("\n") { result.deleteCharacters(in: NSRange(location: result.length - 1, length: 1)) }
+        // Set apart from the body: its lines keep no space above the first or below the last.
+        if result.length > 0, let style = result.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle,
+           let first = style.mutableCopy() as? NSMutableParagraphStyle {
+            first.paragraphSpacingBefore = 0
+            let range = (result.string as NSString).paragraphRange(for: NSRange(location: 0, length: 0))
+            result.addAttribute(.paragraphStyle, value: first, range: range)
+        }
         return result
     }
 }

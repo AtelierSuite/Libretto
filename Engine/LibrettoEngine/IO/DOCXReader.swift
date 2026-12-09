@@ -93,9 +93,21 @@ public enum DOCXReader: Sendable {
         document.originalTrackRevisions = tracksRevisions
         document.evenAndOddHeaders = evenAndOdd
         document.originalEvenAndOddHeaders = evenAndOdd
+        // Another part's content, read as the body's is, by that part's own relationships.
+        func reader(forPartAt path: String, root: XMLElement) -> ReadContext {
+            let relationships = Self.relationships(at: DOCXPaths.relationshipsPath(for: path), in: parts)
+            let context = ReadContext(
+                namespaces: root.namespaceDeclarations, relationships: relationships, styles: styles,
+                drawings: DrawingObjectReader.Package(parts: parts, relationships: relationships, documentPath: path)
+            )
+            context.linePitch = linePitch
+            return context
+        }
         for kind in NoteKind.allCases {
-            guard let root = part(ofType: OOXML.notesType(kind)).flatMap({ try? XMLLite.parse($0) }) else { continue }
-            document.notes += NoteReader.notes(from: root, kind: kind)
+            guard let path = document.package.path(ofPartOfType: OOXML.notesType(kind)),
+                  let root = parts[path].flatMap({ try? XMLLite.parse($0) }) else { continue }
+            let context = reader(forPartAt: path, root: root)
+            document.notes += NoteReader.notes(from: root, kind: kind, paragraph: context.paragraph(from:))
         }
         document.originalNotes = document.notes
         if let interval = settings?.firstChild(named: "defaultTabStop")?.attribute("val").flatMap(Int.init), interval > 0 {
@@ -107,9 +119,11 @@ public enum DOCXReader: Sendable {
         if let format = settings?.firstDescendant(atPath: "endnotePr/numFmt")?.attribute("val") {
             document.endnoteFormat = format
         }
-        if let comments = part(ofType: OOXML.commentsType).flatMap({ try? XMLLite.parse($0) }) {
+        if let path = document.package.path(ofPartOfType: OOXML.commentsType),
+           let comments = parts[path].flatMap({ try? XMLLite.parse($0) }) {
             let extended = part(ofType: OOXML.commentsExtendedType).flatMap { try? XMLLite.parse($0) }
-            document.comments = CommentReader.comments(from: comments, extended: extended)
+            let context = reader(forPartAt: path, root: comments)
+            document.comments = CommentReader.comments(from: comments, extended: extended, paragraph: context.paragraph(from:))
             document.originalComments = document.comments
         }
         return document
@@ -1171,7 +1185,9 @@ public enum DrawingReader: Sendable {
 
 public enum NoteReader: Sendable {
     /// The notes in a footnotes or endnotes part, leaving out the separators Word keeps there.
-    public static func notes(from root: XMLElement, kind: NoteKind) -> [Note] {
+    public static func notes(
+        from root: XMLElement, kind: NoteKind, paragraph: ((XMLElement) -> Paragraph)? = nil
+    ) -> [Note] {
         let namespaces = root.namespaceDeclarations
         return root.children(named: kind.rawValue).compactMap { element in
             guard let id = element.attribute("id"), element.attribute("type") == nil
@@ -1181,20 +1197,29 @@ public enum NoteReader: Sendable {
                 // The text usually starts with a space after the note's number.
                 .trimmingPrefix(" ")
             let firstRun = paragraphs.first?.children.first { $0.name == "r" && $0.firstChild(named: "t") != nil }
+            // Kept formatted only when it is all paragraphs, and they read as the text does.
+            var formatted = paragraph.map { read in paragraphs.map(read) } ?? []
+            if element.children.contains(where: { $0.name != "p" })
+                || FormattedText.plainText(of: formatted, skipsLeadingSpace: true) != text {
+                formatted = []
+            }
             return Note(
                 kind: kind, id: id, text: String(text),
                 paragraphPropertiesXML: paragraphs.first?.firstChild(named: "pPr")
                     .flatMap { XMLLite.serialize($0, inheritedNamespaces: namespaces) },
                 runPropertiesXML: firstRun?.firstChild(named: "rPr")
                     .flatMap { XMLLite.serialize($0, inheritedNamespaces: namespaces) },
-                originalXML: XMLLite.serialize(element, inheritedNamespaces: namespaces), originalText: String(text)
+                originalXML: XMLLite.serialize(element, inheritedNamespaces: namespaces), originalText: String(text),
+                paragraphs: formatted
             )
         }
     }
 }
 
 public enum CommentReader: Sendable {
-    public static func comments(from root: XMLElement, extended: XMLElement?) -> [Comment] {
+    public static func comments(
+        from root: XMLElement, extended: XMLElement?, paragraph: ((XMLElement) -> Paragraph)? = nil
+    ) -> [Comment] {
         var states: [String: (done: Bool, parent: String?)] = [:]
         for entry in extended?.children(named: "commentEx") ?? [] {
             guard let paraID = entry.attribute("paraId") else { continue }
@@ -1207,11 +1232,16 @@ public enum CommentReader: Sendable {
             let text = paragraphs.map { HeaderFooterReader.plainText(of: $0) }.joined(separator: "\n")
             let paraID = paragraphs.last?.attribute("paraId")
             let state = paraID.flatMap { states[$0] }
+            var formatted = paragraph.map { read in paragraphs.map(read) } ?? []
+            if element.children.contains(where: { $0.name != "p" }) || FormattedText.plainText(of: formatted) != text {
+                formatted = []
+            }
             return Comment(
                 id: id, author: element.attribute("author") ?? "", initials: element.attribute("initials"),
                 date: element.attribute("date"), text: text, paraID: paraID, isDone: state?.done ?? false,
                 parentParaID: state?.parent,
-                originalXML: XMLLite.serialize(element, inheritedNamespaces: namespaces), originalText: text
+                originalXML: XMLLite.serialize(element, inheritedNamespaces: namespaces), originalText: text,
+                paragraphs: formatted
             )
         }
     }

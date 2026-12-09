@@ -2054,12 +2054,19 @@ public struct NoteReference: Equatable, Hashable, Sendable {
     }
 }
 
-/// A footnote or endnote, reduced to its text.
+/// A footnote or endnote: its text, which is what is edited, and the paragraphs that hold it.
 public struct Note: Equatable, Sendable, Identifiable {
     public var kind: NoteKind
     /// `w:id`, which the reference carries.
     public var id: String
-    public var text: String
+    public var text: String {
+        didSet {
+            guard text != oldValue, !paragraphs.isEmpty else { return }
+            paragraphs = FormattedText.retext(paragraphs, from: oldValue, to: text, skipsLeadingSpace: true) ?? []
+        }
+    }
+    /// The note as formatted, reading as `text` does; empty for one written afresh in a single format.
+    public var paragraphs: [Paragraph]
     /// The note's first paragraph's and first run's properties, kept when the text is written afresh.
     public var paragraphPropertiesXML: String?
     public var runPropertiesXML: String?
@@ -2076,11 +2083,13 @@ public struct Note: Equatable, Sendable, Identifiable {
         paragraphPropertiesXML: String? = nil,
         runPropertiesXML: String? = nil,
         originalXML: String? = nil,
-        originalText: String? = nil
+        originalText: String? = nil,
+        paragraphs: [Paragraph] = []
     ) {
         self.kind = kind
         self.id = id
         self.text = text
+        self.paragraphs = paragraphs
         self.paragraphPropertiesXML = paragraphPropertiesXML
         self.runPropertiesXML = runPropertiesXML
         self.originalXML = originalXML
@@ -2160,7 +2169,14 @@ public struct Comment: Equatable, Sendable, Identifiable {
     /// As the file spells it, ISO 8601.
     public var date: String?
     /// The comment's paragraphs, a line each.
-    public var text: String
+    public var text: String {
+        didSet {
+            guard text != oldValue, !paragraphs.isEmpty else { return }
+            paragraphs = FormattedText.retext(paragraphs, from: oldValue, to: text) ?? []
+        }
+    }
+    /// The comment as formatted, reading as `text` does; empty for one written afresh in a single format.
+    public var paragraphs: [Paragraph]
     /// The `w14:paraId` of the comment's last paragraph, which resolving
     /// and replying refer to.
     public var paraID: String?
@@ -2185,13 +2201,15 @@ public struct Comment: Equatable, Sendable, Identifiable {
         isDone: Bool = false,
         parentParaID: String? = nil,
         originalXML: String? = nil,
-        originalText: String? = nil
+        originalText: String? = nil,
+        paragraphs: [Paragraph] = []
     ) {
         self.id = id
         self.author = author
         self.initials = initials
         self.date = date
         self.text = text
+        self.paragraphs = paragraphs
         self.paraID = paraID
         self.isDone = isDone
         self.parentParaID = parentParaID
@@ -2260,6 +2278,23 @@ public struct DocumentPackage: Equatable, Sendable {
             self.fileExtension = fileExtension
             self.contentType = contentType
         }
+    }
+
+    /// The package as another of its parts sees it: relationships and paths are that part's own.
+    public func seen(fromPartAt path: String) -> DocumentPackage {
+        guard path != documentPath else { return self }
+        var package = self
+        package.documentPath = path
+        package.relationships = DOCXReader.relationships(at: DOCXPaths.relationshipsPath(for: path), in: parts)
+        package.addedMedia = [:]
+        package.addedLinks = [:]
+        return package
+    }
+
+    /// The part the main part's relationship of `type` points at.
+    public func path(ofPartOfType type: String) -> String? {
+        relationships.values.first { $0.type == type && !$0.isExternal }
+            .map { DOCXPaths.resolve($0.target, relativeTo: documentPath) }
     }
 
     /// The bytes of the part a relationship of the main part points at.

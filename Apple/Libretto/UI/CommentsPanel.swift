@@ -119,7 +119,7 @@ struct CommentsPanel: View {
                 }
                 .buttonStyle(.borderless)
             } else {
-                Text(comment.text)
+                Text(comment.formattedText(styles: document.styles))
                     .fixedSize(horizontal: false, vertical: true)
             }
             if comment.isDone, !isReply {
