@@ -36,6 +36,7 @@ public enum DocumentRenderer: Sendable {
         var finalParagraph = Paragraph()
         var trailing: [Inline] = []
         let columnWidths = finalSection.map { columnWidths(of: blocks, finalSection: $0) } ?? []
+        let linePitches = finalSection.map { linePitches(of: blocks, finalSection: $0) } ?? []
 
         for (index, block) in blocks.enumerated() {
             let isLast = index == blocks.count - 1
@@ -43,6 +44,7 @@ public enum DocumentRenderer: Sendable {
             if index < columnWidths.count, let width = columnWidths[index] {
                 context.contentWidth = min(context.contentWidth, width)
             }
+            if index < linePitches.count { context.linePitch = linePitches[index] }
             switch block {
             case .paragraph(let paragraph):
                 let label = labeler.label(for: paragraph.properties)
@@ -75,6 +77,17 @@ public enum DocumentRenderer: Sendable {
         return widths
     }
 
+    /// The line pitch of each block's section's document grid, where it has one.
+    private static func linePitches(of blocks: [Block], finalSection: PageSetup) -> [CGFloat?] {
+        var section = finalSection
+        var pitches = [CGFloat?](repeating: nil, count: blocks.count)
+        for index in blocks.indices.reversed() {
+            if case .paragraph(let paragraph) = blocks[index], let own = paragraph.section { section = own }
+            pitches[index] = section.linePitch.map { CGFloat($0) / 20 }
+        }
+        return pitches
+    }
+
     // MARK: - Paragraphs
 
     public static func paragraphAttributes(
@@ -82,7 +95,7 @@ public enum DocumentRenderer: Sendable {
     ) -> [NSAttributedString.Key: Any] {
         var attributes: [NSAttributedString.Key: Any] = [
             .librettoParagraph: ParagraphBox(paragraph),
-            .paragraphStyle: paragraphStyle(paragraph, context: context, isListItem: label != nil),
+            .paragraphStyle: paragraphStyle(paragraph, context: context, label: label),
         ]
         if let label { attributes[.librettoListLabel] = label }
         if let dropCap = context.styles.resolvedParagraphProperties(paragraph.properties).dropCap {
@@ -93,8 +106,12 @@ public enum DocumentRenderer: Sendable {
 
     /// A paragraph's style; one that holds a display equation (`m:oMathPara`) is set as Word sets it, centred
     /// unless the equation says otherwise, whatever the paragraph's own alignment.
-    static func paragraphStyle(_ paragraph: Paragraph, context: RenderContext, isListItem: Bool) -> NSParagraphStyle {
-        let style = Typography.paragraphStyle(paragraph.properties, context: context, isListItem: isListItem)
+    static func paragraphStyle(_ paragraph: Paragraph, context: RenderContext, label: ListLabelBox?) -> NSParagraphStyle {
+        var style = Typography.paragraphStyle(paragraph.properties, context: context, isListItem: label != nil)
+        if let start = label?.textStart, let adjusted = style.mutableCopy() as? NSMutableParagraphStyle {
+            adjusted.firstLineHeadIndent = max(0, start)
+            style = adjusted
+        }
         guard let alignment = MathRenderer.displayAlignment(of: paragraph.inlines.compactMap {
             if case .paragraphChild(let xml, _) = $0.content { return xml }
             return nil
@@ -429,7 +446,7 @@ public enum DocumentRenderer: Sendable {
         if storage.attribute(.librettoBlock, at: NSMaxRange(range) - 1, effectiveRange: nil) != nil { return }
         let paragraph = paragraphBox(in: storage, paragraphRange: range)?.paragraph ?? finalParagraph
         let label = storage.attribute(.librettoListLabel, at: range.location, effectiveRange: nil) as? ListLabelBox
-        let style = paragraphStyle(paragraph, context: context, isListItem: label != nil)
+        let style = paragraphStyle(paragraph, context: context, label: label)
         storage.addAttribute(.paragraphStyle, value: style, range: range)
         storage.addAttribute(.librettoParagraph, value: ParagraphBox(paragraph), range: range)
         if let dropCap = context.styles.resolvedParagraphProperties(paragraph.properties).dropCap {
@@ -479,7 +496,7 @@ public enum DocumentRenderer: Sendable {
             } else {
                 storage.removeAttribute(.librettoListLabel, range: range)
             }
-            if (existing == nil) != (label == nil) { changed.append(range) }
+            if (existing == nil) != (label == nil) || existing?.textStart != label?.textStart { changed.append(range) }
         }
         storage.endEditing()
         return changed

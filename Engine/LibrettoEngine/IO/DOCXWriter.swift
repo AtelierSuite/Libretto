@@ -536,6 +536,11 @@ public enum NoteWriter: Sendable {
     /// A `w:footnote` or `w:endnote`, a paragraph per line, the first led by the note's number.
     public static func xml(_ note: Note, textStyle: String?, referenceStyle: String?) -> String {
         let name = note.kind.rawValue
+        if !note.paragraphs.isEmpty {
+            var writer = BodyWriter()
+            note.paragraphs.forEach { writer.write(.paragraph($0)) }
+            return "<w:\(name) w:id=\"\(XMLLite.escape(note.id))\">\(writer.output)</w:\(name)>"
+        }
         let pPr = note.paragraphPropertiesXML ?? textStyle.map { "<w:pPr><w:pStyle w:val=\"\($0)\"/></w:pPr>" } ?? ""
         let markProperties = referenceStyle.map { "<w:rPr><w:rStyle w:val=\"\($0)\"/></w:rPr>" }
             ?? "<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr>"
@@ -558,6 +563,16 @@ public enum CommentWriter: Sendable {
         var attributes = " w:id=\"\(XMLLite.escape(comment.id))\" w:author=\"\(XMLLite.escape(comment.author))\""
         if let date = comment.date { attributes += " w:date=\"\(XMLLite.escape(date))\"" }
         if let initials = comment.initials { attributes += " w:initials=\"\(XMLLite.escape(initials))\"" }
+        if var paragraphs = Optional(comment.paragraphs), !paragraphs.isEmpty {
+            // Its last paragraph's ID is what resolving and replying go by.
+            if let paraID = comment.paraID, !paragraphs[paragraphs.count - 1].attributesXML.contains("\"\(paraID)\"") {
+                paragraphs[paragraphs.count - 1].attributesXML = " w14:paraId=\"\(paraID)\" w14:textId=\"77777777\""
+                paragraphs[paragraphs.count - 1].originalXML = nil
+            }
+            var writer = BodyWriter()
+            paragraphs.forEach { writer.write(.paragraph($0)) }
+            return "<w:comment\(attributes)>\(writer.output)</w:comment>"
+        }
         let lines = comment.text.components(separatedBy: "\n")
         let pPr = paragraphStyle.map { "<w:pPr><w:pStyle w:val=\"\($0)\"/></w:pPr>" } ?? ""
         let rPr = referenceStyle.map { "<w:rPr><w:rStyle w:val=\"\($0)\"/></w:rPr>" } ?? ""

@@ -133,11 +133,11 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
 
     /// What page `index` shows, if anything: an empty header shows nothing.
     public func header(forPage index: Int) -> HeaderFooterText? {
-        section(forPage: index).headers[kind(forPage: index)].flatMap { $0.text.trimmed.isEmpty ? nil : $0 }
+        section(forPage: index).headers[kind(forPage: index)].flatMap { $0.isBlank ? nil : $0 }
     }
 
     public func footer(forPage index: Int) -> HeaderFooterText? {
-        section(forPage: index).footers[kind(forPage: index)].flatMap { $0.text.trimmed.isEmpty ? nil : $0 }
+        section(forPage: index).footers[kind(forPage: index)].flatMap { $0.isBlank ? nil : $0 }
     }
 }
 

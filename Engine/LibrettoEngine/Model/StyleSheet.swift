@@ -11,6 +11,11 @@ public struct StyleSheet: Equatable, Sendable {
     /// The body and heading fonts the theme names, which runs refer to by role.
     public var minorFont: String?
     public var majorFont: String?
+    /// The theme's fonts for East Asian and complex script text, where it names any.
+    public var minorEastAsianFont: String?
+    public var majorEastAsianFont: String?
+    public var minorComplexScriptFont: String?
+    public var majorComplexScriptFont: String?
     /// Built-in styles Libretto added because the document used one it did
     /// not define, to be written into the styles part on save.
     public var added: [ParagraphStyleChoice] = []
@@ -28,6 +33,9 @@ public struct StyleSheet: Equatable, Sendable {
         public var hasTableBorders = false
         /// Six-digit RGB of the table style's borders.
         public var tableBorderColorHex: String?
+        /// A table style's lines and cell margins for the whole table.
+        public var tableBorders: TableBorders?
+        public var tableCellMargins: CellMargins?
         /// A table style's formatting for parts of the table, by `w:tblStylePr`
         /// type, with what the style says of the whole table as `wholeTable`.
         public var tableConditions: [TableCondition.Kind: TableCondition] = [:]
@@ -134,6 +142,15 @@ public struct StyleSheet: Equatable, Sendable {
 
     public func tableHasBorders(styleID: String?) -> Bool {
         chain(from: styleID).contains { $0.hasTableBorders }
+    }
+
+    /// A table style's lines and cell margins, with what it inherits from the styles it is based on.
+    public func tableBorders(styleID: String?) -> TableBorders? {
+        chain(from: styleID).compactMap(\.tableBorders).reduce(nil) { ($0 ?? TableBorders()).merged(with: $1) }
+    }
+
+    public func tableCellMargins(styleID: String?) -> CellMargins? {
+        chain(from: styleID).compactMap(\.tableCellMargins).reduce(nil) { ($0 ?? CellMargins()).merged(with: $1) }
     }
 
     public func tableBorderColor(styleID: String?) -> String? {
@@ -356,6 +373,9 @@ public struct TableCondition: Equatable, Sendable {
     public var paragraphProperties = ParagraphProperties()
     /// Six-digit RGB cell shading.
     public var fillHex: String?
+    /// The lines of the cells in this part of the table.
+    public var borders: TableBorders?
+    public var verticalAlignment: TableCell.VerticalAlignment?
 
     /// `w:tblStylePr` types, in the order Word applies them, each over the
     /// ones before it.
@@ -370,18 +390,24 @@ public struct TableCondition: Equatable, Sendable {
         TableCondition(
             runStyle: runStyle.merged(with: other.runStyle),
             paragraphProperties: paragraphProperties.merged(with: other.paragraphProperties),
-            fillHex: other.fillHex ?? fillHex
+            fillHex: other.fillHex ?? fillHex,
+            borders: other.borders.map { (borders ?? TableBorders()).merged(with: $0) } ?? borders,
+            verticalAlignment: other.verticalAlignment ?? verticalAlignment
         )
     }
 
     public init(
         runStyle: RunStyle = RunStyle(),
         paragraphProperties: ParagraphProperties = ParagraphProperties(),
-        fillHex: String? = nil
+        fillHex: String? = nil,
+        borders: TableBorders? = nil,
+        verticalAlignment: TableCell.VerticalAlignment? = nil
     ) {
         self.runStyle = runStyle
         self.paragraphProperties = paragraphProperties
         self.fillHex = fillHex
+        self.borders = borders
+        self.verticalAlignment = verticalAlignment
     }
 }
 
@@ -421,10 +447,17 @@ public struct NumberingDefinitions: Equatable, Sendable {
     /// Where an instance starts its levels over, from `w:lvlOverride/w:startOverride`:
     /// numbering ID to level to the number it starts at.
     public var overrides: [Int: [Int: Int]] = [:]
+    /// Levels an instance defines for itself, from `w:lvlOverride/w:lvl`: numbering ID to level.
+    public var levelOverrides: [Int: [Int: ListLevel]] = [:]
     /// Lists Libretto created, to be added to the numbering part on save.
     public var added: [AddedList] = []
 
     public struct ListLevel: Equatable, Sendable {
+        /// `w:lvlJc`: which edge of the marker sits where the first line starts.
+        public enum Alignment: String, Sendable { case left, center, right }
+        /// `w:suff`: what comes between the marker and the text.
+        public enum Suffix: String, Sendable { case tab, space, nothing }
+
         public var format: String
         /// `%1.` and the like.
         public var text: String
@@ -432,13 +465,34 @@ public struct NumberingDefinitions: Equatable, Sendable {
         /// Twips.
         public var indentLeft: Int?
         public var hanging: Int?
+        /// A first line indented rather than hung, when there is no `hanging`.
+        public var firstLine: Int?
+        public var alignment = Alignment.left
+        public var suffix = Suffix.tab
+        /// `w:lvlRestart`: the level, counted from 1, that starts this one over when used;
+        /// 0 for never, `nil` for any level above.
+        public var restartLevel: Int?
+        /// `w:isLgl`: every number in the marker is shown in arabic numerals.
+        public var isLegal = false
+        /// The marker's own formatting, over the paragraph's.
+        public var markerStyle: RunStyle?
 
-        public init(format: String, text: String, start: Int = 1, indentLeft: Int? = nil, hanging: Int? = nil) {
+        public init(
+            format: String, text: String, start: Int = 1, indentLeft: Int? = nil, hanging: Int? = nil,
+            firstLine: Int? = nil, alignment: Alignment = .left, suffix: Suffix = .tab, restartLevel: Int? = nil,
+            isLegal: Bool = false, markerStyle: RunStyle? = nil
+        ) {
             self.format = format
             self.text = text
             self.start = start
             self.indentLeft = indentLeft
             self.hanging = hanging
+            self.firstLine = firstLine
+            self.alignment = alignment
+            self.suffix = suffix
+            self.restartLevel = restartLevel
+            self.isLegal = isLegal
+            self.markerStyle = markerStyle
         }
     }
 
@@ -459,6 +513,7 @@ public struct NumberingDefinitions: Equatable, Sendable {
     }
 
     public func level(_ level: Int, of numberingID: Int) -> ListLevel? {
+        if let own = levelOverrides[numberingID]?[level] { return own }
         guard let abstract = instances[numberingID] else { return nil }
         return abstracts[abstract]?[level]
     }
@@ -521,11 +576,13 @@ public struct NumberingDefinitions: Equatable, Sendable {
         instances: [Int: Int] = [:],
         abstracts: [Int: [Int: ListLevel]] = [:],
         overrides: [Int: [Int: Int]] = [:],
+        levelOverrides: [Int: [Int: ListLevel]] = [:],
         added: [AddedList] = []
     ) {
         self.instances = instances
         self.abstracts = abstracts
         self.overrides = overrides
+        self.levelOverrides = levelOverrides
         self.added = added
     }
 }

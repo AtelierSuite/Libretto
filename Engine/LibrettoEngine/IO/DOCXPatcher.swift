@@ -168,10 +168,12 @@ public enum DOCXPatcher: Sendable {
                 if new.spacingBefore != old.spacingBefore {
                     spacing.setWordAttribute("before", new.spacingBefore.map(String.init))
                     spacing.setWordAttribute("beforeAutospacing", nil)
+                    spacing.setWordAttribute("beforeLines", nil)
                 }
                 if new.spacingAfter != old.spacingAfter {
                     spacing.setWordAttribute("after", new.spacingAfter.map(String.init))
                     spacing.setWordAttribute("afterAutospacing", nil)
+                    spacing.setWordAttribute("afterLines", nil)
                 }
                 if new.lineSpacing != old.lineSpacing {
                     spacing.setWordAttribute("line", new.lineSpacing.map { String($0.line) })
@@ -183,15 +185,16 @@ public enum DOCXPatcher: Sendable {
                 || new.indentFirstLine != old.indentFirstLine {
                 let ind = child("ind", of: pPr)
                 if new.indentLeft != old.indentLeft {
-                    ind.setWordAttribute("start", nil)
+                    for name in ["start", "leftChars", "startChars"] { ind.setWordAttribute(name, nil) }
                     ind.setWordAttribute("left", new.indentLeft.map(String.init))
                 }
                 if new.indentRight != old.indentRight {
-                    ind.setWordAttribute("end", nil)
+                    for name in ["end", "rightChars", "endChars"] { ind.setWordAttribute(name, nil) }
                     ind.setWordAttribute("right", new.indentRight.map(String.init))
                 }
                 if new.indentFirstLine != old.indentFirstLine {
                     let first = new.indentFirstLine ?? 0
+                    for name in ["firstLineChars", "hangingChars"] { ind.setWordAttribute(name, nil) }
                     ind.setWordAttribute("firstLine", new.indentFirstLine != nil && first >= 0 ? String(first) : nil)
                     ind.setWordAttribute("hanging", first < 0 ? String(-first) : nil)
                 }
@@ -231,8 +234,25 @@ public enum DOCXPatcher: Sendable {
             if new.characterStyleID != old.characterStyleID {
                 set(["rStyle"], new.characterStyleID.map { ["val": $0] })
             }
-            if new.fontName != old.fontName {
-                set(["rFonts"], new.fontName.map { ["ascii": $0, "hAnsi": $0, "cs": $0, "eastAsia": $0] })
+            let fonts: [(String?, String?, [String], [String], String)] = [
+                (new.fontName, old.fontName, ["ascii", "hAnsi"], ["asciiTheme", "hAnsiTheme"], "HAnsi"),
+                (new.eastAsianFontName, old.eastAsianFontName, ["eastAsia"], ["eastAsiaTheme"], "EastAsia"),
+                (new.complexScriptFontName, old.complexScriptFontName, ["cs"], ["cstheme"], "Bidi"),
+            ]
+            if fonts.contains(where: { $0.0 != $0.1 }) {
+                // Each script's font in its own slot, leaving the others as they were.
+                let element = rPr.firstChild(named: "rFonts") ?? {
+                    let made = XMLElement.word("rFonts")
+                    rPr.insertChild(made, at: rPr.children.count)
+                    return made
+                }()
+                for (name, previous, slots, themes, role) in fonts where name != previous {
+                    let theme = name == RunStyle.majorThemeFont ? "major" + role
+                        : name == RunStyle.minorThemeFont ? "minor" + role : nil
+                    for slot in slots { element.setWordAttribute(slot, theme == nil ? name : nil) }
+                    for slot in themes { element.setWordAttribute(slot, theme) }
+                }
+                if element.attributes.isEmpty { rPr.removeChild(element) }
             }
             if new.isBold != old.isBold { set(["b", "bCs"], toggle(new.isBold)) }
             if new.isItalic != old.isItalic { set(["i", "iCs"], toggle(new.isItalic)) }

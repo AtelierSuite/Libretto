@@ -745,7 +745,8 @@ private final class ReviewInspector: InspectorPane {
         comments.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for comment in all {
             let card = CommentCard(
-                comment: comment, quote: comment.parentParaID == nil ? editor.commentQuote(comment.id) : nil,
+                comment: comment, styles: editor.document.styles,
+                quote: comment.parentParaID == nil ? editor.commentQuote(comment.id) : nil,
                 isReply: comment.parentParaID != nil, isSelected: selected.contains(comment.id)
             )
             card.onSelect = { [weak editor] in editor?.selectComment(comment.id) }
@@ -786,7 +787,7 @@ private final class CommentCard: NSView {
     var onEdit: (() -> Void)?
     private let isSelected: Bool
 
-    init(comment: Comment, quote: String?, isReply: Bool, isSelected: Bool) {
+    init(comment: Comment, styles: StyleSheet, quote: String?, isReply: Bool, isSelected: Bool) {
         self.isSelected = isSelected
         super.init(frame: .zero)
         wantsLayer = true
@@ -797,6 +798,23 @@ private final class CommentCard: NSView {
         date.textColor = .secondaryLabelColor
         let heading = NSStackView(views: [author, date])
         let text = NSTextField(wrappingLabelWithString: comment.text)
+        let formatted = NSMutableAttributedString()
+        for run in comment.formattedText(styles: styles).runs {
+            var traits: NSFontDescriptor.SymbolicTraits = []
+            let intent = run.inlinePresentationIntent ?? []
+            if intent.contains(.stronglyEmphasized) { traits.insert(.bold) }
+            if intent.contains(.emphasized) { traits.insert(.italic) }
+            let base = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            var attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont(descriptor: base.fontDescriptor.withSymbolicTraits(traits), size: base.pointSize) ?? base,
+            ]
+            if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            if run.link != nil { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            formatted.append(NSAttributedString(
+                string: String(comment.formattedText(styles: styles)[run.range].characters), attributes: attributes
+            ))
+        }
+        text.attributedStringValue = formatted
         text.textColor = comment.isDone ? .secondaryLabelColor : .labelColor
         var views: [NSView] = [heading]
         if let quote, !quote.isEmpty {

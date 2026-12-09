@@ -25,6 +25,8 @@ public struct RenderContext: Sendable {
     public var defaultTabInterval: CGFloat = 36
     /// Whether hidden text is shown, dotted underneath, rather than left off the page.
     public var showsHiddenText = false
+    /// Points between the lines of the document grid the text is laid on, if it is laid on one.
+    public var linePitch: CGFloat?
 
     public init(document: WordDocument, scheme: ColorScheme, images: ImageStore) {
         styles = document.styles
@@ -36,6 +38,7 @@ public struct RenderContext: Sendable {
         self.images = images
         noteNumbers = NoteNumbering.numbers(in: document)
         defaultTabInterval = CGFloat(document.defaultTabStop) / 20
+        linePitch = document.pageSetup.linePitch.map { CGFloat($0) / 20 }
     }
 
     public var defaultTextColor: PlatformColor { scheme == .dark ? .white : .black }
@@ -51,9 +54,11 @@ public final class ImageStore: @unchecked Sendable {
     public func image(forRelationship id: String, in package: DocumentPackage) -> PlatformImage? {
         lock.lock()
         defer { lock.unlock() }
-        if let cached = images[id] { return cached }
+        // Each part numbers its relationships for itself.
+        let key = package.documentPath + "|" + id
+        if let cached = images[key] { return cached }
         guard let data = package.data(forRelationship: id), let image = PlatformImage(data: data) else { return nil }
-        images[id] = image
+        images[key] = image
         return image
     }
 
@@ -94,7 +99,7 @@ public final class ImageStore: @unchecked Sendable {
         guard picture.rotation.truncatingRemainder(dividingBy: 360) != 0 || picture.flipsHorizontally || picture.flipsVertically else {
             return croppedImage(for: picture, in: package)
         }
-        let key = "\(picture.relationshipID)#\(picture.crop)#\(picture.rotation),\(picture.flipsHorizontally),\(picture.flipsVertically)"
+        let key = "\(package.documentPath)|\(picture.relationshipID)#\(picture.crop)#\(picture.rotation),\(picture.flipsHorizontally),\(picture.flipsVertically)"
         lock.lock()
         if let cached = images[key] {
             lock.unlock()
@@ -127,7 +132,7 @@ public final class ImageStore: @unchecked Sendable {
     private func croppedImage(for picture: InlineImage, in package: DocumentPackage) -> PlatformImage? {
         guard !picture.crop.isEmpty else { return image(forRelationship: picture.relationshipID, in: package) }
         let crop = picture.crop
-        let key = "\(picture.relationshipID)#\(crop.left),\(crop.top),\(crop.right),\(crop.bottom)"
+        let key = "\(package.documentPath)|\(picture.relationshipID)#\(crop.left),\(crop.top),\(crop.right),\(crop.bottom)"
         lock.lock()
         if let cached = images[key] {
             lock.unlock()
@@ -309,11 +314,17 @@ public enum Typography: Sendable {
         "Batang": "Apple SD Gothic Neo", "맑은 고딕": "Apple SD Gothic Neo",
     ]
 
+    public enum Script: Sendable { case latin, eastAsian, complex }
+
     /// The font a run's font name asks for, its theme's font for a theme font.
-    public static func requestedFamily(_ name: String?, styles: StyleSheet) -> String? {
-        switch name {
-        case RunStyle.minorThemeFont?: return styles.minorFont
-        case RunStyle.majorThemeFont?: return styles.majorFont
+    public static func requestedFamily(_ name: String?, styles: StyleSheet, script: Script = .latin) -> String? {
+        switch (name, script) {
+        case (RunStyle.minorThemeFont?, .latin): return styles.minorFont
+        case (RunStyle.majorThemeFont?, .latin): return styles.majorFont
+        case (RunStyle.minorThemeFont?, .eastAsian): return styles.minorEastAsianFont
+        case (RunStyle.majorThemeFont?, .eastAsian): return styles.majorEastAsianFont
+        case (RunStyle.minorThemeFont?, .complex): return styles.minorComplexScriptFont
+        case (RunStyle.majorThemeFont?, .complex): return styles.majorComplexScriptFont
         default: return name
         }
     }
@@ -336,9 +347,16 @@ public enum Typography: Sendable {
             let styleID = paragraph.properties.styleID ?? document.styles.defaultParagraphStyleID
             for inline in paragraph.inlines where !inline.plainText.isEmpty {
                 let direct = inline.format.style
-                guard seen.insert([styleID, direct.characterStyleID, direct.fontName]).inserted else { continue }
+                let isEastAsian = FontScripts.hasEastAsian(inline.plainText)
+                guard seen.insert([
+                    styleID, direct.characterStyleID, direct.fontName, direct.eastAsianFontName, isEastAsian ? "ea" : nil,
+                ]).inserted else { continue }
                 let style = document.styles.resolvedRunStyle(direct, paragraphStyleID: styleID)
                 if let name = requestedFamily(style.fontName, styles: document.styles), !name.isEmpty {
+                    requested.insert(name)
+                }
+                if isEastAsian, let name = requestedFamily(style.eastAsianFontName, styles: document.styles, script: .eastAsian),
+                   !name.isEmpty {
                     requested.insert(name)
                 }
             }
@@ -369,9 +387,25 @@ public enum Typography: Sendable {
             descriptor = descriptor.addingSmallCaps
         }
         #if canImport(UIKit)
-        return PlatformFont(descriptor: descriptor, size: size)
+        let font = PlatformFont(descriptor: descriptor, size: size)
         #else
-        return PlatformFont(descriptor: descriptor, size: size) ?? .systemFont(ofSize: size)
+        let font = PlatformFont(descriptor: descriptor, size: size) ?? .systemFont(ofSize: size)
+        #endif
+        // Text the font has no letters for goes to the fonts named for its script before the system's.
+        let others = [(style.eastAsianFontName, Script.eastAsian), (style.complexScriptFontName, .complex)]
+            .compactMap { installedFamily(for: requestedFamily($0.0, styles: styles, script: $0.1)) }
+            .filter { $0 != font.familyName }
+            .map { family -> PlatformFontDescriptor in
+                let plain = PlatformFontDescriptor(fontAttributes: [.family: family])
+                return bold ? plain.adding(bold: true, italic: false) ?? plain : plain
+            }
+        guard !others.isEmpty else { return font }
+        // Added to the face already found: a descriptor of a family alone and a list matches another face.
+        let cascading = font.fontDescriptor.addingAttributes([.cascadeList: others])
+        #if canImport(UIKit)
+        return PlatformFont(descriptor: cascading, size: size)
+        #else
+        return PlatformFont(descriptor: cascading, size: size) ?? font
         #endif
     }
 
@@ -406,7 +440,8 @@ public enum Typography: Sendable {
         // A list level's indentation sits between the style's and the paragraph's own.
         let level = listReference(resolved).flatMap { context.numbering.level($0.level, of: $0.numberingID) }
         let left = direct.indentLeft ?? level?.indentLeft ?? resolved.indentLeft ?? 0
-        let firstLine = direct.indentFirstLine ?? level.flatMap { $0.hanging.map { -$0 } } ?? resolved.indentFirstLine ?? 0
+        let firstLine = direct.indentFirstLine ?? level.flatMap { $0.hanging.map { -$0 } ?? $0.firstLine }
+            ?? resolved.indentFirstLine ?? 0
         return Indents(
             left: CGFloat(left) / 20, right: CGFloat(resolved.indentRight ?? 0) / 20,
             firstLine: CGFloat(firstLine) / 20
@@ -431,7 +466,28 @@ public enum Typography: Sendable {
         style.tailIndent = -max(0, indents.right)
         style.paragraphSpacingBefore = CGFloat(resolved.spacingBefore ?? 0) / 20
         style.paragraphSpacing = CGFloat(resolved.spacingAfter ?? 0) / 20
-        if let spacing = resolved.lineSpacing {
+        // On a document grid a line is as many of the grid's lines tall as its type needs.
+        var gridLine: CGFloat?
+        if let pitch = context.linePitch, pitch > 0, resolved.snapsToGrid != false, resolved.lineSpacing?.rule != .exact {
+            let font = self.font(
+                for: context.styles.resolvedRunStyle(
+                    RunStyle(), paragraphStyleID: direct.styleID ?? context.styles.defaultParagraphStyleID
+                ),
+                styles: context.styles
+            )
+            let natural = font.ascender - font.descender + font.leading
+            gridLine = max(1, ((natural - 0.5) / pitch).rounded(.up)) * pitch
+        }
+        if let gridLine {
+            switch resolved.lineSpacing {
+            case let spacing? where spacing.rule == .atLeast:
+                style.minimumLineHeight = max(gridLine, CGFloat(spacing.line) / 20)
+            case let spacing?:
+                style.minimumLineHeight = gridLine * max(1, CGFloat(spacing.line) / 240)
+            case nil:
+                style.minimumLineHeight = gridLine
+            }
+        } else if let spacing = resolved.lineSpacing {
             switch spacing.rule {
             case .auto:
                 // Word's single spacing is a little looser than TextKit's.
@@ -485,8 +541,48 @@ public struct ListLabeler: Sendable {
         guard let text = counter.label(for: direct) else { return nil }
         let resolved = Typography.resolvedParagraph(direct, context: context)
         let indents = Typography.indents(direct: direct, resolved: resolved, context: context)
-        return ListLabelBox(text: text, indent: max(0, indents.left + indents.firstLine))
+        let position = max(0, indents.left + indents.firstLine)
+        guard let level = Typography.listReference(resolved).flatMap({ context.numbering.level($0.level, of: $0.numberingID) })
+        else { return ListLabelBox(text: text, indent: position) }
+
+        var style = level.markerStyle
+        // A bullet from a symbol font is drawn as the character it looks like, which that font lacks.
+        if let name = style?.fontName, Self.symbolFonts.contains(where: { name.lowercased().hasPrefix($0) }) {
+            style?.fontName = nil
+        }
+        if style == RunStyle() { style = nil }
+        let font = Typography.font(
+            for: context.styles.resolvedRunStyle(
+                style ?? RunStyle(), paragraphStyleID: direct.styleID ?? context.styles.defaultParagraphStyleID
+            ),
+            styles: context.styles
+        )
+        let width = (text as NSString).size(withAttributes: [.font: font]).width
+        let start: CGFloat
+        switch level.alignment {
+        case .left: start = position
+        case .center: start = position - width / 2
+        case .right: start = position - width
+        }
+        let end = start + width
+        var textStart: CGFloat?
+        switch level.suffix {
+        case .tab:
+            // The text starts at the indent, or past a marker that reaches it, at the next tab stop.
+            if end > indents.left - 0.5 {
+                let stops = (resolved.tabStops ?? []).map { CGFloat($0.position) / 20 }.filter { $0 > end + 0.5 }
+                let interval = max(context.defaultTabInterval, 1)
+                textStart = min(stops.min() ?? .greatestFiniteMagnitude, (floor((end + 0.5) / interval) + 1) * interval)
+            }
+        case .space:
+            textStart = end + (" " as NSString).size(withAttributes: [.font: font]).width
+        case .nothing:
+            textStart = end
+        }
+        return ListLabelBox(text: text, indent: position, alignment: level.alignment, textStart: textStart, style: style)
     }
+
+    private static let symbolFonts = ["symbol", "wingdings", "webdings"]
 
     public static func bullet(_ text: String) -> String { ListCounter.bullet(text) }
 

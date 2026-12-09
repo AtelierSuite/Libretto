@@ -6,6 +6,26 @@ public struct CellAppearance: Equatable, Sendable {
     /// Six-digit RGB; the cell's own shading, else its style's.
     public var fillHex: String?
     public var condition = TableCondition()
+    /// The line on each of the cell's four sides, where it has one: its own, its style's or the
+    /// table's, and the heavier of its own and its neighbour's where they meet.
+    public var borders: [TableBorders.Side: BorderLine] = [:]
+    public var verticalAlignment = TableCell.VerticalAlignment.top
+    /// Points between the cell's edges and its text.
+    public var margins = Margins()
+
+    public struct Margins: Equatable, Sendable {
+        public var top = 1.5
+        public var left = 5.4
+        public var bottom = 1.5
+        public var right = 5.4
+
+        public init(top: Double = 1.5, left: Double = 5.4, bottom: Double = 1.5, right: Double = 5.4) {
+            self.top = top
+            self.left = left
+            self.bottom = bottom
+            self.right = right
+        }
+    }
 
     public init(fillHex: String? = nil, condition: TableCondition = TableCondition()) {
         self.fillHex = fillHex
@@ -52,9 +72,96 @@ public enum TableStyling: Sendable {
                     appearance.condition = appearance.condition.merged(with: condition)
                 }
                 appearance.fillHex = cell.shadingHex ?? appearance.condition.fillHex
+                appearance.verticalAlignment = cell.verticalAlignment ?? appearance.condition.verticalAlignment ?? .top
                 return appearance
             }
         }
+    }
+
+    /// Each cell's appearance with its lines and margins worked out, row by row.
+    public static func resolvedAppearances(of table: Table, styles: StyleSheet) -> [[CellAppearance]] {
+        var appearances = appearances(of: table, styles: styles)
+        var tableLines = (styles.tableBorders(styleID: table.styleID) ?? TableBorders()).merged(with: table.borders)
+        if tableLines.sides.isEmpty, table.hasBorders {
+            // A table that only says it has lines has them all round every cell.
+            let line: BorderLine? = BorderLine(style: "single", size: 6, colorHex: table.borderColorHex, space: 0)
+            tableLines = TableBorders(sides: Dictionary(uniqueKeysWithValues: TableBorders.Side.allCases.map { ($0, line) }))
+        }
+        let tableMargins = (styles.tableCellMargins(styleID: table.styleID) ?? CellMargins()).merged(with: table.cellMargins)
+        let columnCount = table.columnCount
+        let sides: [TableBorders.Side] = [.top, .left, .bottom, .right]
+
+        /// A side's line, and whether the cell itself asked for it.
+        struct Edge {
+            var line: BorderLine?
+            var isOwn = false
+        }
+        var starts: [[Int]] = []
+        var edges: [[[TableBorders.Side: Edge]]] = []
+        for (rowIndex, row) in table.rows.enumerated() {
+            let lines = tableLines.merged(with: row.borders)
+            var column = 0
+            var rowStarts: [Int] = []
+            var rowEdges: [[TableBorders.Side: Edge]] = []
+            for (cellIndex, cell) in row.cells.enumerated() {
+                let end = column + max(1, cell.gridSpan)
+                let isOuter: [TableBorders.Side: Bool] = [
+                    .top: rowIndex == 0, .bottom: rowIndex == table.rows.count - 1, .left: column == 0, .right: end >= columnCount,
+                ]
+                let styled = appearances[rowIndex][cellIndex].condition.borders
+                var cellEdges: [TableBorders.Side: Edge] = [:]
+                for side in sides {
+                    let inside: TableBorders.Side = side == .top || side == .bottom ? .insideH : .insideV
+                    if let own = cell.borders?.sides[side] {
+                        cellEdges[side] = Edge(line: own, isOwn: true)
+                    } else if let line = styled?.sides[side] ?? (isOuter[side] == true ? nil : styled?.sides[inside]) {
+                        cellEdges[side] = Edge(line: line)
+                    } else {
+                        cellEdges[side] = Edge(line: (lines.sides[isOuter[side] == true ? side : inside] ?? nil))
+                    }
+                }
+                rowStarts.append(column)
+                rowEdges.append(cellEdges)
+                column = end
+
+                let margins = tableMargins.merged(with: cell.margins)
+                var points = CellAppearance.Margins()
+                if let top = margins.top { points.top = Double(top) / 20 }
+                if let left = margins.left { points.left = Double(left) / 20 }
+                if let bottom = margins.bottom { points.bottom = Double(bottom) / 20 }
+                if let right = margins.right { points.right = Double(right) / 20 }
+                appearances[rowIndex][cellIndex].margins = points
+            }
+            starts.append(rowStarts)
+            edges.append(rowEdges)
+        }
+
+        /// The cell of a row that covers a column.
+        func cell(inRow row: Int, covering column: Int) -> Int? {
+            guard table.rows.indices.contains(row) else { return nil }
+            return starts[row].lastIndex { $0 <= column }
+        }
+        func heavier(_ mine: Edge, _ other: Edge?) -> BorderLine? {
+            guard let other else { return mine.line }
+            if mine.isOwn != other.isOwn { return mine.isOwn ? mine.line : other.line }
+            return (other.line?.size ?? -1) > (mine.line?.size ?? -1) ? other.line : mine.line
+        }
+        for rowIndex in table.rows.indices {
+            for cellIndex in table.rows[rowIndex].cells.indices {
+                let mine = edges[rowIndex][cellIndex]
+                let column = starts[rowIndex][cellIndex]
+                let above = cell(inRow: rowIndex - 1, covering: column).flatMap { edges[rowIndex - 1][$0][.bottom] }
+                let below = cell(inRow: rowIndex + 1, covering: column).flatMap { edges[rowIndex + 1][$0][.top] }
+                let before = cellIndex > 0 ? edges[rowIndex][cellIndex - 1][.right] : nil
+                let after = cellIndex + 1 < edges[rowIndex].count ? edges[rowIndex][cellIndex + 1][.left] : nil
+                var drawn: [TableBorders.Side: BorderLine] = [:]
+                for (side, neighbour) in [(TableBorders.Side.top, above), (.bottom, below), (.left, before), (.right, after)] {
+                    if let line = heavier(mine[side] ?? Edge(), neighbour) { drawn[side] = line }
+                }
+                appearances[rowIndex][cellIndex].borders = drawn
+            }
+        }
+        return appearances
     }
 
     #if canImport(UIKit) || canImport(AppKit)

@@ -450,7 +450,7 @@ struct WebRenderer {
             style.underline = style.underline ?? true
         }
         var look: [String: Any] = [:]
-        if let family = fontFamily(style.fontName, styles: styles) { look["f"] = family }
+        if let family = fontFamily(style.fontName, eastAsian: style.eastAsianFontName, styles: styles) { look["f"] = family }
         look["z"] = Double(style.fontSize ?? 22) / 2
         if style.isBold == true { look["b"] = true }
         if style.isItalic == true { look["i"] = true }
@@ -519,14 +519,20 @@ struct WebRenderer {
     /// A CSS font stack for a family: the family, what stands in for it, then a
     /// generic family like it. `nil` for the system font, as the Apple apps
     /// set text with no font of its own.
-    private func fontFamily(_ name: String?, styles: StyleSheet) -> String? {
+    private func fontFamily(_ name: String?, eastAsian: String? = nil, styles: StyleSheet) -> String? {
         var family = name
         if family == RunStyle.minorThemeFont { family = styles.minorFont }
         if family == RunStyle.majorThemeFont { family = styles.majorFont }
         guard let family, !family.isEmpty else { return nil }
+        // East Asian text falls through the Latin font to the one named for it.
+        var other = eastAsian
+        if other == RunStyle.minorThemeFont { other = styles.minorEastAsianFont }
+        if other == RunStyle.majorThemeFont { other = styles.majorEastAsianFont }
+        let families = [family] + (other.map { $0.isEmpty || $0 == family ? [] : [$0] } ?? [])
         let generic = Self.monospaced.contains(family) ? "monospace"
             : Self.serif.contains(family) ? "serif" : "system-ui, sans-serif"
-        let stack = ([family] + (Self.substitutes[family] ?? [])).map { "\"\($0.replacingOccurrences(of: "\"", with: ""))\"" }
+        let stack = families.flatMap { [$0] + (Self.substitutes[$0] ?? []) }
+            .map { "\"\($0.replacingOccurrences(of: "\"", with: ""))\"" }
         return (stack + [generic]).joined(separator: ", ")
     }
 

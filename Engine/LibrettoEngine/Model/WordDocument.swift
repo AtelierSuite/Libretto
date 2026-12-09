@@ -365,6 +365,8 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
     public var tabStops: [TabStop]?
     /// A large initial letter, from `w:framePr`'s drop cap: dropped into the text or set in the margin.
     public var dropCap: DropCap?
+    /// `w:snapToGrid`: whether lines keep to the section's document grid, where it has one.
+    public var snapsToGrid: Bool?
 
     /// Overlays `other`'s set values onto these, as a style inherits.
     public func merged(with other: ParagraphProperties) -> ParagraphProperties {
@@ -388,7 +390,8 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
             shadingHex: other.shadingHex ?? shadingHex,
             borders: other.borders ?? borders,
             tabStops: tabStops,
-            dropCap: other.dropCap ?? dropCap
+            dropCap: other.dropCap ?? dropCap,
+            snapsToGrid: other.snapsToGrid ?? snapsToGrid
         )
         if let added = other.tabStops {
             var stops = tabStops ?? []
@@ -421,7 +424,8 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         shadingHex: String? = nil,
         borders: ParagraphBorders? = nil,
         tabStops: [TabStop]? = nil,
-        dropCap: DropCap? = nil
+        dropCap: DropCap? = nil,
+        snapsToGrid: Bool? = nil
     ) {
         self.styleID = styleID
         self.alignment = alignment
@@ -443,6 +447,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         self.borders = borders
         self.tabStops = tabStops
         self.dropCap = dropCap
+        self.snapsToGrid = snapsToGrid
     }
 }
 
@@ -1366,7 +1371,12 @@ public struct RunFormat: Equatable, Hashable, Sendable {
 /// Character formatting Libretto understands. `nil` means "inherit".
 public struct RunStyle: Equatable, Hashable, Sendable {
     public var characterStyleID: String?
+    /// The font of Latin text, and of any text no other font is named for.
     public var fontName: String?
+    /// The font of Chinese, Japanese and Korean text, when one is named.
+    public var eastAsianFontName: String?
+    /// The font of Arabic, Hebrew and other complex script text, when one is named.
+    public var complexScriptFontName: String?
     /// Half-points, as `w:sz` measures them.
     public var fontSize: Int?
     public var isBold: Bool?
@@ -1416,10 +1426,20 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         "lightGray": "C0C0C0", "black": "000000", "white": "FFFFFF",
     ]
 
+    /// Sets the font as choosing one from a font menu does: for Latin and complex script text, and for
+    /// East Asian text too when the font is one for it, so a Latin font leaves that text in its own.
+    public mutating func setFont(_ name: String?) {
+        fontName = name
+        complexScriptFontName = name
+        if name.map({ $0.hasPrefix("+") || FontScripts.coversEastAsian($0) }) ?? true { eastAsianFontName = name }
+    }
+
     public func merged(with other: RunStyle) -> RunStyle {
         RunStyle(
             characterStyleID: other.characterStyleID ?? characterStyleID,
             fontName: other.fontName ?? fontName,
+            eastAsianFontName: other.eastAsianFontName ?? eastAsianFontName,
+            complexScriptFontName: other.complexScriptFontName ?? complexScriptFontName,
             fontSize: other.fontSize ?? fontSize,
             isBold: other.isBold ?? isBold,
             isItalic: other.isItalic ?? isItalic,
@@ -1448,6 +1468,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     public init(
         characterStyleID: String? = nil,
         fontName: String? = nil,
+        eastAsianFontName: String? = nil,
+        complexScriptFontName: String? = nil,
         fontSize: Int? = nil,
         isBold: Bool? = nil,
         isItalic: Bool? = nil,
@@ -1473,6 +1495,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     ) {
         self.characterStyleID = characterStyleID
         self.fontName = fontName
+        self.eastAsianFontName = eastAsianFontName
+        self.complexScriptFontName = complexScriptFontName
         self.fontSize = fontSize
         self.isBold = isBold
         self.isItalic = isItalic
@@ -1517,6 +1541,10 @@ public struct Table: Equatable, Sendable, Identifiable {
     public var alignment: ParagraphAlignment?
     /// `w:tblInd`: twips in from the leading margin.
     public var indent: Int?
+    /// `w:tblBorders`: the table's own lines, around it and between its cells.
+    public var borders: TableBorders?
+    /// `w:tblCellMar`: the room between each cell's edges and its text.
+    public var cellMargins: CellMargins?
     public var leadingXML: [String] = []
     /// The table exactly as read, written back verbatim while its rows and
     /// columns are as they were.
@@ -1575,6 +1603,8 @@ public struct TableRow: Equatable, Sendable, Identifiable {
     /// `w:trHeight`, in twips: the least the row is, or, when exact, all it is.
     public var height: Int?
     public var isHeightExact = false
+    /// `w:tblPrEx`'s borders: the table's lines as this row has them instead.
+    public var borders: TableBorders?
 
     public init(
         id: UUID = UUID(),
@@ -1599,10 +1629,20 @@ public struct TableCell: Equatable, Sendable, Identifiable {
     public var verticalMerge: VerticalMerge?
     /// Six-digit RGB background.
     public var shadingHex: String?
+    /// `w:tcBorders`: the cell's own lines.
+    public var borders: TableBorders?
+    /// `w:vAlign`: where the text sits in a cell taller than it; `nil` at the top.
+    public var verticalAlignment: VerticalAlignment?
+    /// `w:tcMar`: the room between the cell's edges and its text.
+    public var margins: CellMargins?
 
     public enum VerticalMerge: Sendable {
         case restart
         case `continue`
+    }
+
+    public enum VerticalAlignment: String, Sendable {
+        case top, center, bottom
     }
 
     public var plainText: String {
@@ -1623,6 +1663,47 @@ public struct TableCell: Equatable, Sendable, Identifiable {
         self.gridSpan = gridSpan
         self.verticalMerge = verticalMerge
         self.shadingHex = shadingHex
+    }
+}
+
+/// A table's or a cell's lines, side by side. A side missing is one nothing is said of;
+/// one that is `nil` is said to have no line.
+public struct TableBorders: Equatable, Hashable, Sendable {
+    public enum Side: String, CaseIterable, Sendable {
+        case top, left, bottom, right
+        /// Between the rows and between the columns of a table.
+        case insideH, insideV
+    }
+
+    public var sides: [Side: BorderLine?] = [:]
+
+    public init(sides: [Side: BorderLine?] = [:]) {
+        self.sides = sides
+    }
+
+    /// These lines with `other`'s over them, side by side.
+    public func merged(with other: TableBorders?) -> TableBorders {
+        TableBorders(sides: sides.merging(other?.sides ?? [:]) { _, new in new })
+    }
+
+    public var hasVisibleLine: Bool { sides.values.contains { $0 != nil } }
+}
+
+/// The room between a cell's edges and its text, in twips; `nil` where nothing is said.
+public struct CellMargins: Equatable, Hashable, Sendable {
+    public var top, left, bottom, right: Int?
+
+    public init(top: Int? = nil, left: Int? = nil, bottom: Int? = nil, right: Int? = nil) {
+        self.top = top
+        self.left = left
+        self.bottom = bottom
+        self.right = right
+    }
+
+    public func merged(with other: CellMargins?) -> CellMargins {
+        CellMargins(
+            top: other?.top ?? top, left: other?.left ?? left, bottom: other?.bottom ?? bottom, right: other?.right ?? right
+        )
     }
 }
 
@@ -1720,6 +1801,9 @@ public struct PageSetup: Equatable, Sendable {
     public var pageBorders: PageBorders?
     /// `w:lnNumType`: numbers beside the lines. Kept in the section's XML, so not written back from here.
     public var lineNumbering: LineNumbering?
+    /// `w:docGrid`'s line pitch, in twips, where the section lays its lines on a grid.
+    /// Kept in the section's XML, so not written back from here.
+    public var linePitch: Int?
     public var preservedXML: String?
     public var original: PageSetupValues?
 
@@ -1905,10 +1989,42 @@ public enum HeaderFooterKind: String, CaseIterable, Sendable {
     case even
 }
 
-/// A header or footer, reduced to the text it shows. `{PAGE}` stands for the
-/// page number field, which is filled in per page.
+/// Text set across the page behind everything else, such as DRAFT.
+public struct Watermark: Equatable, Sendable {
+    public var text: String
+    public var fontName: String?
+    /// Six-digit RGB.
+    public var colorHex: String
+    public var opacity: Double
+    /// Degrees clockwise.
+    public var rotation: Double
+    /// The room it is fitted to, in points.
+    public var width: Double
+    public var height: Double
+
+    public init(
+        text: String, fontName: String? = nil, colorHex: String = "C0C0C0", opacity: Double = 0.5, rotation: Double = 0,
+        width: Double = 0, height: Double = 0
+    ) {
+        self.text = text
+        self.fontName = fontName
+        self.colorHex = colorHex
+        self.opacity = opacity
+        self.rotation = rotation
+        self.width = width
+        self.height = height
+    }
+}
+
+/// A header or footer: what it holds, as the pages draw it, and the text of it,
+/// which is what is edited. `{PAGE}` stands for the page number field, which is filled in per page.
 public struct HeaderFooterText: Equatable, Sendable {
     public var text: String
+    /// The part's content as read, drawn while the text is as it was; empty for one made in Libretto.
+    public var blocks: [Block] = []
+    /// The part it was read from, whose relationships its pictures and links go by.
+    public var partPath: String?
+    public var watermark: Watermark?
     public var alignment: ParagraphAlignment = .leading
     public var isFooter = false
     /// The part's first paragraph's and first run's properties, kept when the
@@ -1920,6 +2036,12 @@ public struct HeaderFooterText: Equatable, Sendable {
     public var hasRichContent = false
     /// Changed in Libretto, so its part is written afresh from the text.
     public var isEdited = false
+
+    /// Whether it shows nothing on the page: no text, and nothing else it would draw.
+    public var isBlank: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && watermark == nil
+            && (isEdited || blocks.isEmpty || !hasRichContent)
+    }
 
     public static let pageNumberPlaceholder = "{PAGE}"
     public static let pageCountPlaceholder = "{NUMPAGES}"
@@ -1970,12 +2092,19 @@ public struct NoteReference: Equatable, Hashable, Sendable {
     }
 }
 
-/// A footnote or endnote, reduced to its text.
+/// A footnote or endnote: its text, which is what is edited, and the paragraphs that hold it.
 public struct Note: Equatable, Sendable, Identifiable {
     public var kind: NoteKind
     /// `w:id`, which the reference carries.
     public var id: String
-    public var text: String
+    public var text: String {
+        didSet {
+            guard text != oldValue, !paragraphs.isEmpty else { return }
+            paragraphs = FormattedText.retext(paragraphs, from: oldValue, to: text, skipsLeadingSpace: true) ?? []
+        }
+    }
+    /// The note as formatted, reading as `text` does; empty for one written afresh in a single format.
+    public var paragraphs: [Paragraph]
     /// The note's first paragraph's and first run's properties, kept when the text is written afresh.
     public var paragraphPropertiesXML: String?
     public var runPropertiesXML: String?
@@ -1992,11 +2121,13 @@ public struct Note: Equatable, Sendable, Identifiable {
         paragraphPropertiesXML: String? = nil,
         runPropertiesXML: String? = nil,
         originalXML: String? = nil,
-        originalText: String? = nil
+        originalText: String? = nil,
+        paragraphs: [Paragraph] = []
     ) {
         self.kind = kind
         self.id = id
         self.text = text
+        self.paragraphs = paragraphs
         self.paragraphPropertiesXML = paragraphPropertiesXML
         self.runPropertiesXML = runPropertiesXML
         self.originalXML = originalXML
@@ -2076,7 +2207,14 @@ public struct Comment: Equatable, Sendable, Identifiable {
     /// As the file spells it, ISO 8601.
     public var date: String?
     /// The comment's paragraphs, a line each.
-    public var text: String
+    public var text: String {
+        didSet {
+            guard text != oldValue, !paragraphs.isEmpty else { return }
+            paragraphs = FormattedText.retext(paragraphs, from: oldValue, to: text) ?? []
+        }
+    }
+    /// The comment as formatted, reading as `text` does; empty for one written afresh in a single format.
+    public var paragraphs: [Paragraph]
     /// The `w14:paraId` of the comment's last paragraph, which resolving
     /// and replying refer to.
     public var paraID: String?
@@ -2101,13 +2239,15 @@ public struct Comment: Equatable, Sendable, Identifiable {
         isDone: Bool = false,
         parentParaID: String? = nil,
         originalXML: String? = nil,
-        originalText: String? = nil
+        originalText: String? = nil,
+        paragraphs: [Paragraph] = []
     ) {
         self.id = id
         self.author = author
         self.initials = initials
         self.date = date
         self.text = text
+        self.paragraphs = paragraphs
         self.paraID = paraID
         self.isDone = isDone
         self.parentParaID = parentParaID
@@ -2178,6 +2318,23 @@ public struct DocumentPackage: Equatable, Sendable {
         }
     }
 
+    /// The package as another of its parts sees it: relationships and paths are that part's own.
+    public func seen(fromPartAt path: String) -> DocumentPackage {
+        guard path != documentPath else { return self }
+        var package = self
+        package.documentPath = path
+        package.relationships = DOCXReader.relationships(at: DOCXPaths.relationshipsPath(for: path), in: parts)
+        package.addedMedia = [:]
+        package.addedLinks = [:]
+        return package
+    }
+
+    /// The part the main part's relationship of `type` points at.
+    public func path(ofPartOfType type: String) -> String? {
+        relationships.values.first { $0.type == type && !$0.isExternal }
+            .map { DOCXPaths.resolve($0.target, relativeTo: documentPath) }
+    }
+
     /// The bytes of the part a relationship of the main part points at.
     public func data(forRelationship id: String) -> Data? {
         if let added = addedMedia[id] { return added.data }
@@ -2221,6 +2378,11 @@ extension WordDocument {
         }
         for style in styles.styles.values { if let name = style.runStyle.fontName { names.insert(name) } }
         if let name = styles.defaultRunStyle.fontName { names.insert(name) }
+        for paragraph in allParagraphs {
+            for inline in paragraph.inlines where FontScripts.hasEastAsian(inline.plainText) {
+                if let name = inline.format.style.eastAsianFontName { names.insert(name) }
+            }
+        }
         names.remove(RunStyle.minorThemeFont)
         names.remove(RunStyle.majorThemeFont)
         return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }

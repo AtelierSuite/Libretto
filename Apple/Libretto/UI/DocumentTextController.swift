@@ -128,6 +128,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
             texts: WordDocumentHeaderFooter(
                 document: document, layout: layoutManager, pages: pageCount
             ),
+            context: context,
             notes: PageNotes(byPage: layoutManager.notesByPage, heights: layoutManager.noteHeights),
             floats: layoutManager.floatsByPage, lineNumbers: layoutManager.lineNumberMarks()
         )
@@ -606,7 +607,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
 
     /// Sets the font family, or one of the theme's by its `+minor` or `+major` stand-in.
     func setFont(_ name: String?) {
-        editRuns { style, _ in style.fontName = name }
+        editRuns { style, _ in style.setFont(name) }
     }
 
     func setTextColor(_ hex: String?) {

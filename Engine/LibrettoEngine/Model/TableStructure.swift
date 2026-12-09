@@ -258,6 +258,11 @@ extension TableEditing {
         }
         table.hasBorders = preset != .none
         table.borderColorHex = colorHex
+        let drawn: BorderLine? = BorderLine(style: "single", size: 4, colorHex: colorHex, space: 0)
+        table.borders = TableBorders(sides: [
+            .top: outside ? drawn : nil, .left: outside ? drawn : nil, .bottom: outside ? drawn : nil,
+            .right: outside ? drawn : nil, .insideH: inside ? drawn : nil, .insideV: inside ? drawn : nil,
+        ])
     }
 
     /// Puts the table in a table style, or none.
@@ -271,6 +276,7 @@ extension TableEditing {
         }
         table.hasBorders = styles.tableHasBorders(styleID: styleID)
         table.borderColorHex = styles.tableBorderColor(styleID: styleID)
+        table.borders = nil
     }
 
     /// Which of its style's parts the table shows: header row, banding, first column and so on.

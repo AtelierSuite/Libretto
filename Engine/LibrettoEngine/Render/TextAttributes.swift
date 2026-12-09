@@ -98,17 +98,28 @@ public final class MarkersBox: NSObject, Sendable {
 
 public final class ListLabelBox: NSObject, Sendable {
     public let text: String
-    /// Where the label starts, from the text container's leading edge.
+    /// Where the label sits, from the text container's leading edge: its start, middle or end, by `alignment`.
     public let indent: CGFloat
+    public let alignment: NumberingDefinitions.ListLevel.Alignment
+    /// Where the first line's text starts, when that is not the paragraph's indent.
+    public let textStart: CGFloat?
+    /// The marker's own formatting, over the paragraph's.
+    public let style: RunStyle?
 
-    public init(text: String, indent: CGFloat) {
+    public init(
+        text: String, indent: CGFloat, alignment: NumberingDefinitions.ListLevel.Alignment = .left,
+        textStart: CGFloat? = nil, style: RunStyle? = nil
+    ) {
         self.text = text
         self.indent = indent
+        self.alignment = alignment
+        self.textStart = textStart
+        self.style = style
     }
 
     public override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? ListLabelBox else { return false }
-        return other.text == text && other.indent == indent
+        return other.text == text && other.indent == indent && other.alignment == alignment && other.textStart == textStart && other.style == style
     }
 
     public override var hash: Int { text.hashValue }

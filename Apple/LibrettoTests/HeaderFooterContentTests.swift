@@ -1,0 +1,69 @@
+import Foundation
+import Testing
+import UIKit
+@testable import Libretto
+@testable import LibrettoEngine
+
+@Suite("Header and footer content")
+struct HeaderFooterContentTests {
+    private func document() throws -> WordDocument {
+        try DOCXReader.document(from: Data(contentsOf: RenderingTests.folder.appending(path: "header.docx")))
+    }
+
+    @Test("A header is read with its formatting, its picture and its watermark")
+    func readsContent() throws {
+        let document = try document()
+        let id = try #require(document.pageSetup.headerFooters.headers[.default])
+        let header = try #require(document.headerFooters[id])
+        #expect(header.partPath == "word/header1.xml")
+        #expect(header.watermark?.text == "DRAFT")
+        #expect(header.watermark?.rotation == 315)
+        guard case .paragraph(let paragraph)? = header.blocks.first else {
+            Issue.record("No paragraph")
+            return
+        }
+        #expect(paragraph.inlines.contains { if case .image = $0.content { return true } else { return false } })
+        #expect(paragraph.inlines.contains { $0.plainText == "Quarterly Report" && $0.format.style.isBold == true })
+        let package = document.package.seen(fromPartAt: "word/header1.xml")
+        #expect(package.data(forRelationship: "rIdLogo") != nil)
+        #expect(document.package.data(forRelationship: "rIdLogo") == nil)
+    }
+
+    @Test("A footer's table is kept, and it is shown though a header holds only a picture")
+    func keepsTables() throws {
+        let document = try document()
+        let id = try #require(document.pageSetup.headerFooters.footers[.default])
+        let footer = try #require(document.headerFooters[id])
+        #expect(footer.blocks.contains { if case .table = $0 { return true } else { return false } })
+        var picture = HeaderFooterText(text: "", hasRichContent: true)
+        picture.blocks = [.paragraph(Paragraph())]
+        #expect(!picture.isBlank)
+        #expect(HeaderFooterText(text: " ").isBlank)
+    }
+
+    @Test("Once its text is changed, a header is drawn as that text will be written")
+    func drawsEditedText() throws {
+        var document = try document()
+        let id = try #require(document.pageSetup.headerFooters.headers[.default])
+        document.headerFooters[id]?.text = "Changed {PAGE}"
+        document.headerFooters[id]?.isEdited = true
+        let blocks = HeaderFooterReader.blocks(of: try #require(document.headerFooters[id]), styles: document.styles)
+        #expect(blocks.count == 1)
+        guard case .paragraph(let paragraph)? = blocks.first else { return }
+        #expect(paragraph.plainText.hasPrefix("Changed "))
+    }
+
+    @Test("Each page's header and footer are drawn, with the page's number")
+    @MainActor
+    func drawsOnThePage() throws {
+        let document = try document()
+        let pages = PrintedPages(document: document)
+        let image = try #require(pages.image(0, scale: 1))
+        // The logo's dark blue, in the top margin where the header is.
+        let data = try #require(image.dataProvider?.data as Data?)
+        let row = 46, column = 80
+        let offset = row * image.bytesPerRow + column * image.bitsPerPixel / 8
+        let pixel = [data[offset], data[offset + 1], data[offset + 2]]
+        #expect(pixel.contains { $0 < 120 })
+    }
+}

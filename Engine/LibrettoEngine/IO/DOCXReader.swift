@@ -19,26 +19,26 @@ public enum DOCXReader: Sendable {
                 .flatMap { parts[DOCXPaths.resolve($0.target, relativeTo: documentPath)] }
         }
 
-        var styles = part(ofType: OOXML.stylesType).flatMap { try? XMLLite.parse($0) }
-            .map(StyleReader.styleSheet(from:)) ?? StyleSheet()
-        if let theme = part(ofType: OOXML.themeType).flatMap({ try? XMLLite.parse($0) }) {
-            styles.majorFont = theme.firstDescendant(atPath: "themeElements/fontScheme/majorFont/latin")?
-                .attribute("typeface")
-            styles.minorFont = theme.firstDescendant(atPath: "themeElements/fontScheme/minorFont/latin")?
-                .attribute("typeface")
-        }
-        let numbering = part(ofType: OOXML.numberingType).flatMap { try? XMLLite.parse($0) }
-            .map(StyleReader.numbering(from:)) ?? NumberingDefinitions()
-
         let root = try XMLLite.parse(documentData)
         let bodies = root.children(named: "body")
         guard !bodies.isEmpty else { throw DOCXError.missingBody }
+        let linePitch = (bodies.last?.children.last).flatMap { $0.name == "sectPr" ? PageSetupReader.pageSetup(from: $0).linePitch : nil }
+
+        var styles = part(ofType: OOXML.stylesType).flatMap { try? XMLLite.parse($0) }
+            .map { StyleReader.styleSheet(from: $0, linePitch: linePitch) } ?? StyleSheet()
+        let settings = part(ofType: OOXML.settingsType).flatMap { try? XMLLite.parse($0) }
+        if let theme = part(ofType: OOXML.themeType).flatMap({ try? XMLLite.parse($0) }) {
+            StyleReader.readThemeFonts(theme, language: settings?.firstChild(named: "themeFontLang"), into: &styles)
+        }
+        let numbering = part(ofType: OOXML.numberingType).flatMap { try? XMLLite.parse($0) }
+            .map(StyleReader.numbering(from:)) ?? NumberingDefinitions()
 
         let context = ReadContext(
             namespaces: root.namespaceDeclarations, relationships: relationships, styles: styles,
             drawings: DrawingObjectReader.Package(parts: parts, relationships: relationships, documentPath: documentPath)
         )
         context.textBoxChains = DrawingObjectReader.textBoxChains(in: root)
+        context.linePitch = linePitch
         // Some writers split the body in two. Rather than lose what the
         // later ones hold, Libretto reads them as one, ending with the last
         // one's section; it writes back the single body the format allows.
@@ -58,6 +58,16 @@ public enum DOCXReader: Sendable {
         if parts.keys.contains(where: { $0.lowercased().hasSuffix("vbaproject.bin") }) { report.insert(.macros) }
 
 
+        // Another part's content, read as the body's is, by that part's own relationships.
+        func reader(forPartAt path: String, root: XMLElement) -> ReadContext {
+            let relationships = Self.relationships(at: DOCXPaths.relationshipsPath(for: path), in: parts)
+            let context = ReadContext(
+                namespaces: root.namespaceDeclarations, relationships: relationships, styles: styles,
+                drawings: DrawingObjectReader.Package(parts: parts, relationships: relationships, documentPath: path)
+            )
+            context.linePitch = linePitch
+            return context
+        }
         // Every header and footer a section refers to, by relationship, the last section's and the others'.
         var headerFooters: [String: HeaderFooterText] = [:]
         let sections = [pageSetup] + blocks.compactMap { block -> PageSetup? in
@@ -67,14 +77,16 @@ public enum DOCXReader: Sendable {
             section.headerFooters.headers.values.map { ($0, false) } + section.headerFooters.footers.values.map { ($0, true) }
         }
         for (id, isFooter) in references where headerFooters[id] == nil {
-            guard let relationship = relationships[id],
-                  let data = parts[DOCXPaths.resolve(relationship.target, relativeTo: documentPath)],
-                  let xml = try? XMLLite.parse(data) else { continue }
+            guard let relationship = relationships[id], !relationship.isExternal else { continue }
+            let path = DOCXPaths.resolve(relationship.target, relativeTo: documentPath)
+            guard let xml = parts[path].flatMap({ try? XMLLite.parse($0) }) else { continue }
             var text = HeaderFooterReader.text(from: xml)
             text.isFooter = isFooter
+            text.blocks = reader(forPartAt: path, root: xml).blocks(from: xml.children).blocks
+            text.partPath = path
+            text.watermark = HeaderFooterReader.watermark(in: xml)
             headerFooters[id] = text
         }
-        let settings = part(ofType: OOXML.settingsType).flatMap { try? XMLLite.parse($0) }
         let evenAndOdd = PropertyReader.isOn(settings?.firstChild(named: "evenAndOddHeaders")) ?? false
         let tracksRevisions = PropertyReader.isOn(settings?.firstChild(named: "trackRevisions")) ?? false
 
@@ -95,8 +107,10 @@ public enum DOCXReader: Sendable {
         document.evenAndOddHeaders = evenAndOdd
         document.originalEvenAndOddHeaders = evenAndOdd
         for kind in NoteKind.allCases {
-            guard let root = part(ofType: OOXML.notesType(kind)).flatMap({ try? XMLLite.parse($0) }) else { continue }
-            document.notes += NoteReader.notes(from: root, kind: kind)
+            guard let path = document.package.path(ofPartOfType: OOXML.notesType(kind)),
+                  let root = parts[path].flatMap({ try? XMLLite.parse($0) }) else { continue }
+            let context = reader(forPartAt: path, root: root)
+            document.notes += NoteReader.notes(from: root, kind: kind, paragraph: context.paragraph(from:))
         }
         document.originalNotes = document.notes
         if let interval = settings?.firstChild(named: "defaultTabStop")?.attribute("val").flatMap(Int.init), interval > 0 {
@@ -108,9 +122,11 @@ public enum DOCXReader: Sendable {
         if let format = settings?.firstDescendant(atPath: "endnotePr/numFmt")?.attribute("val") {
             document.endnoteFormat = format
         }
-        if let comments = part(ofType: OOXML.commentsType).flatMap({ try? XMLLite.parse($0) }) {
+        if let path = document.package.path(ofPartOfType: OOXML.commentsType),
+           let comments = parts[path].flatMap({ try? XMLLite.parse($0) }) {
             let extended = part(ofType: OOXML.commentsExtendedType).flatMap { try? XMLLite.parse($0) }
-            document.comments = CommentReader.comments(from: comments, extended: extended)
+            let context = reader(forPartAt: path, root: comments)
+            document.comments = CommentReader.comments(from: comments, extended: extended, paragraph: context.paragraph(from:))
             document.originalComments = document.comments
         }
         return document
@@ -141,6 +157,8 @@ private final class ReadContext {
     let drawings: DrawingObjectReader.Package
     /// The document's linked text boxes, by the `id` they share.
     var textBoxChains: [String: (content: XMLElement?, areas: [Int: ShapeFrame])] = [:]
+    /// The document grid's line pitch, which spacing measured in lines counts in.
+    var linePitch: Int?
     var report = UnsupportedFeatureReport()
 
     init(
@@ -214,6 +232,13 @@ private final class ReadContext {
             .map { " \($0.key)=\"\(XMLLite.escape($0.value))\"" }.joined()
         if let pPr = element.firstChild(named: "pPr") {
             paragraph.properties = PropertyReader.paragraphProperties(from: pPr)
+            PropertyReader.applyCharacterUnits(
+                from: pPr, to: &paragraph.properties,
+                fontSize: styles.resolvedRunStyle(
+                    RunStyle(), paragraphStyleID: paragraph.properties.styleID ?? styles.defaultParagraphStyleID
+                ).fontSize ?? 22,
+                linePitch: linePitch
+            )
             paragraph.originalProperties = paragraph.properties
             paragraph.preservedPropertiesXML = serialize(pPr)
             if let sectPr = pPr.firstChild(named: "sectPr") {
@@ -635,6 +660,7 @@ private final class ReadContext {
                 preservedPropertiesXML: row.firstChild(named: "trPr").flatMap { serialize($0) },
                 isHeader: row.firstChild(named: "trPr")?.firstChild(named: "tblHeader") != nil
             )
+            result.borders = row.firstChild(named: "tblPrEx")?.firstChild(named: "tblBorders").map(PropertyReader.tableBorders)
             if let height = row.firstChild(named: "trPr")?.firstChild(named: "trHeight"),
                let value = height.attribute("val").flatMap({ Int($0) }), value > 0, height.attribute("hRule") != "auto" {
                 result.height = value
@@ -649,6 +675,8 @@ private final class ReadContext {
         )
         table.borderColorHex = tblPr?.firstChild(named: "tblBorders").flatMap(PropertyReader.borderColor)
             ?? styles.tableBorderColor(styleID: styleID)
+        table.borders = tblPr?.firstChild(named: "tblBorders").map(PropertyReader.tableBorders)
+        table.cellMargins = tblPr?.firstChild(named: "tblCellMar").map(PropertyReader.cellMargins)
         table.look = PropertyReader.tableLook(tblPr?.firstChild(named: "tblLook"))
         table.alignment = tblPr?.firstChild(named: "jc")?.attribute("val").flatMap(ParagraphAlignment.init(ooxml:))
             .flatMap { $0 == .center || $0 == .trailing ? $0 : nil }
@@ -675,6 +703,10 @@ private final class ReadContext {
             cell.verticalMerge = merge.attribute("val") == "restart" ? .restart : .continue
         }
         cell.shadingHex = tcPr?.firstChild(named: "shd").flatMap(PropertyReader.fill)
+        cell.borders = tcPr?.firstChild(named: "tcBorders").map(PropertyReader.tableBorders)
+        cell.verticalAlignment = tcPr?.firstChild(named: "vAlign")?.attribute("val")
+            .flatMap(TableCell.VerticalAlignment.init(rawValue:))
+        cell.margins = tcPr?.firstChild(named: "tcMar").map(PropertyReader.cellMargins)
         return cell
     }
 }
@@ -722,6 +754,7 @@ public enum PropertyReader: Sendable {
         result.widowControl = isOn(pPr.firstChild(named: "widowControl"))
         result.contextualSpacing = isOn(pPr.firstChild(named: "contextualSpacing"))
         result.suppressesLineNumbers = isOn(pPr.firstChild(named: "suppressLineNumbers"))
+        result.snapsToGrid = isOn(pPr.firstChild(named: "snapToGrid"))
         result.shadingHex = pPr.firstChild(named: "shd").flatMap(fill)
         if let pBdr = pPr.firstChild(named: "pBdr") {
             var borders = ParagraphBorders()
@@ -746,6 +779,31 @@ public enum PropertyReader: Sendable {
         return result
     }
 
+    /// Indents measured in characters and spacing measured in lines, which win over the measures beside
+    /// them, as those measures: a character is as wide as the paragraph's type is high, and a line as
+    /// tall as the document grid's, or 12 points without one.
+    public static func applyCharacterUnits(
+        from pPr: XMLElement, to properties: inout ParagraphProperties, fontSize: Int, linePitch: Int?
+    ) {
+        func hundredths(_ element: XMLElement?, _ names: [String]) -> Int? {
+            names.lazy.compactMap { element?.attribute($0) }.first.flatMap { Int($0) }.flatMap { $0 == 0 ? nil : $0 }
+        }
+        let ind = pPr.firstChild(named: "ind")
+        // Half-points to twips is tenfold; hundredths of a character make that a tenth.
+        func characters(_ value: Int) -> Int { Int((Double(value) * Double(fontSize) / 10).rounded()) }
+        if let left = hundredths(ind, ["leftChars", "startChars"]) { properties.indentLeft = characters(left) }
+        if let right = hundredths(ind, ["rightChars", "endChars"]) { properties.indentRight = characters(right) }
+        if let hanging = hundredths(ind, ["hangingChars"]) {
+            properties.indentFirstLine = -characters(hanging)
+        } else if let first = hundredths(ind, ["firstLineChars"]) {
+            properties.indentFirstLine = characters(first)
+        }
+        let spacing = pPr.firstChild(named: "spacing")
+        func lines(_ value: Int) -> Int { Int((Double(value) * Double(linePitch ?? 240) / 100).rounded()) }
+        if let before = hundredths(spacing, ["beforeLines"]) { properties.spacingBefore = lines(before) }
+        if let after = hundredths(spacing, ["afterLines"]) { properties.spacingAfter = lines(after) }
+    }
+
     /// A border, unless it says there is none.
     public static func borderLine(_ element: XMLElement?) -> BorderLine? {
         guard let element, let style = element.attribute("val"), style != "nil", style != "none" else { return nil }
@@ -760,11 +818,16 @@ public enum PropertyReader: Sendable {
         var result = RunStyle()
         result.characterStyleID = rPr.firstChild(named: "rStyle")?.attribute("val")
         if let fonts = rPr.firstChild(named: "rFonts") {
-            if let name = fonts.attribute("ascii") ?? fonts.attribute("hAnsi") ?? fonts.attribute("eastAsia") {
-                result.fontName = name
-            } else if let theme = fonts.attribute("asciiTheme") ?? fonts.attribute("hAnsiTheme") {
-                result.fontName = theme.hasPrefix("major") ? RunStyle.majorThemeFont : RunStyle.minorThemeFont
+            // A theme font, where one is named, wins over the font beside it.
+            func font(_ themes: [String], _ names: [String]) -> String? {
+                if let theme = themes.lazy.compactMap({ fonts.attribute($0) }).first {
+                    return theme.hasPrefix("major") ? RunStyle.majorThemeFont : RunStyle.minorThemeFont
+                }
+                return names.lazy.compactMap { fonts.attribute($0) }.first { !$0.isEmpty }
             }
+            result.fontName = font(["asciiTheme", "hAnsiTheme"], ["ascii", "hAnsi"])
+            result.eastAsianFontName = font(["eastAsiaTheme"], ["eastAsia"])
+            result.complexScriptFontName = font(["cstheme"], ["cs"])
         }
         result.fontSize = rPr.firstChild(named: "sz")?.attribute("val").flatMap { Int(Double($0) ?? 0) }
             .flatMap { $0 > 0 ? $0 : nil }
@@ -801,6 +864,32 @@ public enum PropertyReader: Sendable {
             .flatMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "%"))) }
             .flatMap { $0 > 0 && $0 != 100 ? min($0, 600) : nil }
         return result
+    }
+
+    /// `w:tblBorders` or `w:tcBorders`: each side that is named, with its line or with none.
+    public static func tableBorders(_ element: XMLElement) -> TableBorders {
+        var borders = TableBorders()
+        let names: [(String, TableBorders.Side)] = [
+            ("top", .top), ("left", .left), ("start", .left), ("bottom", .bottom), ("right", .right), ("end", .right),
+            ("insideH", .insideH), ("insideV", .insideV),
+        ]
+        for (name, side) in names {
+            guard let line = element.firstChild(named: name) else { continue }
+            borders.sides[side] = .some(borderLine(line))
+        }
+        return borders
+    }
+
+    /// `w:tblCellMar` or `w:tcMar`, where they are measured in twips.
+    public static func cellMargins(_ element: XMLElement) -> CellMargins {
+        func twips(_ names: [String]) -> Int? {
+            names.lazy.compactMap { element.firstChild(named: $0) }.first.flatMap { side in
+                (side.attribute("type") ?? "dxa") == "dxa" ? side.attribute("w").flatMap { Int($0) } : nil
+            }
+        }
+        return CellMargins(
+            top: twips(["top"]), left: twips(["left", "start"]), bottom: twips(["bottom"]), right: twips(["right", "end"])
+        )
     }
 
     /// The colour of the first border that has one.
@@ -855,7 +944,7 @@ extension RunStyle {
 }
 
 public enum StyleReader: Sendable {
-    public static func styleSheet(from root: XMLElement) -> StyleSheet {
+    public static func styleSheet(from root: XMLElement, linePitch: Int? = nil) -> StyleSheet {
         var sheet = StyleSheet()
         if let defaults = root.firstChild(named: "docDefaults") {
             if let rPr = defaults.firstDescendant(atPath: "rPrDefault/rPr") {
@@ -883,7 +972,46 @@ public enum StyleReader: Sendable {
                 }
             }
         }
+        // Measures in characters need each style's type size, which its ancestors may give.
+        for element in root.children(named: "style") {
+            guard let id = element.attribute("styleId"), var style = sheet.styles[id], style.kind == .paragraph,
+                  let pPr = element.firstChild(named: "pPr") else { continue }
+            PropertyReader.applyCharacterUnits(
+                from: pPr, to: &style.paragraphProperties,
+                fontSize: sheet.resolvedRunStyle(RunStyle(), paragraphStyleID: id).fontSize ?? 22, linePitch: linePitch
+            )
+            style.originalParagraphProperties = style.paragraphProperties
+            sheet.styles[id] = style
+        }
         return sheet
+    }
+
+    /// The theme's fonts: the Latin ones, and for East Asian and complex script text the ones it names
+    /// outright or for the script of the language the document is in (`w:themeFontLang`).
+    public static func readThemeFonts(_ theme: XMLElement, language: XMLElement?, into sheet: inout StyleSheet) {
+        func script(_ tag: String?, _ scripts: [(String, String)]) -> String? {
+            guard let tag = tag?.lowercased() else { return nil }
+            return scripts.first { tag.hasPrefix($0.0) }?.1
+        }
+        let eastAsian = script(language?.attribute("eastAsia"), [
+            ("ja", "Jpan"), ("ko", "Hang"), ("zh-tw", "Hant"), ("zh-hk", "Hant"), ("zh-mo", "Hant"), ("zh-hant", "Hant"),
+            ("zh", "Hans"),
+        ])
+        let complex = script(language?.attribute("bidi"), [
+            ("ar", "Arab"), ("fa", "Arab"), ("ur", "Arab"), ("he", "Hebr"), ("th", "Thai"), ("hi", "Deva"),
+        ])
+        func font(_ role: String, _ kind: String, _ script: String?) -> String? {
+            guard let fonts = theme.firstDescendant(atPath: "themeElements/fontScheme/\(role)") else { return nil }
+            if let name = fonts.firstChild(named: kind)?.attribute("typeface"), !name.isEmpty { return name }
+            guard let script else { return nil }
+            return fonts.children(named: "font").first { $0.attribute("script") == script }?.attribute("typeface")
+        }
+        sheet.majorFont = font("majorFont", "latin", nil)
+        sheet.minorFont = font("minorFont", "latin", nil)
+        sheet.majorEastAsianFont = font("majorFont", "ea", eastAsian)
+        sheet.minorEastAsianFont = font("minorFont", "ea", eastAsian)
+        sheet.majorComplexScriptFont = font("majorFont", "cs", complex)
+        sheet.minorComplexScriptFont = font("minorFont", "cs", complex)
     }
 
     public static func style(from element: XMLElement) -> StyleSheet.Style? {
@@ -907,10 +1035,14 @@ public enum StyleReader: Sendable {
         if let borders = element.firstDescendant(atPath: "tblPr/tblBorders") {
             style.hasTableBorders = PropertyReader.hasVisibleBorders(borders)
             style.tableBorderColorHex = PropertyReader.borderColor(borders)
+            style.tableBorders = PropertyReader.tableBorders(borders)
         }
+        style.tableCellMargins = element.firstDescendant(atPath: "tblPr/tblCellMar").map(PropertyReader.cellMargins)
         if kind == .table {
             var whole = TableCondition(runStyle: style.runStyle, paragraphProperties: style.paragraphProperties)
             whole.fillHex = element.firstDescendant(atPath: "tcPr/shd").flatMap(PropertyReader.fill)
+            whole.verticalAlignment = element.firstDescendant(atPath: "tcPr/vAlign")?.attribute("val")
+                .flatMap(TableCell.VerticalAlignment.init(rawValue:))
             style.tableConditions[.wholeTable] = whole
             for part in element.children(named: "tblStylePr") {
                 guard let type = part.attribute("type").flatMap(TableCondition.Kind.init(rawValue:)) else { continue }
@@ -920,6 +1052,9 @@ public enum StyleReader: Sendable {
                     condition.paragraphProperties = PropertyReader.paragraphProperties(from: pPr)
                 }
                 condition.fillHex = part.firstDescendant(atPath: "tcPr/shd").flatMap(PropertyReader.fill)
+                condition.borders = part.firstDescendant(atPath: "tcPr/tcBorders").map(PropertyReader.tableBorders)
+                condition.verticalAlignment = part.firstDescendant(atPath: "tcPr/vAlign")?.attribute("val")
+                    .flatMap(TableCell.VerticalAlignment.init(rawValue:))
                 style.tableConditions[type] = condition
             }
         }
@@ -928,21 +1063,22 @@ public enum StyleReader: Sendable {
 
     public static func numbering(from root: XMLElement) -> NumberingDefinitions {
         var result = NumberingDefinitions()
+        // A definition that only names a list style uses the levels of the one that style is defined by.
+        var styleDefinitions: [String: Int] = [:]
+        var styleLinks: [Int: String] = [:]
         for abstract in root.children(named: "abstractNum") {
             guard let id = abstract.attribute("abstractNumId").flatMap({ Int($0) }) else { continue }
             var levels: [Int: NumberingDefinitions.ListLevel] = [:]
-            for level in abstract.children(named: "lvl") {
-                guard let index = level.attribute("ilvl").flatMap({ Int($0) }) else { continue }
-                let ind = level.firstDescendant(atPath: "pPr/ind")
-                levels[index] = NumberingDefinitions.ListLevel(
-                    format: level.firstChild(named: "numFmt")?.attribute("val") ?? "decimal",
-                    text: level.firstChild(named: "lvlText")?.attribute("val") ?? "",
-                    start: level.firstChild(named: "start")?.attribute("val").flatMap { Int($0) } ?? 1,
-                    indentLeft: (ind?.attribute("left") ?? ind?.attribute("start")).flatMap { Int($0) },
-                    hanging: ind?.attribute("hanging").flatMap { Int($0) }
-                )
+            for element in abstract.children(named: "lvl") {
+                guard let index = element.attribute("ilvl").flatMap({ Int($0) }) else { continue }
+                levels[index] = level(from: element)
             }
             result.abstracts[id] = levels
+            if let name = abstract.firstChild(named: "styleLink")?.attribute("val") { styleDefinitions[name] = id }
+            if let name = abstract.firstChild(named: "numStyleLink")?.attribute("val") { styleLinks[id] = name }
+        }
+        for (id, name) in styleLinks where result.abstracts[id]?.isEmpty ?? true {
+            if let definition = styleDefinitions[name] { result.abstracts[id] = result.abstracts[definition] }
         }
         for instance in root.children(named: "num") {
             guard let id = instance.attribute("numId").flatMap({ Int($0) }),
@@ -950,13 +1086,42 @@ public enum StyleReader: Sendable {
             else { continue }
             result.instances[id] = abstract
             for override in instance.children(named: "lvlOverride") {
-                guard let level = override.attribute("ilvl").flatMap({ Int($0) }),
-                      let start = override.firstChild(named: "startOverride")?.attribute("val").flatMap({ Int($0) })
-                else { continue }
-                result.overrides[id, default: [:]][level] = start
+                guard let index = override.attribute("ilvl").flatMap({ Int($0) }) else { continue }
+                if let own = override.firstChild(named: "lvl") {
+                    result.levelOverrides[id, default: [:]][index] = level(from: own)
+                }
+                if let start = override.firstChild(named: "startOverride")?.attribute("val").flatMap({ Int($0) }) {
+                    result.overrides[id, default: [:]][index] = start
+                }
             }
         }
         return result
+    }
+
+    private static func level(from element: XMLElement) -> NumberingDefinitions.ListLevel {
+        let ind = element.firstDescendant(atPath: "pPr/ind")
+        var level = NumberingDefinitions.ListLevel(
+            format: element.firstChild(named: "numFmt")?.attribute("val") ?? "decimal",
+            text: element.firstChild(named: "lvlText")?.attribute("val") ?? "",
+            start: element.firstChild(named: "start")?.attribute("val").flatMap { Int($0) } ?? 1,
+            indentLeft: (ind?.attribute("left") ?? ind?.attribute("start")).flatMap { Int($0) },
+            hanging: ind?.attribute("hanging").flatMap { Int($0) }
+        )
+        if level.hanging == nil { level.firstLine = ind?.attribute("firstLine").flatMap { Int($0) } }
+        switch element.firstChild(named: "lvlJc")?.attribute("val") {
+        case "right", "end": level.alignment = .right
+        case "center": level.alignment = .center
+        default: break
+        }
+        level.suffix = element.firstChild(named: "suff")?.attribute("val")
+            .flatMap(NumberingDefinitions.ListLevel.Suffix.init(rawValue:)) ?? .tab
+        level.restartLevel = element.firstChild(named: "lvlRestart")?.attribute("val").flatMap { Int($0) }
+        level.isLegal = PropertyReader.isOn(element.firstChild(named: "isLgl")) ?? false
+        if let rPr = element.firstChild(named: "rPr") {
+            let style = PropertyReader.runStyle(from: rPr)
+            if style != RunStyle() { level.markerStyle = style }
+        }
+        return level
     }
 }
 
@@ -1023,7 +1188,9 @@ public enum DrawingReader: Sendable {
 
 public enum NoteReader: Sendable {
     /// The notes in a footnotes or endnotes part, leaving out the separators Word keeps there.
-    public static func notes(from root: XMLElement, kind: NoteKind) -> [Note] {
+    public static func notes(
+        from root: XMLElement, kind: NoteKind, paragraph: ((XMLElement) -> Paragraph)? = nil
+    ) -> [Note] {
         let namespaces = root.namespaceDeclarations
         return root.children(named: kind.rawValue).compactMap { element in
             guard let id = element.attribute("id"), element.attribute("type") == nil
@@ -1033,20 +1200,29 @@ public enum NoteReader: Sendable {
                 // The text usually starts with a space after the note's number.
                 .trimmingPrefix(" ")
             let firstRun = paragraphs.first?.children.first { $0.name == "r" && $0.firstChild(named: "t") != nil }
+            // Kept formatted only when it is all paragraphs, and they read as the text does.
+            var formatted = paragraph.map { read in paragraphs.map(read) } ?? []
+            if element.children.contains(where: { $0.name != "p" })
+                || FormattedText.plainText(of: formatted, skipsLeadingSpace: true) != text {
+                formatted = []
+            }
             return Note(
                 kind: kind, id: id, text: String(text),
                 paragraphPropertiesXML: paragraphs.first?.firstChild(named: "pPr")
                     .flatMap { XMLLite.serialize($0, inheritedNamespaces: namespaces) },
                 runPropertiesXML: firstRun?.firstChild(named: "rPr")
                     .flatMap { XMLLite.serialize($0, inheritedNamespaces: namespaces) },
-                originalXML: XMLLite.serialize(element, inheritedNamespaces: namespaces), originalText: String(text)
+                originalXML: XMLLite.serialize(element, inheritedNamespaces: namespaces), originalText: String(text),
+                paragraphs: formatted
             )
         }
     }
 }
 
 public enum CommentReader: Sendable {
-    public static func comments(from root: XMLElement, extended: XMLElement?) -> [Comment] {
+    public static func comments(
+        from root: XMLElement, extended: XMLElement?, paragraph: ((XMLElement) -> Paragraph)? = nil
+    ) -> [Comment] {
         var states: [String: (done: Bool, parent: String?)] = [:]
         for entry in extended?.children(named: "commentEx") ?? [] {
             guard let paraID = entry.attribute("paraId") else { continue }
@@ -1059,11 +1235,16 @@ public enum CommentReader: Sendable {
             let text = paragraphs.map { HeaderFooterReader.plainText(of: $0) }.joined(separator: "\n")
             let paraID = paragraphs.last?.attribute("paraId")
             let state = paraID.flatMap { states[$0] }
+            var formatted = paragraph.map { read in paragraphs.map(read) } ?? []
+            if element.children.contains(where: { $0.name != "p" }) || FormattedText.plainText(of: formatted) != text {
+                formatted = []
+            }
             return Comment(
                 id: id, author: element.attribute("author") ?? "", initials: element.attribute("initials"),
                 date: element.attribute("date"), text: text, paraID: paraID, isDone: state?.done ?? false,
                 parentParaID: state?.parent,
-                originalXML: XMLLite.serialize(element, inheritedNamespaces: namespaces), originalText: text
+                originalXML: XMLLite.serialize(element, inheritedNamespaces: namespaces), originalText: text,
+                paragraphs: formatted
             )
         }
     }
@@ -1148,6 +1329,10 @@ public enum PageSetupReader: Sendable {
             }
             if !result.lines.isEmpty { setup.pageBorders = result }
         }
+        if let grid = sectPr.firstChild(named: "docGrid"), ["lines", "linesAndChars", "snapToChars"].contains(grid.attribute("type") ?? ""),
+           let pitch = value(grid, "linePitch"), pitch > 0 {
+            setup.linePitch = pitch
+        }
         setup.originalHeaderFooters = setup.headerFooters
         return setup
     }
@@ -1170,6 +1355,65 @@ public enum HeaderFooterReader: Sendable {
             .flatMap { XMLLite.serialize($0, inheritedNamespaces: namespaces) }
         text.hasRichContent = paragraphs.contains { $0.name != "p" } || paragraphs.contains { containsDrawing($0) }
         return text
+    }
+
+    /// What a header or footer draws: its content as read, or, once its text is changed or
+    /// where it was made in Libretto, the paragraphs that text is written as.
+    public static func blocks(of text: HeaderFooterText, styles: StyleSheet) -> [Block] {
+        if !text.isEdited, !text.blocks.isEmpty { return text.blocks }
+        let styleName = text.isFooter ? "footer" : "header"
+        let styleID = styles.styles.values.first { $0.kind == .paragraph && $0.name.lowercased() == styleName }?.id
+        let declarations = OOXML.standardNamespaces.sorted { $0.key < $1.key }.map { " xmlns:\($0.key)=\"\($0.value)\"" }.joined()
+        guard let root = try? XMLLite.parse(Data(
+            "<w:hdr\(declarations)>\(HeaderFooterWriter.paragraphsXML(text, styleID: styleID))</w:hdr>".utf8
+        )) else { return [] }
+        let context = ReadContext(
+            namespaces: root.namespaceDeclarations, relationships: [:], styles: styles,
+            drawings: DrawingObjectReader.Package(parts: [:], relationships: [:], documentPath: "")
+        )
+        return context.blocks(from: root.children).blocks
+    }
+
+    /// The text watermark a header carries: an old-style shape whose outline is the text itself.
+    public static func watermark(in root: XMLElement) -> Watermark? {
+        func find(_ element: XMLElement, shape: XMLElement?) -> (XMLElement, XMLElement)? {
+            if element.name == "textpath", let shape, element.attribute("string")?.isEmpty == false { return (shape, element) }
+            let shape = element.name == "shape" ? element : shape
+            for child in element.children {
+                if let found = find(child, shape: shape) { return found }
+            }
+            return nil
+        }
+        guard let (shape, path) = find(root, shape: nil), let text = path.attribute("string") else { return nil }
+        func declarations(_ style: String?) -> [String: String] {
+            var result: [String: String] = [:]
+            for declaration in (style ?? "").split(separator: ";") {
+                let pair = declaration.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                if pair.count == 2 { result[pair[0].lowercased()] = pair[1] }
+            }
+            return result
+        }
+        let style = declarations(shape.attribute("style"))
+        var watermark = Watermark(text: text)
+        watermark.width = style["width"].flatMap(ReadContext.points(fromCSS:)) ?? 0
+        watermark.height = style["height"].flatMap(ReadContext.points(fromCSS:)) ?? 0
+        watermark.rotation = style["rotation"].flatMap { Double($0) } ?? 0
+        watermark.fontName = declarations(path.attribute("style"))["font-family"]?
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+        if let color = shape.attribute("fillcolor")?.split(separator: " ").first.map(String.init) {
+            let names = ["silver": "C0C0C0", "black": "000000", "red": "FF0000", "gray": "808080", "blue": "0000FF"]
+            let hex = color.hasPrefix("#") ? String(color.dropFirst()).uppercased() : names[color.lowercased()]
+            if let hex, hex.count == 6 { watermark.colorHex = hex }
+            if let hex, hex.count == 3 { watermark.colorHex = hex.map { "\($0)\($0)" }.joined() }
+        }
+        if let opacity = shape.firstChild(named: "fill")?.attribute("opacity") {
+            if opacity.hasSuffix("f") {
+                watermark.opacity = (Double(opacity.dropLast()) ?? 32_768) / 65_536
+            } else if let value = Double(opacity) {
+                watermark.opacity = value
+            }
+        }
+        return watermark
     }
 
     private static func firstTextRun(in element: XMLElement) -> XMLElement? {

@@ -28,32 +28,39 @@ public enum TableRenderer: Sendable {
         let widths = columnWidths(table, availableWidth: context.contentWidth)
         let tableWidth = widths.reduce(0, +)
         let ink = context.defaultTextColor
-        let styledColor = table.borderColorHex.flatMap { AdaptiveColor.platformColor(hex: $0, for: context.scheme, isText: true) }
-        let lineColor = table.hasBorders ? (styledColor ?? ink.withAlphaComponent(0.75)) : ink.withAlphaComponent(0.18)
-        let appearances = TableStyling.appearances(of: table, styles: context.styles)
+        let appearances = TableStyling.resolvedAppearances(of: table, styles: context.styles)
+        // A table with no lines at all shows where its cells are, faintly.
+        let showsGridlines = !appearances.contains { $0.contains { !$0.borders.isEmpty } }
+        let gridline = ink.withAlphaComponent(0.18)
 
         return table.rows.enumerated().map { rowIndex, row in
             // Lay the row's cells out first: their text decides its height.
             var column = 0
-            var cells: [(frame: CGRect, text: NSAttributedString?, fill: PlatformColor?, continues: Bool)] = []
+            var cells: [(
+                frame: CGRect, text: NSAttributedString?, textHeight: CGFloat, fill: PlatformColor?, continues: Bool,
+                appearance: CellAppearance
+            )] = []
             var height: CGFloat = 14
             for (cellIndex, cell) in row.cells.enumerated() {
                 let appearance = appearances[rowIndex][cellIndex]
+                let margins = appearance.margins
                 let span = max(1, cell.gridSpan)
                 let x = widths.prefix(column).reduce(0, +)
                 let width = widths.dropFirst(column).prefix(span).reduce(0, +)
                 column += span
                 let continues = cell.verticalMerge == .continue
                 let text = continues ? nil : cellText(cell, context: TableStyling.context(context, for: appearance))
+                var textHeight: CGFloat = 0
                 if let text {
                     let bounds = text.boundingRect(
-                        with: CGSize(width: max(1, width - horizontalPadding * 2), height: .greatestFiniteMagnitude),
+                        with: CGSize(width: max(1, width - margins.left - margins.right), height: .greatestFiniteMagnitude),
                         options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
                     )
-                    height = max(height, ceil(bounds.height) + verticalPadding * 2)
+                    textHeight = ceil(bounds.height)
+                    height = max(height, textHeight + margins.top + margins.bottom)
                 }
                 let fill = appearance.fillHex.flatMap { AdaptiveColor.platformColor(hex: $0, for: context.scheme, isText: false) }
-                cells.append((CGRect(x: x, y: 0, width: width, height: 0), text, fill, continues))
+                cells.append((CGRect(x: x, y: 0, width: width, height: 0), text, textHeight, fill, continues, appearance))
             }
             if let twips = row.height {
                 let fixed = CGFloat(twips) / 20
@@ -71,26 +78,83 @@ public enum TableRenderer: Sendable {
                         graphics.fill(frame)
                     }
                     if let text = cell.text {
-                        let textFrame = frame.insetBy(dx: horizontalPadding, dy: verticalPadding)
+                        let margins = cell.appearance.margins
+                        var textFrame = CGRect(
+                            x: frame.minX + margins.left, y: frame.minY + margins.top,
+                            width: frame.width - margins.left - margins.right, height: frame.height - margins.top - margins.bottom
+                        )
+                        // Text shorter than its cell sits where the cell says.
+                        let spare = max(0, textFrame.height - cell.textHeight)
+                        switch cell.appearance.verticalAlignment {
+                        case .top: break
+                        case .center: textFrame.origin.y += spare / 2
+                        case .bottom: textFrame.origin.y += spare
+                        }
+                        if cell.appearance.verticalAlignment != .top { textFrame.size.height -= spare }
+                        graphics.saveGState()
+                        graphics.clip(to: frame)
                         text.draw(with: textFrame, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+                        graphics.restoreGState()
                     }
-                    graphics.setStrokeColor(lineColor.cgColor)
-                    graphics.setLineWidth(table.hasBorders ? 0.75 : 0.5)
-                    var lines: [(CGPoint, CGPoint)] = [
-                        (CGPoint(x: frame.minX, y: 0), CGPoint(x: frame.minX, y: height)),
-                        (CGPoint(x: frame.maxX, y: 0), CGPoint(x: frame.maxX, y: height)),
+                }
+                // Lines over the fills: each cell's leading and top ones, and the table's last.
+                for (cellIndex, cell) in cells.enumerated() {
+                    let frame = CGRect(x: cell.frame.minX + 0.5, y: 0, width: cell.frame.width, height: height)
+                    var sides: [(TableBorders.Side, CGPoint, CGPoint)] = [
+                        (.left, CGPoint(x: frame.minX, y: 0), CGPoint(x: frame.minX, y: height)),
                     ]
-                    if !cell.continues { lines.append((CGPoint(x: frame.minX, y: 0.25), CGPoint(x: frame.maxX, y: 0.25))) }
-                    if isLastRow { lines.append((CGPoint(x: frame.minX, y: height), CGPoint(x: frame.maxX, y: height))) }
-                    for (start, end) in lines {
-                        graphics.move(to: start)
-                        graphics.addLine(to: end)
+                    if cellIndex == cells.count - 1 {
+                        sides.append((.right, CGPoint(x: frame.maxX, y: 0), CGPoint(x: frame.maxX, y: height)))
                     }
-                    graphics.strokePath()
+                    if !cell.continues { sides.append((.top, CGPoint(x: frame.minX, y: 0), CGPoint(x: frame.maxX, y: 0))) }
+                    if isLastRow { sides.append((.bottom, CGPoint(x: frame.minX, y: height), CGPoint(x: frame.maxX, y: height))) }
+                    for (side, start, end) in sides {
+                        if let line = cell.appearance.borders[side] {
+                            let color = line.colorHex.flatMap { AdaptiveColor.platformColor(hex: $0, for: context.scheme, isText: true) }
+                            stroke(line, from: start, to: end, color: color ?? ink, in: graphics, size: size)
+                        } else if showsGridlines {
+                            stroke(BorderLine(style: "single", size: 4), from: start, to: end, color: gridline, in: graphics, size: size)
+                        }
+                    }
                 }
             }
             return (row.id, image)
         }
+    }
+
+    /// One border line, kept whole inside the picture at its edges.
+    private static func stroke(
+        _ line: BorderLine, from start: CGPoint, to end: CGPoint, color: PlatformColor, in graphics: CGContext, size: CGSize
+    ) {
+        let width = max(0.25, CGFloat(line.size) / 8)
+        let isDouble = line.style.lowercased().contains("double")
+        let total = isDouble ? width * 3 : width
+        func kept(_ value: CGFloat, within limit: CGFloat) -> CGFloat { min(max(value, total / 2), max(total / 2, limit - total / 2)) }
+        let isHorizontal = abs(start.y - end.y) < 0.01
+        var from = start, to = end
+        if isHorizontal {
+            from.y = kept(from.y, within: size.height)
+            to.y = from.y
+        } else {
+            from.x = kept(from.x, within: size.width)
+            to.x = from.x
+        }
+        graphics.saveGState()
+        graphics.setStrokeColor(color.cgColor)
+        graphics.setLineWidth(width)
+        switch line.style {
+        case "dotted": graphics.setLineDash(phase: 0, lengths: [width, width * 2])
+        case "dashed", "dashSmallGap": graphics.setLineDash(phase: 0, lengths: [width * 4, width * 3])
+        case "dotDash": graphics.setLineDash(phase: 0, lengths: [width * 4, width * 2, width, width * 2])
+        default: break
+        }
+        let offsets: [CGFloat] = isDouble ? [-width, width] : [0]
+        for offset in offsets {
+            graphics.move(to: CGPoint(x: from.x + (isHorizontal ? 0 : offset), y: from.y + (isHorizontal ? offset : 0)))
+            graphics.addLine(to: CGPoint(x: to.x + (isHorizontal ? 0 : offset), y: to.y + (isHorizontal ? offset : 0)))
+        }
+        graphics.strokePath()
+        graphics.restoreGState()
     }
 
     /// A cell's paragraphs as text, styled as they would be in the body.

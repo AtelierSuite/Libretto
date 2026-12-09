@@ -58,7 +58,7 @@ struct HeaderFooterTests {
         #expect(texts.chapterPrefix(forPage: 0) == nil)
         #expect(texts.chapterPrefix(forPage: 1) == "2\u{2013}")
         #expect(texts.header(forPage: 1).map {
-            HeaderFooterDrawing.attributed($0, number: 3, of: 5, chapter: texts.chapterPrefix(forPage: 1), color: .black).string
+            $0.resolved(page: 3, of: 5, chapter: texts.chapterPrefix(forPage: 1))
         } == "Page 2\u{2013}3")
         #expect(Fixtures.text(try Fixtures.written(document), "word/document.xml").contains("w:chapStyle=\"1\""))
     }
@@ -111,11 +111,11 @@ struct HeaderFooterTests {
         #expect((0..<5).map(texts.pageNumber(forPage:)) == [1, 2, 3, 1, 2])
         #expect(texts.pageNumbers(count: 5) == [1, 2, 3, 1, 2])
         #expect(texts.header(forPage: 3).map {
-            HeaderFooterDrawing.attributed($0, number: texts.pageNumber(forPage: 3), of: 5, color: .black).string
+            $0.resolved(page: texts.pageNumber(forPage: 3), of: 5)
         } == "Page 1")
         #expect(texts.section(forPage: 2).pageNumberFormat == "lowerRoman")
         #expect(document.header.map {
-            HeaderFooterDrawing.attributed($0, number: texts.pageNumber(forPage: 2), of: 5, format: "lowerRoman", color: .black).string
+            $0.resolved(page: texts.pageNumber(forPage: 2), of: 5, format: "lowerRoman")
         } == "Page iii")
 
         let rewritten = Fixtures.text(try Fixtures.written(document), "word/document.xml")
