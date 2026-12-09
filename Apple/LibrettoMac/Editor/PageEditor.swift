@@ -548,7 +548,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
 
     /// Sets the font family, or one of the theme's by its `+minor` or `+major` stand-in.
     func setFont(_ name: String?) {
-        editRuns { style, _ in style.fontName = name }
+        editRuns { style, _ in style.setFont(name) }
     }
 
     /// A change from the Fonts window or the Font menu, made to each run's own
@@ -559,7 +559,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
         editRuns { style, paragraphStyleID in
             let current = panelFont(for: styles.resolvedRunStyle(style, paragraphStyleID: paragraphStyleID))
             let converted = convert(current)
-            if let family = converted.familyName, family != current.familyName { style.fontName = family }
+            if let family = converted.familyName, family != current.familyName { style.setFont(family) }
             if abs(converted.pointSize - current.pointSize) > 0.01 {
                 style.fontSize = min(3276, max(2, Int((converted.pointSize * 2).rounded())))
             }

@@ -97,7 +97,7 @@ struct StyleEditor: View {
         Form {
             Section("Format.Section.Text") {
                 NavigationLink {
-                    FontList(state: state, current: .some(run.fontName)) { name in change { $0.runStyle.fontName = name } }
+                    FontList(state: state, current: .some(run.fontName)) { name in change { $0.runStyle.setFont(name) } }
                 } label: {
                     LabeledContent("Format.Font", value: run.fontName.map(fontLabel) ?? String(localized: "Font.Default"))
                 }

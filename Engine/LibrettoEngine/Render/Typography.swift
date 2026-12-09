@@ -309,11 +309,17 @@ public enum Typography: Sendable {
         "Batang": "Apple SD Gothic Neo", "맑은 고딕": "Apple SD Gothic Neo",
     ]
 
+    public enum Script: Sendable { case latin, eastAsian, complex }
+
     /// The font a run's font name asks for, its theme's font for a theme font.
-    public static func requestedFamily(_ name: String?, styles: StyleSheet) -> String? {
-        switch name {
-        case RunStyle.minorThemeFont?: return styles.minorFont
-        case RunStyle.majorThemeFont?: return styles.majorFont
+    public static func requestedFamily(_ name: String?, styles: StyleSheet, script: Script = .latin) -> String? {
+        switch (name, script) {
+        case (RunStyle.minorThemeFont?, .latin): return styles.minorFont
+        case (RunStyle.majorThemeFont?, .latin): return styles.majorFont
+        case (RunStyle.minorThemeFont?, .eastAsian): return styles.minorEastAsianFont
+        case (RunStyle.majorThemeFont?, .eastAsian): return styles.majorEastAsianFont
+        case (RunStyle.minorThemeFont?, .complex): return styles.minorComplexScriptFont
+        case (RunStyle.majorThemeFont?, .complex): return styles.majorComplexScriptFont
         default: return name
         }
     }
@@ -336,9 +342,16 @@ public enum Typography: Sendable {
             let styleID = paragraph.properties.styleID ?? document.styles.defaultParagraphStyleID
             for inline in paragraph.inlines where !inline.plainText.isEmpty {
                 let direct = inline.format.style
-                guard seen.insert([styleID, direct.characterStyleID, direct.fontName]).inserted else { continue }
+                let isEastAsian = FontScripts.hasEastAsian(inline.plainText)
+                guard seen.insert([
+                    styleID, direct.characterStyleID, direct.fontName, direct.eastAsianFontName, isEastAsian ? "ea" : nil,
+                ]).inserted else { continue }
                 let style = document.styles.resolvedRunStyle(direct, paragraphStyleID: styleID)
                 if let name = requestedFamily(style.fontName, styles: document.styles), !name.isEmpty {
+                    requested.insert(name)
+                }
+                if isEastAsian, let name = requestedFamily(style.eastAsianFontName, styles: document.styles, script: .eastAsian),
+                   !name.isEmpty {
                     requested.insert(name)
                 }
             }
@@ -369,9 +382,25 @@ public enum Typography: Sendable {
             descriptor = descriptor.addingSmallCaps
         }
         #if canImport(UIKit)
-        return PlatformFont(descriptor: descriptor, size: size)
+        let font = PlatformFont(descriptor: descriptor, size: size)
         #else
-        return PlatformFont(descriptor: descriptor, size: size) ?? .systemFont(ofSize: size)
+        let font = PlatformFont(descriptor: descriptor, size: size) ?? .systemFont(ofSize: size)
+        #endif
+        // Text the font has no letters for goes to the fonts named for its script before the system's.
+        let others = [(style.eastAsianFontName, Script.eastAsian), (style.complexScriptFontName, .complex)]
+            .compactMap { installedFamily(for: requestedFamily($0.0, styles: styles, script: $0.1)) }
+            .filter { $0 != font.familyName }
+            .map { family -> PlatformFontDescriptor in
+                let plain = PlatformFontDescriptor(fontAttributes: [.family: family])
+                return bold ? plain.adding(bold: true, italic: false) ?? plain : plain
+            }
+        guard !others.isEmpty else { return font }
+        // Added to the face already found: a descriptor of a family alone and a list matches another face.
+        let cascading = font.fontDescriptor.addingAttributes([.cascadeList: others])
+        #if canImport(UIKit)
+        return PlatformFont(descriptor: cascading, size: size)
+        #else
+        return PlatformFont(descriptor: cascading, size: size) ?? font
         #endif
     }
 

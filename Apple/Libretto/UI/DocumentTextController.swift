@@ -606,7 +606,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
 
     /// Sets the font family, or one of the theme's by its `+minor` or `+major` stand-in.
     func setFont(_ name: String?) {
-        editRuns { style, _ in style.fontName = name }
+        editRuns { style, _ in style.setFont(name) }
     }
 
     func setTextColor(_ hex: String?) {

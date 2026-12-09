@@ -1366,7 +1366,12 @@ public struct RunFormat: Equatable, Hashable, Sendable {
 /// Character formatting Libretto understands. `nil` means "inherit".
 public struct RunStyle: Equatable, Hashable, Sendable {
     public var characterStyleID: String?
+    /// The font of Latin text, and of any text no other font is named for.
     public var fontName: String?
+    /// The font of Chinese, Japanese and Korean text, when one is named.
+    public var eastAsianFontName: String?
+    /// The font of Arabic, Hebrew and other complex script text, when one is named.
+    public var complexScriptFontName: String?
     /// Half-points, as `w:sz` measures them.
     public var fontSize: Int?
     public var isBold: Bool?
@@ -1416,10 +1421,20 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         "lightGray": "C0C0C0", "black": "000000", "white": "FFFFFF",
     ]
 
+    /// Sets the font as choosing one from a font menu does: for Latin and complex script text, and for
+    /// East Asian text too when the font is one for it, so a Latin font leaves that text in its own.
+    public mutating func setFont(_ name: String?) {
+        fontName = name
+        complexScriptFontName = name
+        if name.map({ $0.hasPrefix("+") || FontScripts.coversEastAsian($0) }) ?? true { eastAsianFontName = name }
+    }
+
     public func merged(with other: RunStyle) -> RunStyle {
         RunStyle(
             characterStyleID: other.characterStyleID ?? characterStyleID,
             fontName: other.fontName ?? fontName,
+            eastAsianFontName: other.eastAsianFontName ?? eastAsianFontName,
+            complexScriptFontName: other.complexScriptFontName ?? complexScriptFontName,
             fontSize: other.fontSize ?? fontSize,
             isBold: other.isBold ?? isBold,
             isItalic: other.isItalic ?? isItalic,
@@ -1448,6 +1463,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     public init(
         characterStyleID: String? = nil,
         fontName: String? = nil,
+        eastAsianFontName: String? = nil,
+        complexScriptFontName: String? = nil,
         fontSize: Int? = nil,
         isBold: Bool? = nil,
         isItalic: Bool? = nil,
@@ -1473,6 +1490,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     ) {
         self.characterStyleID = characterStyleID
         self.fontName = fontName
+        self.eastAsianFontName = eastAsianFontName
+        self.complexScriptFontName = complexScriptFontName
         self.fontSize = fontSize
         self.isBold = isBold
         self.isItalic = isItalic
@@ -2221,6 +2240,11 @@ extension WordDocument {
         }
         for style in styles.styles.values { if let name = style.runStyle.fontName { names.insert(name) } }
         if let name = styles.defaultRunStyle.fontName { names.insert(name) }
+        for paragraph in allParagraphs {
+            for inline in paragraph.inlines where FontScripts.hasEastAsian(inline.plainText) {
+                if let name = inline.format.style.eastAsianFontName { names.insert(name) }
+            }
+        }
         names.remove(RunStyle.minorThemeFont)
         names.remove(RunStyle.majorThemeFont)
         return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }

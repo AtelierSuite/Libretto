@@ -262,7 +262,7 @@ final class Bridge {
                 let position = (value as? String).flatMap(RunStyle.VerticalPosition.init(rawValue:))
                 session.editRuns(from: start, to: end) { style, _ in style.verticalAlignment = position }
             case "f":
-                session.editRuns(from: start, to: end) { style, _ in style.fontName = value as? String }
+                session.editRuns(from: start, to: end) { style, _ in style.setFont(value as? String) }
             case "z":
                 // Points.
                 guard let points = value as? Double else { break }

@@ -231,8 +231,25 @@ public enum DOCXPatcher: Sendable {
             if new.characterStyleID != old.characterStyleID {
                 set(["rStyle"], new.characterStyleID.map { ["val": $0] })
             }
-            if new.fontName != old.fontName {
-                set(["rFonts"], new.fontName.map { ["ascii": $0, "hAnsi": $0, "cs": $0, "eastAsia": $0] })
+            let fonts: [(String?, String?, [String], [String], String)] = [
+                (new.fontName, old.fontName, ["ascii", "hAnsi"], ["asciiTheme", "hAnsiTheme"], "HAnsi"),
+                (new.eastAsianFontName, old.eastAsianFontName, ["eastAsia"], ["eastAsiaTheme"], "EastAsia"),
+                (new.complexScriptFontName, old.complexScriptFontName, ["cs"], ["cstheme"], "Bidi"),
+            ]
+            if fonts.contains(where: { $0.0 != $0.1 }) {
+                // Each script's font in its own slot, leaving the others as they were.
+                let element = rPr.firstChild(named: "rFonts") ?? {
+                    let made = XMLElement.word("rFonts")
+                    rPr.insertChild(made, at: rPr.children.count)
+                    return made
+                }()
+                for (name, previous, slots, themes, role) in fonts where name != previous {
+                    let theme = name == RunStyle.majorThemeFont ? "major" + role
+                        : name == RunStyle.minorThemeFont ? "minor" + role : nil
+                    for slot in slots { element.setWordAttribute(slot, theme == nil ? name : nil) }
+                    for slot in themes { element.setWordAttribute(slot, theme) }
+                }
+                if element.attributes.isEmpty { rPr.removeChild(element) }
             }
             if new.isBold != old.isBold { set(["b", "bCs"], toggle(new.isBold)) }
             if new.isItalic != old.isItalic { set(["i", "iCs"], toggle(new.isItalic)) }

@@ -11,6 +11,11 @@ public struct StyleSheet: Equatable, Sendable {
     /// The body and heading fonts the theme names, which runs refer to by role.
     public var minorFont: String?
     public var majorFont: String?
+    /// The theme's fonts for East Asian and complex script text, where it names any.
+    public var minorEastAsianFont: String?
+    public var majorEastAsianFont: String?
+    public var minorComplexScriptFont: String?
+    public var majorComplexScriptFont: String?
     /// Built-in styles Libretto added because the document used one it did
     /// not define, to be written into the styles part on save.
     public var added: [ParagraphStyleChoice] = []

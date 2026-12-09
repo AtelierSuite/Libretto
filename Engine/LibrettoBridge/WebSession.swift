@@ -356,7 +356,7 @@ final class WebSession {
                 case "u": style.underline = flag
                 case "x": style.isStruckThrough = flag
                 case "v": style.verticalAlignment = (value as? String).flatMap(RunStyle.VerticalPosition.init(rawValue:))
-                case "f": style.fontName = value as? String
+                case "f": style.setFont(value as? String)
                 case "z": style.fontSize = value as? Int
                 case "c": style.colorHex = value as? String
                 case "hl": style.highlight = value as? String

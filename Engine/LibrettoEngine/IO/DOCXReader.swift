@@ -21,11 +21,9 @@ public enum DOCXReader: Sendable {
 
         var styles = part(ofType: OOXML.stylesType).flatMap { try? XMLLite.parse($0) }
             .map(StyleReader.styleSheet(from:)) ?? StyleSheet()
+        let settings = part(ofType: OOXML.settingsType).flatMap { try? XMLLite.parse($0) }
         if let theme = part(ofType: OOXML.themeType).flatMap({ try? XMLLite.parse($0) }) {
-            styles.majorFont = theme.firstDescendant(atPath: "themeElements/fontScheme/majorFont/latin")?
-                .attribute("typeface")
-            styles.minorFont = theme.firstDescendant(atPath: "themeElements/fontScheme/minorFont/latin")?
-                .attribute("typeface")
+            StyleReader.readThemeFonts(theme, language: settings?.firstChild(named: "themeFontLang"), into: &styles)
         }
         let numbering = part(ofType: OOXML.numberingType).flatMap { try? XMLLite.parse($0) }
             .map(StyleReader.numbering(from:)) ?? NumberingDefinitions()
@@ -74,7 +72,6 @@ public enum DOCXReader: Sendable {
             text.isFooter = isFooter
             headerFooters[id] = text
         }
-        let settings = part(ofType: OOXML.settingsType).flatMap { try? XMLLite.parse($0) }
         let evenAndOdd = PropertyReader.isOn(settings?.firstChild(named: "evenAndOddHeaders")) ?? false
         let tracksRevisions = PropertyReader.isOn(settings?.firstChild(named: "trackRevisions")) ?? false
 
@@ -760,11 +757,16 @@ public enum PropertyReader: Sendable {
         var result = RunStyle()
         result.characterStyleID = rPr.firstChild(named: "rStyle")?.attribute("val")
         if let fonts = rPr.firstChild(named: "rFonts") {
-            if let name = fonts.attribute("ascii") ?? fonts.attribute("hAnsi") ?? fonts.attribute("eastAsia") {
-                result.fontName = name
-            } else if let theme = fonts.attribute("asciiTheme") ?? fonts.attribute("hAnsiTheme") {
-                result.fontName = theme.hasPrefix("major") ? RunStyle.majorThemeFont : RunStyle.minorThemeFont
+            // A theme font, where one is named, wins over the font beside it.
+            func font(_ themes: [String], _ names: [String]) -> String? {
+                if let theme = themes.lazy.compactMap({ fonts.attribute($0) }).first {
+                    return theme.hasPrefix("major") ? RunStyle.majorThemeFont : RunStyle.minorThemeFont
+                }
+                return names.lazy.compactMap { fonts.attribute($0) }.first { !$0.isEmpty }
             }
+            result.fontName = font(["asciiTheme", "hAnsiTheme"], ["ascii", "hAnsi"])
+            result.eastAsianFontName = font(["eastAsiaTheme"], ["eastAsia"])
+            result.complexScriptFontName = font(["cstheme"], ["cs"])
         }
         result.fontSize = rPr.firstChild(named: "sz")?.attribute("val").flatMap { Int(Double($0) ?? 0) }
             .flatMap { $0 > 0 ? $0 : nil }
@@ -884,6 +886,34 @@ public enum StyleReader: Sendable {
             }
         }
         return sheet
+    }
+
+    /// The theme's fonts: the Latin ones, and for East Asian and complex script text the ones it names
+    /// outright or for the script of the language the document is in (`w:themeFontLang`).
+    public static func readThemeFonts(_ theme: XMLElement, language: XMLElement?, into sheet: inout StyleSheet) {
+        func script(_ tag: String?, _ scripts: [(String, String)]) -> String? {
+            guard let tag = tag?.lowercased() else { return nil }
+            return scripts.first { tag.hasPrefix($0.0) }?.1
+        }
+        let eastAsian = script(language?.attribute("eastAsia"), [
+            ("ja", "Jpan"), ("ko", "Hang"), ("zh-tw", "Hant"), ("zh-hk", "Hant"), ("zh-mo", "Hant"), ("zh-hant", "Hant"),
+            ("zh", "Hans"),
+        ])
+        let complex = script(language?.attribute("bidi"), [
+            ("ar", "Arab"), ("fa", "Arab"), ("ur", "Arab"), ("he", "Hebr"), ("th", "Thai"), ("hi", "Deva"),
+        ])
+        func font(_ role: String, _ kind: String, _ script: String?) -> String? {
+            guard let fonts = theme.firstDescendant(atPath: "themeElements/fontScheme/\(role)") else { return nil }
+            if let name = fonts.firstChild(named: kind)?.attribute("typeface"), !name.isEmpty { return name }
+            guard let script else { return nil }
+            return fonts.children(named: "font").first { $0.attribute("script") == script }?.attribute("typeface")
+        }
+        sheet.majorFont = font("majorFont", "latin", nil)
+        sheet.minorFont = font("minorFont", "latin", nil)
+        sheet.majorEastAsianFont = font("majorFont", "ea", eastAsian)
+        sheet.minorEastAsianFont = font("minorFont", "ea", eastAsian)
+        sheet.majorComplexScriptFont = font("majorFont", "cs", complex)
+        sheet.minorComplexScriptFont = font("minorFont", "cs", complex)
     }
 
     public static func style(from element: XMLElement) -> StyleSheet.Style? {
