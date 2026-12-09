@@ -82,7 +82,7 @@ public enum DocumentRenderer: Sendable {
     ) -> [NSAttributedString.Key: Any] {
         var attributes: [NSAttributedString.Key: Any] = [
             .librettoParagraph: ParagraphBox(paragraph),
-            .paragraphStyle: paragraphStyle(paragraph, context: context, isListItem: label != nil),
+            .paragraphStyle: paragraphStyle(paragraph, context: context, label: label),
         ]
         if let label { attributes[.librettoListLabel] = label }
         if let dropCap = context.styles.resolvedParagraphProperties(paragraph.properties).dropCap {
@@ -93,8 +93,12 @@ public enum DocumentRenderer: Sendable {
 
     /// A paragraph's style; one that holds a display equation (`m:oMathPara`) is set as Word sets it, centred
     /// unless the equation says otherwise, whatever the paragraph's own alignment.
-    static func paragraphStyle(_ paragraph: Paragraph, context: RenderContext, isListItem: Bool) -> NSParagraphStyle {
-        let style = Typography.paragraphStyle(paragraph.properties, context: context, isListItem: isListItem)
+    static func paragraphStyle(_ paragraph: Paragraph, context: RenderContext, label: ListLabelBox?) -> NSParagraphStyle {
+        var style = Typography.paragraphStyle(paragraph.properties, context: context, isListItem: label != nil)
+        if let start = label?.textStart, let adjusted = style.mutableCopy() as? NSMutableParagraphStyle {
+            adjusted.firstLineHeadIndent = max(0, start)
+            style = adjusted
+        }
         guard let alignment = MathRenderer.displayAlignment(of: paragraph.inlines.compactMap {
             if case .paragraphChild(let xml, _) = $0.content { return xml }
             return nil
@@ -429,7 +433,7 @@ public enum DocumentRenderer: Sendable {
         if storage.attribute(.librettoBlock, at: NSMaxRange(range) - 1, effectiveRange: nil) != nil { return }
         let paragraph = paragraphBox(in: storage, paragraphRange: range)?.paragraph ?? finalParagraph
         let label = storage.attribute(.librettoListLabel, at: range.location, effectiveRange: nil) as? ListLabelBox
-        let style = paragraphStyle(paragraph, context: context, isListItem: label != nil)
+        let style = paragraphStyle(paragraph, context: context, label: label)
         storage.addAttribute(.paragraphStyle, value: style, range: range)
         storage.addAttribute(.librettoParagraph, value: ParagraphBox(paragraph), range: range)
         if let dropCap = context.styles.resolvedParagraphProperties(paragraph.properties).dropCap {
@@ -479,7 +483,7 @@ public enum DocumentRenderer: Sendable {
             } else {
                 storage.removeAttribute(.librettoListLabel, range: range)
             }
-            if (existing == nil) != (label == nil) { changed.append(range) }
+            if (existing == nil) != (label == nil) || existing?.textStart != label?.textStart { changed.append(range) }
         }
         storage.endEditing()
         return changed

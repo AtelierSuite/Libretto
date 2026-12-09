@@ -94,7 +94,7 @@ struct EquationTests {
             paragraph.inlines.contains { if case .paragraphChild(let xml, _) = $0.content { xml.hasPrefix("<m:oMathPara") } else { false } }
         })
         let context = RenderContext(document: document, scheme: .light, images: ImageStore())
-        #expect(DocumentRenderer.paragraphStyle(display, context: context, isListItem: false).alignment == .center)
+        #expect(DocumentRenderer.paragraphStyle(display, context: context, label: nil).alignment == .center)
     }
 
     @Test("The phone reader draws equations: inline ones in their line, display ones on their own")

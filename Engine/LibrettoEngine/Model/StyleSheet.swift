@@ -421,10 +421,17 @@ public struct NumberingDefinitions: Equatable, Sendable {
     /// Where an instance starts its levels over, from `w:lvlOverride/w:startOverride`:
     /// numbering ID to level to the number it starts at.
     public var overrides: [Int: [Int: Int]] = [:]
+    /// Levels an instance defines for itself, from `w:lvlOverride/w:lvl`: numbering ID to level.
+    public var levelOverrides: [Int: [Int: ListLevel]] = [:]
     /// Lists Libretto created, to be added to the numbering part on save.
     public var added: [AddedList] = []
 
     public struct ListLevel: Equatable, Sendable {
+        /// `w:lvlJc`: which edge of the marker sits where the first line starts.
+        public enum Alignment: String, Sendable { case left, center, right }
+        /// `w:suff`: what comes between the marker and the text.
+        public enum Suffix: String, Sendable { case tab, space, nothing }
+
         public var format: String
         /// `%1.` and the like.
         public var text: String
@@ -432,13 +439,34 @@ public struct NumberingDefinitions: Equatable, Sendable {
         /// Twips.
         public var indentLeft: Int?
         public var hanging: Int?
+        /// A first line indented rather than hung, when there is no `hanging`.
+        public var firstLine: Int?
+        public var alignment = Alignment.left
+        public var suffix = Suffix.tab
+        /// `w:lvlRestart`: the level, counted from 1, that starts this one over when used;
+        /// 0 for never, `nil` for any level above.
+        public var restartLevel: Int?
+        /// `w:isLgl`: every number in the marker is shown in arabic numerals.
+        public var isLegal = false
+        /// The marker's own formatting, over the paragraph's.
+        public var markerStyle: RunStyle?
 
-        public init(format: String, text: String, start: Int = 1, indentLeft: Int? = nil, hanging: Int? = nil) {
+        public init(
+            format: String, text: String, start: Int = 1, indentLeft: Int? = nil, hanging: Int? = nil,
+            firstLine: Int? = nil, alignment: Alignment = .left, suffix: Suffix = .tab, restartLevel: Int? = nil,
+            isLegal: Bool = false, markerStyle: RunStyle? = nil
+        ) {
             self.format = format
             self.text = text
             self.start = start
             self.indentLeft = indentLeft
             self.hanging = hanging
+            self.firstLine = firstLine
+            self.alignment = alignment
+            self.suffix = suffix
+            self.restartLevel = restartLevel
+            self.isLegal = isLegal
+            self.markerStyle = markerStyle
         }
     }
 
@@ -459,6 +487,7 @@ public struct NumberingDefinitions: Equatable, Sendable {
     }
 
     public func level(_ level: Int, of numberingID: Int) -> ListLevel? {
+        if let own = levelOverrides[numberingID]?[level] { return own }
         guard let abstract = instances[numberingID] else { return nil }
         return abstracts[abstract]?[level]
     }
@@ -521,11 +550,13 @@ public struct NumberingDefinitions: Equatable, Sendable {
         instances: [Int: Int] = [:],
         abstracts: [Int: [Int: ListLevel]] = [:],
         overrides: [Int: [Int: Int]] = [:],
+        levelOverrides: [Int: [Int: ListLevel]] = [:],
         added: [AddedList] = []
     ) {
         self.instances = instances
         self.abstracts = abstracts
         self.overrides = overrides
+        self.levelOverrides = levelOverrides
         self.added = added
     }
 }

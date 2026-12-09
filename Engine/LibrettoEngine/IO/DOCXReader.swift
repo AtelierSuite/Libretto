@@ -928,21 +928,22 @@ public enum StyleReader: Sendable {
 
     public static func numbering(from root: XMLElement) -> NumberingDefinitions {
         var result = NumberingDefinitions()
+        // A definition that only names a list style uses the levels of the one that style is defined by.
+        var styleDefinitions: [String: Int] = [:]
+        var styleLinks: [Int: String] = [:]
         for abstract in root.children(named: "abstractNum") {
             guard let id = abstract.attribute("abstractNumId").flatMap({ Int($0) }) else { continue }
             var levels: [Int: NumberingDefinitions.ListLevel] = [:]
-            for level in abstract.children(named: "lvl") {
-                guard let index = level.attribute("ilvl").flatMap({ Int($0) }) else { continue }
-                let ind = level.firstDescendant(atPath: "pPr/ind")
-                levels[index] = NumberingDefinitions.ListLevel(
-                    format: level.firstChild(named: "numFmt")?.attribute("val") ?? "decimal",
-                    text: level.firstChild(named: "lvlText")?.attribute("val") ?? "",
-                    start: level.firstChild(named: "start")?.attribute("val").flatMap { Int($0) } ?? 1,
-                    indentLeft: (ind?.attribute("left") ?? ind?.attribute("start")).flatMap { Int($0) },
-                    hanging: ind?.attribute("hanging").flatMap { Int($0) }
-                )
+            for element in abstract.children(named: "lvl") {
+                guard let index = element.attribute("ilvl").flatMap({ Int($0) }) else { continue }
+                levels[index] = level(from: element)
             }
             result.abstracts[id] = levels
+            if let name = abstract.firstChild(named: "styleLink")?.attribute("val") { styleDefinitions[name] = id }
+            if let name = abstract.firstChild(named: "numStyleLink")?.attribute("val") { styleLinks[id] = name }
+        }
+        for (id, name) in styleLinks where result.abstracts[id]?.isEmpty ?? true {
+            if let definition = styleDefinitions[name] { result.abstracts[id] = result.abstracts[definition] }
         }
         for instance in root.children(named: "num") {
             guard let id = instance.attribute("numId").flatMap({ Int($0) }),
@@ -950,13 +951,42 @@ public enum StyleReader: Sendable {
             else { continue }
             result.instances[id] = abstract
             for override in instance.children(named: "lvlOverride") {
-                guard let level = override.attribute("ilvl").flatMap({ Int($0) }),
-                      let start = override.firstChild(named: "startOverride")?.attribute("val").flatMap({ Int($0) })
-                else { continue }
-                result.overrides[id, default: [:]][level] = start
+                guard let index = override.attribute("ilvl").flatMap({ Int($0) }) else { continue }
+                if let own = override.firstChild(named: "lvl") {
+                    result.levelOverrides[id, default: [:]][index] = level(from: own)
+                }
+                if let start = override.firstChild(named: "startOverride")?.attribute("val").flatMap({ Int($0) }) {
+                    result.overrides[id, default: [:]][index] = start
+                }
             }
         }
         return result
+    }
+
+    private static func level(from element: XMLElement) -> NumberingDefinitions.ListLevel {
+        let ind = element.firstDescendant(atPath: "pPr/ind")
+        var level = NumberingDefinitions.ListLevel(
+            format: element.firstChild(named: "numFmt")?.attribute("val") ?? "decimal",
+            text: element.firstChild(named: "lvlText")?.attribute("val") ?? "",
+            start: element.firstChild(named: "start")?.attribute("val").flatMap { Int($0) } ?? 1,
+            indentLeft: (ind?.attribute("left") ?? ind?.attribute("start")).flatMap { Int($0) },
+            hanging: ind?.attribute("hanging").flatMap { Int($0) }
+        )
+        if level.hanging == nil { level.firstLine = ind?.attribute("firstLine").flatMap { Int($0) } }
+        switch element.firstChild(named: "lvlJc")?.attribute("val") {
+        case "right", "end": level.alignment = .right
+        case "center": level.alignment = .center
+        default: break
+        }
+        level.suffix = element.firstChild(named: "suff")?.attribute("val")
+            .flatMap(NumberingDefinitions.ListLevel.Suffix.init(rawValue:)) ?? .tab
+        level.restartLevel = element.firstChild(named: "lvlRestart")?.attribute("val").flatMap { Int($0) }
+        level.isLegal = PropertyReader.isOn(element.firstChild(named: "isLgl")) ?? false
+        if let rPr = element.firstChild(named: "rPr") {
+            let style = PropertyReader.runStyle(from: rPr)
+            if style != RunStyle() { level.markerStyle = style }
+        }
+        return level
     }
 }
 

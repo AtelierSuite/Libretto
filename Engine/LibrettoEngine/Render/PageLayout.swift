@@ -1560,13 +1560,40 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
         let baseline = location(forGlyphAt: glyph).y
         var attributes = storage.attributes(at: index, effectiveRange: nil)
-        let font = attributes[.font] as? PlatformFont ?? .systemFont(ofSize: 11)
+        var font = attributes[.font] as? PlatformFont ?? .systemFont(ofSize: 11)
         attributes = [.font: font, .foregroundColor: attributes[.foregroundColor] ?? PlatformColor.text]
-        let point = CGPoint(
-            x: origin.x + line.minX + label.indent,
-            y: origin.y + line.minY + baseline - font.ascender
-        )
-        NSAttributedString(string: label.text, attributes: attributes).draw(at: point)
+        if let style = label.style {
+            let box = storage.attribute(.librettoParagraph, at: index, effectiveRange: nil) as? ParagraphBox
+            let resolved = styles.resolvedRunStyle(
+                style, paragraphStyleID: box?.paragraph.properties.styleID ?? styles.defaultParagraphStyleID
+            )
+            // What the marker says of itself, and the text's own look for the rest.
+            let traits = font.fontDescriptor.symbolicTraits
+            var drawn = resolved
+            if style.fontName == nil, style.characterStyleID == nil { drawn.fontName = font.familyName }
+            if style.fontSize == nil, style.characterStyleID == nil { drawn.fontSize = Int((font.pointSize * 2).rounded()) }
+            #if canImport(UIKit)
+            if style.isBold == nil, style.characterStyleID == nil { drawn.isBold = traits.contains(.traitBold) }
+            if style.isItalic == nil, style.characterStyleID == nil { drawn.isItalic = traits.contains(.traitItalic) }
+            #else
+            if style.isBold == nil, style.characterStyleID == nil { drawn.isBold = traits.contains(.bold) }
+            if style.isItalic == nil, style.characterStyleID == nil { drawn.isItalic = traits.contains(.italic) }
+            #endif
+            font = Typography.font(for: drawn, styles: styles)
+            attributes[.font] = font
+            if let hex = style.colorHex ?? (style.characterStyleID != nil ? resolved.colorHex : nil) {
+                attributes[.foregroundColor] = AdaptiveColor.platformTextColor(hex: hex, on: nil, for: scheme)
+                    ?? attributes[.foregroundColor]
+            }
+        }
+        let text = NSAttributedString(string: label.text, attributes: attributes)
+        var x = origin.x + line.minX + label.indent
+        switch label.alignment {
+        case .left: break
+        case .center: x -= text.size().width / 2
+        case .right: x -= text.size().width
+        }
+        text.draw(at: CGPoint(x: x, y: origin.y + line.minY + baseline - font.ascender))
     }
 }
 #endif

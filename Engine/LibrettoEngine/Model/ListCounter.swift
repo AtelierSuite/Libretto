@@ -38,8 +38,12 @@ public struct ListCounter: Sendable {
             }
         }
         counts[list.level] = (counts[list.level] ?? (level.start - 1)) + 1
-        // Moving up a level starts the levels below it over.
-        for deeper in counts.keys where deeper > list.level { counts[deeper] = nil }
+        // Moving up a level starts the levels below it over, unless they say which level does.
+        for deeper in counts.keys where deeper > list.level {
+            if let restart = numbering.level(deeper, of: list.numberingID)?.restartLevel,
+               restart == 0 || list.level >= restart { continue }
+            counts[deeper] = nil
+        }
         counters[abstract] = counts
 
         if level.format == "bullet" { return Self.bullet(level.text) }
@@ -52,7 +56,7 @@ public struct ListCounter: Sendable {
             let start = format?.start ?? 1
             let value = counts[index] ?? start
             result = result.replacingOccurrences(
-                of: placeholder, with: Self.format(value, as: format?.format ?? "decimal")
+                of: placeholder, with: Self.format(value, as: level.isLegal ? "decimal" : format?.format ?? "decimal")
             )
         }
         return result

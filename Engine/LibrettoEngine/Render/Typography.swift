@@ -406,7 +406,8 @@ public enum Typography: Sendable {
         // A list level's indentation sits between the style's and the paragraph's own.
         let level = listReference(resolved).flatMap { context.numbering.level($0.level, of: $0.numberingID) }
         let left = direct.indentLeft ?? level?.indentLeft ?? resolved.indentLeft ?? 0
-        let firstLine = direct.indentFirstLine ?? level.flatMap { $0.hanging.map { -$0 } } ?? resolved.indentFirstLine ?? 0
+        let firstLine = direct.indentFirstLine ?? level.flatMap { $0.hanging.map { -$0 } ?? $0.firstLine }
+            ?? resolved.indentFirstLine ?? 0
         return Indents(
             left: CGFloat(left) / 20, right: CGFloat(resolved.indentRight ?? 0) / 20,
             firstLine: CGFloat(firstLine) / 20
@@ -485,8 +486,48 @@ public struct ListLabeler: Sendable {
         guard let text = counter.label(for: direct) else { return nil }
         let resolved = Typography.resolvedParagraph(direct, context: context)
         let indents = Typography.indents(direct: direct, resolved: resolved, context: context)
-        return ListLabelBox(text: text, indent: max(0, indents.left + indents.firstLine))
+        let position = max(0, indents.left + indents.firstLine)
+        guard let level = Typography.listReference(resolved).flatMap({ context.numbering.level($0.level, of: $0.numberingID) })
+        else { return ListLabelBox(text: text, indent: position) }
+
+        var style = level.markerStyle
+        // A bullet from a symbol font is drawn as the character it looks like, which that font lacks.
+        if let name = style?.fontName, Self.symbolFonts.contains(where: { name.lowercased().hasPrefix($0) }) {
+            style?.fontName = nil
+        }
+        if style == RunStyle() { style = nil }
+        let font = Typography.font(
+            for: context.styles.resolvedRunStyle(
+                style ?? RunStyle(), paragraphStyleID: direct.styleID ?? context.styles.defaultParagraphStyleID
+            ),
+            styles: context.styles
+        )
+        let width = (text as NSString).size(withAttributes: [.font: font]).width
+        let start: CGFloat
+        switch level.alignment {
+        case .left: start = position
+        case .center: start = position - width / 2
+        case .right: start = position - width
+        }
+        let end = start + width
+        var textStart: CGFloat?
+        switch level.suffix {
+        case .tab:
+            // The text starts at the indent, or past a marker that reaches it, at the next tab stop.
+            if end > indents.left - 0.5 {
+                let stops = (resolved.tabStops ?? []).map { CGFloat($0.position) / 20 }.filter { $0 > end + 0.5 }
+                let interval = max(context.defaultTabInterval, 1)
+                textStart = min(stops.min() ?? .greatestFiniteMagnitude, (floor((end + 0.5) / interval) + 1) * interval)
+            }
+        case .space:
+            textStart = end + (" " as NSString).size(withAttributes: [.font: font]).width
+        case .nothing:
+            textStart = end
+        }
+        return ListLabelBox(text: text, indent: position, alignment: level.alignment, textStart: textStart, style: style)
     }
+
+    private static let symbolFonts = ["symbol", "wingdings", "webdings"]
 
     public static func bullet(_ text: String) -> String { ListCounter.bullet(text) }
 
