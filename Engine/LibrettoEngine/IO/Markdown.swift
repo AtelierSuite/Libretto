@@ -385,6 +385,12 @@ public enum MarkdownReader: Sendable {
 
     public static func document(from text: String) -> WordDocument {
         var document = WordDocument()
+        // Word's Quote style is centred; a Markdown quote keeps to the left.
+        if let id = document.styles.styleID(for: .quote) {
+            document.styles.styles[id]?.paragraphProperties.alignment = nil
+            document.styles.styles[id]?.paragraphProperties.indentRight = nil
+            document.styles.styles[id]?.paragraphProperties.indentLeft = 360
+        }
         var parser = Parser(numbering: document.numbering)
         parser.parse(text.components(separatedBy: "\n"))
         let pageSetup = document.pageSetup

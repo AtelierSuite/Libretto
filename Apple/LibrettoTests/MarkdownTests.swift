@@ -97,6 +97,8 @@ struct MarkdownTests {
         #expect(paragraphs.map(\.plainText) == ["Title", "Some text\non two lines.", "Quoted", "One", "Nested", "First"])
         #expect(paragraphs[0].properties.styleID == "Heading1")
         #expect(paragraphs[2].properties.styleID == "Quote")
+        #expect(document.styles.styles["Quote"]?.paragraphProperties.alignment == nil)
+        #expect(document.styles.styles["Quote"]?.paragraphProperties.indentLeft == 360)
         #expect(paragraphs[3].properties.list?.level == 0)
         #expect(paragraphs[4].properties.list?.level == 1)
         #expect(paragraphs[4].properties.list?.numberingID == paragraphs[3].properties.list?.numberingID)
