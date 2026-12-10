@@ -91,6 +91,15 @@ final class DocumentHistory {
         refresh()
     }
 
+    /// Steps from before a change of form, such as Markdown to rich text, would put the old form back.
+    func convert(to document: WordDocument) {
+        restoring = document
+        write(document)
+        undoManager?.removeAllActions()
+        lastScope = nil
+        refresh()
+    }
+
     func undo() {
         guard let undoManager, undoManager.canUndo else { return }
         undoManager.undo()

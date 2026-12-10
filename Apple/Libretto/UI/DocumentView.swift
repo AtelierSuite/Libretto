@@ -288,12 +288,12 @@ struct DocumentView: View {
         if mode == .richText {
             let (rich, kept) = MarkdownEditing.richText(from: document.document)
             document.markdownKept = kept
-            document.document = rich
+            history.convert(to: rich)
             isPreviewingMarkdown = false
             setMode(.page)
         } else {
             if !isCode {
-                document.document = MarkdownEditing.source(from: document.document, kept: document.markdownKept)
+                history.convert(to: MarkdownEditing.source(from: document.document, kept: document.markdownKept))
             }
             isPreviewingMarkdown = mode == .preview
         }
