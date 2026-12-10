@@ -304,19 +304,23 @@ struct DocumentView: View {
     private var markdownModePicker: some View {
         if document.isMarkdown {
             Menu {
-                Picker(selection: Binding(get: { markdownMode }, set: { setMarkdownMode($0) })) {
-                    ForEach(MarkdownMode.allCases) { mode in
-                        Label(mode.label, systemImage: mode.symbolName).tag(mode)
-                    }
-                } label: {
-                    Text("Markdown.Mode")
-                }
-                .pickerStyle(.inline)
+                markdownModeChoices
             } label: {
                 Label("Markdown.Mode", systemImage: markdownMode.symbolName)
             }
             .accessibilityIdentifier("markdownMode")
         }
+    }
+
+    private var markdownModeChoices: some View {
+        Picker(selection: Binding(get: { markdownMode }, set: { setMarkdownMode($0) })) {
+            ForEach(MarkdownMode.allCases) { mode in
+                Label(mode.label, systemImage: mode.symbolName).tag(mode)
+            }
+        } label: {
+            Text("Markdown.Mode")
+        }
+        .pickerStyle(.inline)
     }
 
     /// Opens a panel, on the pages, where panels act on the selection.
@@ -395,23 +399,23 @@ struct DocumentView: View {
     /// On iPad the everyday actions sit in the bar and the rest in the "…"
     /// menu. A phone has room only for undo and redo, so everything else is
     /// gathered into the menu. A menu of its own rather than secondary
-    /// actions, which iPad would spread across the bar.
+    /// actions, which iPad would spread across the bar. Pinned trailing so
+    /// the bar never folds Redo into an overflow menu.
     @ToolbarContentBuilder
     private var navigationToolbar: some ToolbarContent {
         if horizontalSizeClass == .regular {
             if document.isMarkdown {
-                ToolbarItem(placement: .primaryAction) { markdownModePicker }
-                ToolbarSpacer(.fixed, placement: .primaryAction)
+                ToolbarItem(placement: .topBarTrailing) { markdownModePicker }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
-            ToolbarItemGroup(placement: .primaryAction) { editButtons }
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-            ToolbarItemGroup(placement: .primaryAction) { undoButtons }
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-            ToolbarItem(placement: .primaryAction) { findButton }
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-            ToolbarItem(placement: .primaryAction) { shareButton }
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .topBarTrailing) { editButtons }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItemGroup(placement: .topBarTrailing) { undoButtons }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarTrailing) { findButton }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                shareButton
                 moreMenu {
                     panelButtons
                     viewModePicker
@@ -420,19 +424,14 @@ struct DocumentView: View {
                 }
             }
         } else {
-            if document.isMarkdown {
-                ToolbarItem(placement: .primaryAction) { markdownModePicker }
-            }
-            ToolbarItemGroup(placement: .primaryAction) { undoButtons }
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .topBarTrailing) { undoButtons }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarTrailing) {
                 moreMenu {
-                    Section { editButtons }
-                    Section {
-                        Button("Toolbar.Undo", systemImage: "arrow.uturn.backward", action: undo)
-                            .disabled(!history.canUndo)
-                        Button("Toolbar.Redo", systemImage: "arrow.uturn.forward") { history.redo() }
-                            .disabled(!history.canRedo)
+                    if document.isMarkdown {
+                        markdownModeChoices
                     }
+                    Section { editButtons }
                     Section { findButton }
                     Section {
                         shareButton
