@@ -54,6 +54,14 @@ final class Document: NSDocument {
         })
     }
 
+    /// Fills a new, untitled document before its window opens, named as it will first be saved.
+    func start(with content: WordDocument, named name: String) {
+        self.content = content
+        fontSubstitutions = Typography.fontSubstitutions(in: content)
+        convertedName = name
+        updateChangeCount(.changeDone)
+    }
+
     /// Takes a change the editor made, for undo to put back.
     func apply(_ new: WordDocument, scope: EditScope) {
         let old = content
