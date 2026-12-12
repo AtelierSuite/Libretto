@@ -273,6 +273,7 @@ enum DocumentLibrary {
             save(all, dropping: renamed)
             return true
         }
+        if changed { LibrettoShortcuts.updateAppShortcutParameters() }
         return changed
     }
 

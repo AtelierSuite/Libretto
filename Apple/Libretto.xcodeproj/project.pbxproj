@@ -89,9 +89,12 @@
 		A1F00000000000000000000F /* Exceptions for "Libretto" folder in "Libretto for Mac" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Automation/AppShortcuts.xcstrings,
 				Automation/DocumentAutomation.swift,
+				Automation/DocumentIntents.swift,
 				Automation/DocumentLibrary.swift,
 				Automation/Intents.xcstrings,
+				Automation/LibrettoShortcuts.swift,
 				Support/AppIcon.icon,
 				Support/Assets.xcassets,
 			);
