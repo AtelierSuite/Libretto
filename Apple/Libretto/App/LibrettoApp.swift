@@ -9,6 +9,7 @@ struct LibrettoApp: App {
                 document: configuration.$document, fileName: configuration.fileURL?.lastPathComponent,
                 isEditable: configuration.isEditable
             )
+            .documentOnScreen(configuration.document.document, at: configuration.fileURL)
         }
 
         DocumentGroupLaunchScene(Text(verbatim: "")) {

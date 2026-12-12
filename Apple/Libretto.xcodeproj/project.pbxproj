@@ -90,6 +90,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Automation/DocumentAutomation.swift,
+				Automation/DocumentLibrary.swift,
 				Automation/Intents.xcstrings,
 				Support/AppIcon.icon,
 				Support/Assets.xcassets,

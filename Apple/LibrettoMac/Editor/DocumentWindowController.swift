@@ -1,3 +1,4 @@
+import AppIntents
 import AppKit
 import LibrettoEngine
 import SwiftUI
@@ -15,6 +16,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     private let inspector: InspectorViewController
     private let splitViewController = NSSplitViewController()
     private var stateObserver: NSObjectProtocol?
+    private var resignObserver: NSObjectProtocol?
     private var markdownPreview: MarkdownPreview?
     /// Whether a Markdown file's source is shown as it reads.
     private var isPreviewingMarkdown = false
@@ -84,7 +86,28 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
                 // Nothing in the inspector applies to source code.
                 DispatchQueue.main.async { [weak self] in self?.setInspectorShown(false) }
             }
+            if #available(macOS 27.3, *), document != nil {
+                if resignObserver == nil {
+                    resignObserver = NotificationCenter.default.addObserver(
+                        forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+                    ) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.rememberDocument(isCurrent: nil) }
+                    }
+                }
+                rememberDocument(isCurrent: nil)
+            }
         }
+    }
+
+    /// Siri takes the document in front as the one a request is about, and
+    /// finds the others by name, heading or content. They're read when a
+    /// document opens, closes, or Libretto goes to the background.
+    @available(macOS 27.3, *)
+    private func rememberDocument(isCurrent: Bool?) {
+        guard let libretto, let url = libretto.fileURL else { return }
+        libretto.flushEditor?()
+        window?.contentView?.appEntityIdentifier = DocumentLibrary.entityIdentifier(for: url)
+        DocumentLibrary.remember(libretto.content, at: url, isCurrent: isCurrent)
     }
 
     // MARK: - Editors
@@ -690,6 +713,18 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     func windowDidBecomeKey(_ notification: Notification) {
         updateToolbarState()
+        if #available(macOS 27.3, *), let url = libretto?.fileURL {
+            window?.contentView?.appEntityIdentifier = DocumentLibrary.entityIdentifier(for: url)
+            DocumentLibrary.makeCurrent(url)
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if #available(macOS 27.3, *) { rememberDocument(isCurrent: false) }
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        if #available(macOS 27.3, *), let url = libretto?.fileURL { DocumentLibrary.resignCurrent(url) }
     }
 }
 
