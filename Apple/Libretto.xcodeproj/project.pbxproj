@@ -97,6 +97,7 @@
 				Automation/LibrettoShortcuts.swift,
 				Support/AppIcon.icon,
 				Support/Assets.xcassets,
+				Support/Skills.skillsbundle,
 			);
 			target = A1F000000000000000000001 /* Libretto for Mac */;
 		};
