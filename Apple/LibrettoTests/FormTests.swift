@@ -64,3 +64,44 @@ struct FormTests {
         #expect(reopened.allParagraphs.map(\.plainText) == ["ABC", "☒", "B"])
     }
 }
+
+extension FormTests {
+    @Test func repeatSections() throws {
+        let body = """
+          <w:sdt xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">
+          <w:sdtPr><w:alias w:val="People"/><w15:repeatingSection/></w:sdtPr>
+          <w:sdtContent><w:sdt><w:sdtPr><w:id w:val="10"/><w15:repeatingSectionItem/></w:sdtPr>
+          <w:sdtContent><w:p><w:r><w:t>Name</w:t></w:r>
+          <w:sdt><w:sdtPr><w:alias w:val="Person"/><w:id w:val="11"/><w:text/></w:sdtPr>
+          <w:sdtContent><w:r><w:t>Ada</w:t></w:r></w:sdtContent></w:sdt>
+          </w:p></w:sdtContent></w:sdt></w:sdtContent></w:sdt>
+          """
+        func read(_ xml: String) throws -> WordDocument {
+            try DOCXReader.document(fromParts: Fixtures.parts(body: xml, settings: "<w:documentProtection w:edit=\"forms\" w:enforcement=\"1\"/>"))
+        }
+        var doc = try read(body)
+        let count = try #require(doc.formFields.first?.id)
+        #expect(doc.formFields.map(\.value) == ["1", "Ada"])
+        #expect(doc.fillForm(count, value: "0") == false)
+        #expect(doc.fillForm(count, value: "2000000000") == false)
+        let original = doc
+        try #require(doc.fillForm(count, value: "2") == true)
+        #expect(original.permits(doc, edit: .form(count, "2")))
+        #expect(doc.formFields.map(\.value) == ["2", "Ada", ""])
+        let name = try #require(doc.formFields.last?.id)
+        try #require(doc.fillForm(name, value: "Jo & Li") == true)
+        let saved = try Fixtures.written(doc)
+        #expect(Fixtures.text(saved, "word/document.xml").components(separatedBy: "w:val=\"11\"").count == 2)
+        doc = try DOCXReader.document(fromParts: saved)
+        #expect(doc.formFields.map(\.value) == ["2", "Ada", "Jo & Li"])
+        let remove = try #require(doc.formFields.first?.id)
+        #expect(doc.fillForm(remove, value: "1") == true)
+        #expect(doc.formFields.map(\.value) == ["1", "Ada"])
+        let fixed = try read(body.replacingOccurrences(of: "<w15:repeatingSection/>", with:
+            "<w15:repeatingSection><w15:doNotAllowInsertDeleteSection/></w15:repeatingSection>"))
+        #expect(fixed.formFields.map(\.locked) == [true, false])
+        let locked = try read(body.replacingOccurrences(of: "<w15:repeatingSection/>", with:
+            "<w:lock w:val=\"contentLocked\"/><w15:repeatingSection/>"))
+        #expect(locked.formFields.map(\.locked) == [true, true])
+    }
+}

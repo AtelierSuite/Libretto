@@ -88,7 +88,7 @@ private struct FormScan {
             case .table(let table):
                 for row in table.rows { for cell in row.cells { read(cell.blocks) } }
             case .preserved(let kept) where kept.kind == .contentControl:
-                add(kept.xml, display: kept.displayText, id: kept.id, index: 0)
+                add(kept.xml, display: kept.displayText, id: kept.id, index: 0, blockControl: true)
             case .paragraph(let paragraph):
                 let runs = paragraph.inlines
                 var hasLegacy = false
@@ -114,16 +114,60 @@ private struct FormScan {
         }
     }
 
-    mutating func add(_ xml: String, display: String, id: UUID, index: Int, legacy: Fields.Located? = nil, locked: Bool = false) {
+    mutating func add(_ xml: String, display: String, id: UUID, index: Int, legacy: Fields.Located? = nil,
+                      locked: Bool = false, blockControl: Bool = false) {
         let bindings = DOCXPatcher.namespaceBindings(for: xml)
-        guard let root = XMLLite.fragment(xml, namespaces: bindings),
-              let properties = root.firstChild(named: legacy == nil ? "sdtPr" : "ffData") else { return }
+        guard let outer = XMLLite.fragment(xml, namespaces: bindings) else { return }
+        let base = "\(id.uuidString)/\(index)/\(xml.hashValue)"
+        func visit(_ root: XMLElement, _ key: String, _ title: String, _ inheritedLock: Bool) {
+            guard let properties = root.firstChild(named: "sdtPr"), let content = root.firstChild(named: "sdtContent") else { return }
+            let restricted = inheritedLock || FormTarget.locked(properties)
+            var prefix = title
+            if let repeatInfo = properties.firstChild(named: "repeatingSection") {
+                let items = content.children
+                let name = properties.firstChild(named: "alias")?.attribute("val")
+                    ?? repeatInfo.firstChild(named: "sectionTitle")?.attribute("val")
+                    ?? properties.firstChild(named: "tag")?.attribute("val") ?? "№ \(fields.count + 1)"
+                prefix += name + " · "
+                let label = String(localized: "Forms.ItemCount", bundle: .engine)
+                let fixed = PropertyReader.isOn(repeatInfo.firstChild(named: "doNotAllowInsertDeleteSection")) == true
+                let disabled = restricted || fixed || !FormTarget.canResize(items)
+                fields.append(WordFormField(id: key, title: prefix + label, kind: .number,
+                                            value: String(items.count), locked: disabled))
+                targets[key] = FormTarget(block: id, index: index, legacy: nil, root: root, outer: outer,
+                                          properties: properties, bindings: bindings)
+            }
+            var nested: [XMLElement] = []
+            func collect(_ node: XMLElement) {
+                for child in node.children {
+                    if child.name == "sdt" { nested.append(child) }
+                    else if ["p", "tbl", "tr", "tc", "hyperlink"].contains(child.name) { collect(child) }
+                }
+            }
+            collect(content)
+            if nested.isEmpty {
+                register(root, outer: outer, properties: properties, bindings: bindings, id: id, index: index,
+                         key: key, display: root === outer ? display : HeaderFooterReader.plainText(of: content),
+                         legacy: nil, locked: restricted, prefix: prefix)
+            } else {
+                for (offset, child) in nested.enumerated() {
+                    let number = properties.firstChild(named: "repeatingSection") == nil ? "" : "\(offset + 1) · "
+                    visit(child, key + "/\(offset)", prefix + number, restricted)
+                }
+            }
+        }
+        if blockControl { visit(outer, base, "", locked); return }
+        guard let properties = outer.firstChild(named: legacy == nil ? "sdtPr" : "ffData") else { return }
+        register(outer, outer: outer, properties: properties, bindings: bindings, id: id, index: index,
+                 key: base, display: display, legacy: legacy, locked: locked, prefix: "")
+    }
+
+    mutating func register(_ root: XMLElement, outer: XMLElement, properties: XMLElement, bindings: [String: String],
+                           id: UUID, index: Int, key: String, display: String, legacy: Fields.Located?, locked: Bool, prefix: String) {
         func value(_ name: String) -> String? { properties.firstChild(named: name)?.attribute("val") }
         let title = value("alias") ?? value("tag") ?? value("name") ?? "№ \(fields.count + 1)"
-        let key = "\(id.uuidString)/\(index)/\(xml.hashValue)"
-        var field = WordFormField(id: key, title: title, kind: .text, value: display)
-        field.locked = locked || ["contentLocked", "sdtContentLocked"].contains(value("lock") ?? "")
-            || properties.firstChild(named: "dataBinding") != nil || PropertyReader.isOn(properties.firstChild(named: "enabled")) == false
+        var field = WordFormField(id: key, title: prefix + title, kind: .text, value: display)
+        field.locked = locked || FormTarget.locked(properties)
         if let box = properties.firstChild(named: "checkbox") ?? properties.firstChild(named: "checkBox") {
             field.kind = .checkbox
             field.value = PropertyReader.isOn(box.firstChild(named: "checked") ?? box.firstChild(named: "default")) == true ? "1" : "0"
@@ -155,7 +199,7 @@ private struct FormScan {
             if !FormTarget.simple(content) { field.locked = true }
         }
         fields.append(field)
-        targets[key] = FormTarget(block: id, index: index, legacy: legacy, root: root, properties: properties, bindings: bindings)
+        targets[key] = FormTarget(block: id, index: index, legacy: legacy, root: root, outer: outer, properties: properties, bindings: bindings)
     }
 }
 
@@ -164,12 +208,70 @@ private struct FormTarget {
     let index: Int
     let legacy: Fields.Located?
     let root: XMLElement
+    let outer: XMLElement
     let properties: XMLElement
     let bindings: [String: String]
 
     struct Answer {
         var raw: String
         var display: String
+    }
+
+    static func locked(_ properties: XMLElement) -> Bool {
+        ["contentLocked", "sdtContentLocked"].contains(properties.firstChild(named: "lock")?.attribute("val") ?? "")
+            || properties.firstChild(named: "dataBinding") != nil
+            || PropertyReader.isOn(properties.firstChild(named: "enabled")) == false
+    }
+
+    static func canResize(_ items: [XMLElement]) -> Bool {
+        func safe(_ node: XMLElement) -> Bool {
+            switch node.name {
+            case "sdtPr":
+                return !locked(node) && node.firstChild(named: "lock") == nil
+                    && !node.children.contains { ["repeatingSection", "picture", "group", "docPartObj", "docPartList"].contains($0.name) }
+            case "rPr", "sdtEndPr", "t", "tab", "br": return true
+            case "pPr": return node.firstChild(named: "sectPr") == nil && node.firstChild(named: "pPrChange") == nil
+            case "sdt", "sdtContent", "p", "r": return node.children.allSatisfy(safe)
+            default: return false
+            }
+        }
+        return !items.isEmpty && items.allSatisfy {
+            $0.name == "sdt" && $0.firstDescendant(atPath: "sdtPr/repeatingSectionItem") != nil
+                && $0.firstChild(named: "sdtContent") != nil && safe($0)
+        }
+    }
+
+    private func resize(_ content: XMLElement, count: Int) -> String? {
+        let items = content.children
+        guard count > 0, Self.canResize(items), let last = items.last else { return nil }
+        if count < items.count {
+            for item in items.dropFirst(count) { content.removeChild(item) }
+        } else if count > items.count {
+            guard count - items.count <= 100, let xml = XMLLite.serialize(last),
+                  xml.utf8.count <= 4_194_304 / (count - items.count) else { return nil }
+            func prepare(_ node: XMLElement) {
+                if node.name == "sdtPr" { node.children(named: "id").forEach(node.removeChild) }
+                if node.name == "p" {
+                    node.setAttribute("paraId", nil)
+                    node.setAttribute("textId", nil)
+                }
+                if node.name == "sdt", let props = node.firstChild(named: "sdtPr"),
+                   props.firstChild(named: "text") != nil || props.firstChild(named: "richText") != nil,
+                   let body = node.firstChild(named: "sdtContent"), Self.simple(body),
+                   props.firstChild(named: "showingPlcHdr") == nil {
+                    for run in (body.firstChild(named: "p") ?? body).children(named: "r") {
+                        for text in run.children(named: "t") { text.setText("") }
+                    }
+                }
+                node.children.forEach(prepare)
+            }
+            for _ in items.count..<count {
+                guard let copy = XMLLite.fragment(xml, namespaces: bindings) else { return nil }
+                prepare(copy)
+                content.insertChild(copy, at: content.children.count)
+            }
+        }
+        return serialize()
     }
 
     static func simple(_ content: XMLElement) -> Bool {
@@ -233,6 +335,10 @@ private struct FormTarget {
 
     func controlXML(_ answer: Answer, field: WordFormField) -> String? {
         guard let content = root.firstChild(named: "sdtContent") else { return nil }
+        if properties.firstChild(named: "repeatingSection") != nil {
+            guard let count = Int(answer.raw) else { return nil }
+            return resize(content, count: count)
+        }
         if let box = properties.firstChild(named: "checkbox") {
             let prefix = box.qualifiedName.split(separator: ":").dropLast().first.map { String($0) + ":" } ?? ""
             box.children(named: "checked").forEach(box.removeChild)
@@ -258,6 +364,6 @@ private struct FormTarget {
     }
 
     private func serialize() -> String? {
-        XMLLite.serialize(root, inheritedNamespaces: bindings)
+        XMLLite.serialize(outer, inheritedNamespaces: bindings)
     }
 }

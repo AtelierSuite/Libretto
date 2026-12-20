@@ -353,6 +353,26 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("adds, edits and removes a repeating form item across undo and reopen", () => {
+  const name = "Repeating.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const fields = () => call("info").result.forms.filter(field => !field.id.startsWith("property/"));
+  const values = () => fields().map(f => f.value);
+  const fill = (index, value) => call("fillForm", { id: fields()[index].id, value });
+  assert.deepEqual(values(), ["1", "Ada"]);
+  fill(0, "2");
+  assert.deepEqual(values(), ["2", "Ada", ""]);
+  fill(2, "Jo & Li");
+  call("undo");
+  assert.deepEqual(values(), ["2", "Ada", ""]);
+  call("redo");
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(values(), ["2", "Ada", "Jo & Li"]);
+  fill(0, "1");
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(values(), ["1", "Ada"]);
+});
+
 test("edits Word metadata and preserves it when saving with a reviewer name", () => {
   const name = "Metadata.docx";
   call("new", { name });
