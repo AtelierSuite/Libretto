@@ -40,6 +40,30 @@ struct FormTests {
         #expect(!xml.contains("showingPlcHdr") && xml.contains("<w:b"))
     }
 
+    @Test func pictureControls() throws {
+        let graphic = DrawingWriter.pictureGraphic(relationshipID: "rId8", id: 1)
+        let run = """
+            <w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+            <wp:inline><wp:extent cx="914400" cy="457200"/>\(graphic)</wp:inline></w:drawing></w:r>
+            """
+        let body = [run, run + run].map {
+            "<w:p><w:sdt><w:sdtPr><w:picture/><w:showingPlcHdr/></w:sdtPr><w:sdtContent>\($0)</w:sdtContent></w:sdt></w:p>"
+        }.joined()
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let fields = document.formFields
+        try #require(fields.map(\.locked) == [false, true])
+        let value = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgmMYAAAEwAJd8UM2mAAAAAElFTkSuQmCC"
+        #expect(document.fillForm(fields[0].id, value: value) == true)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        guard case .paragraph(let paragraph) = saved.body.first else { Issue.record("Missing paragraph"); return }
+        let image = try #require(paragraph.inlines.first?.displayImage)
+        #expect(image.width == 72 && image.height == 36)
+        #expect(saved.package.data(forRelationship: image.relationshipID) == Data(base64Encoded: value))
+        #expect(DOCXWriter.documentXML(saved).components(separatedBy: "showingPlcHdr").count == 2)
+    }
+
     @Test func protectedControls() throws {
         let body = control("<w:lock w:val=\"contentLocked\"/>") + control("<w:dataBinding w:xpath=\"/a\"/>")
         var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))

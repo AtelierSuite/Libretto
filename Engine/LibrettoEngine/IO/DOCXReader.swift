@@ -361,6 +361,11 @@ private final class ReadContext {
             return token(child, display: HeaderFooterReader.plainText(of: child), hyperlink: link, revision: revision, drawsRuns: true)
         case "sdt":
             report.insert(.contentControls)
+            if let picture = formPicture(child) {
+                var result = token(child, display: "\u{FFFC}", hyperlink: hyperlink, revision: revision)
+                if !result.isEmpty { result[0].displayImage = picture }
+                return result
+            }
             var display = HeaderFooterReader.plainText(of: child)
             if display.isEmpty, let box = child.firstDescendant(atPath: "sdtPr/checkbox") {
                 let checked = PropertyReader.isOn(box.firstChild(named: "checked")) == true
@@ -573,6 +578,13 @@ private final class ReadContext {
             }
         }
         return result
+    }
+
+    func formPicture(_ control: XMLElement) -> InlineImage? {
+        guard control.firstDescendant(atPath: "sdtPr/picture") != nil,
+              let content = control.firstChild(named: "sdtContent"),
+              let drawing = firstDescendant(named: "drawing", in: content) else { return nil }
+        return image(from: drawing)
     }
 
     private func image(from drawing: XMLElement) -> InlineImage? {
@@ -2052,11 +2064,21 @@ extension DOCXReader {
         return context.table(from: root)
     }
 
-    static func formContent(_ xml: String, package: DocumentPackage, styles: StyleSheet) -> PreservedBlock? {
+    private static func formElement(_ xml: String, package: DocumentPackage, styles: StyleSheet) -> (ReadContext, XMLElement)? {
         let bindings = DOCXPatcher.namespaceBindings(for: xml).merging(package.namespaces) { _, actual in actual }
         guard let element = XMLLite.fragment(xml, namespaces: bindings) else { return nil }
         let context = ReadContext(namespaces: bindings, relationships: package.relationships, styles: styles,
                                   drawings: .init(parts: package.parts, relationships: package.relationships, documentPath: package.documentPath))
+        return (context, element)
+    }
+
+    static func formPicture(_ xml: String, package: DocumentPackage, styles: StyleSheet) -> InlineImage? {
+        guard let (context, element) = formElement(xml, package: package, styles: styles) else { return nil }
+        return context.formPicture(element)
+    }
+
+    static func formContent(_ xml: String, package: DocumentPackage, styles: StyleSheet) -> PreservedBlock? {
+        guard let (context, element) = formElement(xml, package: package, styles: styles) else { return nil }
         guard case .preserved(let block) = context.blocks(from: [element]).blocks.first else { return nil }
         return block
     }

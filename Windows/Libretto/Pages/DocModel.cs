@@ -893,7 +893,9 @@ public sealed class DocModel
                 return table;
             case "x":
                 var preserved = new Preserved { Id = id, Container = container, Cell = cell };
-                preserved.Shown.Runs.Add(new Run { Text = e.GetProperty("t").GetString() ?? "", Style = DefaultRun });
+                preserved.Shown.Runs.Add(e.TryGetProperty("picture", out var image)
+                    ? new Run { Kind = RunKind.Image, Picture = Picture.Parse(image), Style = DefaultRun }
+                    : new Run { Text = e.GetProperty("t").GetString() ?? "", Style = DefaultRun });
                 preserved.Shown.Look = DefaultParagraph;
                 return preserved;
             default:

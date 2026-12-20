@@ -85,6 +85,11 @@ struct WebRenderer {
         case .table(let table):
             return self.table(table)
         case .preserved(let preserved):
+            if preserved.kind == .contentControl, preserved.content.count == 1,
+               case .paragraph(let paragraph) = preserved.content[0], paragraph.inlines.count == 1,
+               case .image(let image) = paragraph.inlines[0].content {
+                return ["k": "x", "id": preserved.id.uuidString, "t": preserved.displayText, "picture": picture(image)]
+            }
             return [
                 "k": "x", "id": preserved.id.uuidString,
                 "t": preserved.displayText.isEmpty
@@ -162,6 +167,9 @@ struct WebRenderer {
                 run["k"] = "tok"
                 run["note"] = true
                 run["t"] = Self.display(of: inline, noteNumbers: noteNumbers)
+            case .paragraphChild where inline.displayImage != nil:
+                run["k"] = "img"
+                if let image = inline.displayImage { run.merge(picture(image)) { _, new in new } }
             case .paragraphChild(let xml, _) where Self.isEquation(xml):
                 // An equation reads as its linear form, as the equation panel edits it.
                 run["k"] = "tok"

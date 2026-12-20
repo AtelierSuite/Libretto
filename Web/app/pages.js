@@ -172,7 +172,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       kept.dataset.id = block.id;
       kept.setAttribute(KIND, "x");
       kept.contentEditable = "false";
-      kept.textContent = block.t;
+      if (block.picture) kept.append(this.picture(block.picture));
+      else kept.textContent = block.t;
       return kept;
     }
     return this.paragraph(block);

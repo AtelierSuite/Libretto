@@ -1,5 +1,6 @@
 import LibrettoEngine
 import SwiftUI
+import PhotosUI
 
 /// Tracked changes: recording them, stepping through them, and accepting or
 /// rejecting them one at a time or all at once.
@@ -144,12 +145,27 @@ struct ReviewPanel: View {
 private struct FormAnswer: View {
     let field: WordFormField
     let apply: (String) -> Bool
+    @State private var picture: PhotosPickerItem?
     @State private var draft = ""
     @State private var invalid = false
 
     var body: some View {
         Group {
             switch field.kind {
+            case .picture:
+                PhotosPicker(selection: $picture, matching: .images, preferredItemEncoding: .compatible) {
+                    Label(field.title, systemImage: "photo")
+                }
+                .onChange(of: picture) { _, item in
+                    guard let item else { return }
+                    Task {
+                        defer { picture = nil }
+                        guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data),
+                              let bytes = data.starts(with: [137, 80, 78, 71]) || data.starts(with: [255, 216])
+                                ? data : image.pngData() else { invalid = true; return }
+                        invalid = !apply(bytes.base64EncodedString())
+                    }
+                }
             case .checkbox:
                 Toggle(field.title, isOn: Binding(get: { field.value == "1" }, set: { invalid = !apply($0 ? "1" : "0") }))
             case .list:

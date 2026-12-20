@@ -756,7 +756,7 @@ public sealed partial class PageView
         return cell == null ? Task.CompletedTask : Command("table", new JsonObject { ["op"] = operation, ["cell"] = cell, ["endCell"] = anchor.Paragraph.Cell?.Id }, selection: false);
     }
 
-    public async Task InsertPicture(byte[] bytes)
+    public async Task InsertPicture(byte[] bytes, string? form = null)
     {
         if (doc == null || busy || IsCode) return;
         double width = 200, height = 150;
@@ -776,6 +776,11 @@ public sealed partial class PageView
         catch
         {
             Failed?.Invoke(Loc.T("Alert.Picture.Failed"));
+            return;
+        }
+        if (form != null)
+        {
+            await FillForm(form, Convert.ToBase64String(bytes));
             return;
         }
         SettleComposition();

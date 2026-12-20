@@ -315,16 +315,17 @@ public sealed partial class MainWindow
         await view.InsertTable((int)Math.Clamp(double.IsNaN(rows.Value) ? 3 : rows.Value, 1, 100), (int)Math.Clamp(double.IsNaN(columns.Value) ? 3 : columns.Value, 1, 20));
     }
 
-    async Task InsertPicture()
+    internal async Task InsertPicture(string? form = null)
     {
         var picker = new FileOpenPicker { ViewMode = PickerViewMode.Thumbnail };
         WinRT.Interop.InitializeWithWindow.Initialize(picker, Handle);
-        foreach (var extension in new[] { ".png", ".jpg", ".jpeg", ".gif", ".bmp" }) picker.FileTypeFilter.Add(extension);
+        foreach (var extension in new[] { ".png", ".jpg", ".jpeg", ".gif" }) picker.FileTypeFilter.Add(extension);
+        if (form == null) picker.FileTypeFilter.Add(".bmp");
         var file = await picker.PickSingleFileAsync();
         if (file == null) return;
         try
         {
-            await view.InsertPicture(await File.ReadAllBytesAsync(file.Path));
+            await view.InsertPicture(await File.ReadAllBytesAsync(file.Path), form);
         }
         catch (Exception error)
         {

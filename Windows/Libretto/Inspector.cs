@@ -396,7 +396,13 @@ public sealed class Inspector : Grid
             var title = Read("title");
             var kind = Read("kind");
             Control input;
-            if (kind == "checkbox")
+            if (kind == "picture")
+            {
+                var button = new Button { Content = title };
+                button.Click += async (_, _) => await window.InsertPicture(id);
+                input = button;
+            }
+            else if (kind == "checkbox")
             {
                 var check = new CheckBox { Content = title, IsChecked = value == "1" };
                 check.Click += async (_, _) => await view.FillForm(id, check.IsChecked == true ? "1" : "0");

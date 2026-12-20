@@ -354,6 +354,39 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("replaces individual pictures in a protected form without changing shared media", () => {
+  const name = "PictureForm.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const value = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgmMYAAAEwAJd8UM2mAAAAAElFTkSuQmCC";
+  const fields = () => call("info").result.forms.filter(field => field.kind === "picture");
+  const pictures = () => render().blocks.map(block => block.picture ?? block.r[0]);
+  const ids = () => pictures().map(image => image.id);
+  assert.deepEqual(fields().map(field => field.locked), [false, false, true, true]);
+  for (const { id } of fields().slice(2)) {
+    assert.equal(engine.call({ cmd: "fillForm", id, value }).response.ok, false);
+  }
+  assert.equal(engine.call({ cmd: "fillForm", id: fields()[0].id, value: "AAAA" }).response.ok, false);
+  const before = ids();
+  assert.deepEqual(before, Array(4).fill("rId2"));
+  call("fillForm", { id: fields()[0].id, value });
+  const first = ids()[0];
+  assert.notEqual(first, "rId2");
+  call("undo");
+  assert.deepEqual(ids(), before);
+  call("redo");
+  call("fillForm", { id: fields()[1].id, value });
+  const logo = ids()[1];
+  assert.notEqual(logo, first);
+  assert.notEqual(logo, "rId2");
+  assert.equal(call("open", { name }, call("save", { keep: true }).payload).result.allowsTyping, false);
+  assert.deepEqual(ids(), [first, logo, "rId2", "rId2"]);
+  const bytes = id => Buffer.from(call("media", { id }).payload).toString("base64");
+  assert.equal(bytes(first), value);
+  assert.equal(bytes(logo), value);
+  assert.notEqual(bytes("rId2"), value);
+  for (const image of pictures()) assert.deepEqual([image.w, image.h, image.alt], [72, 36, "Portrait"]);
+});
+
 test("adds, edits and removes a repeating form item across undo and reopen", () => {
   const name = "Repeating.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

@@ -170,6 +170,12 @@ public enum DocumentRenderer: Sendable {
                     font: attributes[.font] as? PlatformFont
                 )
                 string = TextCharacters.attachment
+            case .paragraphChild where inline.displayImage != nil:
+                if let image = inline.displayImage {
+                    attributes[.attachment] = imageAttachment(image, inline: inline, context: context)
+                }
+                attributes[.librettoToken] = InlineBox(inline, display: TextCharacters.attachment)
+                string = TextCharacters.attachment
             case .paragraphChild(let xml, _) where MathRenderer.isEquation(xml):
                 // An equation stands in its line as its picture, sitting on the baseline.
                 attributes[.attachment] = equationAttachment(xml, attributes: attributes, context: context)

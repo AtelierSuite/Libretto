@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import LibrettoEngine
 
 /// The sidebar beside the pages: formatting for the selection, the page
@@ -992,6 +993,8 @@ private final class ReviewInspector: InspectorPane {
             }
             let control: NSControl
             switch field.kind {
+            case .picture:
+                control = NSButton(title: String(localized: "Insert.Picture"), target: nil, action: nil)
             case .checkbox:
                 let box = NSButton(checkboxWithTitle: field.title, target: nil, action: nil)
                 box.state = field.value == "1" ? .on : .off
@@ -1035,12 +1038,27 @@ private final class ReviewInspector: InspectorPane {
     }
 
     @objc private func answer(_ sender: NSControl) {
-        guard let editor, let id = sender.identifier?.rawValue else { return }
+        guard let id = sender.identifier?.rawValue else { return }
+        if shownFields.first(where: { $0.id == id })?.kind == .picture {
+            guard let window else { return }
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.png, .jpeg, .gif]
+            panel.beginSheetModal(for: window) { [weak self] response in
+                guard response == .OK, let url = panel.url, let bytes = try? Data(contentsOf: url), NSImage(data: bytes) != nil else { return }
+                self?.applyAnswer(id, value: bytes.base64EncodedString())
+            }
+            return
+        }
         let value: String
         if let menu = sender as? NSPopUpButton { value = menu.titleOfSelectedItem ?? "" }
         else if let box = sender as? NSButton { value = box.state == .on ? "1" : "0" }
         else if let picker = sender as? NSDatePicker { value = dateFormat.string(from: picker.dateValue) }
         else { value = sender.stringValue }
+        applyAnswer(id, value: value)
+    }
+
+    private func applyAnswer(_ id: String, value: String) {
+        guard let editor else { return }
         editor.flush()
         guard editor.document.editInspectorField(id, value: value) else {
             shownFields = []

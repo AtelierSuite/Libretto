@@ -656,6 +656,7 @@ public struct Inline: Equatable, Sendable {
     /// partly in bold, say. Only how it is drawn; the element is written back
     /// as it was. `nil` when it all looks like `format`.
     public var displayRuns: [DisplayRun]?
+    public var displayImage: InlineImage?
 
     public init(
         _ content: InlineContent, format: RunFormat = RunFormat(), hyperlink: Hyperlink? = nil,

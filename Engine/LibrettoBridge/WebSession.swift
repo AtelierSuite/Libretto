@@ -334,7 +334,8 @@ final class WebSession {
                 case "page": inlines.append(Inline(.pageBreak, format: template.format, hyperlink: nil, revision: template.revision))
                 case "col": inlines.append(Inline(.columnBreak, format: template.format, hyperlink: nil, revision: template.revision))
                 case "img":
-                    if let reference, case .image = reference.content { inlines.append(reference) }
+                    if let reference, reference.displayImage != nil { inlines.append(reference) }
+                    else if let reference, case .image = reference.content { inlines.append(reference) }
                 case "tok":
                     guard let reference else {
                         inlines += Self.textInlines(text, like: template)

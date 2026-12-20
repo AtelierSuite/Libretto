@@ -1,7 +1,7 @@
 import Foundation
 
 public struct WordFormField: Identifiable, Equatable, Sendable {
-    public enum Kind: String, Sendable { case text, checkbox, list, combo, date, number }
+    public enum Kind: String, Sendable { case text, checkbox, list, combo, date, number, picture }
     public static var heading: String { String(localized: "Forms.Title", bundle: .engine) }
     public static var invalid: String { String(localized: "Forms.Invalid", bundle: .engine) }
 
@@ -30,7 +30,12 @@ extension WordDocument {
               let target = scan.targets[id], let answer = target.answer(value, field: field),
               !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 0xFFFE || $0.value == 0xFFFF })
         else { return false }
-        let styles = styles, package = package
+        var package = package
+        if field.kind == .picture {
+            guard let media = target.replacePicture(value, in: package) else { return false }
+            package.addedMedia[media.id] = media.part
+        }
+        let styles = styles
         func edit(_ blocks: inout [Block]) -> Bool {
             for i in blocks.indices {
                 switch blocks[i] {
@@ -65,6 +70,10 @@ extension WordDocument {
                         guard let xml = target.controlXML(answer, field: field) else { return false }
                         paragraph.inlines[index].content = .paragraphChild(xml: xml, display: answer.display)
                         paragraph.inlines[index].displayRuns = nil
+                        if field.kind == .picture {
+                            guard let image = DOCXReader.formPicture(xml, package: package, styles: styles) else { return false }
+                            paragraph.inlines[index].displayImage = image
+                        }
                     }
                     paragraph.originalXML = nil
                     blocks[i] = .paragraph(paragraph)
@@ -74,7 +83,9 @@ extension WordDocument {
             }
             return false
         }
-        return edit(&body)
+        guard edit(&body) else { return false }
+        self.package = package
+        return true
     }
 }
 
@@ -190,13 +201,18 @@ private struct FormScan {
             case "regular", nil: break
             default: field.locked = true
             }
+        } else if properties.firstChild(named: "picture") != nil && legacy == nil {
+            field.kind = .picture
+            field.value = ""
         } else if legacy != nil || properties.children.contains(where: {
-            ["picture", "group", "docPartObj", "docPartList", "repeatingSection", "repeatingSectionItem", "citation", "equation"].contains($0.name)
+            ["group", "docPartObj", "docPartList", "repeatingSection", "repeatingSectionItem", "citation", "equation"].contains($0.name)
         }) { return }
         if properties.firstChild(named: "showingPlcHdr").flatMap(PropertyReader.isOn) == true { field.value = "" }
         if legacy == nil {
             guard let content = root.firstChild(named: "sdtContent"), root.name == "sdt" else { return }
-            if !FormTarget.simple(content) { field.locked = true }
+            if field.kind == .picture {
+                if FormTarget.blip(content) == nil { field.locked = true }
+            } else if !FormTarget.simple(content) { field.locked = true }
         }
         fields.append(field)
         targets[key] = FormTarget(block: id, index: index, legacy: legacy, root: root, outer: outer, properties: properties, bindings: bindings)
@@ -274,6 +290,43 @@ private struct FormTarget {
         return serialize()
     }
 
+    static func blip(_ content: XMLElement) -> XMLElement? {
+        let paragraph = content.firstChild(named: "p")
+        let runs = (paragraph ?? content).children.filter { $0.name != "pPr" }
+        guard paragraph == nil || content.children.count == 1,
+              runs.count == 1, runs[0].name == "r",
+              runs[0].children.filter({ $0.name != "rPr" }).count == 1,
+              let drawing = runs[0].firstChild(named: "drawing"), drawing.children.count == 1,
+              let frame = drawing.children.first, frame.name == "inline" || frame.name == "anchor",
+              let picture = frame.firstDescendant(atPath: "graphic/graphicData/pic/blipFill/blip"),
+              picture.attribute("embed")?.isEmpty == false, picture.attribute("link") == nil else { return nil }
+        return picture
+    }
+
+    func replacePicture(_ input: String, in package: DocumentPackage) -> (id: String, part: DocumentPackage.AddedMedia)? {
+        guard let content = root.firstChild(named: "sdtContent"), let picture = Self.blip(content),
+              let data = Data(base64Encoded: input) else { return nil }
+        let ext: String
+        if data.count >= 33, data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
+           data.suffix(8).elementsEqual([73, 69, 78, 68, 174, 66, 96, 130]) { ext = "png" }
+        else if data.count >= 12, data.starts(with: [255, 216, 255]), data.suffix(2).elementsEqual([255, 217]) { ext = "jpeg" }
+        else if data.count >= 14, data.starts(with: "GIF8".utf8), data.last == 59 { ext = "gif" }
+        else { return nil }
+        let id = package.unusedRelationshipID()
+        var path = "word/media/\(id).\(ext)"
+        var suffix = 0
+        while package.parts[path] != nil || package.addedMedia.values.contains(where: { $0.path == path }) {
+            suffix += 1
+            path = "word/media/\(id)-\(suffix).\(ext)"
+        }
+        picture.setAttribute("embed", id)
+        for list in picture.children(named: "extLst") {
+            for item in list.children where item.firstChild(named: "svgBlip") != nil { list.removeChild(item) }
+            if list.children.isEmpty { picture.removeChild(list) }
+        }
+        return (id, DocumentPackage.AddedMedia(path: path, data: data, fileExtension: ext, contentType: "image/" + ext))
+    }
+
     static func simple(_ content: XMLElement) -> Bool {
         let paragraphs = content.children(named: "p")
         guard paragraphs.count <= 1, paragraphs.isEmpty || content.children.count == 1 else { return false }
@@ -287,6 +340,7 @@ private struct FormTarget {
         let format = properties.firstDescendant(atPath: "textInput/format")?.attribute("val")
         var display = input
         switch field.kind {
+        case .picture: display = "\u{FFFC}"
         case .checkbox:
             guard input == "0" || input == "1" else { return nil }
             let checked = input == "1"
@@ -351,6 +405,7 @@ private struct FormTarget {
         }
         properties.firstChild(named: "date")?.setWordAttribute("fullDate", answer.raw + "T00:00:00Z")
         properties.children(named: "showingPlcHdr").forEach(properties.removeChild)
+        if field.kind == .picture { return serialize() }
         let parent = content.firstChild(named: "p") ?? content
         let runs = parent.children(named: "r")
         let first = runs.first ?? XMLElement.word("r")

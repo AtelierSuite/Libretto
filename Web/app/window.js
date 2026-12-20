@@ -660,10 +660,10 @@ export class DocumentWindow {
     await this.insertPictureBytes(file.bytes);
   }
 
-  async insertPictureBytes(bytes) {
-    const size = await new Promise((resolve) => {
+  pictureSize(blob) {
+    return new Promise((resolve) => {
       const image = new Image();
-      const url = URL.createObjectURL(new Blob([bytes]));
+      const url = URL.createObjectURL(blob);
       image.onload = () => {
         resolve({ width: image.naturalWidth * 0.75, height: image.naturalHeight * 0.75 });
         URL.revokeObjectURL(url);
@@ -674,6 +674,10 @@ export class DocumentWindow {
       };
       image.src = url;
     });
+  }
+
+  async insertPictureBytes(bytes) {
+    const size = await this.pictureSize(new Blob([bytes]));
     if (!size) {
       this.showMessage(t("Alert.Picture.Failed"), "error");
       return;
@@ -873,6 +877,8 @@ export class DocumentWindow {
           if (!entries.length) return "";
           return section(t(heading), entries.map(({ field, index }) => {
             const attrs = `data-answer="${index}" aria-label="${escapeHTML(field.title)}"${field.locked ? " disabled" : ""}`;
+            if (field.kind === "picture") return row(field.title,
+              `<input type="file" accept="image/png,image/jpeg,image/gif" ${attrs}>`);
             if (field.kind === "checkbox") return row(field.title, `<input type="checkbox" ${attrs}${field.value === "1" ? " checked" : ""}>`);
             const options = field.options.map((option) => `<option${option === field.value ? " selected" : ""}>${escapeHTML(option)}</option>`).join("");
             if (field.kind === "list") {
@@ -987,8 +993,19 @@ export class DocumentWindow {
     for (const input of inspector.querySelectorAll("[data-answer]")) {
       const field = this.engine.info.forms[Number(input.dataset.answer)];
       input.addEventListener("change", async () => {
-        const value = input.type === "checkbox" ? (input.checked ? "1" : "0") : input.value;
+        let value = input.type === "checkbox" ? (input.checked ? "1" : "0") : input.value;
         try {
+          if (input.type === "file") {
+            const file = input.files[0];
+            if (!file) return;
+            if (!await this.pictureSize(file)) throw new Error(t("Alert.Picture.Failed"));
+            value = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result.split(",")[1]);
+              reader.onerror = () => reject(reader.error);
+              reader.readAsDataURL(file);
+            });
+          }
           await this.pages.sync();
           await this.engine.call("fillForm", { id: field.id, value });
         } catch (error) {
