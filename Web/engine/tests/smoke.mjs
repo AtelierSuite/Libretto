@@ -317,6 +317,23 @@ test("tracks browser text replacements across a save and rejects them without lo
   assert.deepEqual(texts(), ["A😄B"]);
 });
 
+test("reviews named move ranges as a pair and leaves other changes pending", () => {
+  const name = "PairedMove.docx";
+  const bytes = new Uint8Array(readFileSync(new URL(name, import.meta.url)));
+  for (const accept of [true, false]) {
+    const { result } = call("open", { name }, bytes);
+    assert.equal(result.structure.length, 1);
+    call("structure", { id: result.structure[0].id, accept });
+    assert.equal(call("info").result.structure.length, 0);
+    call("undo");
+    assert.equal(call("info").result.structure.length, 1);
+    call("redo");
+    call("open", { name }, call("save", { keep: true }).payload);
+    assert.deepEqual(texts(), accept ? ["", "TextLater"] : ["Text", "Later"]);
+    assert.equal(render().blocks[1].r.at(-1).rev.k, "ins");
+  }
+});
+
 test("protects bookmarks and formatting while tracking edits beside a tab", () => {
   const name = "TrackedOnly.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

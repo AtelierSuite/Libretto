@@ -388,6 +388,74 @@ extension Revisions {
     }
 }
 
+private struct MoveRange {
+    let paragraph: UUID
+    let indices: ClosedRange<Int>
+    let kind: Revision.Kind
+}
+
+extension Revisions {
+    fileprivate static func moves(in paragraphs: [Paragraph]) -> [(String, [MoveRange])] {
+        var ranges: [String: [MoveRange]] = [:]
+        var names: [String] = []
+        for paragraph in paragraphs {
+            var starts: [String: (String, Int)] = [:]
+            for (index, inline) in paragraph.inlines.enumerated() {
+                guard case .paragraphChild(let xml, _) = inline.content, xml.contains("Range"),
+                      xml.contains("move"), let marker = element(xml), let id = marker.attribute("id") else { continue }
+                let kind: Revision.Kind
+                switch marker.name {
+                case "moveFromRangeStart", "moveFromRangeEnd": kind = .moveFrom
+                case "moveToRangeStart", "moveToRangeEnd": kind = .moveTo
+                default: continue
+                }
+                let key = kind.rawValue + "/" + id
+                if marker.name.hasSuffix("Start") {
+                    if let name = marker.attribute("name"), !name.isEmpty { starts[key] = (name, index) }
+                } else if let (name, start) = starts.removeValue(forKey: key),
+                          paragraph.inlines[(start + 1)..<index].contains(where: { $0.revision?.kind == kind }) {
+                    if ranges[name] == nil { names.append(name) }
+                    ranges[name, default: []].append(MoveRange(paragraph: paragraph.id, indices: start...index, kind: kind))
+                }
+            }
+        }
+        return names.compactMap { name in
+            guard let pair = ranges[name], pair.count == 2, pair[0].kind != pair[1].kind,
+                  pair[0].paragraph != pair[1].paragraph || !pair[0].indices.overlaps(pair[1].indices) else { return nil }
+            return ("move/" + name, pair)
+        }
+    }
+
+    fileprivate static func resolveMove(_ pair: [MoveRange], in blocks: inout [Block], accept: Bool) {
+        for index in blocks.indices {
+            switch blocks[index] {
+            case .paragraph(var paragraph):
+                let ranges = pair.filter { $0.paragraph == paragraph.id }
+                guard !ranges.isEmpty else { continue }
+                paragraph.inlines = paragraph.inlines.enumerated().compactMap { offset, inline in
+                    guard let range = ranges.first(where: { $0.indices.contains(offset) }) else { return inline }
+                    if offset == range.indices.lowerBound || offset == range.indices.upperBound { return nil }
+                    guard inline.revision?.kind == range.kind else { return inline }
+                    guard range.kind.adds == accept else { return nil }
+                    var retained = inline
+                    retained.revision = nil
+                    return retained
+                }
+                paragraph.originalXML = nil
+                blocks[index] = .paragraph(paragraph)
+            case .table(var table):
+                for row in table.rows.indices {
+                    for cell in table.rows[row].cells.indices {
+                        resolveMove(pair, in: &table.rows[row].cells[cell].blocks, accept: accept)
+                    }
+                }
+                blocks[index] = .table(table)
+            case .preserved: break
+            }
+        }
+    }
+}
+
 public struct StructuralChange: Identifiable, Equatable, Sendable {
     public let id: String
     public let label: String
@@ -450,12 +518,22 @@ extension WordDocument {
         if pageSetup.preservedXML?.contains("sectPrChange") == true {
             changes.append(.init(id: "finalSection", label: "\(sectionTitle) \(section)", container: nil))
         }
+        for (offset, move) in Revisions.moves(in: allParagraphs).enumerated() {
+            let title = String(localized: "Structure.Move", bundle: .engine)
+            changes.append(.init(id: move.0, label: "\(title) \(offset + 1)", container: nil))
+        }
         return changes
     }
 
     @discardableResult
     public mutating func resolveStructure(_ id: String, accept: Bool) -> Bool {
-        guard protection == nil, let target = structuralChanges.first(where: { $0.id == id }) else { return false }
+        guard protection == nil else { return false }
+        if id.hasPrefix("move/") {
+            guard let pair = Revisions.moves(in: allParagraphs).first(where: { $0.0 == id }) else { return false }
+            Revisions.resolveMove(pair.1, in: &body, accept: accept)
+            return true
+        }
+        guard let target = structuralChanges.first(where: { $0.id == id }) else { return false }
         guard let container = target.container else {
             pageSetup = Revisions.section(pageSetup, accept: accept)
             return true

@@ -70,6 +70,26 @@ struct StructuralRevisionTests {
     }
 
     @Test(arguments: [true, false])
+    func reviewPairedMove(accept: Bool) throws {
+        let body = """
+        <w:p><w:moveFromRangeStart w:id="1" w:name="move1"/><w:moveFrom w:id="2"><w:r><w:delText>Text</w:delText></w:r></w:moveFrom>
+        <w:moveFromRangeEnd w:id="1"/></w:p>
+        <w:p><w:moveToRangeStart w:id="3" w:name="move1"/><w:moveTo w:id="4"><w:r><w:t>Text</w:t></w:r></w:moveTo>
+        <w:moveToRangeEnd w:id="3"/><w:ins w:id="5"><w:r><w:t>Later</w:t></w:r></w:ins></w:p>
+        """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let change = try #require(document.structuralChanges.first)
+        let resolved = document.resolveStructure(change.id, accept: accept)
+        #expect(resolved)
+        let saved = try DOCXWriter.data(from: document)
+        let reopened = try DOCXReader.document(from: saved)
+        #expect(reopened.structuralChanges.isEmpty)
+        #expect(reopened.allParagraphs.map(\.plainText) == (accept ? ["", "TextLater"] : ["Text", "Later"]))
+        #expect(reopened.allParagraphs.last?.inlines.last?.revision?.kind == .insertion)
+        #expect(!Fixtures.text(reopened.package.parts, "word/document.xml").contains("w:move"))
+    }
+
+    @Test(arguments: [true, false])
     func sectionsAndMoves(accept: Bool) throws {
         let section = """
         <w:sectPr><w:pgMar w:left="1000"/><w:sectPrChange w:id="1"><w:sectPr><w:pgMar w:left="2000"/></w:sectPr></w:sectPrChange></w:sectPr>
