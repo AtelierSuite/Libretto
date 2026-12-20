@@ -37,6 +37,7 @@ public struct WordDocument: Equatable, Sendable {
     /// The highest note IDs in use, kept as notes are added rather than found afresh each time.
     private var noteIDs = NoteIDs()
     /// How footnotes and endnotes are numbered, from the settings' `w:footnotePr` and `w:endnotePr`.
+    public var noteSettings: [NoteKind: NoteSettings] = [:]
     public var footnoteFormat = "decimal"
     public var endnoteFormat = "lowerRoman"
     /// Twips between the tab stops past a paragraph's own, from the settings' `w:defaultTabStop`.
@@ -1814,6 +1815,7 @@ public struct PageSetup: Equatable, Sendable {
     public var chapterNumbering: ChapterNumbering?
     /// `w:pgBorders`: lines around the pages. Kept in the section's XML, so not written back from here.
     public var pageBorders: PageBorders?
+    public var noteSettings: [NoteKind: NoteSettings] = [:]
     /// `w:lnNumType`: numbers beside the lines. Kept in the section's XML, so not written back from here.
     public var lineNumbering: LineNumbering?
     /// `w:docGrid`'s line pitch, in twips, where the section lays its lines on a grid.
@@ -2088,6 +2090,12 @@ public struct HeaderFooterText: Equatable, Sendable {
 
 // MARK: - Notes
 
+public struct NoteSettings: Equatable, Sendable {
+    public var start: Int?
+    public var restart: String?
+    public var format: String?
+}
+
 public enum NoteKind: String, CaseIterable, Sendable {
     case footnote
     case endnote
@@ -2199,13 +2207,27 @@ public enum NoteNumbering: Sendable {
     public static func numbers(in document: WordDocument) -> [String: String] {
         var counts: [NoteKind: Int] = [:]
         var result: [String: String] = [:]
-        for reference in references(in: document.body) {
-            let key = "\(reference.kind.rawValue):\(reference.id)"
-            guard result[key] == nil else { continue }
-            counts[reference.kind, default: 0] += 1
-            let format = reference.kind == .footnote ? document.footnoteFormat : document.endnoteFormat
-            result[key] = ListCounter.format(counts[reference.kind]!, as: format)
+        var pending: [NoteReference] = []
+        func finish(_ section: PageSetup) {
+            for kind in NoteKind.allCases {
+                let local = section.noteSettings[kind], defaults = document.noteSettings[kind]
+                if (local?.restart ?? defaults?.restart) == "eachSect" { counts[kind] = nil }
+                let format = local?.format ?? (kind == .footnote ? document.footnoteFormat : document.endnoteFormat)
+                for reference in pending where reference.kind == kind {
+                    let key = "\(kind.rawValue):\(reference.id)"
+                    guard result[key] == nil else { continue }
+                    let value = counts[kind] ?? local?.start ?? defaults?.start ?? 1
+                    result[key] = ListCounter.format(value, as: format)
+                    counts[kind] = value + 1
+                }
+            }
+            pending.removeAll(keepingCapacity: true)
         }
+        for block in document.body {
+            pending += references(in: [block])
+            if case .paragraph(let paragraph) = block, let section = paragraph.section { finish(section) }
+        }
+        finish(document.pageSetup)
         return result
     }
 }

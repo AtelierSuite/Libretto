@@ -115,6 +115,7 @@ public enum DOCXReader: Sendable {
             document.notes += NoteReader.notes(from: root, kind: kind, paragraph: context.paragraph(from:))
         }
         document.originalNotes = document.notes
+        document.noteSettings = PropertyReader.noteSettings(settings)
         if let interval = settings?.firstChild(named: "defaultTabStop")?.attribute("val").flatMap(Int.init), interval > 0 {
             document.defaultTabStop = interval
         }
@@ -718,6 +719,18 @@ private final class ReadContext {
 // MARK: - Properties
 
 public enum PropertyReader: Sendable {
+    static func noteSettings(_ element: XMLElement?) -> [NoteKind: NoteSettings] {
+        var result: [NoteKind: NoteSettings] = [:]
+        for kind in NoteKind.allCases {
+            guard let properties = element?.firstChild(named: kind.rawValue + "Pr") else { continue }
+            let start = properties.firstChild(named: "numStart")?.attribute("val").flatMap(UInt16.init)
+            result[kind] = NoteSettings(start: start.map(Int.init),
+                                        restart: properties.firstChild(named: "numRestart")?.attribute("val"),
+                                        format: properties.firstChild(named: "numFmt")?.attribute("val"))
+        }
+        return result
+    }
+
     /// An OOXML on/off property: present means on, unless its value says otherwise.
     public static func isOn(_ element: XMLElement?) -> Bool? {
         guard let element else { return nil }
@@ -1295,6 +1308,7 @@ public enum PageSetupReader: Sendable {
         setup.marginBottom = abs(value(margins, "bottom") ?? setup.marginBottom)
         setup.marginLeft = value(margins, "left") ?? value(margins, "start") ?? setup.marginLeft
         setup.marginRight = value(margins, "right") ?? value(margins, "end") ?? setup.marginRight
+        setup.noteSettings = PropertyReader.noteSettings(sectPr)
         setup.gutter = max(0, value(margins, "gutter") ?? 0)
         setup.rightGutter = PropertyReader.isOn(sectPr.firstChild(named: "rtlGutter")) == true
         setup.headerDistance = value(margins, "header") ?? setup.headerDistance
