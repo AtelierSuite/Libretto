@@ -460,6 +460,26 @@ test("updates Word fields using host pagination, file name and document content"
   assert.deepEqual(texts(), ["Chapter one", "Chapter one", "4", name, "6", "3.14", "Yes"]);
 });
 
+test("refreshes multiple tables of contents without changing locked lists or switches", () => {
+  const name = "Contents.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  function refresh() {
+    const [north, south] = render().blocks.slice(-2);
+    call("updateFields", { count: 6, pages: { [north.id]: 3, [south.id]: 6 } });
+  }
+  const rows = () => render().blocks.slice(0, 4).map(block =>
+    block.r.map(run => run.k === "tab" ? "\t" : run.t ?? "").join(""));
+  refresh();
+  const expected = ["Figure 1 North\t3", "Figure 2 South\t6", "Chapter", "Cached"];
+  assert.deepEqual(rows(), expected);
+  call("undo");
+  assert.equal(rows()[0], "Cached");
+  call("redo");
+  call("open", { name }, call("save", { keep: true }).payload);
+  refresh();
+  assert.deepEqual(rows(), expected);
+});
+
 test("exposes running heading references without replacing the Word field", () => {
   const name = "Chapters.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

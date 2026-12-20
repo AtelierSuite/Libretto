@@ -54,9 +54,15 @@ extension WordDocument {
         guard protection == nil else { return false }
         var environment = FieldEnvironment(pageOfParagraph: { pages[$0] }, pageCount: count, fileName: fileName)
         environment.useReferences(in: self)
-        let updated = Fields.update(body, environment: environment)
-        guard updated != body else { return false }
-        body = updated
-        return true
+        return refreshFields(environment: environment)
+    }
+
+    @discardableResult
+    public mutating func refreshFields(environment: FieldEnvironment) -> Bool {
+        guard protection == nil else { return false }
+        let original = body
+        body = Fields.update(body, environment: environment)
+        TableOfContents.refresh(&self, environment: environment)
+        return body != original
     }
 }

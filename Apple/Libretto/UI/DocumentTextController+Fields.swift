@@ -32,9 +32,8 @@ extension DocumentTextController {
     /// Works out every field's result afresh: dates, page numbers, captions' numbers, cross-references.
     func updateFields() {
         flush()
-        let updated = Fields.update(document.body, environment: fieldEnvironment())
-        guard updated != document.body else { return }
-        document.body = updated
+        let environment = fieldEnvironment()
+        guard document.refreshFields(environment: environment) else { return }
         state?.pendingScope = .other
         render()
         onChange?(document)

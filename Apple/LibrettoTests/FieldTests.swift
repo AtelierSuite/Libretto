@@ -136,3 +136,68 @@ struct FieldUpdateTests {
         #expect(paragraph.plainText.hasSuffix("on page 7."))
     }
 }
+
+extension FieldUpdateTests {
+    @Test func contentsSwitches() throws {
+        var doc = WordDocument()
+        func field(_ code: String, locked: Bool = false) -> Block {
+            var p = Paragraph()
+            p.inlines = Fields.inlines(code: code, result: "Cached", format: RunFormat())
+            if locked { p.inlines[0].content = .runChild(xml: #"<w:fldChar w:fldCharType="begin" w:fldLock="1"/>"#, display: nil) }
+            return .paragraph(p)
+        }
+        var heading = Paragraph(text: "Methods")
+        heading.properties.styleID = "Custom"
+        doc.styles.styles["Custom"] = StyleSheet.Style(id: "Custom", name: "Lab section", kind: .paragraph)
+        func caption(_ name: String) -> Paragraph {
+            var p = Paragraph(text: "Figure ")
+            p.inlines += Fields.inlines(code: "SEQ Figure", result: "9", format: RunFormat())
+            p.inlines.append(Inline(.text(" " + name)))
+            return p
+        }
+        let a = caption("One"), b = caption("Two")
+        let tc = field(#"TC "Custom entry" \f Z \l 2"#)
+        doc.body = [
+            field(#"TOC \t "Lab section,2" \n"#), field(#"TOC \c "Figure" \h"#),
+            field(#"TOC \f Z \l "2-3" \p " — ""#), field(#"TOC \c "Figure""#, locked: true),
+            .paragraph(heading), .paragraph(a), .paragraph(b), tc
+        ]
+        let pages = [a.id: 3, b.id: 7, heading.id: 2, tc.id: 8]
+        let changed = doc.refreshFields(pages: pages, count: 8, fileName: nil)
+        #expect(changed)
+        let rows = doc.allParagraphs
+        #expect(Array(rows.prefix(5).map(\.plainText)) == ["Methods", "Figure 1 One\t3", "Figure 2 Two\t7", "Custom entry — 8", "Cached"])
+        #expect(rows.first?.properties.styleID == "TOC2")
+        let saved = try Fixtures.written(doc)
+        let reopened = try DOCXReader.document(fromParts: saved)
+        #expect(reopened.allParagraphs.map(\.plainText) == rows.map(\.plainText))
+        let spans = TableOfContents.spans(in: reopened.body)
+        #expect(spans.map(\.locked) == [false, false, false, true])
+        #expect(spans.first?.code == #"TOC \t "Lab section,2" \n"#)
+    }
+}
+
+extension FieldUpdateTests {
+    @Test func wrappedContentsKeepTitleAndControl() throws {
+        let body = """
+            <w:sdt><w:sdtPr><w:alias w:val="Contents"/><w:id w:val="12"/>
+            <w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr>
+            <w:sdtContent><w:p><w:r><w:t>My contents</w:t></w:r></w:p>
+            <w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>
+            <w:r><w:instrText> TOC \\o "1-2" \\h </w:instrText></w:r>
+            <w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Old</w:t></w:r>
+            <w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:sdtContent></w:sdt>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Introduction</w:t></w:r></w:p>
+            """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let heading = try #require(document.allParagraphs.last)
+        let changed = document.refreshFields(pages: [heading.id: 5], count: 5, fileName: nil)
+        #expect(changed)
+        let saved = try Fixtures.written(document)
+        let reopened = try DOCXReader.document(fromParts: saved)
+        guard case .preserved(let kept) = reopened.body[0] else { Issue.record("Lost content control"); return }
+        #expect(kept.content.flatMap(\.paragraphs).map(\.plainText) == ["My contents", "Introduction\t5"])
+        #expect(kept.xml.contains("w:val=\"12\""))
+        #expect(kept.xml.contains("Table of Contents"))
+    }
+}

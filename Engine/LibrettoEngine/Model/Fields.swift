@@ -128,7 +128,8 @@ public enum Fields: Sendable {
         // A paragraph that carries a section's setup ends that section.
         var section = 1
         func update(_ blocks: [Block]) -> [Block] {
-            blocks.map { block in
+            let contents = Set(TableOfContents.spans(in: blocks).flatMap { Array($0.range) })
+            return blocks.enumerated().map { index, block in
                 switch block {
                 case .paragraph(var paragraph):
                     let before = paragraph.inlines
@@ -136,6 +137,7 @@ public enum Fields: Sendable {
                     // Each result put in moves the later fields' parts along by its change in length.
                     var offset = 0
                     defer { if paragraph.section != nil { section += 1 } }
+                    guard !contents.contains(index) else { return block }
                     for field in fields(in: before) where !isLocked(before[field.begin]) {
                         let codeRange = (field.begin + 1)..<(field.separator ?? field.end)
                         guard !before[codeRange].contains(where: { part(of: $0) == .begin }) else { continue }
