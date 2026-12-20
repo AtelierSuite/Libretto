@@ -38,6 +38,16 @@ public enum Revisions: Sendable {
                 }
             case .table(var table):
                 flushJoining()
+                table.rows = table.rows.compactMap { row in
+                    var row = row
+                    guard keep(&row.preservedPropertiesXML, insertion: "ins", deletion: "del", accept: accept) else { return nil }
+                    row.cells = row.cells.compactMap { cell in
+                        var cell = cell
+                        return keep(&cell.preservedPropertiesXML, insertion: "cellIns", deletion: "cellDel", accept: accept) ? cell : nil
+                    }
+                    return row.cells.isEmpty ? nil : row
+                }
+                guard !table.rows.isEmpty else { continue }
                 for row in table.rows.indices {
                     for cell in table.rows[row].cells.indices {
                         table.rows[row].cells[cell].blocks = resolve(table.rows[row].cells[cell].blocks, accept: accept)
@@ -82,11 +92,31 @@ public enum Revisions: Sendable {
                     || paragraph.preservedPropertiesXML?.contains("pPrChange") == true
                     || paragraph.inlines.contains { $0.format.preservedPropertiesXML?.contains("rPrChange") == true }
             case .table(let table):
-                return table.rows.contains { $0.cells.contains { contains($0.blocks) } }
+                return table.rows.contains { row in
+                    hasMark(row.preservedPropertiesXML, "ins", "del") || row.cells.contains {
+                        hasMark($0.preservedPropertiesXML, "cellIns", "cellDel") || contains($0.blocks)
+                    }
+                }
             case .preserved:
                 return false
             }
         }
+    }
+
+    private static func hasMark(_ xml: String?, _ insertion: String, _ deletion: String) -> Bool {
+        guard let xml, xml.contains(insertion) || xml.contains(deletion), let properties = element(xml) else { return false }
+        return properties.children.contains { $0.name == insertion || $0.name == deletion }
+    }
+
+    private static func keep(_ xml: inout String?, insertion: String, deletion: String, accept: Bool) -> Bool {
+        guard let source = xml, hasMark(source, insertion, deletion) else { return true }
+        var keep = true
+        guard let edited = DOCXPatcher.editing(source, { properties in
+            keep = properties.firstChild(named: accept ? deletion : insertion) == nil
+            properties.children.filter { $0.name == insertion || $0.name == deletion }.forEach(properties.removeChild)
+        }) else { return true }
+        xml = edited
+        return keep
     }
 
     // MARK: - Formatting changes
