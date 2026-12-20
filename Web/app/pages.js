@@ -573,6 +573,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     table.style.width = `${block.w.reduce((sum, width) => sum + width, 0)}pt`;
     if (block.rtl) table.dir = "rtl";
     if (block.autoFit) table.dataset.autoFit = "1";
+    if (block.position) table.dataset.position = JSON.stringify(block.position);
     table.setAttribute(KIND, "t");
     if (block.b) table.classList.add("pages__table--bordered");
     if (block.a) table.dataset.align = block.a;
@@ -924,6 +925,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const start = (widest - section.width) / 2 + section.left;
       const width = section.columns?.length ? section.columns[0].w * PT : section.width - section.left - section.right;
       if (element.tagName === "TABLE") {
+        if (element.dataset.position) {
+          element.style.position = element.style.top = element.style.left = "";
+          for (const row of element.rows) row.style.transform = "";
+        }
         if (element.dataset.autoFit && !notePass) {
           const available = section.columns?.length ? Math.min(...section.columns.map(c => c.w)) * PT : width;
           this.fitColumns(element, available);
@@ -971,6 +976,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     const flowTop = area.top;
     let cursor = flowTop; // where the last block ended
     const headings = [];
+    const positioned = [];
     let pendingColumn = false;
     blocks.forEach((element, index) => {
       const setup = sections[Math.min(section, sections.length - 1)];
@@ -1015,6 +1021,41 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         element.style.marginLeft = `${parseFloat(element.style.marginLeft) + mirror + columnX()}px`;
         element.style.marginTop = `${top - cursor}px`;
       };
+      const page = pages.at(-1);
+      const left = (widest - setup.width) / 2 + page.left + columnX();
+      const availableWidth = setup.columns?.[column]?.w * PT || setup.width - page.left - page.right;
+      if (element.dataset.position && !setup.td && height <= area.bottom - area.top) {
+        const anchor = JSON.parse(element.dataset.position);
+        const width = element.getBoundingClientRect().width / this.zoom;
+        const [above, below, before, after] = anchor.gaps.map(value => value * PT);
+        const pageX = anchor.horizontal === "page";
+        const originX = pageX ? (widest - setup.width) / 2 : left;
+        const roomX = (pageX ? setup.width : availableWidth) - width;
+        const even = pages.length % 2 === 0;
+        const right = anchor.xSpec === "right" || anchor.xSpec === (even ? "inside" : "outside");
+        const x = originX + (right ? roomX : anchor.xSpec === "center" ? roomX / 2
+          : ["left", "inside", "outside"].includes(anchor.xSpec) ? 0 : anchor.x * PT);
+        const originY = anchor.vertical === "page" ? page.top : anchor.vertical === "margin" ? area.top : top;
+        const roomY = (anchor.vertical === "page" ? page.top + page.height : area.bottom) - originY - height;
+        let y = originY + (anchor.ySpec === "bottom" ? roomY : anchor.ySpec === "center" ? roomY / 2
+          : anchor.ySpec === "top" ? 0 : anchor.y * PT);
+        for (const prior of positioned) {
+          if (prior.page !== page || (prior.overlap && anchor.overlap)) continue;
+          if (x < prior.right && x + width > prior.left && y < prior.bottom && y + height > prior.top) y = prior.bottom;
+        }
+        if (y >= page.top && y + height <= page.top + page.height && x >= 0 && x + width <= widest + 0.5) {
+          element.style.position = "absolute";
+          element.style.marginLeft = "0";
+          element.style.left = x + "px";
+          element.style.top = (y - flowTop) + "px";
+          element.dataset.sectionIndex = String(page.section);
+          element.dataset.pageIndex = String(pages.length - 1);
+          positioned.push({ page, top: y - above, bottom: y + height + below, left: x - before, right: x + width + after, overlap: anchor.overlap });
+          page.textBottom = Math.max(page.textBottom ?? 0, y + height + below - page.top);
+          setup.lastPage = pages.length - 1;
+          return;
+        }
+      }
       if (vertical) {
         const available = () => Math.max(1, setup.columns?.[column]?.w * PT || setup.width - setup.left - setup.right);
         const pageHeight = () => Math.max(1, area.bottom - area.top);
@@ -1102,6 +1143,36 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           pages.at(-1).split = true;
         }
       } else {
+        const obstacles = positioned.filter(rect => rect.page === page && rect.bottom > top && rect.top < top + height
+          && rect.right > left && rect.left < left + availableWidth);
+        if (obstacles.length && element.tagName === "P") {
+          const start = Math.min(...obstacles.map(r => r.left));
+          const end = Math.max(...obstacles.map(r => r.right));
+          const bottom = Math.max(...obstacles.map(r => r.bottom));
+          const gap = Math.max(0, Math.min(...obstacles.map(r => r.top)) - top);
+          const side = start - left > left + availableWidth - end ? "right" : "left";
+          const width = side === "right" ? left + availableWidth - start : end - left;
+          if (availableWidth - width < 24) top = bottom;
+          else {
+            const spacer = document.createElement("span");
+            spacer.className = "pages__spacer pages__placeholder";
+            spacer.contentEditable = "false";
+            spacer.setAttribute("aria-hidden", "true");
+            spacer.style.cssFloat = side;
+            spacer.style.width = width + "px";
+            spacer.style.shapeOutside = "inset(" + gap + "px 0 0)";
+            spacer.style.height = (bottom - top) + "px";
+            element.prepend(spacer);
+            height = heightOf(element);
+            spacer.style.height = Math.min(height, bottom - top) + "px";
+            if (top + height > area.bottom && top > area.top) {
+              spacer.remove();
+              height = heightOf(element);
+              advance();
+              measure();
+            }
+          }
+        }
         const firstBreak = runs.find((run) => run.style?.display === "block" && run.getAttribute(KIND) === "col");
         if (top + (firstBreak?.offsetTop ?? height) > area.bottom && top > area.top) {
           advance();
