@@ -54,18 +54,20 @@ public final class HeaderFooterRenderer {
     private func layout(
         _ text: HeaderFooterText, texts: WordDocumentHeaderFooter, page: Int, number: String, count: Int, shape: PageGeometry.Shape, top: CGFloat
     ) -> Layout? {
+        let sectionCount = texts.sectionPageCount(forPage: page, total: count)
         let titles = text.styleReferences.map { texts.styleText($0.style, on: page, last: $0.last) ?? "" }
         let key = [
-            titles.joined(separator: "\u{2}"),
+            String(sectionCount), titles.joined(separator: "\u{2}"),
             text.partPath ?? "", text.isFooter ? "f" : "h", text.isEdited ? text.text : "", "\(text.alignment)", number, "\(count)",
             "\(shape.size)", "\(shape.margins.left)", "\(shape.margins.right)", "\(top)", "\(text.blocks.count)",
         ].joined(separator: "\u{1}")
         if let cached = layouts[key] { return cached }
-        var environment = FieldEnvironment(pageOfParagraph: { _ in nil }, pageCount: count)
+        var environment = FieldEnvironment(pageOfParagraph: { _ in texts.pageNumber(forPage: page) }, pageCount: count)
+        environment.sectionPageCount = sectionCount
         environment.properties = context.fieldProperties
         environment.pageNumberText = number
         environment.styleReference = { style, _, last in texts.styleText(style, on: page, last: last) }
-        let blocks = Self.resolved(
+        let blocks = HeaderFooterReader.resolved(
             Fields.update(HeaderFooterReader.blocks(of: text, styles: context.styles), environment: environment),
             environment: environment
         )
@@ -80,47 +82,6 @@ public final class HeaderFooterRenderer {
         if layouts.count > 200 { layouts.removeAll() }
         layouts[key] = layout
         return layout
-    }
-
-    /// The blocks with their simple fields worked out as their other fields are, and nothing
-    /// standing in for what is not drawn.
-    private static func resolved(_ blocks: [Block], environment: FieldEnvironment) -> [Block] {
-        var sequences: [String: Int] = [:]
-        func resolve(_ blocks: [Block]) -> [Block] {
-            blocks.map { block in
-                switch block {
-                case .paragraph(var paragraph):
-                    for index in paragraph.inlines.indices {
-                        switch paragraph.inlines[index].content {
-                        case .runChild(let xml, "\u{25A2}"?):
-                            paragraph.inlines[index].content = .runChild(xml: xml, display: nil)
-                        case .paragraphChild(let xml, _):
-                            guard !xml.contains("fldLock=\"1\""), !xml.contains("fldLock=\"true\""), !xml.contains("fldLock=\"on\""),
-                                  let match = xml.firstMatch(of: #/^<(?:[\w.\-]+:)?fldSimple\s[^>]*?instr="([^"]*)"/#),
-                                  let result = Fields.result(
-                                      of: Fields.words(XMLLite.unescape(String(match.output.1))), paragraph: paragraph,
-                                      environment: environment, bookmarks: [:], sequences: &sequences
-                                  ) else { continue }
-                            paragraph.inlines[index].content = .paragraphChild(xml: xml, display: result)
-                            paragraph.inlines[index].displayRuns = nil
-                        default: continue
-                        }
-                    }
-                    return .paragraph(paragraph)
-                case .table(var table):
-                    for row in table.rows.indices {
-                        for cell in table.rows[row].cells.indices {
-                            table.rows[row].cells[cell].blocks = resolve(table.rows[row].cells[cell].blocks)
-                        }
-                    }
-                    return .table(table)
-                case .preserved(var preserved):
-                    preserved.content = resolve(preserved.content)
-                    return .preserved(preserved)
-                }
-            }
-        }
-        return resolve(blocks)
     }
 
     private func draw(_ watermark: Watermark, shape: PageGeometry.Shape) {

@@ -23,6 +23,8 @@ public struct FieldEnvironment {
     /// What a page number field with no format of its own shows, where every paragraph is on one
     /// page, as a header's are: the number as its section formats it.
     public var pageNumberText: String?
+    public var sectionPageCount: Int?
+    var marginTemplate = false
 
     public init(
         pageOfParagraph: @escaping (Paragraph.ID) -> Int? = { _ in nil },
@@ -355,10 +357,15 @@ public enum Fields: Sendable {
         case "IF":
             return conditional(switches)
         case "PAGE":
+            if environment.marginTemplate { return HeaderFooterText.pageNumberPlaceholder }
             if format == nil, let text = environment.pageNumberText { return text }
             return environment.pageOfParagraph(paragraph.id).map { number($0, format) }
-        case "NUMPAGES", "SECTIONPAGES":
+        case "NUMPAGES":
+            if environment.marginTemplate { return HeaderFooterText.pageCountPlaceholder }
             return number(environment.pageCount, format)
+        case "SECTIONPAGES":
+            if environment.marginTemplate { return "{SECTIONPAGES}" }
+            return number(environment.sectionPageCount ?? environment.pageCount, format)
         case "DATE", "TIME", "CREATEDATE", "SAVEDATE", "PRINTDATE":
             let picture = value(after: "\\@") ?? (type == "TIME" ? "h:mm am/pm" : "M/d/yyyy")
             return date(environment.now, picture: picture)

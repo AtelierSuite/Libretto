@@ -10,6 +10,22 @@ struct HeaderFooterContentTests {
         try DOCXReader.document(from: Data(contentsOf: RenderingTests.folder.appending(path: "header.docx")))
     }
 
+    @Test("Section page fields count only the pages in their section")
+    func sectionPages() throws {
+        var layout = WordDocumentHeaderFooter()
+        layout.sections = [.init(), .init()]
+        layout.pageSections = [0, 0, 1, 1, 1]
+        var environment = FieldEnvironment(pageCount: 5)
+        environment.sectionPageCount = layout.sectionPageCount(forPage: 2, total: 5)
+        var sequences: [String: Int] = [:]
+        func field(_ name: String) -> String? {
+            Fields.result(of: [name], paragraph: Paragraph(), environment: environment, bookmarks: [:], sequences: &sequences)
+        }
+        #expect(field("SECTIONPAGES") == "3")
+        #expect(field("NUMPAGES") == "5")
+        #expect(layout.sectionPageCount(forPage: 1, total: 5) == 2)
+    }
+
     @Test("A header is read with its formatting, its picture and its watermark")
     func readsContent() throws {
         let document = try document()

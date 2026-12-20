@@ -23,6 +23,8 @@ struct WebRenderer {
     private var runStyleIndex: [String: Int] = [:]
     /// The pictures the document shows, by relationship ID.
     private(set) var pictures: Set<String> = []
+    private(set) var marginMedia: [String: (path: String, id: String)] = [:]
+    private var marginPath: String?
     private var pictureSetup = PageSetup()
     private var counter: ListCounter
     private let noteSeries: NoteNumbering.PageSeries
@@ -50,6 +52,7 @@ struct WebRenderer {
             return rendered
         }
         let defaults = defaults()
+        let renderedSections = sections()
         var separators: [String: Any] = [:]
         for separator in document.noteSeparators {
             let key = separator.kind.rawValue + (separator.continuation ? "Continued" : "")
@@ -61,7 +64,7 @@ struct WebRenderer {
             "blocks": blocks,
             "noteSeries": noteSeries.labels,
             "runStyles": runStyles,
-            "sections": sections(),
+            "sections": renderedSections,
             "evenAndOdd": document.evenAndOddHeaders,
             "defaults": defaults,
         ]
@@ -219,6 +222,16 @@ struct WebRenderer {
         return URL(string: relationship.target)
     }
 
+    private mutating func mediaID(_ id: String) -> String {
+        guard let path = marginPath else {
+            pictures.insert(id)
+            return id
+        }
+        let key = "@margin/\(path.utf8.count)/\(path)/\(id)"
+        marginMedia[key] = (path, id)
+        return key
+    }
+
     private mutating func picture(_ source: InlineImage) -> [String: Any] {
         var image = source
         let margins = pictureSetup.layoutMargins
@@ -262,14 +275,12 @@ struct WebRenderer {
                 output["text"] = group.shapes.map(\.text).filter { !$0.isEmpty }.joined(separator: " · ")
             }
         } else {
-            pictures.insert(image.relationshipID)
-            output["id"] = image.relationshipID
+            output["id"] = mediaID(image.relationshipID)
             output["matrix"] = image.colorMatrix
             if let style = image.pictureStyle { output["frameStyle"] = Self.describe(style) }
             if image.softEdge > 0 { output["softEdge"] = image.softEdge }
             if let vector = image.svgRelationshipID {
-                pictures.insert(vector)
-                output["svg"] = vector
+                output["svg"] = mediaID(vector)
             }
             if !image.crop.isEmpty {
                 output["crop"] = [image.crop.left, image.crop.top, image.crop.right, image.crop.bottom]
@@ -641,7 +652,7 @@ struct WebRenderer {
     // MARK: - Sections
 
     /// Each section's page size, margins, columns, and headers and footers, in order.
-    private func sections() -> [[String: Any]] {
+    private mutating func sections() -> [[String: Any]] {
         let setups = document.body.compactMap { block -> PageSetup? in
             if case .paragraph(let paragraph) = block { return paragraph.section }
             return nil
@@ -682,13 +693,26 @@ struct WebRenderer {
                 parts.reduce(into: [:]) { result, entry in
                     let margin = entry.value
                     let text = margin.isEdited ? margin.text : margin.runningTemplate ?? margin.text
-                    guard !text.trimmed.isEmpty else { return }
+                    guard !margin.isBlank else { return }
                     let references = margin.styleReferences.map { reference -> [String: Any] in
                         let name = reference.style.lowercased()
                         let style = document.styles.styles.values.first { $0.name.lowercased() == name }?.id ?? reference.style
                         return ["token": reference.token, "style": style, "last": reference.last]
                     }
-                    result[entry.key.rawValue] = ["t": text, "a": margin.alignment.rawValue, "refs": margin.isEdited ? [] : references]
+                    var part: [String: Any] = ["t": text, "a": margin.alignment.rawValue, "refs": margin.isEdited ? [] : references]
+                    let blocks = HeaderFooterReader.template(margin, document: document)
+                    let bodyCount = self.references.count
+                    pictureSetup = setup
+                    marginPath = margin.partPath
+                    counter = ListCounter(styles: document.styles, numbering: document.numbering)
+                    part["blocks"] = blocks.map { self.block($0) }
+                    self.references.removeLast(self.references.count - bodyCount)
+                    marginPath = nil
+                    if let mark = margin.watermark {
+                        part["watermark"] = ["text": mark.text, "font": mark.fontName ?? "", "color": mark.colorHex,
+                                             "opacity": mark.opacity, "rot": mark.rotation, "w": mark.width, "h": mark.height] as [String: Any]
+                    }
+                    result[entry.key.rawValue] = part
                 }
             }
             output["head"] = texts(section.headers)

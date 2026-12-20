@@ -1640,6 +1640,59 @@ public enum PageSetupReader: Sendable {
 }
 
 public enum HeaderFooterReader: Sendable {
+    public static func template(_ text: HeaderFooterText, document: WordDocument) -> [Block] {
+        var environment = FieldEnvironment()
+        environment.marginTemplate = true
+        environment.properties = document.fieldProperties
+        environment.styleReference = { style, _, last in
+            text.styleReferences.first { $0.style == style && $0.last == last }?.token
+        }
+        let input = blocks(of: text, styles: document.styles)
+        return resolved(Fields.update(input, environment: environment), environment: environment)
+    }
+
+    /// The blocks with their simple fields worked out as their other fields are, and nothing
+    /// standing in for what is not drawn.
+    static func resolved(_ blocks: [Block], environment: FieldEnvironment) -> [Block] {
+        var sequences: [String: Int] = [:]
+        func resolve(_ blocks: [Block]) -> [Block] {
+            blocks.map { block in
+                switch block {
+                case .paragraph(var paragraph):
+                    for index in paragraph.inlines.indices {
+                        switch paragraph.inlines[index].content {
+                        case .runChild(let xml, "\u{25A2}"?):
+                            paragraph.inlines[index].content = .runChild(xml: xml, display: nil)
+                        case .paragraphChild(let xml, _):
+                            guard !xml.contains("fldLock=\"1\""), !xml.contains("fldLock=\"true\""), !xml.contains("fldLock=\"on\""),
+                                  let match = xml.firstMatch(of: #/^<(?:[\w.\-]+:)?fldSimple\s[^>]*?instr="([^"]*)"/#),
+                                  let result = Fields.result(
+                                      of: Fields.words(XMLLite.unescape(String(match.output.1))), paragraph: paragraph,
+                                      environment: environment, bookmarks: [:], sequences: &sequences
+                                  ) else { continue }
+                            paragraph.inlines[index].content = .paragraphChild(xml: xml, display: result)
+                            paragraph.inlines[index].displayRuns = nil
+                        default: continue
+                        }
+                    }
+                    return .paragraph(paragraph)
+                case .table(var table):
+                    for row in table.rows.indices {
+                        for cell in table.rows[row].cells.indices {
+                            table.rows[row].cells[cell].blocks = resolve(table.rows[row].cells[cell].blocks)
+                        }
+                    }
+                    return .table(table)
+                case .preserved(var preserved):
+                    preserved.content = resolve(preserved.content)
+                    return .preserved(preserved)
+                }
+            }
+        }
+        return resolve(blocks)
+    }
+
+
     /// A header or footer part's text, with page number fields as placeholders.
     public static func text(from root: XMLElement) -> HeaderFooterText {
         let paragraphs = root.children.filter { $0.name == "p" || $0.name == "sdt" || $0.name == "tbl" }

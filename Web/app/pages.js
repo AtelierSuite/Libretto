@@ -436,8 +436,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   }
 
   /** Asks the engine for the bytes of pictures not loaded yet, and shows them. */
-  async loadPictures() {
-    for (const image of this.flow.querySelectorAll("img[data-picture]:not([src])")) {
+  async loadPictures(root = this.flow) {
+    for (const image of root.querySelectorAll("img[data-picture]:not([src])")) {
       for (const id of new Set([image.dataset.svg, image.dataset.picture])) {
         if (!id) continue;
         let url = this.pictures.get(id);
@@ -901,6 +901,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const local = entries.filter((entry) => entry.page === index);
       return (local.at(reference.last ? -1 : 0) ?? entries.findLast((entry) => entry.page < index) ?? entries[0])?.value ?? "";
     };
+    const counts = new Map();
+    for (const page of pages) counts.set(page.section, (counts.get(page.section) ?? 0) + 1);
     const sheets = pages.map((page, index) => {
       const setup = sections[page.section];
       const sheet = document.createElement("div");
@@ -942,6 +944,27 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         label.textContent = String(mark.number);
         sheet.append(label);
       }
+      const mark = setup.head?.[kind]?.watermark ?? setup.foot?.[kind]?.watermark;
+      if (mark) {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.classList.add("pages__watermark");
+        const width = (mark.w || 360) * PT;
+        const height = (mark.h || 120) * PT;
+        svg.setAttribute("width", width);
+        svg.setAttribute("height", height);
+        svg.style.transform = `translate(-50%, -50%) rotate(${mark.rot}deg)`;
+        const label = document.createElementNS(svg.namespaceURI, "text");
+        label.setAttribute("y", "80%");
+        label.setAttribute("font-size", height * 0.85);
+        label.setAttribute("font-family", mark.font || "sans-serif");
+        label.setAttribute("textLength", width);
+        label.setAttribute("lengthAdjust", "spacingAndGlyphs");
+        label.setAttribute("fill", "#" + mark.color);
+        label.setAttribute("opacity", mark.opacity);
+        label.textContent = mark.text;
+        svg.append(label);
+        sheet.append(svg);
+      }
       for (const [part, isFooter] of [[setup.head, false], [setup.foot, true]]) {
         const text = part?.[kind] ?? (kind !== "default" ? null : part?.default);
         if (!text) continue;
@@ -951,14 +974,33 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         element.style.right = `${page.right}px`;
         element.style[isFooter ? "bottom" : "top"] = `${(isFooter ? setup.fd : setup.hd) * PT}px`;
         element.style.textAlign = { center: "center", right: "right", both: "justify" }[text.a] ?? "left";
-        let margin = text.t.replaceAll("{PAGE}", number).replaceAll("{NUMPAGES}", String(pages.length));
-        for (const reference of text.refs ?? []) margin = margin.replace(reference.token, () => runningTitle(reference, index));
-        element.textContent = margin;
+        const resolve = (value) => {
+          let margin = value.replaceAll("{PAGE}", () => number).replaceAll("{NUMPAGES}", String(pages.length))
+            .replaceAll("{SECTIONPAGES}", String(counts.get(page.section)));
+          for (const reference of text.refs ?? []) margin = margin.replaceAll(reference.token, () => runningTitle(reference, index));
+          return margin;
+        };
+        if (text.blocks?.length) {
+          for (const block of text.blocks) {
+            const node = this.block(block);
+            if (block.s?.tabs?.[0]?.a === "right" && block.r?.filter((run) => run.k === "tab").length === 1) {
+              node.style.display = "flex";
+              node.style.alignItems = "baseline";
+              const tab = node.querySelector(".pages__tab");
+              tab.style.flex = "1";
+              tab.textContent = "";
+            }
+            element.append(node);
+          }
+          const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+          while (walker.nextNode()) walker.currentNode.data = resolve(walker.currentNode.data);
+        } else element.textContent = resolve(text.t);
         sheet.append(element);
       }
       return sheet;
     });
     this.sheets.replaceChildren(...sheets);
+    this.loadPictures(this.sheets);
   }
 
   setZoom(zoom) {

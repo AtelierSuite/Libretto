@@ -693,7 +693,8 @@ public sealed class Section
     public bool FromPageEdge;
     public string? BorderDisplay;
     public sealed record StyleReference(string Token, string Style, bool Last);
-    public sealed record Margin(string Text, string Align, List<StyleReference> References);
+    public sealed record Watermark(string Text, string Font, Color Ink, float Angle, float Width, float Height);
+    public sealed record Margin(string Text, string Align, List<StyleReference> References, JsonElement Blocks, Watermark? Mark);
     public Dictionary<string, Margin> Headers = new(), Footers = new();
 
     public static Section Parse(JsonElement e)
@@ -739,7 +740,16 @@ public sealed class Section
                         references.Add(new(entry.GetProperty("token").GetString() ?? "", entry.GetProperty("style").GetString() ?? "",
                             entry.GetProperty("last").GetBoolean()));
                 }
-                into[part.Name] = new Margin(part.Value.GetProperty("t").GetString() ?? "", part.Value.GetProperty("a").GetString() ?? "left", references);
+                Watermark? mark = null;
+                if (part.Value.TryGetProperty("watermark", out var wm))
+                {
+                    var ink = Tone.Hex(wm.GetProperty("color").GetString());
+                    ink.A = (byte)(255 * Math.Clamp(wm.GetProperty("opacity").GetSingle(), 0, 1));
+                    mark = new(wm.GetProperty("text").GetString() ?? "", wm.GetProperty("font").GetString() ?? "",
+                        ink, wm.GetProperty("rot").GetSingle(), wm.GetProperty("w").GetSingle(), wm.GetProperty("h").GetSingle());
+                }
+                var blocks = part.Value.TryGetProperty("blocks", out var content) ? content.Clone() : default;
+                into[part.Name] = new Margin(part.Value.GetProperty("t").GetString() ?? "", part.Value.GetProperty("a").GetString() ?? "left", references, blocks, mark);
             }
         }
         return section;
@@ -784,6 +794,20 @@ public sealed class DocModel
         foreach (var block in e.GetProperty("blocks").EnumerateArray()) doc.Blocks.Add(doc.ParseBlock(block, doc.Blocks, null));
         if (doc.Blocks.Count == 0) doc.Blocks.Add(new Paragraph { Id = Guid.NewGuid().ToString().ToUpperInvariant(), Container = doc.Blocks });
         return doc;
+    }
+
+    public DocModel MarginContent(Section.Margin part, double width, double height, Func<string, string> resolve)
+    {
+        var model = new DocModel { Looks = Looks, DefaultParagraph = DefaultParagraph, DefaultRun = DefaultRun };
+        model.Sections.Add(new Section { Width = width, Height = height, Top = 0, Bottom = 0, Left = 0, Right = 0 });
+        if (part.Blocks.ValueKind == JsonValueKind.Array)
+            foreach (var block in part.Blocks.EnumerateArray()) model.Blocks.Add(model.ParseBlock(block, model.Blocks, null));
+        foreach (var run in model.Flatten().SelectMany(p => p.Runs))
+        {
+            run.Text = resolve(run.Text);
+            if (run.TokenText != null) run.TokenText = run.Text;
+        }
+        return model;
     }
 
     Block ParseBlock(JsonElement e, List<Block> container, TableCell? cell)

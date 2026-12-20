@@ -544,7 +544,29 @@ test("exposes running heading references without replacing the Word field", () =
   assert.equal(header.t, "Chapter - {STYLEREF_0}");
   assert.equal(header.refs[0].style, "Heading1");
   call("open", { name }, call("save", { keep: true }).payload);
-  assert.deepEqual(render().sections[0].head.default, header);
+  const reopened = render().sections[0].head.default;
+  const content = (part) => ({ ...part, blocks: part.blocks.map(({ id, ...block }) => block) });
+  assert.deepEqual(content(reopened), content(header));
+  assert.ok(reopened.blocks[0].r.some((run) => run.t === "{STYLEREF_0}"));
+});
+
+test("renders the header logo from its own part and retains footer table fields", () => {
+  const name = "header.docx";
+  const fixture = new URL("../../../Apple/LibrettoTests/Resources/Rendering/" + name, import.meta.url);
+  call("open", { name }, new Uint8Array(readFileSync(fixture)));
+  for (let pass = 0; pass < 2; pass++) {
+    if (pass) call("open", { name }, call("save", { keep: true }).payload);
+    const doc = render();
+    const { head, foot } = doc.sections[0];
+    const [logo, tab, title] = head.default.blocks[0].r;
+    assert.equal(call("media", { id: logo.id }).result.mime, "image/png");
+    assert.equal(tab.k, "tab");
+    assert.equal(doc.runStyles[title.s].b, true);
+    assert.equal(head.default.watermark.text, "DRAFT");
+    const cells = foot.default.blocks[0].rows[0].c;
+    assert.match(JSON.stringify(cells), /\{PAGE\}/);
+    assert.match(JSON.stringify(cells), /\{NUMPAGES\}/);
+  }
 });
 
 test("retains rotated headings and first-page borders across a save", () => {

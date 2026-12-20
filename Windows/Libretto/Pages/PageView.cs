@@ -316,7 +316,7 @@ public sealed partial class PageView : Grid
         var startIndex = flatIndex.GetValueOrDefault(start.Paragraph);
         var endIndex = flatIndex.GetValueOrDefault(end.Paragraph);
         var collapsed = IsCollapsed || !onScreen;
-        if (!doc!.IsCode) DrawMargins(session, page, pageIndex, isDark);
+        if (!doc!.IsCode) DrawMargins(session, page, pageIndex, isDark, with);
         foreach (var decoration in page.Decorations)
         {
             if (decoration.Rect.Bottom < top || decoration.Rect.Top > bottom) continue;
@@ -418,7 +418,41 @@ public sealed partial class PageView : Grid
         }
     }
 
-    void DrawMargins(CanvasDrawingSession session, PageInfo page, int index, bool dark)
+    static void DrawWatermark(CanvasDrawingSession session, Section.Watermark mark, PageInfo page)
+    {
+        using var format = new CanvasTextFormat { FontSize = 100, WordWrapping = CanvasWordWrapping.NoWrap };
+        if (mark.Font.Length > 0) format.FontFamily = mark.Font;
+        using var label = new CanvasTextLayout(session, mark.Text, format, 0, 0);
+        var bounds = label.DrawBounds;
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        var original = session.Transform;
+        session.Transform = Matrix3x2.CreateScale((mark.Width > 0 ? mark.Width : 360) * PX / (float)bounds.Width,
+                (mark.Height > 0 ? mark.Height : 120) * PX / (float)bounds.Height)
+            * Matrix3x2.CreateRotation(mark.Angle * MathF.PI / 180)
+            * Matrix3x2.CreateTranslation(page.X + page.Width / 2, page.Top + page.Height / 2) * original;
+        session.DrawTextLayout(label, (float)(-bounds.X - bounds.Width / 2), (float)(-bounds.Y - bounds.Height / 2), mark.Ink);
+        session.Transform = original;
+    }
+
+    static void DrawMarginContent(CanvasDrawingSession session, TextPainter painter, PageInfo content, float x, float y, bool dark)
+    {
+        var original = session.Transform;
+        var translated = Matrix3x2.CreateTranslation(x - content.X, y - content.Top) * original;
+        session.Transform = translated;
+        foreach (var item in content.Decorations) ParagraphBox.DrawShading(session, item.Rect, item.Tone, item.Pattern, dark);
+        foreach (var set in content.Floats) if (set.Behind) painter.DrawPicture(session, set.Picture, set.Rect);
+        foreach (var line in content.Placements)
+        {
+            using var clip = line.CellBounds is { } cell ? session.CreateLayer(1, cell) : null;
+            if (clip != null) session.Transform = line.Rotation * translated;
+            line.Box.Draw(session, painter, line.X, line.Top, line.FirstLine, line.LineCount, null);
+            session.Transform = translated;
+        }
+        foreach (var set in content.Floats) if (!set.Behind) painter.DrawPicture(session, set.Picture, set.Rect);
+        session.Transform = original;
+    }
+
+    void DrawMargins(CanvasDrawingSession session, PageInfo page, int index, bool dark, TextPainter with)
     {
         if (doc!.Sections.Count == 0) return;
         var setup = doc.Sections[Math.Min(page.Section, doc.Sections.Count - 1)];
@@ -460,12 +494,36 @@ public sealed partial class PageView : Grid
                 if (width > 0) session.DrawText(mark.Number.ToString(), new Rect(page.X, mark.Y, width, mark.Height), color, numbers);
             }
         }
+        var watermark = setup.Headers.GetValueOrDefault(kind)?.Mark ?? setup.Footers.GetValueOrDefault(kind)?.Mark;
+        if (watermark != null) DrawWatermark(session, watermark, page);
         foreach (var (parts, footer) in new[] { (setup.Headers, false), (setup.Footers, true) })
         {
             if (!parts.TryGetValue(kind, out var part)) continue;
-            var text = part.Text.Replace("{PAGE}", FormatNumber(page.Number, setup.NumberFormat)).Replace("{NUMPAGES}", layout!.Pages.Count.ToString());
-            foreach (var reference in part.References)
-                text = text.Replace(reference.Token, RunningTitle(reference, index));
+            string Resolve(string source)
+            {
+                if (!source.Contains('{')) return source;
+                var result = source.Replace("{PAGE}", FormatNumber(page.Number, setup.NumberFormat)).Replace("{NUMPAGES}", layout!.Pages.Count.ToString());
+                if (result.Contains("{SECTIONPAGES}")) result = result.Replace("{SECTIONPAGES}", layout.Pages.Count(p => p.Section == page.Section).ToString());
+                foreach (var reference in part.References) result = result.Replace(reference.Token, RunningTitle(reference, index));
+                return result;
+            }
+            var x = page.X + (float)page.LeftMargin * PX;
+            var width = (float)(setup.Width - page.LeftMargin - page.RightMargin) * PX;
+            if (part.Blocks.ValueKind == JsonValueKind.Array && part.Blocks.GetArrayLength() > 0)
+            {
+                if (!page.Margins.TryGetValue(footer, out var content))
+                {
+                    var model = doc.MarginContent(part, width / PX, setup.Height, Resolve);
+                    content = new PageLayout(model, CanvasDevice.GetSharedDevice(), width).Pages[0];
+                    page.Margins[footer] = content;
+                }
+                var bottom = content.Placements.Select(p => (float)(p.CellBounds?.Bottom ?? p.Bottom)).DefaultIfEmpty(content.Top).Max();
+                var y = footer ? page.Top + page.Height - (float)setup.FooterDistance * PX - (bottom - content.Top)
+                    : page.Top + (float)setup.HeaderDistance * PX;
+                DrawMarginContent(session, with, content, x, y, dark);
+                continue;
+            }
+            var text = Resolve(part.Text);
             using var format = new CanvasTextFormat
             {
                 FontSize = 10 * PX, WordWrapping = CanvasWordWrapping.Wrap,
@@ -475,8 +533,6 @@ public sealed partial class PageView : Grid
                 },
                 VerticalAlignment = footer ? CanvasVerticalAlignment.Bottom : CanvasVerticalAlignment.Top,
             };
-            var x = page.X + (float)page.LeftMargin * PX;
-            var width = (float)(setup.Width - page.LeftMargin - page.RightMargin) * PX;
             var rect = footer
                 ? new Rect(x, page.Top + page.Height - (float)setup.Bottom * PX, width, (float)(setup.Bottom - setup.FooterDistance) * PX)
                 : new Rect(x, page.Top + (float)setup.HeaderDistance * PX, width, Math.Max(12, (float)(setup.Top - setup.HeaderDistance) * PX));
@@ -545,7 +601,11 @@ public sealed partial class PageView : Grid
     public async Task LoadPictures()
     {
         if (doc == null) return;
-        foreach (var run in doc.Flatten().SelectMany(paragraph => paragraph.Runs))
+        var paragraphs = doc.Flatten();
+        foreach (var setup in doc.Sections)
+            foreach (var part in setup.Headers.Values.Concat(setup.Footers.Values))
+                paragraphs.AddRange(doc.MarginContent(part, setup.Width, setup.Height, value => value).Flatten());
+        foreach (var run in paragraphs.SelectMany(paragraph => paragraph.Runs))
             if (run.Picture is Picture picture) PictureFor(picture);
         await Task.WhenAll(loading.Values.ToArray());
         loading.Clear();

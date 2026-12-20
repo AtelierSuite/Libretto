@@ -235,6 +235,13 @@ body {
 }
 
 /* Headers and footers, drawn on each page behind the text, dimmed as in the Apple apps. */
+.pages__watermark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  pointer-events: none;
+}
+
 .pages__margin-text {
   position: absolute;
   color: var(--ds-text-secondary);

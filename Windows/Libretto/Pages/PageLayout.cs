@@ -15,6 +15,7 @@ public sealed class PageInfo
     internal readonly List<(string Text, float Height)> Notes = new();
     internal float NoteHeight, RuleWidth;
     internal bool Beneath = true, HasNoteText;
+    internal readonly Dictionary<bool, PageInfo> Margins = new();
     internal readonly List<Placement> Placements = new();
     internal readonly List<Decoration> Decorations = new();
     internal readonly List<FloatPlacement> Floats = new();

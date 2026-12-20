@@ -22,6 +22,7 @@ final class WebSession {
     /// The inlines the last render showed, by reference, which the page's
     /// edits name.
     private var references: [Inline] = []
+    private(set) var marginMedia: [String: (path: String, id: String)] = [:]
     /// Each list paragraph's label at the last render, to tell the page which have changed.
     private var labels: [UUID: String] = [:]
 
@@ -55,6 +56,7 @@ final class WebSession {
         var renderer = WebRenderer(document: document)
         let output = renderer.render()
         references = renderer.references
+        marginMedia = renderer.marginMedia
         labels = currentLabels()
         return output
     }

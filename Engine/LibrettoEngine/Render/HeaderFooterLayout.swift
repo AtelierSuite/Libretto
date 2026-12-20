@@ -86,6 +86,12 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
         return sections[min(max(0, section), sections.count - 1)]
     }
 
+    public func sectionPageCount(forPage page: Int, total: Int) -> Int {
+        guard sections.count > 1 else { return total }
+        let index = sectionIndex(forPage: page)
+        return (0..<total).count { sectionIndex(forPage: $0) == index }
+    }
+
     private func sectionIndex(forPage index: Int) -> Int {
         min(max(0, index < pageSections.count ? pageSections[index] : sections.count - 1), sections.count - 1)
     }

@@ -90,11 +90,15 @@ final class Bridge {
         case "render":
             return session.render()
         case "media":
-            guard let id = r["id"] as? String, let data = session.document.package.data(forRelationship: id) else {
+            guard let requested = r["id"] as? String else { throw Failure(message: "No such picture.") }
+            let part = session.marginMedia[requested]
+            let id = part?.id ?? requested
+            let package = part.map { session.document.package.seen(fromPartAt: $0.path) } ?? session.document.package
+            guard let data = package.data(forRelationship: id) else {
                 throw Failure(message: "No such picture.")
             }
             output = data
-            return ["mime": Self.mimeType(of: data, name: session.document.package.relationships[id]?.target ?? "")]
+            return ["mime": Self.mimeType(of: data, name: package.relationships[id]?.target ?? "")]
 
         // Editing the text
         case "edit":
