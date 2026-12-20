@@ -354,6 +354,20 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("preserves independent East Asian letter and digit spacing across run edits", () => {
+  const name = "AutoSpace.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks } = render();
+  const flags = rows => rows.map(({ s }) => [s.spaceLatin, s.spaceDigits]);
+  assert.deepEqual(flags(blocks), [[false, false], [true, false], [false, true], [true, true]]);
+  blocks[1].r[1].t = "Book";
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const saved = render().blocks;
+  assert.deepEqual(flags(saved), flags(blocks));
+  assert.equal(saved[1].r.map(r => r.t).join(""), "東Book東1東");
+});
+
 test("keeps paragraph pagination settings after replacing text across pages", () => {
   const name = "LongParagraph.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

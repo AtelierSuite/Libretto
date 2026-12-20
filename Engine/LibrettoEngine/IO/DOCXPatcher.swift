@@ -109,6 +109,8 @@ public enum DOCXPatcher: Sendable {
             func flag(_ value: Bool?) -> [String: String]? { value.map { $0 ? [:] : ["val": "0"] } }
             if new.keepNext != old.keepNext { set("keepNext", flag(new.keepNext)) }
             if new.keepLines != old.keepLines { set("keepLines", flag(new.keepLines)) }
+            if new.spaceLatin != old.spaceLatin { set("autoSpaceDE", flag(new.spaceLatin)) }
+            if new.spaceDigits != old.spaceDigits { set("autoSpaceDN", flag(new.spaceDigits)) }
             if new.widowControl != old.widowControl { set("widowControl", flag(new.widowControl)) }
             if new.contextualSpacing != old.contextualSpacing { set("contextualSpacing", flag(new.contextualSpacing)) }
             if new.mirrorsIndents != old.mirrorsIndents { set("mirrorIndents", flag(new.mirrorsIndents)) }

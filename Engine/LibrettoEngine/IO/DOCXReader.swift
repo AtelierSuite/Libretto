@@ -1046,6 +1046,8 @@ public enum PropertyReader: Sendable {
         result.mirrorsIndents = isOn(pPr.firstChild(named: "mirrorIndents"))
         result.suppressesLineNumbers = isOn(pPr.firstChild(named: "suppressLineNumbers"))
         result.kinsoku = isOn(pPr.firstChild(named: "kinsoku"))
+        result.spaceLatin = isOn(pPr.firstChild(named: "autoSpaceDE"))
+        result.spaceDigits = isOn(pPr.firstChild(named: "autoSpaceDN"))
         result.rightToLeft = isOn(pPr.firstChild(named: "bidi"))
         result.snapsToGrid = isOn(pPr.firstChild(named: "snapToGrid"))
         result.shadingHex = pPr.firstChild(named: "shd").flatMap { fill($0, colors: colors) }

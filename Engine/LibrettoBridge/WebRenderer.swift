@@ -557,6 +557,8 @@ struct WebRenderer {
     private func paragraphLook(direct: ParagraphProperties, resolved: ParagraphProperties, isListItem: Bool) -> [String: Any] {
         var look: [String: Any] = [:]
         if let strict = resolved.kinsoku { look["strict"] = strict }
+        if let latin = resolved.spaceLatin { look["spaceLatin"] = latin }
+        if let digits = resolved.spaceDigits { look["spaceDigits"] = digits }
         let rtl = resolved.rightToLeft == true
         if rtl { look["rtl"] = true }
         switch resolved.alignment ?? .leading {

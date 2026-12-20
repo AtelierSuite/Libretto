@@ -386,9 +386,11 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
     public var tabStops: [TabStop]?
     /// A large initial letter, from `w:framePr`'s drop cap: dropped into the text or set in the margin.
     public var dropCap: DropCap?
-    /// `w:snapToGrid`: whether lines keep to the section's document grid, where it has one.
     public var kinsoku: Bool?
+    public var spaceLatin: Bool?
+    public var spaceDigits: Bool?
     public var rightToLeft: Bool?
+    /// `w:snapToGrid`: whether lines keep to the section's document grid, where it has one.
     public var snapsToGrid: Bool?
 
     /// Overlays `other`'s set values onto these, as a style inherits.
@@ -417,6 +419,8 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
             tabStops: tabStops,
             dropCap: other.dropCap ?? dropCap,
             kinsoku: other.kinsoku ?? kinsoku,
+            spaceLatin: other.spaceLatin ?? spaceLatin,
+            spaceDigits: other.spaceDigits ?? spaceDigits,
             rightToLeft: other.rightToLeft ?? rightToLeft,
             snapsToGrid: other.snapsToGrid ?? snapsToGrid
         )
@@ -458,6 +462,8 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         tabStops: [TabStop]? = nil,
         dropCap: DropCap? = nil,
         kinsoku: Bool? = nil,
+        spaceLatin: Bool? = nil,
+        spaceDigits: Bool? = nil,
         rightToLeft: Bool? = nil,
         snapsToGrid: Bool? = nil
     ) {
@@ -484,6 +490,8 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         self.tabStops = tabStops
         self.dropCap = dropCap
         self.kinsoku = kinsoku
+        self.spaceLatin = spaceLatin
+        self.spaceDigits = spaceDigits
         self.rightToLeft = rightToLeft
         self.snapsToGrid = snapsToGrid
     }
