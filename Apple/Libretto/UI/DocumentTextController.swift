@@ -1210,6 +1210,38 @@ final class DocumentTextView: UITextView {
 
     override var undoManager: UndoManager? { disabledUndoManager }
 
+    override func closestPosition(to point: CGPoint) -> UITextPosition? {
+        guard let index = controller?.layoutManager.verticalInsertionIndex(at: point) else { return super.closestPosition(to: point) }
+        return position(from: beginningOfDocument, offset: index)
+    }
+
+    override func caretRect(for position: UITextPosition) -> CGRect {
+        let rect = super.caretRect(for: position)
+        return controller?.layoutManager.verticalRect(rect) ?? rect
+    }
+
+    override func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
+        super.selectionRects(for: range).map { selection in
+            guard let rect = controller?.layoutManager.verticalRect(selection.rect) else { return selection }
+            return VerticalSelection(selection, rect: rect)
+        }
+    }
+
+    private final class VerticalSelection: UITextSelectionRect {
+        let source: UITextSelectionRect
+        let frame: CGRect
+        init(_ source: UITextSelectionRect, rect: CGRect) {
+            self.source = source
+            frame = rect
+            super.init()
+        }
+        override var rect: CGRect { frame }
+        override var isVertical: Bool { true }
+        override var containsStart: Bool { source.containsStart }
+        override var containsEnd: Bool { source.containsEnd }
+        override var writingDirection: NSWritingDirection { source.writingDirection }
+    }
+
     override var keyCommands: [UIKeyCommand]? {
         [
             UIKeyCommand(input: "b", modifierFlags: .command, action: #selector(boldCommand)),

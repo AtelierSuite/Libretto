@@ -41,6 +41,14 @@ final class DocumentTextView: NSTextView {
         set { super.clipsToBounds = newValue }
     }
 
+    override func characterIndexForInsertion(at point: NSPoint) -> Int {
+        editor?.layoutManager.verticalInsertionIndex(at: point) ?? super.characterIndexForInsertion(at: point)
+    }
+
+    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
+        super.drawInsertionPoint(in: editor?.layoutManager.verticalRect(rect) ?? rect, color: color, turnedOn: flag)
+    }
+
     // MARK: - Pasting
 
     /// Text comes in as plain text, in the formatting where it lands; a picture comes in as a picture.

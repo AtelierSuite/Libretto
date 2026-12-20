@@ -75,7 +75,7 @@ public final class PrintedPages {
         graphics.clip(to: clip)
         layoutManager.drawBackground(forGlyphRange: glyphs, at: origin)
         graphics.restoreGState()
-        layoutManager.drawCharacterBorders(for: glyphs, at: origin, scheme: .light)
+        if !shape.textDirection.isVertical { layoutManager.drawCharacterBorders(for: glyphs, at: origin, scheme: .light) }
         graphics.saveGState()
         graphics.clip(to: clip)
         layoutManager.drawGlyphs(forGlyphRange: glyphs, at: origin)

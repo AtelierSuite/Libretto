@@ -7,6 +7,64 @@ import UIKit
 @MainActor
 @Suite("Character and paragraph formatting")
 struct FormattingTests {
+    @Test func verticalSectionLayout() throws {
+        let section = """
+        <w:sectPr><w:pgSz w:w="6400" w:h="8000"/><w:pgMar w:top="800" w:left="800" w:right="800" w:bottom="800"/>
+        <w:textDirection w:val="tbRl"/></w:sectPr>
+        """
+        let body = """
+        <w:p><w:r><w:rPr><w:sz w:val="32"/></w:rPr><w:t>縦書きの文書</w:t></w:r></w:p>
+        <w:p><w:r><w:rPr><w:sz w:val="32"/></w:rPr><w:t>二番目の段落</w:t></w:r></w:p>
+        <w:p><w:pPr>\(section)</w:pPr><w:r><w:rPr><w:sz w:val="32"/></w:rPr>
+        <w:t>\(String(repeating: "日本語の文章です。", count: 9))</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Horizontal</w:t></w:r></w:p>
+        """
+        let doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let printed = PrintedPages(document: doc)
+        #expect(printed.count == 2)
+        let page = try #require(printed.image(0, scale: 2))
+        let pixels = PageSnapshots.pixels(page)
+        func ink(x: Int, y: Int) -> Bool {
+            (y..<y + 24).contains { row in
+                (x..<x + 24).contains { pixels[4 * (row * page.width + $0)] < 100 }
+            }
+        }
+        #expect(ink(x: 526, y: 84))
+        #expect(ink(x: 526, y: 230))
+        #expect(ink(x: 470, y: 84))
+        #expect(!ink(x: 526, y: 300))
+        let controller = DocumentTextController(document: doc, scheme: .light)
+        #expect(controller.pageCount == 2)
+        let view = controller.textView
+        for (index, x, y) in [(0, 230, 4), (1, 230, 19), (7, 201, 4), (14, 173, 4)] {
+            let tap = CGPoint(x: x, y: y)
+            let position = try #require(view.closestPosition(to: tap))
+            let actual = view.offset(from: view.beginningOfDocument, to: position)
+            #expect(actual == index)
+            let caret = view.caretRect(for: position)
+            #expect(caret.width > caret.height)
+            #expect(abs(caret.midX - tap.x) < 5 && abs(caret.midY - tap.y) < 8)
+        }
+        let horizontal = try #require(view.position(from: view.beginningOfDocument, offset: (view.text as NSString).range(of: "Horizontal").location))
+        let caret = view.caretRect(for: horizontal)
+        #expect(caret.height > caret.width)
+        let target = try #require(view.closestPosition(to: CGPoint(x: 230, y: 19)))
+        view.selectedTextRange = view.textRange(from: target, to: target)
+        view.insertText("新")
+        controller.sync(scope: .typing)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: controller.document))
+        #expect(saved.allParagraphs.first?.plainText == "縦新書きの文書")
+        #expect(saved.allParagraphs.last?.plainText == "Horizontal")
+        #expect(saved.allParagraphs[2].section?.textDirection == .down)
+        let longBody = body.replacingOccurrences(of: String(repeating: "日本語の文章です。", count: 9),
+                                               with: String(repeating: "日本語の文章です。", count: 100))
+        let long = try DOCXReader.document(fromParts: Fixtures.parts(body: longBody))
+        let pages = PrintedPages(document: long)
+        #expect(pages.count >= 5)
+        #expect(pages.sizes.last?.width == 612)
+        #expect(pages.sizes.dropLast().allSatisfy { $0.width == 320 })
+    }
+
     @Test func wordReflection() throws {
         let body = """
         <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">
