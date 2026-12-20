@@ -1158,6 +1158,12 @@ public enum PropertyReader: Sendable {
         result.allCaps = isOn(rPr.firstChild(named: "caps"))
         result.isHidden = isOn(rPr.firstChild(named: "vanish")) ?? isOn(rPr.firstChild(named: "specVanish"))
         result.underlineColorHex = WordColors.read(rPr.firstChild(named: "u"), "color", in: colors)
+        if let border = rPr.firstChild(named: "bdr") {
+            var line = borderLine(border, colors: colors) ?? BorderLine(style: "none")
+            line.size = min(96, max(2, line.size))
+            line.space = min(31, max(0, line.space))
+            result.characterBorder = line
+        }
         result.shadingHex = rPr.firstChild(named: "shd").flatMap { fill($0, colors: colors) }
         if let ligatures = rPr.firstChild(named: "ligatures")?.attribute("val")?.lowercased() {
             for (name, tag) in [("standard", "liga"), ("contextual", "clig"), ("historical", "hlig"), ("discretional", "dlig")] {

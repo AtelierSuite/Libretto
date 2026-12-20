@@ -7,6 +7,45 @@ import UIKit
 @MainActor
 @Suite("Character and paragraph formatting")
 struct FormattingTests {
+    @Test func characterBorders() throws {
+        let body = """
+        <w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r>
+        <w:r><w:rPr><w:bdr w:val="single" w:sz="16" w:space="2" w:color="FF0000"/></w:rPr><w:t>Alpha</w:t></w:r>
+        <w:r><w:rPr><w:b/><w:bdr w:val="single" w:sz="16" w:space="2" w:color="FF0000"/></w:rPr><w:t>Beta</w:t></w:r>
+        <w:r><w:t xml:space="preserve"> After</w:t></w:r></w:p>
+        <w:p><w:pPr><w:spacing w:before="360"/></w:pPr>
+        <w:r><w:rPr><w:bdr w:val="double" w:sz="8" w:space="1" w:color="0000FF"/></w:rPr>
+        <w:t>Long border across words that should wrap onto several lines in a narrow document column.</w:t></w:r></w:p>
+        """
+        var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        doc.pageSetup.width = 6400
+        doc.pageSetup.height = 8000
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: doc))
+        let runs = try #require(saved.allParagraphs.first?.inlines)
+        try #require(runs.count == 4)
+        let line = BorderLine(style: "single", size: 16, colorHex: "FF0000", space: 2)
+        #expect(runs.map(\.format.style.characterBorder) == [nil, line, line, nil])
+        let off = try XMLLite.parse(Data(#"<rPr><bdr val="nil"/></rPr>"#.utf8))
+        let resolved = RunStyle(characterBorder: line).merged(with: PropertyReader.runStyle(from: off))
+        #expect(resolved.characterBorder?.style == "none")
+        let page = try #require(PrintedPages(document: saved).image(0, scale: 3))
+        let pixels = PageSnapshots.pixels(page)
+        var redColumns: [Int: Int] = [:], blueRows: [Int: Int] = [:]
+        for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 1] < 80 {
+            if pixels[i] > 190, pixels[i + 2] < 80 { redColumns[(i / 4) % page.width, default: 0] += 1 }
+            if pixels[i + 2] > 190, pixels[i] < 80 { blueRows[(i / 4) / page.width, default: 0] += 1 }
+        }
+        let edges = redColumns.keys.filter { redColumns[$0, default: 0] > 25 }.sorted()
+        let sides = edges.filter { !edges.contains($0 - 1) }
+        #expect(sides.count == 2)
+        let horizontal = blueRows.keys.filter { blueRows[$0, default: 0] > 100 }
+        let strokes = horizontal.filter { !horizontal.contains($0 - 1) }.sorted()
+        try #require(strokes.count >= 8)
+        for index in stride(from: 0, through: strokes.count - 4, by: 4) {
+            #expect(strokes[index + 2] - strokes[index + 1] > 30)
+        }
+    }
+
     @Test func themedText() throws {
         let body = """
         <w:p><w:pPr><w:shd w:val="clear" w:themeFill="accent3" w:themeFillTint="33" w:fill="EEEEEE"/></w:pPr>

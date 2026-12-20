@@ -112,6 +112,19 @@ public enum DocumentRenderer: Sendable {
             adjusted.firstLineHeadIndent = max(0, start)
             style = adjusted
         }
+        var reach: CGFloat = 0
+        for inline in paragraph.inlines {
+            let run = context.styles.resolvedRunStyle(inline.format.style, paragraphStyleID: paragraph.properties.styleID)
+            if let line = run.characterBorder, line.style != "none", run.isHidden != true {
+                reach = max(reach, CGFloat(line.space) + CGFloat(line.size) / 8 * (line.style == "double" ? 3 : 1))
+            }
+        }
+        if reach > 0, let adjusted = style.mutableCopy() as? NSMutableParagraphStyle {
+            adjusted.lineSpacing = max(adjusted.lineSpacing, 2 * reach + 1)
+            adjusted.paragraphSpacingBefore = max(adjusted.paragraphSpacingBefore, reach)
+            adjusted.paragraphSpacing = max(adjusted.paragraphSpacing, reach)
+            style = adjusted
+        }
         guard let alignment = MathRenderer.displayAlignment(of: paragraph.inlines.compactMap {
             if case .paragraphChild(let xml, _) = $0.content { return xml }
             return nil
@@ -222,6 +235,7 @@ public enum DocumentRenderer: Sendable {
         ) { _, run in run }
         // A highlight or shading stops at the text; on the mark it would run on to the margin.
         attributes[.backgroundColor] = nil
+        attributes[.librettoCharacterBorder] = nil
         if !pending.isEmpty { attributes[.librettoMarkers] = MarkersBox(pending) }
         output.append(NSAttributedString(string: "\n", attributes: attributes))
         return (output, [])

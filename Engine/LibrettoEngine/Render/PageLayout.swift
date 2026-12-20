@@ -161,6 +161,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     public var activeCommentRanges: [NSRange] = []
     /// Whether kept blocks, which cannot be edited, are outlined: on screen, not in print.
     public var outlinesKeptBlocks = false
+    var drawsCharacterBorders = true
 
     public init(geometry: PageGeometry) {
         self.geometry = geometry
@@ -1559,6 +1560,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         if outlinesKeptBlocks { drawKeptBlockOutlines(forGlyphRange: glyphsToShow, at: origin) }
         drawFloats(behindText: true, forGlyphRange: glyphsToShow, at: origin)
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        if drawsCharacterBorders { drawCharacterBorders(for: glyphsToShow, at: origin, scheme: scheme) }
         guard !commentRanges.isEmpty, let container = textContainers.first else { return }
         let shown = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
         for range in commentRanges where range.length > 0 && NSIntersectionRange(range, shown).length > 0 {
@@ -1806,6 +1808,42 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             return
         }
         text.draw(at: CGPoint(x: x, y: origin.y + line.minY + baseline - font.ascender))
+    }
+}
+
+extension NSLayoutManager {
+    func drawCharacterBorders(for glyphs: NSRange, at origin: CGPoint, scheme: ColorScheme) {
+        guard glyphs.length > 0, let storage = textStorage, let container = textContainers.first else { return }
+        let shown = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let text = storage.string as NSString
+        storage.enumerateAttribute(.librettoCharacterBorder, in: text.paragraphRange(for: shown)) { value, range, _ in
+            guard let line = value as? BorderLine, NSIntersectionRange(range, shown).length > 0 else { return }
+            let color = AdaptiveColor.platformColor(hex: line.colorHex ?? "000000", for: scheme, isText: true)
+                ?? (scheme == .dark ? .white : .black)
+            let gap = CGFloat(line.space) + CGFloat(line.size) / 16 * (line.style == "double" ? 3 : 1)
+            let run = self.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            self.enumerateLineFragments(forGlyphRange: NSIntersectionRange(run, glyphs)) { _, used, _, fragment, _ in
+                let selected = NSIntersectionRange(run, fragment)
+                guard selected.length > 0 else { return }
+                self.enumerateEnclosingRects(forGlyphRange: selected, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                             in: container) { bounds, _ in
+                    var ink = bounds.intersection(used)
+                    guard !ink.isEmpty else { return }
+                    let index = self.characterIndexForGlyph(at: selected.location)
+                    if let style = storage.attribute(.paragraphStyle, at: index, effectiveRange: nil) as? NSParagraphStyle,
+                       let font = storage.attribute(.font, at: index, effectiveRange: nil) as? PlatformFont {
+                        let natural = ceil(font.ascender - font.descender + font.leading)
+                        ink.size.height = min(ink.height, max(natural, ink.height - style.lineSpacing))
+                    }
+                    let box = ink.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -gap, dy: -gap)
+                    let corners = [CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY),
+                                   CGPoint(x: box.maxX, y: box.maxY), CGPoint(x: box.minX, y: box.maxY)]
+                    for i in corners.indices {
+                        PageLayoutManager.strokeBorder(line, from: corners[i], to: corners[(i + 1) % 4], color: color)
+                    }
+                }
+            }
+        }
     }
 }
 #endif

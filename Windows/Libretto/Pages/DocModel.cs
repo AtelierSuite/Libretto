@@ -53,6 +53,7 @@ public sealed class RunLook
     public bool Bold, Italic, Caps, SmallCaps, Outline;
     public string? Underline;
     public Tone? UnderlineColor, Highlight, Shade, Color;
+    public BorderLine? Border;
     public int Strike;
     public string? Vertical;
     public double Position, Spacing;
@@ -80,6 +81,7 @@ public sealed class RunLook
         if (e.TryGetProperty("v", out var v)) look.Vertical = v.GetString();
         if (e.TryGetProperty("pos", out var pos)) look.Position = pos.GetDouble();
         if (e.TryGetProperty("ls", out var ls)) look.Spacing = ls.GetDouble();
+        if (e.TryGetProperty("border", out var border)) look.Border = BorderLine.Parse(border);
         look.UnderlineColor = Tone.Parse(e, "uc");
         look.Highlight = Tone.Parse(e, "hl");
         look.Shade = Tone.Parse(e, "sd");
@@ -91,7 +93,7 @@ public sealed class RunLook
 
     public RunLook Clone() => (RunLook)MemberwiseClone();
 
-    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Underline}|{UnderlineColor}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{Kerning}|{string.Join(",", Features)}";
+    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Underline}|{UnderlineColor}|{Border}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{Kerning}|{string.Join(",", Features)}";
 }
 
 public enum RunKind { Text, Tab, Break, Page, Column, Image, Token }

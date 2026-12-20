@@ -354,6 +354,26 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("retains themed borders across adjacent runs and a text edit", () => {
+  const name = "RunBorders.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  for (let pass = 0; pass < 2; pass++) {
+    const { blocks, runStyles } = render();
+    const edges = blocks[0].r.map(r => runStyles[r.s].border);
+    assert.equal(edges[0], undefined);
+    assert.equal(edges[3], undefined);
+    assert.deepEqual(edges[1], edges[2]);
+    assert.deepEqual([edges[1].s, edges[1].w, edges[1].p, edges[1].c[0]], ["solid", 2, 2, "#ff0000"]);
+    assert.equal(runStyles[blocks[1].r[0].s].border.s, "double");
+    if (pass) assert.equal(blocks[0].r[2].t, "Edited");
+    else {
+      blocks[0].r[2].t = "Edited";
+      call("edit", { blocks });
+      call("open", { name }, call("save", { keep: true }).payload);
+    }
+  }
+});
+
 test("resolves remapped theme colors and keeps independent text edits after reopening", () => {
   const name = "ThemeColors.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

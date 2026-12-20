@@ -40,6 +40,7 @@ public final class PrintedPages {
         layoutManager = PageLayoutManager(geometry: PageGeometry(setup: document.pageSetup, gap: 0))
         // A page's floating pictures may sit in its margins, or cover it, past what its text is clipped to.
         layoutManager.drawsFloatsWithText = false
+        layoutManager.drawsCharacterBorders = false
         layoutManager.styles = document.styles
         container = PageTextContainer()
         layoutManager.addTextContainer(container)
@@ -67,11 +68,16 @@ public final class PrintedPages {
 
         layoutManager.drawFloats(onPage: page, behindText: true, at: origin)
         graphics.saveGState()
-        graphics.clip(to: CGRect(
+        let clip = CGRect(
             x: shape.margins.left - 40, y: shape.margins.top - 2,
             width: shape.contentWidth + 80, height: shape.contentHeight + 4
-        ))
+        )
+        graphics.clip(to: clip)
         layoutManager.drawBackground(forGlyphRange: glyphs, at: origin)
+        graphics.restoreGState()
+        layoutManager.drawCharacterBorders(for: glyphs, at: origin, scheme: .light)
+        graphics.saveGState()
+        graphics.clip(to: clip)
         layoutManager.drawGlyphs(forGlyphRange: glyphs, at: origin)
         graphics.restoreGState()
         layoutManager.drawFloats(onPage: page, behindText: false, at: origin)

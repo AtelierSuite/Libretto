@@ -269,7 +269,29 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       p.dataset.ls = String(block.ls ?? 0);
     }
     if (block.rev) p.classList.add(block.rev.k === "ins" ? "pages__mark-ins" : "pages__mark-del");
-    for (const run of block.r) p.append(this.run(run, s.noCaps));
+    let group, previous, tallest;
+    for (const run of block.r) {
+      const line = !run.k || run.k === "tok" ? this.doc.runStyles[run.s]?.border : null;
+      const key = line && [line.s, line.w, line.p, ...line.c].join("|");
+      if (line && key !== previous) {
+        group = document.createElement("span");
+        group.className = "pages__character-border";
+        group.style.borderStyle = line.s;
+        group.style.borderWidth = `${line.w * (line.s === "double" ? 3 : 1)}pt`;
+        group.style.padding = `${line.p}pt`;
+        tallest = 0;
+        group.style.setProperty("--pages-edge", line.c[0]);
+        group.style.setProperty("--pages-edge-dark", line.c[1]);
+        p.append(group);
+      }
+      if (line && this.doc.runStyles[run.s].z > tallest) {
+        tallest = this.doc.runStyles[run.s].z;
+        const reach = line.p + line.w * (line.s === "double" ? 3 : 1);
+        group.style.lineHeight = `${tallest * 1.2 + 2 * reach + 1}pt`;
+      }
+      (line ? group : p).append(this.run(run, s.noCaps));
+      previous = key;
+    }
     const last = block.r.at(-1);
     // An empty paragraph, or one ending in a line break, needs a break the caret can stand after.
     if (!block.r.length || last?.k === "br") p.append(placeholder());

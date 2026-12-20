@@ -27,6 +27,7 @@ extension NSAttributedString.Key {
     public static let librettoAllCaps = NSAttributedString.Key("libretto.allCaps")
     /// Hidden text: kept in the text, but given no glyphs to draw or room to take.
     public static let librettoHidden = NSAttributedString.Key("libretto.hidden")
+    public static let librettoCharacterBorder = NSAttributedString.Key("libretto.characterBorder")
     /// On text underlined with a wave, which the layout manager draws in place of TextKit's straight line.
     public static let librettoWavyUnderline = NSAttributedString.Key("libretto.wavyUnderline")
     /// A `DropCapBox` on a drop cap's paragraph, whose letter is drawn large

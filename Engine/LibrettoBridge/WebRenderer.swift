@@ -615,6 +615,13 @@ struct WebRenderer {
         if let position = style.position, position != 0 { look["pos"] = Double(position) / 2 }
         if style.allCaps == true { look["caps"] = true }
         if style.smallCaps == true { look["sc"] = true }
+        if let line = style.characterBorder, line.style != "none" {
+            let kind = line.style.lowercased()
+            look["border"] = [
+                "w": max(0.5, Double(line.size) / 8), "p": line.space, "c": colors(line.colorHex ?? "000000", isText: true),
+                "s": kind == "double" ? "double" : kind.contains("dash") ? "dashed" : kind.contains("dot") ? "dotted" : "solid",
+            ] as [String: Any]
+        }
         if !style.fontFeatures.isEmpty { look["features"] = style.fontFeatures }
         if let threshold = style.kerningThreshold { look["kern"] = (style.fontSize ?? 22) >= threshold }
         if let emphasis = style.emphasis { look["em"] = emphasis }

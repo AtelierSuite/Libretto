@@ -192,7 +192,24 @@ public enum TableRenderer: Sendable {
                             textFrame.origin.x = 0
                             textFrame.size.width = width
                         }
-                        text.draw(with: textFrame, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+                        var bordered = false
+                        text.enumerateAttribute(.librettoCharacterBorder, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+                            if value != nil { bordered = true; stop.pointee = true }
+                        }
+                        if bordered {
+                            let storage = NSTextStorage(attributedString: text)
+                            let manager = NSLayoutManager()
+                            let container = NSTextContainer(size: textFrame.size)
+                            container.lineFragmentPadding = 0
+                            manager.addTextContainer(container)
+                            storage.addLayoutManager(manager)
+                            let glyphs = manager.glyphRange(for: container)
+                            manager.drawBackground(forGlyphRange: glyphs, at: textFrame.origin)
+                            manager.drawCharacterBorders(for: glyphs, at: textFrame.origin, scheme: context.scheme)
+                            manager.drawGlyphs(forGlyphRange: glyphs, at: textFrame.origin)
+                        } else {
+                            text.draw(with: textFrame, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+                        }
                         graphics.restoreGState()
                     }
                 }

@@ -129,7 +129,7 @@ public sealed class ParagraphBox
     RunLook first = null!;
     CanvasTextLayout? label;
     RunLook? labelLook;
-    float labelX, labelShift;
+    float labelX, labelShift, borderInset;
     string text = "";
 
     public float Height => Before + TextHeight + After;
@@ -173,6 +173,8 @@ public sealed class ParagraphBox
         foreach (var run in Paragraph.Runs)
         {
             var runLook = doc.Looks[Math.Clamp(run.Style, 0, doc.Looks.Count - 1)];
+            if (runLook.Border is { } edge)
+                borderInset = Math.Max(borderInset, (edge.Space + edge.Width * (edge.Style == "double" ? 3 : 1) + 0.5f) * PX);
             var span = new Span { Start = builder.Length, Run = run, Look = runLook };
             switch (run.Kind)
             {
@@ -276,7 +278,15 @@ public sealed class ParagraphBox
                 _ => CanvasHorizontalAlignment.Left,
             },
         };
-        if (look.LineExact is { } exact)
+        if (borderInset > 0 && look.LineExact == null)
+        {
+            var extra = borderInset / Math.Max(1, format.FontSize * 1.2f);
+            var spacing = Math.Max(1, (float)(look.LineMultiple ?? 1));
+            format.LineSpacingMode = CanvasLineSpacingMode.Proportional;
+            format.LineSpacing = spacing + 2 * extra;
+            format.LineSpacingBaseline = spacing + extra;
+        }
+        else if (look.LineExact is { } exact)
         {
             format.LineSpacingMode = CanvasLineSpacingMode.Uniform;
             format.LineSpacing = (float)exact * PX;
@@ -560,6 +570,26 @@ public sealed class ParagraphBox
         }
     }
 
+    internal static IEnumerable<Rect> BorderRegions(IEnumerable<Rect> regions)
+    {
+        Rect? previous = null;
+        foreach (var next in regions)
+        {
+            if (previous is { } rect)
+            {
+                if (Math.Abs(rect.Y - next.Y) < 0.5 && rect.Right >= next.Left - 0.5 && next.Right >= rect.Left - 0.5)
+                {
+                    var left = Math.Min(rect.Left, next.Left);
+                    previous = new Rect(left, rect.Y, Math.Max(rect.Right, next.Right) - left, Math.Max(rect.Height, next.Height));
+                    continue;
+                }
+                yield return rect;
+            }
+            previous = next;
+        }
+        if (previous is { } last) yield return last;
+    }
+
     public IEnumerable<Rect> Regions(int from, int to) => to <= from ? [] : Laid(from + Prefix, to - from);
 
     /// Draws the lines from `firstLine`, the first at `top`; `x` is the paragraph's leading edge.
@@ -603,6 +633,27 @@ public sealed class ParagraphBox
             foreach (var bounds in Laid(span.Start, span.Length))
             {
                 if (Shown(bounds)) session.FillRectangle(x + TextX + (float)bounds.X, originY + (float)bounds.Y, (float)bounds.Width, (float)bounds.Height, fill.Value.For(dark));
+            }
+        }
+        for (var i = 0; i < Spans.Count; i++)
+        {
+            if (Spans[i].Look.Border is not { } edge) continue;
+            var from = Spans[i].Start;
+            while (i + 1 < Spans.Count && Spans[i + 1].Look.Border == edge) i++;
+            var width = edge.Width * PX * (edge.Style == "double" ? 3 : 1);
+            var pad = edge.Space * PX + width;
+            foreach (var bounds in BorderRegions(Laid(from, Spans[i].Start + Spans[i].Length - from)))
+            {
+                if (!Shown(bounds) || bounds.Width <= 0) continue;
+                var left = x + TextX + bounds.X - pad;
+                var inset = Paragraph.Look.LineExact == null ? Math.Min(borderInset, bounds.Height / 3) : 0;
+                var y = originY + bounds.Y + inset - pad;
+                var w = bounds.Width + 2 * pad;
+                var h = bounds.Height + 2 * (pad - inset);
+                DrawBorder(session, new Rect(left, y, w, width), false, edge, dark);
+                DrawBorder(session, new Rect(left, y + h - width, w, width), false, edge, dark);
+                DrawBorder(session, new Rect(left, y, width, h), true, edge, dark);
+                DrawBorder(session, new Rect(left + w - width, y, width, h), true, edge, dark);
             }
         }
         if (selection is { } range)

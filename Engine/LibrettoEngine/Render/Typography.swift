@@ -304,6 +304,9 @@ public enum Typography: Sendable {
                 attributes[.underlineColor] = AdaptiveColor.platformTextColor(hex: color, on: backgroundHex, for: context.scheme)
             }
         }
+        if let line = style.characterBorder, line.style != "none", style.isHidden != true || context.showsHiddenText {
+            attributes[.librettoCharacterBorder] = line
+        }
         if let threshold = style.kerningThreshold, (style.fontSize ?? 22) < threshold { attributes[.kern] = 0 }
         if let scale = style.characterScale {
             // TextKit stretches letters by the log of the factor.
