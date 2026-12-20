@@ -97,6 +97,29 @@ struct FormTests {
         #expect(document == before)
     }
 
+    @Test func formattedAnswers() throws {
+        let runs = """
+        <w:r><w:t>Hi </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>Guest</w:t></w:r>
+        <w:r><w:rPr><w:i/></w:rPr><w:t>!</w:t></w:r>
+        """
+        let body = "<w:p><w:sdt><w:sdtPr><w:richText/></w:sdtPr><w:sdtContent>\(runs)</w:sdtContent></w:sdt></w:p>"
+            + legacy("FORMTEXT", "<w:textInput/>").replacingOccurrences(of: "<w:r><w:t>old</w:t></w:r>", with: runs)
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        for field in document.formFields {
+            #expect(document.fillForm(field.id, value: "Hi Zoë 🎼!") == true)
+        }
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(saved.formFields.map(\.value) == ["Hi Zoë 🎼!", "Hi Zoë 🎼!"])
+        let pieces = try #require(saved.allParagraphs[0].inlines.first?.displayRuns)
+        try #require(pieces.map(\.text) == ["Hi ", "Zoë 🎼", "!"])
+        #expect(pieces[1].format.style.isBold == true)
+        #expect(pieces[2].format.style.isItalic == true)
+        let legacyRuns = saved.allParagraphs[1].inlines.filter { !$0.plainText.isEmpty }
+        try #require(legacyRuns.map(\.plainText) == ["Hi ", "Zoë 🎼", "!"])
+        #expect(legacyRuns[1].format.style.isBold == true)
+        #expect(legacyRuns[2].format.style.isItalic == true)
+    }
+
     @Test func legacyFields() throws {
         let body = legacy("FORMTEXT", "<w:textInput><w:maxLength w:val=\"3\"/><w:format w:val=\"Uppercase\"/></w:textInput>")
             + legacy("FORMCHECKBOX", "<w:checkBox><w:checked w:val=\"0\"/></w:checkBox>")

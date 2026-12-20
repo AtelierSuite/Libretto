@@ -64,7 +64,14 @@ extension WordDocument {
                         paragraph.inlines[index].content = .runChild(xml: xml, display: nil)
                         let range = (separator + 1)..<legacy.end
                         let format = paragraph.inlines[range].first?.format ?? paragraph.inlines[index].format
-                        let result = answer.display.isEmpty ? [] : [Inline(.text(answer.display), format: format)]
+                        var result = Array(paragraph.inlines[range])
+                        if field.kind == .text, result.contains(where: { !$0.plainText.isEmpty }) {
+                            let pieces = FormTarget.replacingText(result.map(\.plainText), with: answer.display)
+                            for index in result.indices { result[index].content = .text(pieces[index]) }
+                            result.removeAll { $0.plainText.isEmpty }
+                        } else {
+                            result = answer.display.isEmpty ? [] : [Inline(.text(answer.display), format: format)]
+                        }
                         paragraph.inlines.replaceSubrange(range, with: result)
                     } else {
                         guard let xml = target.controlXML(answer, field: field),
@@ -421,8 +428,9 @@ private struct FormTarget {
             list.setWordAttribute("lastValue", choice ?? answer.raw)
         }
         properties.firstChild(named: "date")?.setWordAttribute("fullDate", answer.raw + "T00:00:00Z")
+        let placeholder = PropertyReader.isOn(properties.firstChild(named: "showingPlcHdr")) == true
         properties.children(named: "showingPlcHdr").forEach(properties.removeChild)
-        if field.kind != .picture { Self.setText(answer.display, in: content) }
+        if field.kind != .picture { Self.setText(answer.display, in: content, preserveRuns: field.kind == .text && !placeholder) }
         return serialize()
     }
 
@@ -440,9 +448,44 @@ private struct FormTarget {
         return checkboxSymbol(box, checked: checked)
     }
 
-    private static func setText(_ display: String, in content: XMLElement) {
+    static func replacingText(_ pieces: [String], with value: String) -> [String] {
+        let original = pieces.joined()
+        let prefix = zip(original, value).prefix { $0 == $1 }.count
+        let old = original.dropFirst(prefix), new = value.dropFirst(prefix)
+        let suffix = zip(old.reversed(), new.reversed()).prefix { $0 == $1 }.count
+        let start = original.prefix(prefix).unicodeScalars.count
+        let end = start + old.dropLast(suffix).unicodeScalars.count
+        var insertion = String(new.dropLast(suffix))
+        var offset = 0
+        return pieces.map { piece in
+            let scalars = piece.unicodeScalars
+            let next = offset + scalars.count
+            defer { offset = next }
+            if next < start || offset > end { return piece }
+            var text = String(scalars.prefix(max(0, start - offset)))
+            if next > start || (start == end && next == start && !piece.isEmpty) {
+                text += insertion
+                insertion = ""
+            }
+            text += String(scalars.dropFirst(max(0, end - offset)))
+            return text
+        }
+    }
+
+    private static func setText(_ display: String, in content: XMLElement, preserveRuns: Bool = false) {
         let parent = content.firstChild(named: "p") ?? content
         let runs = parent.children(named: "r")
+        if preserveRuns {
+            let nodes = runs.flatMap { $0.children(named: "t") }
+            if nodes.contains(where: { !$0.text.isEmpty }) {
+                let pieces = replacingText(nodes.map(\.text), with: display)
+                for (node, piece) in zip(nodes, pieces) where node.text != piece {
+                    node.setAttribute("xml:space", "preserve")
+                    node.setText(piece)
+                }
+                return
+            }
+        }
         let first = runs.first ?? XMLElement.word("r")
         if runs.isEmpty { parent.insertChild(first, at: parent.children.count) }
         for run in runs { run.children(named: "t").forEach(run.removeChild) }
