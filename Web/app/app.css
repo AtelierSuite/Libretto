@@ -343,6 +343,23 @@ body {
   font-size: 0.7em;
 }
 
+.pages__combined {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  white-space: pre;
+}
+
+.pages__combined::before { content: attr(data-open); }
+.pages__combined::after { content: attr(data-close); }
+
+.pages__combined > span {
+  display: grid;
+  text-align: center;
+  font-size: 0;
+  line-height: 1.1;
+}
+
 .pages__equation:not([data-linear]) {
   font-style: italic;
 }

@@ -414,7 +414,25 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         element.className = run.note ? "pages__field pages__note" : run.eq ? "pages__field pages__equation" : "pages__field";
         element.contentEditable = "false";
         if (run.math) drawEquation(element, run);
-        else if (run.ruby) {
+        else if (run.rows) {
+          element.classList.add("pages__combined");
+          element.dataset.linear = run.t;
+          element.dataset.open = run.brackets?.[0] ?? "";
+          element.dataset.close = run.brackets?.[1] ?? "";
+          const lines = document.createElement("span");
+          for (const row of run.rows) {
+            const line = document.createElement("span");
+            for (const piece of row) {
+              const part = document.createElement("span");
+              part.className = `r${piece.s}`;
+              part.style.fontSize = `${this.doc.runStyles[piece.s].z / 2}pt`;
+              part.textContent = piece.t;
+              line.append(part);
+            }
+            lines.append(line);
+          }
+          element.append(lines);
+        } else if (run.ruby) {
           const ruby = document.createElement("ruby");
           const rt = document.createElement("rt");
           rt.className = `r${run.ruby.s}`;
