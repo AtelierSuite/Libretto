@@ -228,6 +228,7 @@ public sealed class ParagraphBox
                 FontStyle = labelLook.Italic ? FontStyle.Italic : FontStyle.Normal,
             };
             label = new CanvasTextLayout(device, labelText.Trim(), labelFormat, 0, 0);
+            ApplyFeatures(label, 0, labelText.Trim().Length, labelLook);
             if (look.Suffix != null)
             {
                 using var space = new CanvasTextLayout(device, " ", labelFormat, 0, 0);
@@ -241,6 +242,19 @@ public sealed class ParagraphBox
             labelX = TextX - room;
             if (labelX < 0) labelX = Math.Max(0, TextX - (float)label.LayoutBounds.Width - 6);
         }
+    }
+
+    static void ApplyFeatures(CanvasTextLayout layout, int start, int length, RunLook look)
+    {
+        if (look.Kerning is bool kern) layout.SetPairKerning(start, length, kern);
+        if (look.Features.Length == 0) return;
+        var typography = new CanvasTypography();
+        foreach (var (tag, enabled) in look.Features)
+        {
+            var name = tag[0] | (tag[1] << 8) | (tag[2] << 16) | (tag[3] << 24);
+            typography.AddFeature((CanvasTypographyFeatureName)name, enabled ? 1u : 0u);
+        }
+        layout.SetTypography(start, length, typography);
     }
 
     /// The text from a character on, laid out to a width.
@@ -285,6 +299,7 @@ public sealed class ParagraphBox
             var runLook = span.Look;
             layout.SetFontFamily(start, length, runLook.Family ?? DefaultFamily(doc));
             layout.SetFontSize(start, length, span.Size);
+            ApplyFeatures(layout, start, length, runLook);
             if (runLook.Bold) layout.SetFontWeight(start, length, new FontWeight { Weight = 700 });
             if (runLook.Italic) layout.SetFontStyle(start, length, FontStyle.Italic);
             if (runLook.Underline != null || span.Run.Revision == "ins" || span.Run.Composing) layout.SetUnderline(start, length, true);

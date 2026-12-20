@@ -354,6 +354,27 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("inherits Word typography and keeps disabled OpenType features across a text edit", () => {
+  const name = "OpenType.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  for (let pass = 0; pass < 2; pass++) {
+    const { blocks, runStyles } = render();
+    const [first, second] = blocks[0].r.map(r => runStyles[r.s]);
+    assert.deepEqual(first.features, { liga: true, clig: true, dlig: true, hlig: false,
+      onum: true, lnum: false, tnum: false, pnum: true, ss02: true, ss20: true });
+    assert.deepEqual(second.features, { liga: false, clig: false, dlig: false, hlig: false,
+      onum: false, lnum: true, tnum: true, pnum: false, ss02: false, ss20: true, calt: false });
+    assert.equal(first.kern, true);
+    assert.equal(second.kern, false);
+    if (pass) assert.equal(blocks[0].r[1].t, "Updated 789");
+    else {
+      blocks[0].r[1].t = "Updated 789";
+      call("edit", { blocks });
+      call("open", { name }, call("save", { keep: true }).payload);
+    }
+  }
+});
+
 test("carries the marker alignment, suffix and formatting independently of the text", () => {
   const name = "ListPlacement.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

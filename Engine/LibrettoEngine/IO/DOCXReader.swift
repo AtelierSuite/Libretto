@@ -1105,6 +1105,25 @@ public enum PropertyReader: Sendable {
             result.underlineColorHex = color.uppercased()
         }
         result.shadingHex = rPr.firstChild(named: "shd").flatMap(fill)
+        if let ligatures = rPr.firstChild(named: "ligatures")?.attribute("val")?.lowercased() {
+            for (name, tag) in [("standard", "liga"), ("contextual", "clig"), ("historical", "hlig"), ("discretional", "dlig")] {
+                result.fontFeatures[tag] = ligatures == "all" || ligatures.contains(name)
+            }
+        }
+        if let form = rPr.firstChild(named: "numForm")?.attribute("val") {
+            result.fontFeatures["lnum"] = form == "lining"
+            result.fontFeatures["onum"] = form == "oldStyle"
+        }
+        if let spacing = rPr.firstChild(named: "numSpacing")?.attribute("val") {
+            result.fontFeatures["tnum"] = spacing == "tabular"
+            result.fontFeatures["pnum"] = spacing == "proportional"
+        }
+        if let alternates = isOn(rPr.firstChild(named: "cntxtAlts")) { result.fontFeatures["calt"] = alternates }
+        for set in rPr.firstChild(named: "stylisticSets")?.children(named: "styleSet") ?? [] {
+            if let id = set.attribute("id").flatMap(Int.init), (1...20).contains(id) {
+                result.fontFeatures[id < 10 ? "ss0\(id)" : "ss\(id)"] = isOn(set)
+            }
+        }
         result.kerningThreshold = rPr.firstChild(named: "kern")?.attribute("val").flatMap(Int.init)
         result.emphasis = rPr.firstChild(named: "em")?.attribute("val")
         result.characterScale = rPr.firstChild(named: "w")?.attribute("val")

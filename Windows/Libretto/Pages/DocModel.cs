@@ -56,6 +56,8 @@ public sealed class RunLook
     public int Strike;
     public string? Vertical;
     public double Position, Spacing;
+    public bool? Kerning;
+    public (string Tag, bool Enabled)[] Features = [];
     public string? Stack;
 
     public static RunLook Parse(JsonElement e)
@@ -69,6 +71,10 @@ public sealed class RunLook
         look.Caps = On(e, "caps");
         look.SmallCaps = On(e, "sc");
         look.Outline = On(e, "o");
+        if (e.TryGetProperty("kern", out var kern)) look.Kerning = kern.GetBoolean();
+        if (e.TryGetProperty("features", out var features))
+            look.Features = features.EnumerateObject().Where(f => f.Name.Length == 4)
+                .OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => (f.Name, f.Value.GetBoolean())).ToArray();
         if (e.TryGetProperty("u", out var u)) look.Underline = u.GetString();
         if (e.TryGetProperty("x", out var x)) look.Strike = x.GetInt32();
         if (e.TryGetProperty("v", out var v)) look.Vertical = v.GetString();
@@ -85,7 +91,7 @@ public sealed class RunLook
 
     public RunLook Clone() => (RunLook)MemberwiseClone();
 
-    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Underline}|{UnderlineColor}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}";
+    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Underline}|{UnderlineColor}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{Kerning}|{string.Join(",", Features)}";
 }
 
 public enum RunKind { Text, Tab, Break, Page, Column, Image, Token }

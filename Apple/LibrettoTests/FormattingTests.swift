@@ -7,6 +7,28 @@ import UIKit
 @MainActor
 @Suite("Character and paragraph formatting")
 struct FormattingTests {
+    @Test func openTypeFeatures() throws {
+        let xml = """
+        <w:p><w:r><w:rPr>
+        <w14:ligatures w14:val="none"/><w14:numForm w14:val="lining"/><w14:numSpacing w14:val="tabular"/>
+        <w14:stylisticSets><w14:styleSet w14:id="2" w14:val="0"/><w14:styleSet w14:id="21"/></w14:stylisticSets><w14:cntxtAlts w14:val="0"/>
+        </w:rPr><w:t>office 123</w:t></w:r></w:p>
+        """
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: xml))
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let style = try #require(saved.allParagraphs.first?.inlines.first?.format.style)
+        let base = RunStyle(fontFeatures: ["ss02": true, "ss20": true, "liga": true, "pnum": true])
+        let resolved = base.merged(with: style)
+        #expect(resolved.fontFeatures["ss20"] == true && resolved.fontFeatures["ss02"] == false)
+        #expect(resolved.fontFeatures["ss21"] == nil && resolved.fontFeatures["liga"] == false)
+        #expect(resolved.fontFeatures["calt"] == false && resolved.fontFeatures["lnum"] == true)
+        #expect(resolved.fontFeatures["pnum"] == false && resolved.fontFeatures["tnum"] == true)
+        let font = Typography.font(for: RunStyle(fontSize: 64, fontFeatures: ["tnum": true]), styles: saved.styles)
+        let one = ("111111" as NSString).size(withAttributes: [.font: font]).width
+        let eight = ("888888" as NSString).size(withAttributes: [.font: font]).width
+        #expect(abs(one - eight) < 0.1)
+    }
+
     @Test("Hidden text is left off the page until shown, then dotted underneath, and Hidden turns on and off")
     func showingAndSettingHiddenText() throws {
         var style = RunStyle()

@@ -1498,6 +1498,7 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     public var kerningThreshold: Int?
     public var emphasis: String?
     public var characterScale: Int?
+    public var fontFeatures: [String: Bool]
 
     public enum VerticalPosition: String, Sendable {
         case superscript
@@ -1550,7 +1551,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
             shadingHex: other.shadingHex ?? shadingHex,
             kerningThreshold: other.kerningThreshold ?? kerningThreshold,
             emphasis: other.emphasis ?? emphasis,
-            characterScale: other.characterScale ?? characterScale
+            characterScale: other.characterScale ?? characterScale,
+            fontFeatures: fontFeatures.merging(other.fontFeatures) { _, direct in direct }
         )
     }
 
@@ -1582,7 +1584,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         shadingHex: String? = nil,
         kerningThreshold: Int? = nil,
         emphasis: String? = nil,
-        characterScale: Int? = nil
+        characterScale: Int? = nil,
+        fontFeatures: [String: Bool] = [:]
     ) {
         self.characterStyleID = characterStyleID
         self.fontName = fontName
@@ -1612,6 +1615,7 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         self.kerningThreshold = kerningThreshold
         self.emphasis = emphasis
         self.characterScale = characterScale
+        self.fontFeatures = fontFeatures
     }
 }
 

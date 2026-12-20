@@ -477,7 +477,14 @@ public enum Typography: Sendable {
             descriptor = descriptor.adding(bold: bold, italic: italic)
                 ?? PlatformFont.systemFont(ofSize: size).fontDescriptor.adding(bold: bold, italic: italic) ?? descriptor
         }
-        if style.smallCaps == true {
+        if !style.fontFeatures.isEmpty {
+            var features = style.fontFeatures
+            if style.smallCaps == true { features["smcp"] = true }
+            let settings = features.sorted { $0.key < $1.key }.map { tag, enabled -> [String: Any] in
+                [kCTFontOpenTypeFeatureTag as String: tag, kCTFontOpenTypeFeatureValue as String: enabled ? 1 : 0]
+            }
+            descriptor = descriptor.addingAttributes([.featureSettings: settings])
+        } else if style.smallCaps == true {
             // The font's own small capitals: lower case type, small caps selector.
             descriptor = descriptor.addingSmallCaps
         }

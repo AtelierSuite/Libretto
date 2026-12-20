@@ -120,6 +120,11 @@ export class PageEditor extends EventTarget {
       const css = [];
       if (look.f) css.push(`font-family:${look.f}`);
       css.push(`font-size:${look.v ? look.z * 0.65 : look.z}pt`);
+      if (look.features) {
+        const features = Object.entries(look.features).filter(([tag]) => /^[a-z0-9]{4}$/.test(tag))
+          .map(([tag, on]) => `"${tag}" ${on ? 1 : 0}`);
+        if (features.length) css.push(`font-feature-settings:${features.join(",")}`);
+      }
       if (look.kern !== undefined) css.push(`font-kerning:${look.kern ? "normal" : "none"}`);
       if (look.em) {
         const mark = { dot: "filled dot", comma: "filled sesame", circle: "open circle", underDot: "filled dot" }[look.em];

@@ -615,6 +615,7 @@ struct WebRenderer {
         if let position = style.position, position != 0 { look["pos"] = Double(position) / 2 }
         if style.allCaps == true { look["caps"] = true }
         if style.smallCaps == true { look["sc"] = true }
+        if !style.fontFeatures.isEmpty { look["features"] = style.fontFeatures }
         if let threshold = style.kerningThreshold { look["kern"] = (style.fontSize ?? 22) >= threshold }
         if let emphasis = style.emphasis { look["em"] = emphasis }
         if let spacing = style.characterSpacing, spacing != 0 { look["ls"] = Double(spacing) / 20 }
