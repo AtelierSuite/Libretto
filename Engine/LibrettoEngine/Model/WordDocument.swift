@@ -366,6 +366,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
     /// A large initial letter, from `w:framePr`'s drop cap: dropped into the text or set in the margin.
     public var dropCap: DropCap?
     /// `w:snapToGrid`: whether lines keep to the section's document grid, where it has one.
+    public var rightToLeft: Bool?
     public var snapsToGrid: Bool?
 
     /// Overlays `other`'s set values onto these, as a style inherits.
@@ -391,6 +392,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
             borders: other.borders ?? borders,
             tabStops: tabStops,
             dropCap: other.dropCap ?? dropCap,
+            rightToLeft: other.rightToLeft ?? rightToLeft,
             snapsToGrid: other.snapsToGrid ?? snapsToGrid
         )
         if let added = other.tabStops {
@@ -425,6 +427,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         borders: ParagraphBorders? = nil,
         tabStops: [TabStop]? = nil,
         dropCap: DropCap? = nil,
+        rightToLeft: Bool? = nil,
         snapsToGrid: Bool? = nil
     ) {
         self.styleID = styleID
@@ -447,6 +450,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         self.borders = borders
         self.tabStops = tabStops
         self.dropCap = dropCap
+        self.rightToLeft = rightToLeft
         self.snapsToGrid = snapsToGrid
     }
 }

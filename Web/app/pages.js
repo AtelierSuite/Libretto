@@ -176,6 +176,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (block.sb) p.dataset.sb = block.sb;
     const s = block.s ?? {};
     const style = p.style;
+    if (s.rtl) p.dir = "rtl";
     if (s.a) style.textAlign = s.a;
     if (s.il) style.paddingLeft = `${s.il}pt`;
     if (s.ir) style.paddingRight = `${s.ir}pt`;

@@ -754,6 +754,7 @@ public enum PropertyReader: Sendable {
         result.widowControl = isOn(pPr.firstChild(named: "widowControl"))
         result.contextualSpacing = isOn(pPr.firstChild(named: "contextualSpacing"))
         result.suppressesLineNumbers = isOn(pPr.firstChild(named: "suppressLineNumbers"))
+        result.rightToLeft = isOn(pPr.firstChild(named: "bidi"))
         result.snapsToGrid = isOn(pPr.firstChild(named: "snapToGrid"))
         result.shadingHex = pPr.firstChild(named: "shd").flatMap(fill)
         if let pBdr = pPr.firstChild(named: "pBdr") {
@@ -833,6 +834,14 @@ public enum PropertyReader: Sendable {
             .flatMap { $0 > 0 ? $0 : nil }
         result.isBold = isOn(rPr.firstChild(named: "b"))
         result.isItalic = isOn(rPr.firstChild(named: "i"))
+        if isOn(rPr.firstChild(named: "rtl")) == true || isOn(rPr.firstChild(named: "cs")) == true {
+            result.isBold = isOn(rPr.firstChild(named: "bCs")) ?? result.isBold
+            result.isItalic = isOn(rPr.firstChild(named: "iCs")) ?? result.isItalic
+            result.fontName = result.complexScriptFontName ?? result.fontName
+            if let size = rPr.firstChild(named: "szCs")?.attribute("val").flatMap(Int.init), size > 0 {
+                result.fontSize = size
+            }
+        }
         result.underline = isOn(rPr.firstChild(named: "u"))
         if result.underline == true, let kind = rPr.firstChild(named: "u")?.attribute("val"), kind != "single" {
             result.underlineStyle = kind

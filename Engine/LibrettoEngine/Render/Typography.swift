@@ -454,10 +454,11 @@ public enum Typography: Sendable {
         let resolved = resolvedParagraph(direct, context: context)
         let indents = self.indents(direct: direct, resolved: resolved, context: context)
         let style = NSMutableParagraphStyle()
+        if let rtl = resolved.rightToLeft { style.baseWritingDirection = rtl ? .rightToLeft : .leftToRight }
         switch resolved.alignment ?? .leading {
         case .leading: style.alignment = .natural
         case .center: style.alignment = .center
-        case .trailing: style.alignment = .right
+        case .trailing: style.alignment = resolved.rightToLeft == true ? .left : .right
         case .justified: style.alignment = .justified
         }
         style.headIndent = max(0, indents.left)

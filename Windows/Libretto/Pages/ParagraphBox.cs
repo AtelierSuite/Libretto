@@ -180,6 +180,7 @@ public sealed class ParagraphBox
             FontSize = (float)first.Size * PX,
             WordWrapping = CanvasWordWrapping.Wrap,
             IncrementalTabStop = doc.IsCode ? (float)first.Size * PX * 0.6f * 4 : 36 * PX,
+            Direction = look.RightToLeft ? CanvasTextDirection.RightToLeftThenTopToBottom : CanvasTextDirection.LeftToRightThenTopToBottom,
             HorizontalAlignment = look.Align switch
             {
                 "center" => CanvasHorizontalAlignment.Center,

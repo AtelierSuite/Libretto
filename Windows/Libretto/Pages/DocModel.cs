@@ -384,6 +384,7 @@ public abstract class Block
 
 public sealed class ParagraphLook
 {
+    public bool RightToLeft;
     public string Align = "left";
     public double Left, Right, First, Before, After;
     public double? LineMultiple, LineExact, LineAtLeast;
@@ -395,6 +396,7 @@ public sealed class ParagraphLook
     public static ParagraphLook Parse(JsonElement e)
     {
         var look = new ParagraphLook { Raw = e.GetRawText() };
+        look.RightToLeft = e.TryGetProperty("rtl", out var rtl) && rtl.GetBoolean();
         if (e.TryGetProperty("a", out var a)) look.Align = a.GetString() ?? "left";
         look.Left = Number(e, "il");
         look.Right = Number(e, "ir");

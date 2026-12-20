@@ -396,18 +396,20 @@ struct WebRenderer {
 
     private func paragraphLook(direct: ParagraphProperties, resolved: ParagraphProperties, isListItem: Bool) -> [String: Any] {
         var look: [String: Any] = [:]
+        let rtl = resolved.rightToLeft == true
+        if rtl { look["rtl"] = true }
         switch resolved.alignment ?? .leading {
-        case .leading: break
+        case .leading: if rtl { look["a"] = "right" }
         case .center: look["a"] = "center"
-        case .trailing: look["a"] = "right"
+        case .trailing: look["a"] = rtl ? "left" : "right"
         case .justified: look["a"] = "justify"
         }
         // A list level's indentation sits between the style's and the paragraph's own.
         let level = ListCounter.listReference(resolved).flatMap { document.numbering.level($0.level, of: $0.numberingID) }
         let left = direct.indentLeft ?? level?.indentLeft ?? resolved.indentLeft ?? 0
         let firstLine = direct.indentFirstLine ?? level.flatMap { $0.hanging.map { -$0 } } ?? resolved.indentFirstLine ?? 0
-        if left != 0 { look["il"] = Double(max(0, left)) / 20 }
-        if let right = resolved.indentRight, right != 0 { look["ir"] = Double(max(0, right)) / 20 }
+        if left != 0 { look[rtl ? "ir" : "il"] = Double(max(0, left)) / 20 }
+        if let right = resolved.indentRight, right != 0 { look[rtl ? "il" : "ir"] = Double(max(0, right)) / 20 }
         if firstLine != 0 { look["fi"] = Double(firstLine) / 20 }
         if isListItem { look["li"] = true }
         look["sb"] = points(resolved.spacingBefore) ?? 0
