@@ -1535,6 +1535,21 @@ public struct Table: Equatable, Sendable, Identifiable {
     public var rows: [TableRow]
     /// Column widths in twips, from `w:tblGrid`.
     public var gridColumns: [Int]
+    public var preferredWidth: Double?
+    public var preferredFraction: Double?
+
+    public func layoutWidths(available: Double) -> [Double] {
+        let count = max(1, columnCount)
+        let room = max(1, available)
+        let requested = preferredWidth ?? preferredFraction.map { room * $0 }
+        let widths = gridColumns.map { Double($0) / 20 }
+        guard widths.count == count, widths.allSatisfy({ $0 > 0 }) else {
+            return Array(repeating: min(room, requested ?? room) / Double(count), count: count)
+        }
+        let total = widths.reduce(0, +)
+        let scale = min(room, requested ?? total) / total
+        return widths.map { $0 * scale }
+    }
     public var preservedPropertiesXML: String?
     public var styleID: String?
     /// Whether the table draws its own borders, rather than relying on
@@ -1933,8 +1948,8 @@ public struct PageSetup: Equatable, Sendable {
 
     /// Points, the unit the page view lays out in.
     public var size: CGSize { CGSize(width: Double(width) / 20, height: Double(height) / 20) }
-    public var contentWidth: Double { Double(width - marginLeft - marginRight) / 20 }
-    public var contentHeight: Double { Double(height - marginTop - marginBottom) / 20 }
+    public var contentWidth: Double { (Double(width) - layoutMargins.left - layoutMargins.right) / 20 }
+    public var contentHeight: Double { (Double(height) - layoutMargins.top - Double(marginBottom)) / 20 }
 
     public init(
         width: Int = 11906,

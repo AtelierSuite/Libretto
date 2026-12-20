@@ -14,14 +14,7 @@ public enum TableRenderer: Sendable {
     /// Each column's width in points, fitted to the text width when the
     /// table's own grid would be wider.
     public static func columnWidths(_ table: Table, availableWidth: CGFloat) -> [CGFloat] {
-        let count = max(1, table.columnCount)
-        var widths = table.gridColumns.map { CGFloat($0) / 20 }
-        if widths.count < count || widths.contains(where: { $0 <= 0 }) {
-            widths = Array(repeating: availableWidth / CGFloat(count), count: count)
-        }
-        let total = widths.reduce(0, +)
-        let scale = total > availableWidth ? availableWidth / total : 1
-        return widths.map { $0 * scale }
+        table.layoutWidths(available: availableWidth).map { CGFloat($0) }
     }
 
     public static func rowImages(_ table: Table, context: RenderContext) -> [(rowID: TableRow.ID, image: PlatformImage)] {

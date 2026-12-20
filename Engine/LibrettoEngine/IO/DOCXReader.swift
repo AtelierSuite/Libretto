@@ -695,6 +695,16 @@ private final class ReadContext {
         table.borderColorHex = tblPr?.firstChild(named: "tblBorders").flatMap(PropertyReader.borderColor)
             ?? styles.tableBorderColor(styleID: styleID)
         table.borders = tblPr?.firstChild(named: "tblBorders").map(PropertyReader.tableBorders)
+        if let width = tblPr?.firstChild(named: "tblW"), let raw = width.attribute("w") {
+            let value = Double(raw.hasSuffix("%") ? String(raw.dropLast()) : raw) ?? 0
+            if value.isFinite && value > 0 {
+                switch width.attribute("type") ?? "dxa" {
+                case "dxa": table.preferredWidth = value / 20
+                case "pct": table.preferredFraction = value / (raw.hasSuffix("%") ? 100 : 5000)
+                default: break
+                }
+            }
+        }
         table.cellMargins = tblPr?.firstChild(named: "tblCellMar").map(PropertyReader.cellMargins)
         table.look = PropertyReader.tableLook(tblPr?.firstChild(named: "tblLook"))
         table.alignment = tblPr?.firstChild(named: "jc")?.attribute("val").flatMap(ParagraphAlignment.init(ooxml:))

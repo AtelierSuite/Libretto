@@ -352,7 +352,7 @@ struct WebRenderer {
         let hasBorders = table.hasBorders || document.styles.tableHasBorders(styleID: table.styleID)
         var output: [String: Any] = [
             "k": "t", "id": table.id.uuidString,
-            "w": table.gridColumns.map { Double($0) / 20 },
+            "w": table.layoutWidths(available: document.pageSetup.contentWidth),
             "b": hasBorders,
         ]
         if let color = table.borderColorHex ?? document.styles.tableBorderColor(styleID: table.styleID) {

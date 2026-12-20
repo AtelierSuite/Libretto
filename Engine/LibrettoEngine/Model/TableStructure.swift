@@ -133,6 +133,8 @@ extension TableEditing {
         }
         guard table.gridColumns.indices.contains(column) else { return }
         table.gridColumns[column] = max(144, width)
+        table.preferredWidth = nil
+        table.preferredFraction = nil
         clearWidths(&table)
         table.preservedPropertiesXML = patchTable(table.preservedPropertiesXML) { tblPr in
             // A fixed width for the whole table would fight the columns'.
