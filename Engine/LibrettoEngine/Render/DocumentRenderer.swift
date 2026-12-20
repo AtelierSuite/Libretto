@@ -277,10 +277,11 @@ public enum DocumentRenderer: Sendable {
         let font = attributes[.font] as? PlatformFont ?? .systemFont(ofSize: 11)
         let color = attributes[.foregroundColor] as? PlatformColor ?? context.defaultTextColor
         let attachment = NSTextAttachment()
-        guard let drawn = context.images.equation(xml, fontSize: font.pointSize, color: color) else { return attachment }
+        guard let drawn = context.images.equation(xml, fontSize: font.pointSize, color: color, maxWidth: context.contentWidth) else { return attachment }
         attachment.image = drawn.image
+        let scale = min(1, max(1, context.contentWidth) / max(1, drawn.image.size.width))
         attachment.bounds = CGRect(
-            x: 0, y: -drawn.descent, width: min(drawn.image.size.width, context.contentWidth), height: drawn.image.size.height
+            x: 0, y: -drawn.descent * scale, width: drawn.image.size.width * scale, height: drawn.image.size.height * scale
         )
         return attachment
     }

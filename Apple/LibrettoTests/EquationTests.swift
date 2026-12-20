@@ -292,3 +292,19 @@ struct EquationTests {
         #expect(grouped.descent > Self.size * 0.2)
     }
 }
+
+extension EquationTests {
+    @Test("Display equations wrap at operators and explicit breaks")
+    func displayBreaks() throws {
+        let xml = "<m:oMathPara \(Self.m)><m:oMath>\(r("ab+cd+ef+gh+ij"))</m:oMath></m:oMathPara>"
+        let full = try box(xml)
+        let narrow = try #require(MathRenderer.box(forXML: xml, fontSize: Self.size, color: .black, maxWidth: 80))
+        #expect(narrow.width <= 80)
+        #expect(narrow.descent > full.descent)
+        let manual = try box("""
+            <m:oMathPara \(Self.m)><m:oMath>\(r("a"))<m:r><m:rPr><m:brk/></m:rPr>
+            <m:t>+b</m:t></m:r></m:oMath></m:oMathPara>
+            """)
+        #expect(manual.descent > full.descent)
+    }
+}

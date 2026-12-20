@@ -77,13 +77,15 @@ public enum MathRenderer: Sendable {
     }
 
     /// An equation laid out, not yet drawn.
-    public static func box(forXML xml: String, fontSize: CGFloat, color: PlatformColor) -> Box? {
-        element(xml).map { Layout(size: fontSize, color: color, inline: $0.name != "oMathPara").box($0) }
+    public static func box(forXML xml: String, fontSize: CGFloat, color: PlatformColor, maxWidth: CGFloat = .infinity) -> Box? {
+        guard let root = element(xml) else { return nil }
+        let layout = Layout(size: fontSize, color: color, inline: root.name != "oMathPara")
+        return root.name == "oMathPara" ? layout.display(root, maxWidth: maxWidth) : layout.box(root)
     }
 
     /// An equation drawn: the picture, and how far it reaches below the baseline.
-    public static func image(forXML xml: String, fontSize: CGFloat, color: PlatformColor) -> (image: PlatformImage, descent: CGFloat)? {
-        guard let box = box(forXML: xml, fontSize: fontSize, color: color) else { return nil }
+    public static func image(forXML xml: String, fontSize: CGFloat, color: PlatformColor, maxWidth: CGFloat = .infinity) -> (image: PlatformImage, descent: CGFloat)? {
+        guard let box = box(forXML: xml, fontSize: fontSize, color: color, maxWidth: max(1, maxWidth - 2)) else { return nil }
         let pad: CGFloat = 1
         let size = CGSize(width: ceil(box.width) + pad * 2, height: ceil(box.ascent + box.descent) + pad * 2)
         let image = PlatformImage.drawn(size: size) { _ in
@@ -229,6 +231,54 @@ public enum MathRenderer: Sendable {
 
         private func property(_ element: XMLElement, _ properties: String, _ name: String) -> String? {
             element.firstChild(named: properties)?.firstChild(named: name)?.attribute("val")
+        }
+
+        fileprivate func display(_ element: XMLElement, maxWidth: CGFloat) -> Box {
+            var lines: [Box] = []
+            for equation in element.children(named: "oMath") {
+                let whole = row(equation)
+                if whole.width <= maxWidth && !equation.children.contains(where: { $0.firstDescendant(atPath: "rPr/brk") != nil }) {
+                    lines.append(whole)
+                    continue
+                }
+                var line: [Box] = [], term: [Box] = []
+                var width: CGFloat = 0
+                func flush(_ forced: Bool = false) {
+                    let piece = Box.row(term)
+                    if width + piece.width > maxWidth && !line.isEmpty {
+                        lines.append(.row(line))
+                        line = []
+                        width = 0
+                    }
+                    if !term.isEmpty { line.append(piece); width += piece.width }
+                    term = []
+                    if forced && !line.isEmpty {
+                        lines.append(.row(line))
+                        line = []
+                        width = 0
+                    }
+                }
+                var unary = true
+                for child in equation.children where !child.name.hasSuffix("Pr") {
+                    guard child.name == "r" else { term.append(box(child)); unary = false; continue }
+                    if child.firstDescendant(atPath: "rPr/brk") != nil { flush(true) }
+                    var part = ""
+                    var startsUnary = unary
+                    for character in Self.runText(child) {
+                        if Self.operators.contains(character) && !unary {
+                            if !part.isEmpty { term.append(run(child, text: part, unary: startsUnary)) }
+                            flush()
+                            part = ""
+                            startsUnary = false
+                        }
+                        part.append(character)
+                        unary = Self.leavesSignUnary(String(character), before: unary)
+                    }
+                    if !part.isEmpty { term.append(run(child, text: part, unary: startsUnary)) }
+                }
+                flush(true)
+            }
+            return stack(lines, centered: true)
         }
 
         public func box(_ element: XMLElement) -> Box {
@@ -559,8 +609,28 @@ public enum MathRenderer: Sendable {
                 "\u{20D7}": "→", "\u{2192}": "→", "\u{030C}": "ˇ", "\u{0306}": "˘",
             ]
             if mark == "\u{0305}" || mark == "\u{0304}" || mark == "\u{00AF}" { return overline(inner, below: false) }
-            let symbol = smaller.text(spacing[mark] ?? mark)
-            return limit(inner, symbol, below: false)
+            let glyph = spacing[mark] ?? mark
+            let symbol = smaller.text(glyph)
+            let stretch = ["^", "~", "→", "←", "↔", "ˇ", "˘"].contains(glyph)
+            let width = stretch ? max(symbol.width, inner.width * 0.94) : symbol.width
+            let base = element.firstChild(named: "e")?.children.filter { $0.name == "r" } ?? []
+            let italic = base.count == 1 && Self.runText(base[0]).count == 1 && Self.runText(base[0]).first?.isLetter == true
+                && base[0].firstDescendant(atPath: "rPr/sty")?.attribute("val") != "p"
+            let slant = italic ? size * 0.08 : 0
+            guard symbol.width > 0, width > symbol.width || italic else { return limit(inner, symbol, below: false) }
+            let accent = Box(width: width, ascent: symbol.ascent, descent: symbol.descent) { origin in
+                #if canImport(UIKit)
+                guard let context = UIGraphicsGetCurrentContext() else { return }
+                #else
+                guard let context = NSGraphicsContext.current?.cgContext else { return }
+                #endif
+                context.saveGState()
+                context.translateBy(x: origin.x + slant, y: origin.y)
+                context.scaleBy(x: width / symbol.width, y: 1)
+                symbol.draw(.zero)
+                context.restoreGState()
+            }
+            return limit(inner, accent, below: false)
         }
 
         private func overline(_ inner: Box, below: Bool) -> Box {
