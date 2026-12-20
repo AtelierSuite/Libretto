@@ -120,6 +120,39 @@ struct ColumnTests {
         #expect(laid.pages <= single.pages + 1)
     }
 
+    @Test func tableColumnBounds() throws {
+        let row = """
+        <w:tr><w:trPr><w:trHeight w:val="720" w:hRule="exact"/></w:trPr>
+        <w:tc><w:p><w:r><w:t>First</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Last</w:t></w:r></w:p></w:tc></w:tr>
+        """
+        let body = """
+        <w:tbl><w:tblPr><w:tblW w:type="pct" w:w="2500"/><w:jc w:val="center"/><w:tblLayout w:type="fixed"/></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="1440"/><w:gridCol w:w="720"/></w:tblGrid>\(String(repeating: row, count: 12))</w:tbl>
+        """
+        var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        doc.pageSetup.width = 12240
+        doc.pageSetup.marginLeft = 1440
+        doc.pageSetup.marginRight = 1440
+        doc.pageSetup.height = 5400
+        doc.pageSetup.marginTop = 720
+        doc.pageSetup.marginBottom = 720
+        doc.pageSetup.columns = 2
+        doc.pageSetup.columnSpacing = 720
+        doc.pageSetup.rightToLeft = true
+        let laid = layOut(doc)
+        var rows: [CGRect] = []
+        laid.storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: laid.storage.length)) { value, range, _ in
+            guard let row = value as? BlockAttachment else { return }
+            #expect(row.columnWidths == [72, 36])
+            let glyph = laid.layout.glyphIndexForCharacter(at: range.location)
+            rows.append(laid.layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: laid.container))
+        }
+        try #require(rows.count == 12)
+        #expect(abs(rows[0].minX - rows[5].minX - 252) < 1)
+        #expect(abs(rows[0].minY - rows[5].minY) < 1)
+        #expect(laid.layout.geometry.page(containing: rows[10].midY) == 1)
+    }
+
     @Test func rightToLeftColumns() throws {
         var parts = Fixtures.parts()
         parts["word/document.xml"] = Data("""

@@ -104,7 +104,7 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
     private func cell(at point: CGPoint) -> (table: Table, position: CellPosition, frame: CGRect)? {
         guard let (attachment, table, rect) = tableRow(at: point),
               let rowIndex = table.rows.firstIndex(where: { $0.id == attachment.rowID }) else { return nil }
-        let widths = TableRenderer.columnWidths(table, context: context)
+        let widths = attachment.columnWidths
         let x = point.x - rect.minX
         let row = table.rows[rowIndex]
         let starts = TableEditing.gridStarts(of: row)
@@ -186,15 +186,16 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
         // The row's picture: the attachment for this row on the table's line.
         let rowID = table.rows.indices.contains(session.position.row) ? table.rows[session.position.row].id : nil
         var rowRect: CGRect?
+        var widths: [CGFloat] = []
         storage.enumerateAttribute(.attachment, in: rowRange) { value, range, stop in
             guard let attachment = value as? BlockAttachment, attachment.rowID == rowID else { return }
             let glyph = layoutManager.glyphIndexForCharacter(at: range.location)
+            widths = attachment.columnWidths
             rowRect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
             stop.pointee = true
         }
         guard let rowRect, let index = TableEditing.cellIndex(in: table.rows[session.position.row], coveringColumn: session.position.column)
         else { return }
-        let widths = TableRenderer.columnWidths(table, context: context)
         let (start, width) = TableRenderer.cellBounds(
             table, widths: widths, column: session.position.column, span: table.rows[session.position.row].cells[index].gridSpan
         )

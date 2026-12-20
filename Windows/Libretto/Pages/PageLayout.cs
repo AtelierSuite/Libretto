@@ -751,7 +751,9 @@ sealed class PageLayout
 
     void FlowTable(Table table)
     {
-        var shape = Measure(table, areaWidth);
+        var columns = SectionAt(section).Columns;
+        var width = columns.Length > 1 ? columns.Min(c => c.Width) * PX : areaWidth;
+        var shape = Measure(table, width);
         for (var rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
         {
             var height = shape.RowHeights[rowIndex];

@@ -781,13 +781,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const start = (widest - section.width) / 2 + section.left;
       const width = section.columns?.length ? section.columns[0].w * PT : section.width - section.left - section.right;
       if (element.tagName === "TABLE") {
-        // A table placed between the margins, or in from the leading one.
-        if (element.dataset.autoFit && !notePass) this.fitColumns(element, width);
-        const room = Math.max(0, width - element.offsetWidth);
-        const offset = element.dataset.align === "center" ? room / 2
-          : element.dataset.align === "right" ? Math.max(0, room - Number(element.dataset.indent ?? 0) * PT)
-          : Number(element.dataset.indent ?? 0) * PT;
-        element.style.marginLeft = `${start + offset}px`;
+        if (element.dataset.autoFit && !notePass) {
+          const available = section.columns?.length ? Math.min(...section.columns.map(c => c.w)) * PT : width;
+          this.fitColumns(element, available);
+        }
+        element.style.marginLeft = `${start}px`;
       } else {
         element.style.marginLeft = `${start}px`;
         element.style.width = `${width}px`;
@@ -870,12 +868,31 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         const measured = rowHeights.get(element);
         if (top + (measured[0] ?? 0) > area.bottom && top > area.top) advance();
         align();
+        const tableWidth = element.offsetWidth;
+        const indent = Number(element.dataset.indent ?? 0) * PT;
+        const offset = () => {
+          const width = setup.columns?.length ? setup.columns[column].w * PT : setup.width - setup.left - setup.right;
+          const room = Math.max(0, width - tableWidth);
+          return element.dataset.align === "center" ? room / 2
+            : element.dataset.align === "right" ? Math.max(0, room - indent) : indent;
+        };
+        element.style.marginLeft = `${parseFloat(element.style.marginLeft) + offset()}px`;
         const firstPage = pages.at(-1);
-        const firstLeft = pages.at(-1).left;
+        const rowLeft = () => pages.at(-1).left + columnX() + offset();
+        const firstLeft = rowLeft();
         const frame = height - measured.reduce((sum, rowHeight) => sum + rowHeight, 0);
         let rowY = top;
+        let shiftY = 0;
         measured.forEach((rowHeight, rowIndex) => {
-          if (rowY + rowHeight > area.bottom && rowY > area.top) {
+          if (rowY + rowHeight > area.bottom && rowY > area.top && setup.columns?.length > 1) {
+            const previous = pages.at(-1);
+            previous.split = true;
+            previous.textBottom = Math.max(previous.textBottom ?? 0, rowY - previous.top);
+            advance();
+            shiftY += top - rowY;
+            rowY = top;
+            pages.at(-1).split = true;
+          } else if (rowY + rowHeight > area.bottom && rowY > area.top) {
             area = newPage();
             const spacer = document.createElement("tr");
             spacer.className = "pages__spacer";
@@ -888,10 +905,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
             rows[rowIndex].before(spacer);
             rowY = area.top;
           }
-          const shift = pages.at(-1).left - firstLeft;
-          rows[rowIndex].style.transform = shift ? `translateX(${shift}px)` : "";
+          const shiftX = rowLeft() - firstLeft;
+          rows[rowIndex].style.transform = shiftX || shiftY ? `translate(${shiftX}px, ${shiftY}px)` : "";
           rowY += rowHeight;
         });
+        if (shiftY) element.style.marginBottom = `${shiftY}px`;
         cursor = rowY + Math.max(0, frame);
         if (firstPage !== pages.at(-1)) {
           firstPage.split = true;

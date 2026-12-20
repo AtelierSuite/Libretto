@@ -950,7 +950,8 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     }
 
     func insertTable(rows: Int, columns: Int) {
-        let columnWidth = Int(context.contentWidth * 20) / max(1, columns)
+        let tableContext = layoutManager.tableContext(at: textView.selectedRange.location, from: context)
+        let columnWidth = Int(tableContext.contentWidth * 20) / max(1, columns)
         let table = Table(
             rows: (0..<rows).map { _ in
                 TableRow(cells: (0..<columns).map { _ in TableCell(blocks: [.paragraph(Paragraph())]) })
@@ -958,7 +959,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
             gridColumns: Array(repeating: columnWidth, count: columns), preservedPropertiesXML: nil,
             styleID: nil, hasBorders: true
         )
-        let block = DocumentRenderer.renderBlock(.table(table), context: context)
+        let block = DocumentRenderer.renderBlock(.table(table), context: tableContext)
         let paragraph = paragraphRange(at: textView.selectedRange.location)
         let isEmpty = paragraph.length == (hasMark(paragraph) ? 1 : 0)
         if isEmpty, hasMark(paragraph) {
@@ -1151,7 +1152,8 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     func replaceTable(_ table: Table) {
         guard let range = lineRange(ofBlock: table.id) else { return }
         let selection = textView.selectedRange
-        let rendered = DocumentRenderer.renderBlock(.table(table), context: context)
+        let tableContext = layoutManager.tableContext(at: range.location, from: context)
+        let rendered = DocumentRenderer.renderBlock(.table(table), context: tableContext)
         storage.replaceCharacters(in: range, with: rendered)
         textView.selectedRange = NSRange(location: min(selection.location, range.location + rendered.length - 1), length: 0)
         relayout()

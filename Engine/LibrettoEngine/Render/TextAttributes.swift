@@ -157,6 +157,7 @@ public final class BlockAttachment: NSTextAttachment {
     public var block: Block = .paragraph(Paragraph())
     /// The table row this line draws, for tables.
     public var rowID: TableRow.ID?
+    public internal(set) var columnWidths: [CGFloat] = []
 }
 
 #endif

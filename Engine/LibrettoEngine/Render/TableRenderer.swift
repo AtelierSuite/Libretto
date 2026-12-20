@@ -66,6 +66,10 @@ public enum TableRenderer: Sendable {
     }
 
     public static func rowImages(_ table: Table, context: RenderContext) -> [(rowID: TableRow.ID, image: PlatformImage)] {
+        renderedRows(table, context: context).map { ($0.rowID, $0.image) }
+    }
+
+    static func renderedRows(_ table: Table, context: RenderContext) -> [(rowID: TableRow.ID, image: PlatformImage, widths: [CGFloat])] {
         let appearances = TableStyling.resolvedAppearances(of: table, styles: context.styles)
         let widths = fittedWidths(table, appearances: appearances, context: context)
         let tableWidth = widths.reduce(0, +)
@@ -193,7 +197,7 @@ public enum TableRenderer: Sendable {
                     }
                 }
             }
-            return (row.id, image)
+            return (row.id, image, widths)
         }
     }
 

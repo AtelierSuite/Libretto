@@ -325,12 +325,12 @@ public enum DocumentRenderer: Sendable {
         let lineAttributes: [NSAttributedString.Key: Any] = [
             .font: blockFont, .paragraphStyle: blockParagraphStyle(for: block),
         ]
-        let pictures: [(image: PlatformImage, rowID: TableRow.ID?)]
+        let pictures: [(image: PlatformImage, rowID: TableRow.ID?, widths: [CGFloat])]
         switch block {
         case .table(let table):
-            pictures = TableRenderer.rowImages(table, context: context).map { ($0.image, $0.rowID) }
+            pictures = TableRenderer.renderedRows(table, context: context).map { ($0.image, $0.rowID, $0.widths) }
         case .preserved(let preserved):
-            pictures = PreservedRenderer.images(preserved, context: context).map { ($0, nil) }
+            pictures = PreservedRenderer.images(preserved, context: context).map { ($0, nil, []) }
         case .paragraph:
             pictures = []
         }
@@ -338,6 +338,7 @@ public enum DocumentRenderer: Sendable {
             let attachment = BlockAttachment()
             attachment.block = block
             attachment.rowID = picture.rowID
+            attachment.columnWidths = picture.widths
             attachment.image = picture.image
             attachment.bounds = CGRect(origin: .zero, size: picture.image.size)
             var attributes = lineAttributes

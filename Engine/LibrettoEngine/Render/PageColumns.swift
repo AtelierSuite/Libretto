@@ -59,6 +59,16 @@ extension PageLayoutManager {
         }
     }
 
+    public func tableContext(at location: Int, from context: RenderContext) -> RenderContext {
+        let index = section(at: location)
+        guard sections.indices.contains(index) else { return context }
+        let setup = sections[index].setup
+        var result = context
+        let columns = setup.columnFrames(width: setup.contentWidth)
+        result.contentWidth = CGFloat(columns.map(\.width).min() ?? setup.contentWidth)
+        return result
+    }
+
     /// The first character of section `index`.
     func sectionStart(_ index: Int) -> Int {
         index > 0 && sections.indices.contains(index - 1) ? sections[index - 1].end + 1 : 0

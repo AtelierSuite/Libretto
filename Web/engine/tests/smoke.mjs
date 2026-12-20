@@ -669,6 +669,15 @@ test("distinguishes automatic and fixed tables with a percentage cell width", ()
   assert.deepEqual(automatic.w, fixed.w);
 });
 
+test("resolves percentage table widths against the section column", () => {
+  const name = "ColumnTable.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const table = render().blocks[0];
+  assert.deepEqual(table.w, [72, 36]);
+  assert.equal(table.rows.length, 12);
+});
+
 test("keeps right-to-left column frames and breaks on reopen", () => {
   const name = "RTLColumns.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

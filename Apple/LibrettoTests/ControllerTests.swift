@@ -134,6 +134,31 @@ struct ControllerTests {
         #expect(DocumentTextController.linkTarget("me@example.com").url == "mailto:me@example.com")
     }
 
+    @Test func editTableInColumn() throws {
+        var document = WordDocument()
+        document.pageSetup.columns = 2
+        document.pageSetup.columnSpacing = 720
+        let controller = DocumentTextController(document: document, scheme: .light)
+        let state = EditorState()
+        controller.state = state
+        state.controller = controller
+        var latest: WordDocument?
+        controller.onChange = { latest = $0 }
+        controller.insertTable(rows: 2, columns: 2)
+        var table = try #require(latest?.body.compactMap { if case .table(let t) = $0 { return t } else { return nil } }.first)
+        let width = (document.pageSetup.contentWidth - 36) / 2
+        #expect(abs(Double(table.gridColumns.reduce(0, +)) / 20 - width) < 0.1)
+        table.preferredFraction = 0.5
+        controller.replaceTable(table)
+        controller.beginCellEditing(table: table, at: CellPosition(row: 0, column: 1))
+        let editor = try #require(controller.cellSession?.editor)
+        #expect(abs(editor.frame.width - width / 4) < 0.5)
+        editor.insertText("In column")
+        controller.endCellEditing()
+        let saved = try #require(latest?.body.compactMap { if case .table(let t) = $0 { return t } else { return nil } }.first)
+        #expect(saved.rows[0].cells[1].plainText == "In column")
+    }
+
     @Test("A cell edited on the page keeps its formatting, and Tab goes on to the next")
     func editsCellInPlace() throws {
         let (controller, _, latest) = makeController()

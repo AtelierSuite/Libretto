@@ -45,7 +45,13 @@ struct WebRenderer {
         }.makeIterator()
         pictureSetup = setups.next() ?? document.pageSetup
         let blocks = document.body.map { block in
-            let rendered = self.block(block)
+            let rendered: [String: Any]
+            if case .table(let table) = block, pictureSetup.hasColumns {
+                let columns = pictureSetup.columnFrames(width: pictureSetup.contentWidth)
+                rendered = self.table(table, available: columns.map(\.width).min())
+            } else {
+                rendered = self.block(block)
+            }
             if case .paragraph(let paragraph) = block, paragraph.section != nil {
                 pictureSetup = setups.next() ?? document.pageSetup
             }
@@ -401,12 +407,12 @@ struct WebRenderer {
         return output
     }
 
-    private mutating func table(_ table: Table) -> [String: Any] {
+    private mutating func table(_ table: Table, available: Double? = nil) -> [String: Any] {
         let appearances = TableStyling.resolvedAppearances(of: table, styles: document.styles)
         let hasBorders = table.hasBorders || document.styles.tableHasBorders(styleID: table.styleID)
         var output: [String: Any] = [
             "k": "t", "id": table.id.uuidString,
-            "w": table.layoutWidths(available: pictureSetup.contentWidth),
+            "w": table.layoutWidths(available: available ?? pictureSetup.contentWidth),
             "autoFit": table.autoFit,
             "b": hasBorders,
         ]
