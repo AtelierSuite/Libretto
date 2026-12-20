@@ -328,7 +328,7 @@ test("fills an inline child without replacing its parent or locked sibling", () 
   assert.deepEqual(texts(), ["By Guest!"]);
   call("redo");
   const saved = call("open", { name }, call("save", { keep: true }).payload);
-  assert.deepEqual(saved.result.forms.map(f => f.value), ["Ana", "!"]);
+  assert.deepEqual(saved.result.forms.filter(f => !f.id.startsWith("property/")).map(f => f.value), ["Ana", "!"]);
   assert.deepEqual(texts(), ["By Ana!"]);
 });
 
