@@ -1020,6 +1020,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     let sectionIndex = 0;
     for (const element of blocks) {
       const section = sections[Math.min(sectionIndex, sections.length - 1)];
+      if (element.dataset.flowBefore !== undefined) {
+        element.style.paddingBlockStart = element.dataset.flowBefore;
+        delete element.dataset.flowBefore;
+      }
       element.style.marginTop = "";
       element.style.marginBottom = "";
       element.style.translate = "";
@@ -1276,6 +1280,15 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           pages.at(-1).split = true;
         }
       } else {
+        const flowToNext = () => {
+          advance();
+          measure();
+          if (element.tagName === "P" && parseFloat(element.style.paddingBlockStart) > 0) {
+            element.dataset.flowBefore = element.style.paddingBlockStart;
+            element.style.paddingBlockStart = "0pt";
+            height = heightOf(element);
+          }
+        };
         const obstacles = positioned.filter(rect => rect.page === page && rect.bottom > top && rect.top < top + height
           && rect.right > left && rect.left < left + availableWidth);
         if (obstacles.length && element.tagName === "P") {
@@ -1301,8 +1314,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
             if (top + height > area.bottom && top > area.top) {
               spacer.remove();
               height = heightOf(element);
-              advance();
-              measure();
+              flowToNext();
             }
           }
         }
@@ -1314,8 +1326,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           const required = height + (following
             ? following.padding + following.edges[next.dataset.wc === "0" ? 1 : 2] : heights[index + 1]);
           if (required <= area.bottom - area.top && top + required > area.bottom + 0.5) {
-            advance();
-            measure();
+            flowToNext();
           }
         }
         const overflow = top + height > area.bottom + 0.5;
@@ -1325,11 +1336,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           && !obstacles.length && (oversized || (!element.dataset.kn && !element.dataset.kl))
           && (!offsetRuns || (setup.columns?.every(c => c.w === setup.columns[0].w) !== false
             && runs.every(run => run.tagName === "SPAN" && !run.hasAttribute(KIND) && !run.children.length)));
-        const layout = split ? this.paragraphLines(element) : null;
+        let layout = split ? this.paragraphLines(element) : null;
         if (top + (firstBreak?.offsetTop ?? height) > area.bottom && top > area.top
           && !layout?.canStart(area.bottom - top)) {
-          advance();
-          measure();
+          flowToNext();
+          if (layout) layout = this.paragraphLines(element);
         }
         align();
         if (element.dataset.inside !== undefined) {

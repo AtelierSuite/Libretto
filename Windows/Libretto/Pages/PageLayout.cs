@@ -298,13 +298,18 @@ sealed class PageLayout
                     {
                         across = 0;
                         var box = Ensure(paragraph, areaWidth);
+                        var flowed = false;
                         if (paragraph.KeepNext && !isLast && cursor > areaTop && box.Height < (areaBottom - areaTop) / 2)
                         {
                             var following = doc.Blocks[index + 1] is Paragraph next ? Ensure(next, areaWidth) : null;
                             var needed = box.Height + (following != null ? following.Before + following.LineHeight[0] : 24);
-                            if (cursor + needed > areaBottom + 0.5f) NextColumn();
+                            if (cursor + needed > areaBottom + 0.5f)
+                            {
+                                NextColumn();
+                                flowed = true;
+                            }
                         }
-                        Flow(Ensure(paragraph, areaWidth));
+                        Flow(Ensure(paragraph, areaWidth), flowed);
                     }
                     if (paragraph.SectionBreak != null)
                     {
@@ -558,7 +563,7 @@ sealed class PageLayout
         return remaining - fit == 1 && fit > 2 ? fit - 1 : fit;
     }
 
-    void Flow(ParagraphBox box)
+    void Flow(ParagraphBox box, bool flowed = false)
     {
         var floats = new List<(Picture Picture, int Offset)>();
         var at = 0;
@@ -568,7 +573,7 @@ sealed class PageLayout
             at += run.Length;
         }
         var fresh = cursor <= areaTop + 0.5f;
-        var y = cursor + box.Before;
+        var y = cursor + (flowed ? 0 : box.Before);
         var floatsBefore = page.Floats.Count;
         var exclusionsBefore = exclusions.Count;
         if (floats.Count > 0)
@@ -613,7 +618,7 @@ sealed class PageLayout
                     page.Floats.RemoveRange(floatsBefore, page.Floats.Count - floatsBefore);
                     exclusions.RemoveRange(exclusionsBefore, exclusions.Count - exclusionsBefore);
                     NextColumn();
-                    Flow(Ensure(box.Paragraph, areaWidth));
+                    Flow(Ensure(box.Paragraph, areaWidth), true);
                     return;
                 }
                 else
