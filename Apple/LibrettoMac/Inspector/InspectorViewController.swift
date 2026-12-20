@@ -572,6 +572,7 @@ private final class PageInspector: InspectorPane {
     private let bottom = PointsField(range: 0...720, step: 6)
     private let left = PointsField(range: 0...720, step: 6)
     private let right = PointsField(range: 0...720, step: 6)
+    private let pageAlignment = NSPopUpButton()
     private let gutter = PointsField(range: 0...720, step: 1)
     private let mirrored = NSTextField(wrappingLabelWithString: PageSetup.mirroredTitle)
     private let restartNumbers = NSButton(checkboxWithTitle: String(localized: "PageSetup.PageNumbers.Restart"), target: nil, action: nil)
@@ -592,8 +593,11 @@ private final class PageInspector: InspectorPane {
         for (field, side) in [(top, 0), (bottom, 1), (left, 2), (right, 3)] {
             field.onChange = { [weak self] points in self?.setMargin(side, Int(points * 20)) }
         }
+        pageAlignment.addItems(withTitles: PageSetup.VerticalAlignment.allCases.map(\.title))
+        pageAlignment.target = self
+        pageAlignment.action = #selector(pageAlignmentChosen)
         gutter.onChange = { [weak self] points in self?.editor?.updateSection { $0.gutter = Int((points * 20).rounded()) } }
-        addSection(String(localized: "PageSetup.Section.Paper"), [paper, orientationControl])
+        addSection(String(localized: "PageSetup.Section.Paper"), [paper, orientationControl, row(PageSetup.verticalTitle, pageAlignment)])
         addSection(String(localized: "PageSetup.Section.Margins"), [
             row(String(localized: "Mac.Page.Top"), top), row(String(localized: "Mac.Page.Bottom"), bottom),
             row(String(localized: "Mac.Page.Left"), left), row(String(localized: "Mac.Page.Right"), right),
@@ -617,7 +621,7 @@ private final class PageInspector: InspectorPane {
     }
 
     override func refresh(editor: PageEditor?, state: EditorState) {
-        for control in [paper, orientationControl, restartNumbers] as [NSControl] { control.isEnabled = editor != nil }
+        for control in [paper, orientationControl, pageAlignment, restartNumbers] as [NSControl] { control.isEnabled = editor != nil }
         guard let editor else { return }
         let setup = editor.currentSection.setup
         let short = min(setup.width, setup.height)
@@ -632,6 +636,7 @@ private final class PageInspector: InspectorPane {
         bottom.value = Double(setup.marginBottom) / 20
         left.value = Double(setup.marginLeft) / 20
         right.value = Double(setup.marginRight) / 20
+        pageAlignment.selectItem(withTitle: setup.verticalAlignment.title)
         gutter.value = Double(setup.gutter) / 20
         mirrored.isHidden = !setup.mirrorMargins
         restartNumbers.state = setup.pageNumberStart != nil ? .on : .off
@@ -658,6 +663,12 @@ private final class PageInspector: InspectorPane {
             setup.width = landscape ? chosen.height : chosen.width
             setup.height = landscape ? chosen.width : chosen.height
         }
+    }
+
+    @objc private func pageAlignmentChosen() {
+        let index = pageAlignment.indexOfSelectedItem
+        guard PageSetup.VerticalAlignment.allCases.indices.contains(index) else { return }
+        editor?.updateSection { $0.verticalAlignment = PageSetup.VerticalAlignment.allCases[index] }
     }
 
     @objc private func orientationChosen() {

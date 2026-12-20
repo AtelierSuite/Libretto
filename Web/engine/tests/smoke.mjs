@@ -442,6 +442,9 @@ test("keeps the vertical alignment of each section", () => {
   assert.deepEqual(modes(), ["center", "bottom", "top", "both"]);
   call("open", { name }, call("save", { keep: true }).payload);
   assert.deepEqual(modes(), ["center", "bottom", "top", "both"]);
+  call("pageSetup", { vertical: "center" });
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(modes(), ["center", "bottom", "top", "center"]);
 });
 
 test("reports a malformed request rather than trapping", () => {

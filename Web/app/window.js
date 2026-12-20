@@ -843,9 +843,12 @@ export class DocumentWindow {
       const paper = PAPERS.find((candidate) => Math.abs(candidate.width - short) < 2 && Math.abs(candidate.height - long) < 2);
       const paperOptions = [...PAPERS.map((candidate) => `<option value="${candidate.key}"${candidate === paper ? " selected" : ""}>${escapeHTML(t(candidate.key))}</option>`),
         ...(paper ? [] : [`<option value="" selected>${escapeHTML(t("PageSetup.Paper.Custom", Math.round(short / 72 * 25.4), Math.round(long / 72 * 25.4)))}</option>`])].join("");
+      const vertical = [["top", "PageSetup.Top"], ["center", "Alignment.Center"], ["bottom", "PageSetup.Bottom"], ["both", "Alignment.Justified"]]
+        .map(([key, label]) => `<option value="${key}"${setup.vertical === key ? " selected" : ""}>${escapeHTML(t(label))}</option>`).join("");
       const margin = (key, label) => row(label, stepper(`margin:${key}`, label, Math.round(setup[key] / 72 * 25.4 * 10) / 10, 1) + `<span class="ds-caption">mm</span>`);
       body = section(t("PageSetup.Section.Paper"),
         row(t("PageSetup.Paper"), popup("paper", t("PageSetup.Paper"), paperOptions))
+        + row(t("PageSetup.Vertical"), popup("vertical", t("PageSetup.Vertical"), vertical))
         + row(t("PageSetup.Orientation"), popup("orientation", t("PageSetup.Orientation"),
           `<option value="portrait"${portrait ? " selected" : ""}>${escapeHTML(t("PageSetup.Portrait"))}</option><option value="landscape"${portrait ? "" : " selected"}>${escapeHTML(t("PageSetup.Landscape"))}</option>`)))
         + section(t("PageSetup.Section.Margins"), margin("top", t("Mac.Page.Top")) + margin("bottom", t("Mac.Page.Bottom")) + margin("left", t("Mac.Page.Left")) + margin("right", t("Mac.Page.Right"))
@@ -1023,6 +1026,7 @@ export class DocumentWindow {
         const landscape = setup.width > setup.height;
         return this.engine.call("pageSetup", landscape ? { width: paper.height, height: paper.width } : { width: paper.width, height: paper.height });
       }
+      case "vertical": return this.engine.call("pageSetup", { vertical: value });
       case "orientation": {
         if (!setup) return;
         const landscape = value === "landscape";

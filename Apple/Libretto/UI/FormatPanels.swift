@@ -469,6 +469,14 @@ struct PageSetupPanel: View {
                         Text(localizedKey("SectionStart.\(start.rawValue)")).tag(start)
                     }
                 }
+                Picker(PageSetup.verticalTitle, selection: Binding(
+                    get: { setup.verticalAlignment },
+                    set: { alignment in change { $0.verticalAlignment = alignment } }
+                )) {
+                    ForEach(PageSetup.VerticalAlignment.allCases, id: \.self) { alignment in
+                        Text(alignment.title).tag(alignment)
+                    }
+                }
                 Picker("PageSetup.Columns", selection: Binding(
                     get: { setup.columns },
                     set: { columns in change { $0.columns = columns } }

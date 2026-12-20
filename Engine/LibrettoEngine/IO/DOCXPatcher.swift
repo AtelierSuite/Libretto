@@ -333,6 +333,12 @@ public enum DOCXPatcher: Sendable {
                 numbering.setWordAttribute("start", setup.pageNumberStart.map(String.init))
                 if numbering.attributes.isEmpty { sectPr.removeChild(numbering) }
             }
+            if setup.original?.verticalAlignment != setup.verticalAlignment {
+                sectPr.children(named: "vAlign").forEach(sectPr.removeChild)
+                if setup.verticalAlignment != .top {
+                    sectPr.insertChild(.word("vAlign", ["val": setup.verticalAlignment.rawValue]), at: sectPr.children.count)
+                }
+            }
             let size = child("pgSz", of: sectPr)
             size.setWordAttribute("w", String(setup.width))
             size.setWordAttribute("h", String(setup.height))

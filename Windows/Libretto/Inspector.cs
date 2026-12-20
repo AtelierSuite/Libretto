@@ -34,6 +34,8 @@ public sealed class Inspector : Grid
 
     readonly ComboBox styleBox = Combo(), fontBox = Combo(), highlightBox = Combo(), lineBox = Combo(), paperBox = Combo(), orientationBox = Combo();
     readonly NumberBox sizeBox = Number(1, 1, 400), beforeBox = Number(2, 0, 400), afterBox = Number(2, 0, 400);
+    static readonly string[] PageAlignments = ["top", "center", "bottom", "both"];
+    readonly ComboBox pageAlignment = Combo();
     readonly TextBlock mirrored = Caption();
     readonly NumberBox gutterBox = Number(1, 0, 200);
     readonly NumberBox topBox = Number(1, 0, 200), bottomBox = Number(1, 0, 200), leftBox = Number(1, 0, 200), rightBox = Number(1, 0, 200);
@@ -244,6 +246,13 @@ public sealed class Inspector : Grid
 
     void BuildPage()
     {
+        foreach (var key in new[] { "PageSetup.Top", "Alignment.Center", "PageSetup.Bottom", "Alignment.Justified" })
+            pageAlignment.Items.Add(Loc.T(key));
+        pageAlignment.SelectionChanged += (_, _) =>
+        {
+            var index = pageAlignment.SelectedIndex;
+            if (!syncing && index >= 0) Apply(() => view.PageSetup(new JsonObject { ["vertical"] = PageAlignments[index] }));
+        };
         orientationBox.Items.Add(Loc.T("PageSetup.Portrait"));
         orientationBox.Items.Add(Loc.T("PageSetup.Landscape"));
         paperBox.SelectionChanged += (_, _) =>
@@ -270,7 +279,8 @@ public sealed class Inspector : Grid
                 if (!double.IsNaN(e.NewValue)) Apply(() => view.PageSetup(Set(key, e.NewValue / 25.4 * 72)));
             };
         }
-        page.Children.Add(Section(Loc.T("PageSetup.Section.Paper"), Row(Loc.T("PageSetup.Paper"), paperBox), Row(Loc.T("PageSetup.Orientation"), orientationBox)));
+        page.Children.Add(Section(Loc.T("PageSetup.Section.Paper"), Row(Loc.T("PageSetup.Paper"), paperBox), Row(Loc.T("PageSetup.Orientation"), orientationBox),
+            Row(Loc.T("PageSetup.Vertical"), pageAlignment)));
         page.Children.Add(Section(Loc.T("PageSetup.Section.Margins") + " (mm)",
             Row(Loc.T("Mac.Page.Top"), topBox), Row(Loc.T("Mac.Page.Bottom"), bottomBox), Row(Loc.T("Mac.Page.Left"), leftBox), Row(Loc.T("Mac.Page.Right"), rightBox),
             Row(Loc.T("PageSetup.Gutter"), gutterBox), mirrored));
@@ -485,6 +495,7 @@ public sealed class Inspector : Grid
         }
 
         var setup = info.GetProperty("pageSetup");
+        pageAlignment.SelectedIndex = Array.IndexOf(PageAlignments, setup.GetProperty("vertical").GetString());
         mirrored.Text = Loc.T("PageSetup.Mirrored");
         mirrored.Visibility = setup.GetProperty("mirror").GetBoolean() ? Visibility.Visible : Visibility.Collapsed;
         var width = setup.GetProperty("width").GetDouble();
