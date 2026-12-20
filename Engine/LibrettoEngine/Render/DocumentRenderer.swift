@@ -466,8 +466,14 @@ public enum DocumentRenderer: Sendable {
         let pictures: [(image: PlatformImage, rowID: TableRow.ID?, widths: [CGFloat])]
         switch block {
         case .table(let table):
-            counts = table.mergedRowCounts
-            pictures = TableRenderer.renderedRows(table, context: context).map { ($0.image, $0.rowID, $0.widths) }
+            let rows = TableRenderer.renderedRows(table, context: context)
+            let merges = table.mergedRowCounts
+            var source = 0
+            for (index, row) in rows.enumerated() {
+                if index > 0 && row.rowID != rows[index - 1].rowID { source += 1 }
+                counts.append(merges[source])
+            }
+            pictures = rows.map { ($0.image, $0.rowID, $0.widths) }
         case .preserved(let preserved):
             pictures = PreservedRenderer.images(preserved, context: context).map { ($0, nil, []) }
         case .paragraph:

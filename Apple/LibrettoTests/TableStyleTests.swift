@@ -6,6 +6,46 @@ import Testing
 
 @Suite("Table styles")
 struct TableStyleTests {
+    @Test func oversizedRow() throws {
+        var document = WordDocument()
+        let paragraphs = (1...140).map { Block.paragraph(Paragraph(text: "Line \($0) — 日本語")) }
+        let cell = TableCell(blocks: paragraphs)
+        let short = TableCell(blocks: [.paragraph(Paragraph(text: "Label"))])
+        let row = TableRow(cells: [cell, short])
+        let table = Table(rows: [row], gridColumns: [3600, 1200], hasBorders: false)
+        document.body = [.table(table), .paragraph(Paragraph())]
+        let context = RenderContext(document: document, scheme: .light, images: ImageStore())
+        let text = TableRenderer.cellText(cell, context: context)
+        let slices = TableRenderer.slices(text, size: CGSize(width: 160, height: 280))
+        try #require(slices.count > 2)
+        let combined = slices.map { part in
+            let range = part.manager.characterRange(forGlyphRange: part.glyphs, actualGlyphRange: nil)
+            return (part.storage.string as NSString).substring(with: range)
+        }.joined()
+        #expect(combined == text.string)
+        let rows = TableRenderer.rowImages(table, context: context)
+        try #require(rows.count > 2)
+        for (index, fragment) in rows.enumerated() {
+            #expect(fragment.rowID == row.id)
+            #expect(fragment.image.size.height <= context.contentHeight)
+            let image = try #require(fragment.image.cgImage)
+            let pixels = PageSnapshots.pixels(image)
+            func ink(_ right: Bool) -> Bool {
+                stride(from: 0, to: pixels.count, by: 4).contains { offset in
+                    let x = (offset / 4) % image.width
+                    return (x > image.width * 3 / 4) == right && pixels[offset] < 100
+                }
+            }
+            #expect(ink(false))
+            #expect(ink(true) == (index == 0))
+        }
+        let rendered = DocumentRenderer.render(document.body, context: context, finalSection: document.pageSetup)
+        let read = AttributedReader.blocks(from: rendered.string, finalParagraph: rendered.finalParagraph,
+                                          trailingMarkers: rendered.trailingMarkers)
+        #expect(read.blocks == document.body)
+        #expect(PrintedPages(document: document).count >= rows.count)
+    }
+
     @Test func mergedAlignment() throws {
         let rows = (0..<3).map { index -> TableRow in
             var cell = TableCell(blocks: [.paragraph(Paragraph(text: index == 0 ? "Group" : ""))])

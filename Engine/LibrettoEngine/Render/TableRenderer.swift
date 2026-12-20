@@ -69,6 +69,33 @@ public enum TableRenderer: Sendable {
         renderedRows(table, context: context).map { ($0.rowID, $0.image) }
     }
 
+    struct CellSlice {
+        let storage: NSTextStorage
+        let manager: NSLayoutManager
+        let glyphs: NSRange
+        let height: CGFloat
+    }
+
+    static func slices(_ text: NSAttributedString, size: CGSize) -> [CellSlice] {
+        let storage = NSTextStorage(attributedString: text)
+        let manager = NSLayoutManager()
+        storage.addLayoutManager(manager)
+        var result: [CellSlice] = []
+        var next = 0
+        let count = manager.numberOfGlyphs
+        while next < count {
+            let container = NSTextContainer(size: size)
+            container.lineFragmentPadding = 0
+            manager.addTextContainer(container)
+            let glyphs = manager.glyphRange(for: container)
+            guard glyphs.location == next, glyphs.length > 0 else { return [] }
+            let height = ceil(manager.usedRect(for: container).maxY)
+            result.append(CellSlice(storage: storage, manager: manager, glyphs: glyphs, height: height))
+            next = NSMaxRange(glyphs)
+        }
+        return result
+    }
+
     static func renderedRows(_ table: Table, context: RenderContext) -> [(rowID: TableRow.ID, image: PlatformImage, widths: [CGFloat])] {
         let appearances = TableStyling.resolvedAppearances(of: table, styles: context.styles)
         let widths = fittedWidths(table, appearances: appearances, context: context)
@@ -82,6 +109,7 @@ public enum TableRenderer: Sendable {
             frame: CGRect, text: NSAttributedString?, textHeight: CGFloat, fill: PlatformColor?, continues: Bool,
             appearance: CellAppearance, direction: ShapeSpec.TextDirection, lineWidth: CGFloat?, fit: Bool
         )
+        var overflow: [Int: [[CellSlice]]] = [:]
         var measured = table.rows.enumerated().map { rowIndex, row -> (cells: [Cell], height: CGFloat, gap: CGFloat) in
             var column = 0
             var cells: [Cell] = []
@@ -125,7 +153,24 @@ public enum TableRenderer: Sendable {
                 let fixed = CGFloat(twips) / 20
                 height = row.isHeightExact ? fixed : max(height, fixed)
             }
-            height = min(height, context.contentHeight * 0.9)
+            let limit = max(1, context.contentHeight - 8)
+            if height > context.contentHeight * 0.9, !row.isHeightExact,
+               row.cells.allSatisfy({ $0.verticalMerge == nil && $0.textDirection == .horizontal }) {
+                let parts = cells.map { cell -> [CellSlice] in
+                    guard let text = cell.text, text.length > 0 else { return [] }
+                    let margins = cell.appearance.margins
+                    let padding = text.emphasisPadding(in: NSRange(location: 0, length: text.length))
+                    let width = cell.lineWidth ?? max(1, cell.frame.width - margins.left - margins.right)
+                    let available = max(1, limit - gap - margins.top - margins.bottom - padding.above - padding.below)
+                    return slices(text, size: CGSize(width: width, height: available))
+                }
+                if parts.contains(where: { $0.count > 1 }) {
+                    overflow[rowIndex] = parts
+                }
+                height = min(height, limit)
+            } else {
+                height = min(height, context.contentHeight * 0.9)
+            }
             return (cells, height, gap)
         }
         for merge in table.verticalMerges {
@@ -143,14 +188,34 @@ public enum TableRenderer: Sendable {
                 offset += ceil(measured[part.row].height)
             }
         }
-        return table.rows.enumerated().map { rowIndex, row in
-            let (cells, height, gap) = measured[rowIndex]
-            let isLastRow = rowIndex == table.rows.count - 1
+        func render(_ rowIndex: Int, part: Int, last: Bool) -> (TableRow.ID, PlatformImage, [CGFloat]) {
+            let row = table.rows[rowIndex]
+            var cells = measured[rowIndex].cells
+            var height = measured[rowIndex].height
+            let gap = measured[rowIndex].gap
+            let fragments = overflow[rowIndex]
+            if let fragments {
+                height = 14
+                for index in cells.indices {
+                    let pieces = fragments[index]
+                    guard pieces.indices.contains(part) else {
+                        if part > 0 { cells[index].text = nil }
+                        continue
+                    }
+                    let margins = cells[index].appearance.margins
+                    let piece = pieces[part]
+                    let range = piece.manager.characterRange(forGlyphRange: piece.glyphs, actualGlyphRange: nil)
+                    let padding = piece.storage.emphasisPadding(in: range)
+                    cells[index].textHeight = piece.height + padding.above + padding.below
+                    height = max(height, cells[index].textHeight + margins.top + margins.bottom + gap)
+                }
+            }
+            let isLastRow = last && rowIndex == table.rows.count - 1
             let inset = min(gap, max(0, height - 1)) / 2
 
             let size = CGSize(width: ceil(tableWidth) + 1, height: ceil(height) + (isLastRow ? 1 : 0))
             let image = PlatformImage.drawn(size: size) { graphics in
-                for cell in cells {
+                for (cellIndex, cell) in cells.enumerated() {
                     let frame = CGRect(x: cell.frame.minX + 0.5, y: cell.frame.minY + inset, width: cell.frame.width,
                                        height: (cell.frame.height > 0 ? cell.frame.height : height) - 2 * inset)
                     if let pattern = cell.appearance.shadingPattern {
@@ -193,13 +258,22 @@ public enum TableRenderer: Sendable {
                             textFrame.origin.x = 0
                             textFrame.size.width = width
                         }
-                        let padding = text.emphasisPadding(in: NSRange(location: 0, length: text.length))
+                        let piece = fragments?[cellIndex].indices.contains(part) == true ? fragments?[cellIndex][part] : nil
+                        let range = piece.map { $0.manager.characterRange(forGlyphRange: $0.glyphs, actualGlyphRange: nil) }
+                            ?? NSRange(location: 0, length: text.length)
+                        let padding = text.emphasisPadding(in: range)
                         textFrame.origin.y += padding.above
                         var bordered = false
-                        text.enumerateAttribute(.librettoCharacterBorder, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+                        text.enumerateAttribute(.librettoCharacterBorder, in: range) { value, _, stop in
                             if value != nil { bordered = true; stop.pointee = true }
                         }
-                        if bordered || padding.above + padding.below > 0 {
+                        if let piece {
+                            let manager = piece.manager
+                            manager.drawBackground(forGlyphRange: piece.glyphs, at: textFrame.origin)
+                            manager.drawCharacterBorders(for: piece.glyphs, at: textFrame.origin, scheme: context.scheme)
+                            manager.drawGlyphs(forGlyphRange: piece.glyphs, at: textFrame.origin)
+                            manager.drawEmphasis(for: piece.glyphs, at: textFrame.origin)
+                        } else if bordered || padding.above + padding.below > 0 {
                             let storage = NSTextStorage(attributedString: text)
                             let manager = NSLayoutManager()
                             let container = NSTextContainer(size: textFrame.size)
@@ -226,9 +300,9 @@ public enum TableRenderer: Sendable {
                     if gap > 0 || cellIndex == (table.rightToLeft ? 0 : cells.count - 1) {
                         sides.append((.right, CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.maxY)))
                     }
-                    if !cell.continues { sides.append((.top, CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.minY))) }
+                    if part == 0 && !cell.continues { sides.append((.top, CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.minY))) }
                     let endsCell = cell.frame.height == 0 || cell.frame.maxY <= ceil(height)
-                    if endsCell && (isLastRow || gap > 0 || table.rows[rowIndex + 1].spacing(in: table) > 0) { sides.append((.bottom, CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.maxY))) }
+                    if last && endsCell && (isLastRow || gap > 0 || table.rows[rowIndex + 1].spacing(in: table) > 0) { sides.append((.bottom, CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.maxY))) }
                     for (side, start, end) in sides {
                         if let line = cell.appearance.borders[side] {
                             let color = line.colorHex.flatMap { AdaptiveColor.platformColor(hex: $0, for: context.scheme, isText: true) }
@@ -240,6 +314,10 @@ public enum TableRenderer: Sendable {
                 }
             }
             return (row.id, image, widths)
+        }
+        return table.rows.indices.flatMap { index in
+            let count = overflow[index]?.map(\.count).max() ?? 1
+            return (0..<count).map { render(index, part: $0, last: $0 == count - 1) }
         }
     }
 
