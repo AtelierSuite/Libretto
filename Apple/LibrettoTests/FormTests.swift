@@ -90,6 +90,42 @@ struct FormTests {
 }
 
 extension FormTests {
+    @Test func repeatingRows() throws {
+        let body = """
+          <w:tbl xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">
+          <w:tblGrid><w:gridCol w:w="2200"/></w:tblGrid>
+          <w:sdt><w:sdtPr><w15:repeatingSection/></w:sdtPr><w:sdtContent>
+          <w:sdt><w:sdtPr><w:id w:val="7"/><w15:repeatingSectionItem/></w:sdtPr><w:sdtContent>
+          <w:tr w14:paraId="00112233"><w:trPr><w:trHeight w:val="320"/></w:trPr>
+          <w:tc><w:tcPr/>\(control("<w:text/>", text: "Ada"))</w:tc></w:tr>
+          </w:sdtContent></w:sdt></w:sdtContent></w:sdt></w:tbl>
+          """
+        func read(_ xml: String) throws -> WordDocument {
+            try DOCXReader.document(fromParts: Fixtures.parts(body: xml, settings: "<w:documentProtection w:edit=\"forms\" w:enforcement=\"1\"/>"))
+        }
+        var doc = try read(body)
+        let original = doc
+        let id = try #require(doc.formFields.first?.id)
+        try #require(doc.fillForm(id, value: "2") == true)
+        #expect(original.permits(doc, edit: .form(id, "2")))
+        guard case .preserved(let block) = doc.body.first, case .table(let table) = block.content.first else {
+            Issue.record("Missing table")
+            return
+        }
+        #expect(table.rows.count == 2)
+        #expect(block.xml.components(separatedBy: "00112233").count == 2)
+        #expect(block.xml.components(separatedBy: "w:trHeight").count == 3)
+        let name = try #require(doc.formFields.last?.id)
+        try #require(doc.fillForm(name, value: "Jo") == true)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: doc))
+        #expect(saved.formFields.map(\.value) == ["2", "Ada", "Jo"])
+        for xml in [body.replacingOccurrences(of: "<w:tcPr/>", with: "<w:tcPr><w:vMerge/></w:tcPr>"),
+                    body.replacingOccurrences(of: "<w:trPr>", with: "<w:trPr><w:ins w:id=\"1\"/>")] {
+            let restricted = try read(xml)
+            #expect(restricted.formFields.first?.locked == true)
+        }
+    }
+
     @Test func repeatSections() throws {
         let body = """
           <w:sdt xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">

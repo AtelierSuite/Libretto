@@ -387,6 +387,31 @@ test("replaces individual pictures in a protected form without changing shared m
   for (const image of pictures()) assert.deepEqual([image.w, image.h, image.alt], [72, 36, "Portrait"]);
 });
 
+test("resets answers in new table rows and preserves the original protected form", () => {
+  const name = "RepeatingRows.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const fields = () => call("info").result.forms.filter(field => !field.id.startsWith("property/"));
+  const values = () => fields().map(f => f.value);
+  const fill = (index, value) => call("fillForm", { id: fields()[index].id, value });
+  const reopen = () => call("open", { name }, call("save", { keep: true }).payload);
+  const original = ["Ada", "1", "2026-10-02", "Author"];
+  assert.deepEqual(values(), ["1", ...original]);
+  fill(0, "2");
+  assert.deepEqual(values(), ["2", ...original, "", "0", "", ""]);
+  assert.ok(render().blocks[0].t.includes("□"));
+  call("undo");
+  assert.deepEqual(values(), ["1", ...original]);
+  call("redo");
+  fill(5, "Jo");
+  fill(7, "2028-02-29");
+  fill(8, "Reader");
+  assert.equal(reopen().result.allowsTyping, false);
+  assert.deepEqual(values(), ["2", ...original, "Jo", "0", "2028-02-29", "Reader"]);
+  fill(0, "1");
+  reopen();
+  assert.deepEqual(values(), ["1", ...original]);
+});
+
 test("adds, edits and removes a repeating form item across undo and reopen", () => {
   const name = "Repeating.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

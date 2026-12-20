@@ -98,7 +98,7 @@ private struct FormScan {
             switch block {
             case .table(let table):
                 for row in table.rows { for cell in row.cells { read(cell.blocks) } }
-            case .preserved(let kept) where kept.kind == .contentControl:
+            case .preserved(let kept) where kept.kind == .contentControl || kept.xml.contains("sdtPr"):
                 add(kept.xml, display: kept.displayText, id: kept.id, index: 0, blockControl: true)
             case .paragraph(let paragraph):
                 let runs = paragraph.inlines
@@ -130,6 +130,17 @@ private struct FormScan {
         let bindings = DOCXPatcher.namespaceBindings(for: xml)
         guard let outer = XMLLite.fragment(xml, namespaces: bindings) else { return }
         let base = "\(id.uuidString)/\(index)/\(xml.hashValue)"
+        func controls(in content: XMLElement) -> [XMLElement] {
+            var nested: [XMLElement] = []
+            func collect(_ node: XMLElement) {
+                for child in node.children {
+                    if child.name == "sdt" { nested.append(child) }
+                    else if ["p", "tbl", "tr", "tc", "hyperlink"].contains(child.name) { collect(child) }
+                }
+            }
+            collect(content)
+            return nested
+        }
         func visit(_ root: XMLElement, _ key: String, _ title: String, _ inheritedLock: Bool) {
             guard let properties = root.firstChild(named: "sdtPr"), let content = root.firstChild(named: "sdtContent") else { return }
             let restricted = inheritedLock || FormTarget.locked(properties)
@@ -148,14 +159,7 @@ private struct FormScan {
                 targets[key] = FormTarget(block: id, index: index, legacy: nil, root: root, outer: outer,
                                           properties: properties, bindings: bindings)
             }
-            var nested: [XMLElement] = []
-            func collect(_ node: XMLElement) {
-                for child in node.children {
-                    if child.name == "sdt" { nested.append(child) }
-                    else if ["p", "tbl", "tr", "tc", "hyperlink"].contains(child.name) { collect(child) }
-                }
-            }
-            collect(content)
+            let nested = controls(in: content)
             if nested.isEmpty {
                 register(root, outer: outer, properties: properties, bindings: bindings, id: id, index: index,
                          key: key, display: root === outer ? display : HeaderFooterReader.plainText(of: content),
@@ -167,7 +171,16 @@ private struct FormScan {
                 }
             }
         }
-        if blockControl { visit(outer, base, "", locked); return }
+        if blockControl {
+            if outer.name == "tbl" {
+                for (offset, control) in controls(in: outer).enumerated() {
+                    visit(control, base + "/\(offset)", "", locked)
+                }
+            } else {
+                visit(outer, base, "", locked)
+            }
+            return
+        }
         guard let properties = outer.firstChild(named: legacy == nil ? "sdtPr" : "ffData") else { return }
         register(outer, outer: outer, properties: properties, bindings: bindings, id: id, index: index,
                  key: base, display: display, legacy: legacy, locked: locked, prefix: "")
@@ -247,7 +260,11 @@ private struct FormTarget {
                     && !node.children.contains { ["repeatingSection", "picture", "group", "docPartObj", "docPartList"].contains($0.name) }
             case "rPr", "sdtEndPr", "t", "tab", "br": return true
             case "pPr": return node.firstChild(named: "sectPr") == nil && node.firstChild(named: "pPrChange") == nil
-            case "sdt", "sdtContent", "p", "r": return node.children.allSatisfy(safe)
+            case "tblPr", "tblPrEx", "trPr", "tcPr", "tblGrid":
+                return !node.children.contains {
+                    $0.name.hasSuffix("Change") || ["ins", "del", "cellIns", "cellDel", "cellMerge", "vMerge"].contains($0.name)
+                }
+            case "sdt", "sdtContent", "p", "r", "tbl", "tr", "tc": return node.children.allSatisfy(safe)
             default: return false
             }
         }
@@ -267,17 +284,23 @@ private struct FormTarget {
                   xml.utf8.count <= 4_194_304 / (count - items.count) else { return nil }
             func prepare(_ node: XMLElement) {
                 if node.name == "sdtPr" { node.children(named: "id").forEach(node.removeChild) }
-                if node.name == "p" {
+                if node.name == "p" || node.name == "tr" {
                     node.setAttribute("paraId", nil)
                     node.setAttribute("textId", nil)
                 }
                 if node.name == "sdt", let props = node.firstChild(named: "sdtPr"),
-                   props.firstChild(named: "text") != nil || props.firstChild(named: "richText") != nil,
+                   props.firstChild(named: "repeatingSectionItem") == nil,
                    let body = node.firstChild(named: "sdtContent"), Self.simple(body),
-                   props.firstChild(named: "showingPlcHdr") == nil {
-                    for run in (body.firstChild(named: "p") ?? body).children(named: "r") {
-                        for text in run.children(named: "t") { text.setText("") }
+                   PropertyReader.isOn(props.firstChild(named: "showingPlcHdr")) != true {
+                    props.firstChild(named: "date")?.setAttribute("fullDate", nil)
+                    for list in props.children where list.name == "dropDownList" || list.name == "comboBox" {
+                        list.setAttribute("lastValue", nil)
                     }
+                    var display = ""
+                    if let box = props.firstChild(named: "checkbox") {
+                        display = Self.setCheckbox(box, checked: false)
+                    }
+                    Self.setText(display, in: body)
                 }
                 node.children.forEach(prepare)
             }
@@ -343,10 +366,7 @@ private struct FormTarget {
         case .picture: display = "\u{FFFC}"
         case .checkbox:
             guard input == "0" || input == "1" else { return nil }
-            let checked = input == "1"
-            let state = properties.firstChild(named: "checkbox")?.firstChild(named: checked ? "checkedState" : "uncheckedState")
-            let scalar = state?.attribute("val").flatMap { UInt32($0, radix: 16) }.flatMap(UnicodeScalar.init)
-            display = scalar.map(String.init) ?? (checked ? "☒" : "☐")
+            display = Self.checkboxSymbol(properties.firstChild(named: "checkbox"), checked: input == "1")
         case .list: guard field.options.contains(input) else { return nil }
         case .combo: break
         case .date:
@@ -394,10 +414,7 @@ private struct FormTarget {
             return resize(content, count: count)
         }
         if let box = properties.firstChild(named: "checkbox") {
-            let prefix = box.qualifiedName.split(separator: ":").dropLast().first.map { String($0) + ":" } ?? ""
-            box.children(named: "checked").forEach(box.removeChild)
-            box.insertChild(XMLElement(name: "checked", qualifiedName: prefix + "checked", attributes: ["val": answer.raw],
-                                       qualifiedAttributes: [prefix + "val": answer.raw]), at: 0)
+            _ = Self.setCheckbox(box, checked: answer.raw == "1")
         }
         if let list = properties.firstChild(named: "dropDownList") ?? properties.firstChild(named: "comboBox") {
             let choice = field.options.firstIndex(of: answer.raw).flatMap { list.children(named: "listItem")[$0].attribute("value") }
@@ -405,7 +422,25 @@ private struct FormTarget {
         }
         properties.firstChild(named: "date")?.setWordAttribute("fullDate", answer.raw + "T00:00:00Z")
         properties.children(named: "showingPlcHdr").forEach(properties.removeChild)
-        if field.kind == .picture { return serialize() }
+        if field.kind != .picture { Self.setText(answer.display, in: content) }
+        return serialize()
+    }
+
+    private static func checkboxSymbol(_ box: XMLElement?, checked: Bool) -> String {
+        let state = box?.firstChild(named: checked ? "checkedState" : "uncheckedState")
+        let scalar = state?.attribute("val").flatMap { UInt32($0, radix: 16) }.flatMap(UnicodeScalar.init)
+        return scalar.map(String.init) ?? (checked ? "☒" : "☐")
+    }
+
+    private static func setCheckbox(_ box: XMLElement, checked: Bool) -> String {
+        let prefix = box.qualifiedName.split(separator: ":").dropLast().first.map { String($0) + ":" } ?? ""
+        box.children(named: "checked").forEach(box.removeChild)
+        box.insertChild(XMLElement(name: "checked", qualifiedName: prefix + "checked", attributes: ["val": checked ? "1" : "0"],
+                                   qualifiedAttributes: [prefix + "val": checked ? "1" : "0"]), at: 0)
+        return checkboxSymbol(box, checked: checked)
+    }
+
+    private static func setText(_ display: String, in content: XMLElement) {
         let parent = content.firstChild(named: "p") ?? content
         let runs = parent.children(named: "r")
         let first = runs.first ?? XMLElement.word("r")
@@ -413,9 +448,8 @@ private struct FormTarget {
         for run in runs { run.children(named: "t").forEach(run.removeChild) }
         let text = XMLElement.word("t")
         text.setAttribute("xml:space", "preserve")
-        text.setText(answer.display)
+        text.setText(display)
         first.insertChild(text, at: first.children.count)
-        return serialize()
     }
 
     private func serialize() -> String? {
