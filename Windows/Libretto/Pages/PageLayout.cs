@@ -116,6 +116,7 @@ sealed class PageLayout
                 case Paragraph paragraph:
                     var box = Ensure(paragraph, areaWidth);
                     if (paragraph.PageBreakBefore && cursor > areaTop) NewPage();
+                    for (var i = 0; i + 1 < paragraph.Runs.Count && paragraph.Runs[i].Kind == RunKind.Page; i++) NewPage();
                     if (paragraph.KeepNext && !isLast && cursor > areaTop && box.Height < (areaBottom - areaTop) / 2)
                     {
                         var following = doc.Blocks[index + 1] is Paragraph next ? Ensure(next, areaWidth) : null;

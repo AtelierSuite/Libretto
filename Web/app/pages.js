@@ -497,6 +497,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         top = area.top;
       };
       if (element.dataset.pb === "1" && top > area.top) startPage();
+      const runs = element.tagName === "P" ? [...element.childNodes].filter((child) => !child.classList?.contains("pages__placeholder")) : [];
+      for (let i = 0; i + 1 < runs.length && runs[i].getAttribute?.(KIND) === "page"; i++) startPage();
       const height = heights[index];
       if (element.tagName === "TABLE") {
         // A table breaks between its rows.
@@ -535,8 +537,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       // A block taller than its page runs on over the gap; the next starts where it ends.
       while (cursor > area.bottom + 0.5) area = newPage();
       // A page break ending a paragraph, or a section that starts a new page, moves what follows on.
-      const last = element.tagName === "P" ? [...element.childNodes].filter((child) => !child.classList?.contains("pages__placeholder")).at(-1) : null;
-      const endsInBreak = last?.getAttribute?.(KIND) === "page";
+      const endsInBreak = runs.at(-1)?.getAttribute?.(KIND) === "page";
       if (element.dataset.sb) {
         section++;
         if (element.dataset.sb !== "continuous" && index < blocks.length - 1) area = newPage();
