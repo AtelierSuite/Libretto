@@ -363,7 +363,9 @@ final class Bridge {
                     func line(_ side: String) -> BorderLine? {
                         guard let edge = sides[side] else { return nil }
                         let hex = (edge["c"] as? String).map { String($0.replacingOccurrences(of: "#", with: "").suffix(6)).uppercased() }
+                        let style = edge["s"] as? String ?? "solid"
                         return BorderLine(
+                            style: ["dotted", "dashed", "double"].contains(style) ? style : "single",
                             size: max(2, Int(((edge["w"] as? Double) ?? 0.5) * 8)), colorHex: hex, space: Int((edge["p"] as? Double) ?? 1)
                         )
                     }

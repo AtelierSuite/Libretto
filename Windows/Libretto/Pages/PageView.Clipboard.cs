@@ -87,7 +87,7 @@ public sealed partial class PageView
                 foreach (var (side, edge) in paragraph.Look.Borders ?? new())
                 {
                     var name = side switch { 't' => "top", 'b' => "bottom", 'l' => "left", _ => "right" };
-                    builder.Append(";border-").Append(name).Append(':').Append(Points(edge.Width)).Append(" solid ").Append(Css(edge.Color.Light))
+                    builder.Append(";border-").Append(name).Append(':').Append(Points(edge.Width)).Append(' ').Append(edge.Style).Append(' ').Append(Css(edge.Color.Light))
                         .Append(";padding-").Append(name).Append(':').Append(Points(edge.Space));
                 }
                 builder.Append("\">");
@@ -303,7 +303,7 @@ public sealed partial class PageView
                     sides[parts[0]] = new JsonObject
                     {
                         ["w"] = double.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture), ["c"] = parts[2],
-                        ["p"] = double.Parse(parts[3], System.Globalization.CultureInfo.InvariantCulture),
+                        ["p"] = double.Parse(parts[3], System.Globalization.CultureInfo.InvariantCulture), ["s"] = parts[4],
                     };
                 }
                 set["borders"] = sides;
@@ -377,7 +377,7 @@ static class HtmlReader
         /// "left", "center", "right" or "both"; "bulleted" or "numbered".
         public string? Align, List;
         public Color? Shade;
-        /// Indents in points; borders as "side:width:hex:space" joined by bars.
+        /// Indents in points; borders as "side:width:hex:space:style" joined by bars.
         public double? Left, Right, First;
         public string? Borders;
     }
@@ -565,7 +565,7 @@ static class HtmlReader
             // A paragraph's own background is its shading, not a highlight on its text.
             if (name is "p" or "li" or "blockquote" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" && style != null)
             {
-                var edges = new SortedDictionary<char, (double Width, Color Color)>();
+                var edges = new SortedDictionary<char, (double Width, Color Color, string Style)>();
                 var pads = new Dictionary<char, double>();
                 foreach (var declaration in style.Split(';'))
                 {
@@ -599,7 +599,7 @@ static class HtmlReader
                     look = look with
                     {
                         Borders = string.Join('|', edges.Select(edge =>
-                            $"{edge.Key}:{edge.Value.Width.ToString("0.##", number)}:{edge.Value.Color.R:X2}{edge.Value.Color.G:X2}{edge.Value.Color.B:X2}:{Math.Round(pads.GetValueOrDefault(edge.Key, 1)).ToString(number)}")),
+                            $"{edge.Key}:{edge.Value.Width.ToString("0.##", number)}:{edge.Value.Color.R:X2}{edge.Value.Color.G:X2}{edge.Value.Color.B:X2}:{Math.Round(pads.GetValueOrDefault(edge.Key, 1)).ToString(number)}:{edge.Value.Style}")),
                     };
                 }
             }
@@ -667,20 +667,22 @@ static class HtmlReader
     }
 
     /// A border's width and colour from "1pt solid #336"; nothing where it draws no line.
-    static (double Width, Color Color)? Edge(string value)
+    static (double Width, Color Color, string Style)? Edge(string value)
     {
+        var style = "solid";
         double? width = null;
         var rest = new List<string>();
         foreach (var word in value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
         {
             var lower = word.ToLowerInvariant();
             if (lower is "none" or "hidden") return null;
-            if (lower is "solid" or "dashed" or "dotted" or "double" or "groove" or "ridge" or "inset" or "outset") continue;
+            if (lower is "solid" or "dashed" or "dotted" or "double") { style = lower; continue; }
+            if (lower is "groove" or "ridge" or "inset" or "outset") continue;
             if (width == null && (lower switch { "thin" => 0.75, "medium" => 2.25, "thick" => 3.75, _ => Length(lower) }) is { } found) width = found;
             else rest.Add(word);
         }
         if (width is null or <= 0) return null;
-        return (Math.Clamp(width.Value, 0.25, 12), (rest.Count > 0 ? ParseColor(string.Join(' ', rest)) : null) ?? Tone.Hex("000000"));
+        return (Math.Clamp(width.Value, 0.25, 12), (rest.Count > 0 ? ParseColor(string.Join(' ', rest)) : null) ?? Tone.Hex("000000"), style);
     }
 
     static string? Aligned(string value) => value.Trim().ToLowerInvariant() switch

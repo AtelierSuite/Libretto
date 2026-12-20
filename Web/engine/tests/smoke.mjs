@@ -658,6 +658,23 @@ test("retains both Word picture sources and skips unreadable SVG extensions", ()
   assert.equal(call("media", { id: first.id }).result.mime, "image/png");
 });
 
+test("round-trips pasted paragraph border styles and padding", () => {
+  const name = "Shading.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const [p] = render().blocks;
+  const borders = Object.fromEntries(["double", "dotted", "dashed", "solid"].map((s, i) =>
+    ["trbl"[i], { w: 2, c: "123456", p: i + 1, s }]));
+  call("paragraph", { a: { p: p.id, o: 0 }, set: { borders } });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const edges = render().blocks[0].s.bd;
+  for (const [key, edge] of Object.entries(borders)) {
+    assert.equal(edges[key].s, edge.s);
+    assert.equal(edges[key].p, edge.p);
+    assert.equal(edges[key].w, edge.w);
+    assert.equal(edges[key].c[0], "#123456");
+  }
+});
+
 test("keeps cell stripes when changing paragraph shading to a solid color", () => {
   const name = "Shading.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
