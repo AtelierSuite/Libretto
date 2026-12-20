@@ -343,6 +343,21 @@ body {
   font-size: 0.7em;
 }
 
+.pages__rotated {
+  position: relative;
+  display: inline-block;
+  vertical-align: middle;
+  writing-mode: horizontal-tb;
+}
+
+.pages__rotated > span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max-content;
+  white-space: pre;
+}
+
 .pages__combined {
   display: inline-flex;
   align-items: center;

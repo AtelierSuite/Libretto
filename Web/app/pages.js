@@ -444,11 +444,17 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           element.append(ruby);
         } else if (run.pc) {
           // Its runs, each in its own formatting; read back whole, by its text.
+          const row = run.rotatedCompression === undefined ? element : document.createElement("span");
+          if (row !== element) {
+            element.classList.add("pages__rotated");
+            element.dataset.compress = run.rotatedCompression ? "1" : "0";
+            element.append(row);
+          }
           for (const piece of run.pc) {
             const part = document.createElement("span");
             part.className = `r${piece.s}`;
             part.textContent = piece.t;
-            element.append(part);
+            row.append(part);
           }
         } else {
           element.textContent = run.t;
@@ -941,6 +947,22 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   }
 
   fitCells(root) {
+    const rotated = [...root.querySelectorAll(".pages__rotated")];
+    const sizes = rotated.map(span => {
+      const style = getComputedStyle(span.parentElement);
+      const row = span.firstElementChild;
+      return { width: row.offsetWidth, height: row.offsetHeight, vertical: style.writingMode.startsWith("vertical"),
+        upwards: style.rotate === "180deg" };
+    });
+    rotated.forEach((span, i) => {
+      const { width, height, vertical, upwards } = sizes[i];
+      if (!width || !height) return;
+      const target = span.dataset.compress === "1" ? Math.min(width, height) : width;
+      span.style.width = (vertical ? target : height) + "px";
+      span.style.height = (vertical ? height : target) + "px";
+      const angle = vertical ? (upwards ? 180 : 0) : -90;
+      span.firstElementChild.style.transform = `translate(-50%, -50%) rotate(${angle}deg) scaleX(${target / width})`;
+    });
     const spans = [...root.querySelectorAll(".pages__scaled-run")];
     const widths = spans.map(span => parseFloat(getComputedStyle(span).width));
     spans.forEach((span, i) => {
