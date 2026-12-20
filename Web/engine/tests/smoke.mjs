@@ -317,6 +317,24 @@ test("tracks browser text replacements across a save and rejects them without lo
   assert.deepEqual(texts(), ["A😄B"]);
 });
 
+test("protects bookmarks and formatting while tracking edits beside a tab", () => {
+  const name = "TrackedOnly.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const [{ id, r }] = render().blocks;
+  const runs = r.map(({ r, m, t, k }) => ({ r, m, t, k }));
+  const edit = (r) => engine.call({ cmd: "edit", author: "Ada", trackText: true, blocks: [{ k: "p", id, r }] }).response;
+  assert.equal(edit([{ ...runs[0], p: { b: true } }, ...runs.slice(1)]).ok, false);
+  assert.equal(edit([{ ...runs[0], m: [] }, ...runs.slice(1)]).ok, false);
+  assert.equal(edit([{ ...runs[0], t: "Hello!" }, ...runs.slice(1)]).ok, true);
+  call("open", { name }, call("save", { keep: true }).payload);
+  const [saved] = render().blocks;
+  assert.equal(saved.r[1].rev.k, "ins");
+  assert.equal(saved.r[1].t, "!");
+  assert.equal(saved.r[2].k, "tab");
+  assert.equal(saved.r[0].m.length, 1);
+  assert.equal(saved.r[2].m.length, 1);
+});
+
 test("fills a protected form, rejects body edits and reopens with the answer", () => {
   const name = "Protected.docx";
   const bytes = new Uint8Array(readFileSync(new URL(name, import.meta.url)));

@@ -160,20 +160,34 @@ final class WebSession {
     }
 
     private func trackReplacement(from old: Paragraph, to new: inout Paragraph, author: String) {
-        guard (old.inlines + new.inlines).allSatisfy({ inline in
-            if case .text = inline.content { return true }
-            return false
-        }) else { return }
-        let before = old.plainText, after = new.plainText
-        guard before != after else { return }
+        func boundary(_ inline: Inline) -> Bool {
+            if case .text = inline.content { return false }
+            return true
+        }
+        let boundaries = old.inlines.filter(boundary)
+        guard boundaries == new.inlines.filter(boundary) else { return }
+        let before = old.inlines.split(omittingEmptySubsequences: false, whereSeparator: boundary)
+        let after = new.inlines.split(omittingEmptySubsequences: false, whereSeparator: boundary)
+        var result: [Inline] = []
+        for index in before.indices {
+            if index > 0 { result.append(boundaries[index - 1]) }
+            if before[index].elementsEqual(after[index]) { result.append(contentsOf: before[index]) }
+            else { result += trackedText(Array(before[index]), Array(after[index]), author: author) }
+        }
+        new.inlines = result
+    }
+
+    private func trackedText(_ old: [Inline], _ new: [Inline], author: String) -> [Inline] {
+        let before = old.map(\.plainText).joined(), after = new.map(\.plainText).joined()
+        guard before != after else { return new }
         let prefix = zip(before, after).prefix { $0 == $1 }.count
         let a = before.dropFirst(prefix), b = after.dropFirst(prefix)
         let suffix = zip(a.reversed(), b.reversed()).prefix { $0 == $1 }.count
         let start = before.prefix(prefix).utf16.count
         let removed = a.dropLast(suffix).utf16.count
         let inserted = b.dropLast(suffix).utf16.count
-        let original = split(old.inlines, at: start..<(start + removed))
-        let replacement = split(new.inlines, at: start..<(start + inserted))
+        let original = split(old, at: start..<(start + removed))
+        let replacement = split(new, at: start..<(start + inserted))
         var result: [Inline] = []
         var offset = 0
         for inline in original.inlines {
@@ -195,7 +209,7 @@ final class WebSession {
             if offset >= start + removed { result.append(inline) }
             offset += length(of: inline)
         }
-        new.inlines = InlineNormalizer.normalized(result)
+        return InlineNormalizer.normalized(result)
     }
 
     private static func index(
