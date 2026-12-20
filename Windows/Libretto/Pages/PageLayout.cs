@@ -9,6 +9,7 @@ public sealed class PageInfo
     public int Section, Number;
     public float X, Top, Width, Height;
     public bool FirstOfSection;
+    internal readonly List<(long Number, float Y, float Height, float Distance)> LineNumbers = new();
     internal readonly List<Placement> Placements = new();
     internal readonly List<Decoration> Decorations = new();
     internal readonly List<FloatPlacement> Floats = new();
@@ -71,7 +72,8 @@ sealed class PageLayout
     float areaTop, areaBottom, areaX, areaWidth, cursor;
     /// Where text keeps clear of the floating pictures on the page being filled; `Across` keeps it from either side.
     readonly List<(Rect Rect, bool Across)> exclusions = new();
-    int section;
+    int section, numberedSection = -1, numberedPage = -1;
+    long nextLine;
 
     public PageLayout(DocModel doc, ICanvasResourceCreator device, float codeWidth)
     {
@@ -186,6 +188,25 @@ sealed class PageLayout
         page.Placements.Add(placement);
         if (!Placed.TryGetValue(box.Paragraph, out var list)) Placed[box.Paragraph] = list = new List<Placement>(1);
         list.Add(placement);
+        if (doc.IsCode || box.Paragraph.Cell != null || !ReferenceEquals(box.Paragraph.Container, doc.Blocks)) return;
+        var numbering = SectionAt(section).Numbering;
+        if (numbering == null)
+        {
+            numberedSection = -1;
+            return;
+        }
+        if (numberedSection < 0 || (section != numberedSection && numbering.Restart != "continuous")
+            || (placement.Page != numberedPage && numbering.Restart == "newPage")) nextLine = numbering.Start;
+        numberedPage = placement.Page;
+        numberedSection = section;
+        if (box.Paragraph.SuppressLineNumbers) return;
+        for (int i = firstLine; i < firstLine + lineCount; i++)
+        {
+            if (i > firstLine && box.LineTop[i] == box.LineTop[i - 1]) continue;
+            if (nextLine % numbering.Step == 0)
+                page.LineNumbers.Add((nextLine, top + box.LineTop[i] - box.LineTop[firstLine], box.LineHeight[i], numbering.Distance * PX));
+            nextLine++;
+        }
     }
 
     static bool MakesRoom(Picture picture) => picture.Wrap == "topAndBottom" && picture.VerticalAnchor is null or "paragraph";

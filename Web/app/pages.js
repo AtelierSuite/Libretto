@@ -178,6 +178,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (block.st) p.dataset.st = block.st;
     if (block.h) p.dataset.h = String(block.h);
     if (block.m) p.dataset.m = block.m.join(",");
+    if (block.sln) p.dataset.sln = "1";
     if (block.pb) p.dataset.pb = "1";
     if (block.kn) p.dataset.kn = "1";
     if (block.sb) p.dataset.sb = block.sb;
@@ -547,16 +548,54 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     });
     this.flow.style.top = `${flowTop}px`;
     this.flow.style.minHeight = `${Math.max(0, pages.at(-1).top + pages.at(-1).height - (sections[pages.at(-1).section].bottom) - flowTop)}px`;
-    this.drawPages(pages, sections, widest, headings);
+
     const height = pages.at(-1).top + pages.at(-1).height;
     this.column.style.height = `${height}px`;
     this.sizer.style.width = `${widest * this.zoom}px`;
     this.sizer.style.height = `${height * this.zoom}px`;
     this.column.style.transform = this.zoom === 1 ? "" : `scale(${this.zoom})`;
+    if (sections.some((setup) => setup.ln)) this.numberLines(blocks, pages, sections);
+    this.drawPages(pages, sections, widest, headings);
     this.pageCount = pages.length;
     this.pageTops = pages.map((page) => page.top);
     this.observer.observe(this.flow, { childList: true, subtree: true, characterData: true });
     this.dispatchEvent(new CustomEvent("pages", { detail: { count: pages.length } }));
+  }
+
+  numberLines(blocks, pages, sections) {
+    const origin = this.column.getBoundingClientRect().top;
+    const range = document.createRange();
+    let section = 0;
+    let previous = -1;
+    let next;
+    for (const block of blocks) {
+      const setup = sections[Math.min(section, sections.length - 1)];
+      const lines = setup.ln;
+      const index = Number(block.dataset.pageIndex);
+      if (!lines) next = undefined;
+      else if (next === undefined || (index !== previous && lines.restart === "newPage")) next = lines.start;
+      if (lines && block.tagName === "P" && !block.dataset.sln) {
+        range.selectNodeContents(block);
+        const rects = [...range.getClientRects()].filter((rect) => rect.height > 0);
+        if (!rects.length) rects.push(block.getBoundingClientRect());
+        let bottom = -Infinity;
+        for (const rect of rects) {
+          const middle = (rect.top + rect.bottom) / 2;
+          if (middle <= bottom) continue;
+          bottom = rect.bottom;
+          if (next % lines.by === 0) {
+            const page = pages[index];
+            (page.marks ??= []).push({ number: next, y: (middle - origin) / this.zoom - page.top, x: setup.left - lines.distance * PT });
+          }
+          next++;
+        }
+      }
+      previous = index;
+      if (block.dataset.sb) {
+        section++;
+        if (sections[section]?.ln?.restart !== "continuous") next = undefined;
+      }
+    }
   }
 
   drawPages(pages, sections, widest, headings = []) {
@@ -612,6 +651,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           frame.style[`border${name}`] = `${Math.max(style === "double" ? 3 : 1, line.w * PT)}px ${style} light-dark(${line.c[0]}, ${line.c[1]})`;
         }
         sheet.append(frame);
+      }
+      for (const mark of page.marks ?? []) {
+        const label = document.createElement("div");
+        label.className = "pages__margin-text pages__line-number";
+        label.style.top = `${mark.y}px`;
+        label.style.right = `${page.width - mark.x}px`;
+        label.textContent = String(mark.number);
+        sheet.append(label);
       }
       for (const [part, isFooter] of [[setup.head, false], [setup.foot, true]]) {
         const text = part?.[kind] ?? (kind !== "default" ? null : part?.default);

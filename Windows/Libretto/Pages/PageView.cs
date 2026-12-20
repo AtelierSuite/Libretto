@@ -413,6 +413,19 @@ public sealed partial class PageView : Grid
         DrawPageBorders(session, page, setup, dark);
         var kind = page.FirstOfSection && setup.TitlePage ? "first" : doc.EvenAndOdd && index % 2 == 1 ? "even" : "default";
         var color = dark ? Color.FromArgb(255, 0xA8, 0xA8, 0xA8) : Color.FromArgb(255, 0x52, 0x52, 0x52);
+        if (page.LineNumbers.Count > 0)
+        {
+            using var numbers = new CanvasTextFormat
+            {
+                FontSize = 9 * PX, WordWrapping = CanvasWordWrapping.NoWrap,
+                HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center,
+            };
+            foreach (var mark in page.LineNumbers)
+            {
+                var width = (float)setup.Left * PX - mark.Distance;
+                if (width > 0) session.DrawText(mark.Number.ToString(), new Rect(page.X, mark.Y, width, mark.Height), color, numbers);
+            }
+        }
         foreach (var (parts, footer) in new[] { (setup.Headers, false), (setup.Footers, true) })
         {
             if (!parts.TryGetValue(kind, out var part)) continue;

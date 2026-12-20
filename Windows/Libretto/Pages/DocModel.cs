@@ -431,7 +431,7 @@ public sealed class Paragraph : Block
     public int LabelStyle;
     public string? StyleId;
     public int Heading;
-    public bool PageBreakBefore, KeepNext;
+    public bool PageBreakBefore, KeepNext, SuppressLineNumbers;
     public string? SectionBreak;
     public List<Run> Runs = new();
     public int[]? Markers;
@@ -655,6 +655,8 @@ public sealed class Section
     public bool TitlePage;
     public string? NumberFormat;
     public int? NumberStart;
+    public sealed record LineNumbers(long Start, long Step, float Distance, string Restart);
+    public LineNumbers? Numbering;
     public sealed record Border(string Style, float Width, float Space, Tone Color);
     public Dictionary<string, Border> Borders = new();
     public bool FromPageEdge;
@@ -674,6 +676,9 @@ public sealed class Section
             Start = e.GetProperty("start").GetString() ?? "nextPage",
             TitlePage = e.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.True,
         };
+        if (e.TryGetProperty("ln", out var lines))
+            section.Numbering = new(lines.GetProperty("start").GetInt64(), Math.Max(1, lines.GetProperty("by").GetInt64()),
+                lines.GetProperty("distance").GetSingle(), lines.GetProperty("restart").GetString() ?? "newPage");
         if (e.TryGetProperty("pb", out var frame))
         {
             section.FromPageEdge = frame.GetProperty("fp").GetBoolean();
@@ -796,6 +801,7 @@ public sealed class DocModel
         if (e.TryGetProperty("ls", out var labelStyle)) paragraph.LabelStyle = labelStyle.GetInt32();
         if (e.TryGetProperty("st", out var style)) paragraph.StyleId = style.GetString();
         if (e.TryGetProperty("h", out var heading)) paragraph.Heading = heading.GetInt32();
+        paragraph.SuppressLineNumbers = e.TryGetProperty("sln", out _);
         paragraph.PageBreakBefore = e.TryGetProperty("pb", out _);
         paragraph.KeepNext = e.TryGetProperty("kn", out _);
         if (e.TryGetProperty("sb", out var section)) paragraph.SectionBreak = section.GetString();

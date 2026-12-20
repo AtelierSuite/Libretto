@@ -241,6 +241,11 @@ body {
   white-space: pre-wrap;
 }
 
+.pages__line-number {
+  font-size: 9pt;
+  transform: translateY(-50%);
+}
+
 .pages__flow {
   position: absolute;
   left: 0;

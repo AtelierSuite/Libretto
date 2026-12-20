@@ -85,6 +85,7 @@ struct WebRenderer {
         }
         if let styleID = direct.styleID ?? document.styles.defaultParagraphStyleID { output["st"] = styleID }
         if let level = document.styles.headingLevel(ofStyle: direct.styleID) { output["h"] = level }
+        if resolved.suppressesLineNumbers == true { output["sln"] = true }
         if resolved.pageBreakBefore == true { output["pb"] = true }
         if resolved.keepNext == true { output["kn"] = true }
         if let section = paragraph.section { output["sb"] = section.start.rawValue }
@@ -606,6 +607,9 @@ struct WebRenderer {
             if let format = section.pageNumberFormat { output["nf"] = format }
             if let start = section.pageNumberStart { output["ns"] = start }
             if let chapters = section.chapterNumbering { output["nc"] = ["l": chapters.headingLevel, "s": chapters.separator] }
+            if let lines = setup.lineNumbering {
+                output["ln"] = ["by": lines.countBy, "start": lines.start, "restart": lines.restart.rawValue, "distance": lines.distance]
+            }
             if let borders = section.pageBorders {
                 var sides: [String: Any] = [:]
                 for (side, key) in [(PageBorders.Side.top, "t"), (.left, "l"), (.bottom, "b"), (.right, "r")] {
