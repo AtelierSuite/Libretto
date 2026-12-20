@@ -51,7 +51,50 @@ sealed class Segment
 /// A paragraph laid out to a width: its lines, and where its characters fall.
 public sealed class ParagraphBox
 {
-    internal static void DrawShading(CanvasDrawingSession session, Rect rect, Tone background, Shading? pattern, bool dark)
+    internal static void DrawDecoration(CanvasDrawingSession session, Decoration item, bool dark)
+    {
+        if (item.Border is { } edge) DrawBorder(session, item.Rect, item.Vertical, edge, dark);
+        else DrawShading(session, item.Rect, item.Tone, item.Pattern, dark);
+    }
+
+    internal static (Rect First, Rect Second) DoubleBorder(Rect rect, bool vertical)
+    {
+        if (vertical) rect.Width /= 3;
+        else rect.Height /= 3;
+        var second = rect;
+        if (vertical) second.X += 2 * rect.Width;
+        else second.Y += 2 * rect.Height;
+        return (rect, second);
+    }
+
+    internal static (Vector2 Start, Vector2 End) BorderAxis(Rect rect, bool vertical)
+    {
+        var x = (float)(rect.X + (vertical ? rect.Width / 2 : 0));
+        var y = (float)(rect.Y + (vertical ? 0 : rect.Height / 2));
+        return (new(x, y), new(vertical ? x : (float)rect.Right, vertical ? (float)rect.Bottom : y));
+    }
+
+    static void DrawBorder(CanvasDrawingSession session, Rect rect, bool vertical, BorderLine edge, bool dark)
+    {
+        var color = edge.Color.For(dark);
+        var thickness = (float)(vertical ? rect.Width : rect.Height);
+        if (thickness <= 0) return;
+        if (edge.Style == "double")
+        {
+            var (first, second) = DoubleBorder(rect, vertical);
+            session.FillRectangle(first, color);
+            session.FillRectangle(second, color);
+        }
+        else if (edge.Dashes is { } pattern)
+        {
+            using var stroke = new CanvasStrokeStyle { CustomDashStyle = pattern };
+            var (start, end) = BorderAxis(rect, vertical);
+            session.DrawLine(start, end, color, thickness, stroke);
+        }
+        else session.FillRectangle(rect, color);
+    }
+
+    static void DrawShading(CanvasDrawingSession session, Rect rect, Tone background, Shading? pattern, bool dark)
     {
         if (pattern == null)
         {
@@ -511,15 +554,15 @@ public sealed class ParagraphBox
             {
                 var width = Math.Max(0.75f, (float)edge.Width * PX);
                 var space = (float)edge.Space * PX;
-                var color = edge.Color.For(dark);
-                var bottom = top + height;
-                switch (side)
+                Rect? rect = side switch
                 {
-                    case 't' when firstLine == 0: session.FillRectangle(edgeLeft, top - space - width, edgeWidth, width, color); break;
-                    case 'b' when bottomLine == LineCount - 1: session.FillRectangle(edgeLeft, bottom + space, edgeWidth, width, color); break;
-                    case 'l': session.FillRectangle(edgeLeft - space - width, top, width, height, color); break;
-                    case 'r': session.FillRectangle(edgeLeft + edgeWidth + space, top, width, height, color); break;
-                }
+                    't' when firstLine == 0 => new Rect(edgeLeft, top - space - width, edgeWidth, width),
+                    'b' when bottomLine == LineCount - 1 => new Rect(edgeLeft, top + height + space, edgeWidth, width),
+                    'l' => new Rect(edgeLeft - space - width, top, width, height),
+                    'r' => new Rect(edgeLeft + edgeWidth + space, top, width, height),
+                    _ => null,
+                };
+                if (rect.HasValue) DrawBorder(session, rect.Value, side is 'l' or 'r', edge, dark);
             }
         }
         float lineTop = originY + LineTop[firstLine], lineBottom = lineTop + height;

@@ -24,6 +24,21 @@ public readonly record struct Tone(Color Light, Color Dark)
     }
 }
 
+public readonly record struct BorderLine(float Width, Tone Color, string Style, float Space)
+{
+    public static BorderLine Parse(JsonElement edge) => new(
+        edge.GetProperty("w").GetSingle(), Tone.Parse(edge, "c") ?? default,
+        edge.TryGetProperty("s", out var style) ? style.GetString() ?? "solid" : "solid",
+        edge.TryGetProperty("p", out var space) ? space.GetSingle() : 0);
+
+    public float[]? Dashes => Style switch
+    {
+        "dotted" => [1, 1],
+        "dashed" => [3, 2],
+        _ => null,
+    };
+}
+
 public sealed record Shading(string Cells, Tone Foreground, Tone Background)
 {
     public static Shading? Parse(JsonElement parent) =>
@@ -419,7 +434,7 @@ public sealed class ParagraphLook
     public bool ListItem;
     public Shading? Pattern;
     public Tone? Background;
-    public Dictionary<char, (double Width, Tone Color, double Space)>? Borders;
+    public Dictionary<char, BorderLine>? Borders;
     public string Raw = "";
 
     public static ParagraphLook Parse(JsonElement e)
@@ -446,7 +461,7 @@ public sealed class ParagraphLook
             look.Borders = new();
             foreach (var edge in borders.EnumerateObject())
             {
-                look.Borders[edge.Name[0]] = (edge.Value.GetProperty("w").GetDouble(), Tone.Parse(edge.Value, "c") ?? default, edge.Value.GetProperty("p").GetDouble());
+                look.Borders[edge.Name[0]] = BorderLine.Parse(edge.Value);
             }
         }
         return look;
@@ -636,7 +651,7 @@ public sealed class TableCell
     public List<Block> Blocks = new();
     public float[] Padding = [1.5f, 5.4f, 1.5f, 5.4f];
     public string? Vertical, Direction;
-    public Dictionary<char, (float Width, Tone Color)>? Edges;
+    public Dictionary<char, BorderLine>? Edges;
     public int Span = 1;
     public string? Merge;
     public Shading? Pattern;
@@ -848,7 +863,7 @@ public sealed class DocModel
                         {
                             tableCell.Edges = new();
                             foreach (var edge in edges.EnumerateObject())
-                                tableCell.Edges[edge.Name[0]] = (edge.Value.GetProperty("w").GetSingle(), Tone.Parse(edge.Value, "c") ?? default);
+                                tableCell.Edges[edge.Name[0]] = BorderLine.Parse(edge.Value);
                         }
                         foreach (var inner in cellJson.GetProperty("b").EnumerateArray())
                         {

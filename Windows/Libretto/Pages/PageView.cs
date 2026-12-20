@@ -320,7 +320,7 @@ public sealed partial class PageView : Grid
         foreach (var decoration in page.Decorations)
         {
             if (decoration.Rect.Bottom < top || decoration.Rect.Top > bottom) continue;
-            ParagraphBox.DrawShading(session, decoration.Rect, decoration.Tone, decoration.Pattern, isDark);
+            ParagraphBox.DrawDecoration(session, decoration, isDark);
         }
         foreach (var set in page.Floats) if (set.Behind) with.DrawPicture(session, set.Picture, set.Rect);
         foreach (var placement in page.Placements)
@@ -439,7 +439,7 @@ public sealed partial class PageView : Grid
         var original = session.Transform;
         var translated = Matrix3x2.CreateTranslation(x - content.X, y - content.Top) * original;
         session.Transform = translated;
-        foreach (var item in content.Decorations) ParagraphBox.DrawShading(session, item.Rect, item.Tone, item.Pattern, dark);
+        foreach (var item in content.Decorations) ParagraphBox.DrawDecoration(session, item, dark);
         foreach (var set in content.Floats) if (set.Behind) painter.DrawPicture(session, set.Picture, set.Rect);
         foreach (var line in content.Placements)
         {

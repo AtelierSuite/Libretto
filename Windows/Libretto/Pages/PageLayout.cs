@@ -57,6 +57,8 @@ sealed class Placement
 sealed class Decoration
 {
     public Shading? Pattern;
+    public BorderLine? Border;
+    public bool Vertical;
     public Rect Rect;
     public Tone Tone;
 }
@@ -693,7 +695,7 @@ sealed class PageLayout
                         'b' => new Rect(cellX, y + height - thickness, width, thickness),
                         _ => new Rect(cellX, y, width, thickness),
                     };
-                    page.Decorations.Add(new Decoration { Rect = rect, Tone = edge.Color });
+                    page.Decorations.Add(new Decoration { Rect = rect, Border = edge, Vertical = side is 'l' or 'r' });
                 }
             }
             else if (table.Borders)
