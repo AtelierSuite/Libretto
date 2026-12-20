@@ -759,6 +759,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     }));
     const widest = Math.max(...sections.map((section) => section.width));
     this.column.style.width = `${widest}px`;
+    this.column.style.transform = this.zoom === 1 ? "" : `scale(${this.zoom})`;
 
     this.observer.disconnect();
     // Undo the last layout's pushes, then measure every block as it falls with none.
@@ -768,9 +769,17 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     for (const element of blocks) {
       const section = sections[Math.min(sectionIndex, sections.length - 1)];
       element.style.marginTop = "";
+      element.style.marginBottom = "";
       element.style.translate = "";
+      for (const run of element.querySelectorAll(":scope > [data-shifted]")) {
+        run.style.position = run.style.left = run.style.top = "";
+        delete run.dataset.shifted;
+      }
+      for (const br of element.querySelectorAll(':scope > [data-k="col"]')) {
+        br.style.display = br.previousSibling && br.nextSibling ? "block" : "";
+      }
       const start = (widest - section.width) / 2 + section.left;
-      const width = section.width - section.left - section.right;
+      const width = section.columns?.length ? section.columns[0].w * PT : section.width - section.left - section.right;
       if (element.tagName === "TABLE") {
         // A table placed between the margins, or in from the leading one.
         if (element.dataset.autoFit && !notePass) this.fitColumns(element, width);
@@ -786,15 +795,18 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       if (element.dataset.sb) sectionIndex++;
     }
     this.fitCells(this.flow);
-    const heights = blocks.map((element) => element.offsetHeight);
+    const heightOf = element => element.getBoundingClientRect().height / this.zoom;
+    const heights = blocks.map(heightOf);
     const rowHeights = new Map();
     for (const element of blocks) {
-      if (element.tagName === "TABLE") rowHeights.set(element, [...element.rows].map((row) => row.offsetHeight));
+      if (element.tagName === "TABLE") rowHeights.set(element, [...element.rows].map(heightOf));
     }
 
     const pages = [];
     let section = 0;
+    let column = 0;
     const newPage = () => {
+      column = 0;
       const index = Math.min(section, sections.length - 1);
       const setup = sections[index];
       const top = pages.length ? pages.at(-1).top + pages.at(-1).height + PAGE_GAP : 0;
@@ -810,27 +822,53 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     const flowTop = area.top;
     let cursor = flowTop; // where the last block ended
     const headings = [];
+    let pendingColumn = false;
     blocks.forEach((element, index) => {
+      const setup = sections[Math.min(section, sections.length - 1)];
+      const columnX = () => (setup.columns?.[column]?.x ?? 0) * PT;
       let top = Math.max(cursor, area.top);
       const startPage = () => {
         area = newPage();
         top = area.top;
       };
-      if (element.dataset.pb === "1" && top > area.top) startPage();
+      const advance = () => {
+        if (column + 1 < (setup.columns?.length ?? 1)) {
+          column++;
+          top = area.top;
+        } else startPage();
+      };
+      if (pendingColumn) advance();
+      pendingColumn = false;
+      if (element.dataset.pb === "1" && (top > area.top || column)) startPage();
       const runs = element.tagName === "P" ? [...element.childNodes].filter((child) => !child.classList?.contains("pages__placeholder")) : [];
-      for (let i = 0; i + 1 < runs.length && runs[i].getAttribute?.(KIND) === "page"; i++) startPage();
-      const height = heights[index];
-      const setup = sections[Math.min(section, sections.length - 1)];
+      let leading = 0;
+      while (leading + 1 < runs.length) {
+        const kind = runs[leading].getAttribute?.(KIND);
+        if (kind === "page") startPage();
+        else if (kind === "col") advance();
+        else break;
+        leading++;
+      }
+      let height = heights[index];
+      const measure = () => {
+        if (!setup.columns?.length || element.tagName === "TABLE") return;
+        const width = setup.columns[column].w * PT;
+        if (Math.abs(parseFloat(element.style.width) - width) > 0.01) {
+          element.style.width = `${width}px`;
+          height = heightOf(element);
+        }
+      };
+      measure();
       const align = () => {
-        if (!setup.mirror || pages.length % 2 !== 0) return;
-        element.style.marginLeft = `${parseFloat(element.style.marginLeft) + setup.right - setup.left}px`;
+        const mirror = setup.mirror && pages.length % 2 === 0 ? setup.right - setup.left : 0;
+        element.style.marginLeft = `${parseFloat(element.style.marginLeft) + mirror + columnX()}px`;
+        element.style.marginTop = `${top - cursor}px`;
       };
       if (element.tagName === "TABLE") {
         // A table breaks between its rows.
         const rows = [...element.rows];
         const measured = rowHeights.get(element);
-        if (top + (measured[0] ?? 0) > area.bottom && top > area.top) startPage();
-        element.style.marginTop = top > cursor ? `${top - cursor}px` : "";
+        if (top + (measured[0] ?? 0) > area.bottom && top > area.top) advance();
         align();
         const firstPage = pages.at(-1);
         const firstLeft = pages.at(-1).left;
@@ -860,8 +898,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           pages.at(-1).split = true;
         }
       } else {
-        if (top + height > area.bottom && top > area.top) startPage();
-        element.style.marginTop = top > cursor ? `${top - cursor}px` : "";
+        const firstBreak = runs.find((run) => run.style?.display === "block" && run.getAttribute(KIND) === "col");
+        if (top + (firstBreak?.offsetTop ?? height) > area.bottom && top > area.top) {
+          advance();
+          measure();
+        }
         align();
         if (element.dataset.inside !== undefined) {
           const { inside, outside } = element.dataset;
@@ -869,14 +910,33 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           element.style.paddingLeft = `${even ? outside : inside}pt`;
           element.style.paddingRight = `${even ? inside : outside}pt`;
         }
-        cursor = top + height;
+        const origin = top;
+        const initialX = columnX() + pages.at(-1).left;
+        let shift = 0;
+        if (firstBreak) {
+          for (const run of runs.slice(leading)) {
+            if (run.getAttribute?.(KIND) === "col") {
+              if (run === runs.at(-1)) break;
+              advance();
+              const offset = (run.getBoundingClientRect().top - element.getBoundingClientRect().top) / this.zoom;
+              shift = top - origin - offset;
+            } else if (run.style && (shift || top !== origin || columnX() + pages.at(-1).left !== initialX)) {
+              run.dataset.shifted = "1";
+              run.style.position = "relative";
+              run.style.top = `${shift}px`;
+              run.style.left = `${columnX() + pages.at(-1).left - initialX}px`;
+            }
+          }
+          element.style.marginBottom = `${shift}px`;
+        }
+        cursor = origin + height + shift;
       }
       const current = pages.at(-1);
       if (sections[current.section].va) {
         (current.blocks ??= []).push(element);
         current.free = area.bottom - cursor;
       }
-      current.textBottom = cursor - current.top;
+      current.textBottom = Math.max(current.textBottom ?? 0, cursor - current.top);
       setup.lastPage = pages.length - 1;
       element.dataset.sectionIndex = String(Math.min(section, sections.length - 1));
       element.dataset.pageIndex = String(pages.length - 1);
@@ -889,7 +949,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const endsInBreak = runs.at(-1)?.getAttribute?.(KIND) === "page";
       if (element.dataset.sb) {
         section++;
+        column = 0;
         if (element.dataset.sb !== "continuous" && index < blocks.length - 1) area = newPage();
+        else if (setup.columns || sections[section]?.columns) area.top = current.textBottom + current.top;
+      } else if (runs.at(-1)?.getAttribute?.(KIND) === "col") {
+        pendingColumn = true;
       } else if (endsInBreak && index < blocks.length - 1) {
         area = newPage();
       }
@@ -905,7 +969,6 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.flow.style.top = `${flowTop}px`;
     this.flow.style.minHeight = `${Math.max(0, pages.at(-1).top + pages.at(-1).height - (sections[pages.at(-1).section].bottom) - flowTop)}px`;
 
-    this.column.style.transform = this.zoom === 1 ? "" : `scale(${this.zoom})`;
     const changed = this.renumberNotes(pages);
     const measured = this.placeNotes(pages, sections, newPage);
     if (notePass < 4 && (changed || measured.some((size, index) => size > (reserved[index] ?? 0)))) {
@@ -939,16 +1002,25 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       else if (next === undefined || (index !== previous && lines.restart === "newPage")) next = lines.start;
       if (lines && block.tagName === "P" && !block.dataset.sln) {
         range.selectNodeContents(block);
-        const rects = [...range.getClientRects()].filter((rect) => rect.height > 0);
+        const rects = [...range.getClientRects()].filter((rect) => rect.height > 0 && rect.width > 0);
         if (!rects.length) rects.push(block.getBoundingClientRect());
         let bottom = -Infinity;
+        let previousColumn;
+        const page = pages[index];
+        const left = block.getBoundingClientRect().left;
+        const base = parseFloat(block.style.marginLeft) - (this.column.offsetWidth - page.width) / 2 - page.left;
         for (const rect of rects) {
           const middle = (rect.top + rect.bottom) / 2;
-          if (middle <= bottom) continue;
+          const center = base + ((rect.left + rect.right) / 2 - left) / this.zoom;
+          const column = setup.columns?.find(c => center >= c.x * PT && center <= (c.x + c.w) * PT);
+          if (middle <= bottom && previousColumn === column) continue;
+          previousColumn = column;
           bottom = rect.bottom;
           if (next % lines.by === 0) {
-            const page = pages[index];
-            (page.marks ??= []).push({ number: next, y: (middle - origin) / this.zoom - page.top, x: page.left - lines.distance * PT });
+            const start = page.left + (column?.x ?? 0) * PT;
+            const width = column ? column.w * PT : page.width - page.left - page.right;
+            const x = setup.rtl ? start + width + lines.distance * PT : start - lines.distance * PT;
+            (page.marks ??= []).push({ number: next, y: (middle - origin) / this.zoom - page.top, x, rtl: setup.rtl });
           }
           next++;
         }
@@ -1052,7 +1124,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         const label = document.createElement("div");
         label.className = "pages__margin-text pages__line-number";
         label.style.top = `${mark.y}px`;
-        label.style.right = `${page.width - mark.x}px`;
+        if (mark.rtl) label.style.left = `${mark.x}px`;
+        else label.style.right = `${page.width - mark.x}px`;
         label.textContent = String(mark.number);
         sheet.append(label);
       }

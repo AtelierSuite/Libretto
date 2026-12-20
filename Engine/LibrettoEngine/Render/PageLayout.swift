@@ -794,6 +794,8 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// A line's number, where it goes on its page: the line's top and height, and how far left of the text it ends.
     public struct LineNumberMark: Equatable, Sendable {
         public var number: Int
+        public var edge: CGFloat
+        public var rightToLeft: Bool
         public var y: CGFloat
         public var height: CGFloat
         public var distance: CGFloat
@@ -829,27 +831,24 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             guard count % max(1, numbering.countBy) == 0 else { return }
             let shape = self.geometry.shape(page)
             marks[page, default: []].append(LineNumberMark(
-                number: count, y: used.minY - self.geometry.textTop(page) + shape.margins.top,
+                number: count, edge: self.geometry.textLeft + (self.sections[sectionIndex].setup.rightToLeft ? rect.maxX : rect.minX),
+                rightToLeft: self.sections[sectionIndex].setup.rightToLeft, y: used.minY - self.geometry.textTop(page) + shape.margins.top,
                 height: used.height, distance: CGFloat(numbering.distance)
             ))
         }
         return marks
     }
 
-    /// Draws a page's line numbers right-aligned in its left margin, the page's top-left corner at the origin.
     public static func drawLineNumbers(_ marks: [LineNumberMark], shape: PageGeometry.Shape, color: PlatformColor) {
-        let style = NSMutableParagraphStyle()
-        style.alignment = .right
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: PlatformFont.systemFont(ofSize: 9), .foregroundColor: color, .paragraphStyle: style,
+            .font: PlatformFont.systemFont(ofSize: 9), .foregroundColor: color,
         ]
         for mark in marks {
             let text = NSAttributedString(string: String(mark.number), attributes: attributes)
-            let height = ceil(text.size().height)
-            let right = shape.margins.left - mark.distance
-            guard right > 0 else { continue }
-            // Level with the line's last baseline, near enough for one line of ordinary text.
-            text.draw(in: CGRect(x: 0, y: mark.y + mark.height - height - 1, width: right, height: height))
+            let size = text.size()
+            let x = mark.rightToLeft ? mark.edge + mark.distance : mark.edge - mark.distance - size.width
+            guard x >= 0 else { continue }
+            text.draw(at: CGPoint(x: x, y: mark.y + mark.height - ceil(size.height) - 1))
         }
     }
 

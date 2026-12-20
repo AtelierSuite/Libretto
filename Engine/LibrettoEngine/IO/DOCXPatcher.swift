@@ -335,6 +335,10 @@ public enum DOCXPatcher: Sendable {
                 numbering.setWordAttribute("start", setup.pageNumberStart.map(String.init))
                 if numbering.attributes.isEmpty { sectPr.removeChild(numbering) }
             }
+            if setup.original?.rightToLeft != setup.rightToLeft {
+                sectPr.children(named: "bidi").forEach(sectPr.removeChild)
+                if setup.rightToLeft { sectPr.insertChild(.word("bidi"), at: sectPr.children.count) }
+            }
             if setup.original?.verticalAlignment != setup.verticalAlignment {
                 sectPr.children(named: "vAlign").forEach(sectPr.removeChild)
                 if setup.verticalAlignment != .top {

@@ -1953,6 +1953,7 @@ public struct PageSetup: Equatable, Sendable {
     }
     public var verticalAlignment: VerticalAlignment = .top
     public var rightGutter = false
+    public var rightToLeft = false
 
     public var layoutMargins: (top: Double, left: Double, right: Double) {
         let extra = Double(gutter)
@@ -2023,6 +2024,7 @@ public struct PageSetup: Equatable, Sendable {
     public struct PageSetupValues: Equatable, Sendable {
         public var width, height, marginTop, marginBottom, marginLeft, marginRight, gutter: Int
         public var verticalAlignment: VerticalAlignment
+        public var rightToLeft: Bool
         public var start: SectionStart = .nextPage
         public var columns = 1
         public var columnSpacing = 708
@@ -2032,7 +2034,7 @@ public struct PageSetup: Equatable, Sendable {
         public init(
             width: Int, height: Int, marginTop: Int, marginBottom: Int, marginLeft: Int, marginRight: Int,
             gutter: Int = 0, verticalAlignment: VerticalAlignment = .top, start: SectionStart = .nextPage,
-            columns: Int = 1,
+            columns: Int = 1, rightToLeft: Bool = false,
             columnSpacing: Int = 708,
             pageNumberFormat: String? = nil,
             pageNumberStart: Int? = nil
@@ -2047,6 +2049,7 @@ public struct PageSetup: Equatable, Sendable {
             self.verticalAlignment = verticalAlignment
             self.start = start
             self.columns = columns
+            self.rightToLeft = rightToLeft
             self.columnSpacing = columnSpacing
             self.pageNumberFormat = pageNumberFormat
             self.pageNumberStart = pageNumberStart
@@ -2057,7 +2060,7 @@ public struct PageSetup: Equatable, Sendable {
         PageSetupValues(
             width: width, height: height, marginTop: marginTop, marginBottom: marginBottom,
             marginLeft: marginLeft, marginRight: marginRight, gutter: gutter, verticalAlignment: verticalAlignment,
-            start: start, columns: columns, columnSpacing: columnSpacing,
+            start: start, columns: columns, rightToLeft: rightToLeft, columnSpacing: columnSpacing,
             pageNumberFormat: pageNumberFormat, pageNumberStart: pageNumberStart
         )
     }
@@ -2099,7 +2102,8 @@ public struct PageSetup: Equatable, Sendable {
         var x = 0.0
         return sizes.map { size in
             defer { x += (size.width + size.space) * scale }
-            return (x, size.width * scale)
+            let span = size.width * scale
+            return (rightToLeft ? max(0, width - x - span) : x, span)
         }
     }
 

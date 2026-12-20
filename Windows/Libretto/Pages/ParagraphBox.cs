@@ -182,6 +182,7 @@ public sealed class ParagraphBox
                     else builder.Append(run.Text);
                     break;
                 case RunKind.Tab: builder.Append('\t'); break;
+                case RunKind.Column when span.Start > Prefix && run != Paragraph.Runs[^1]:
                 case RunKind.Break: builder.Append('\u2028'); break;
                 // A floating picture takes no room in its line: the page sets it where it sits.
                 case RunKind.Image: builder.Append(run.Picture is { Floats: true } ? '\u200B' : '\uFFFC'); break;

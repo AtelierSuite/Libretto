@@ -11,7 +11,7 @@ public sealed class PageInfo
     public float X, Top, Width, Height;
     public bool FirstOfSection;
     public double LeftMargin, RightMargin;
-    internal readonly List<(long Number, float Y, float Height, float Distance)> LineNumbers = new();
+    internal readonly List<(long Number, float Y, float Height, float Edge, bool RightToLeft)> LineNumbers = new();
     internal readonly List<(string Text, float Height)> Notes = new();
     internal float NoteHeight, RuleWidth;
     internal bool Beneath = true, HasNoteText;
@@ -79,6 +79,7 @@ sealed class PageLayout
     readonly ICanvasResourceCreator device;
     PageInfo page = null!;
     float areaTop, areaBottom, areaX, areaWidth, cursor;
+    int columnIndex;
     /// Where text keeps clear of the floating pictures on the page being filled; `Across` keeps it from either side.
     readonly List<(Rect Rect, bool Across)> exclusions = new();
     int section, numberedSection = -1, numberedPage = -1;
@@ -244,8 +245,26 @@ sealed class PageLayout
         Pages.Add(page);
         areaTop = top + (float)setup.Top * PX;
         areaBottom = top + (float)(setup.Height - setup.Bottom) * PX - noteReserves.GetValueOrDefault(Pages.Count - 1);
+        SetColumn(0);
+    }
+
+    void NextColumn()
+    {
+        if (columnIndex + 1 < SectionAt(section).Columns.Length) SetColumn(columnIndex + 1);
+        else NewPage();
+    }
+
+    void SetColumn(int index)
+    {
+        var setup = SectionAt(section);
+        columnIndex = index;
         areaX = page.X + (float)page.LeftMargin * PX;
         areaWidth = Math.Max(48, (float)(setup.Width - setup.Left - setup.Right) * PX);
+        if (setup.Columns.Length > index)
+        {
+            areaX += setup.Columns[index].X * PX;
+            areaWidth = setup.Columns[index].Width * PX;
+        }
         cursor = areaTop;
         exclusions.Clear();
     }
@@ -261,22 +280,33 @@ sealed class PageLayout
             switch (block)
             {
                 case Paragraph paragraph:
+                    if (paragraph.PageBreakBefore && (cursor > areaTop || columnIndex > 0)) NewPage();
+                    for (var i = 0; i + 1 < paragraph.Runs.Count; i++)
+                    {
+                        if (paragraph.Runs[i].Kind == RunKind.Page) NewPage();
+                        else if (paragraph.Runs[i].Kind == RunKind.Column) NextColumn();
+                        else break;
+                    }
                     var box = Ensure(paragraph, areaWidth);
-                    if (paragraph.PageBreakBefore && cursor > areaTop) NewPage();
-                    for (var i = 0; i + 1 < paragraph.Runs.Count && paragraph.Runs[i].Kind == RunKind.Page; i++) NewPage();
                     if (paragraph.KeepNext && !isLast && cursor > areaTop && box.Height < (areaBottom - areaTop) / 2)
                     {
                         var following = doc.Blocks[index + 1] is Paragraph next ? Ensure(next, areaWidth) : null;
                         var needed = box.Height + (following != null ? following.Before + following.LineHeight[0] : 24);
-                        if (cursor + needed > areaBottom + 0.5f) NewPage();
+                        if (cursor + needed > areaBottom + 0.5f) NextColumn();
                     }
-                    Flow(box);
+                    Flow(Ensure(paragraph, areaWidth));
                     if (paragraph.SectionBreak != null)
                     {
                         sectionEnds[section] = Pages.Count - 1;
                         section++;
                         if (SectionAt(section).Start != "continuous" && !isLast) NewPage();
+                        else if (!isLast && (SectionAt(section - 1).Columns.Length > 1 || SectionAt(section).Columns.Length > 1))
+                        {
+                            areaTop = Math.Max(cursor, page.Placements.Select(p => (float)p.Bottom).DefaultIfEmpty(areaTop).Max());
+                            SetColumn(0);
+                        }
                     }
+                    else if (!isLast && paragraph.Runs.LastOrDefault()?.Kind == RunKind.Column) NextColumn();
                     else if (paragraph.EndsInPageBreak && !isLast)
                     {
                         NewPage();
@@ -347,7 +377,7 @@ sealed class PageLayout
         for (var i = 0; i < page.LineNumbers.Count; i++)
         {
             var mark = page.LineNumbers[i];
-            page.LineNumbers[i] = (mark.Number, mark.Y + Shift(mark.Y), mark.Height, mark.Distance);
+            page.LineNumbers[i] = (mark.Number, mark.Y + Shift(mark.Y), mark.Height, mark.Edge, mark.RightToLeft);
         }
     }
 
@@ -400,7 +430,11 @@ sealed class PageLayout
         {
             if (i > firstLine && box.LineTop[i] == box.LineTop[i - 1]) continue;
             if (nextLine % numbering.Step == 0)
-                page.LineNumbers.Add((nextLine, top + box.LineTop[i] - box.LineTop[firstLine], box.LineHeight[i], numbering.Distance * PX));
+            {
+                var rtl = SectionAt(section).RightToLeft;
+                var edge = rtl ? areaX + areaWidth + numbering.Distance * PX : areaX - numbering.Distance * PX;
+                page.LineNumbers.Add((nextLine, top + box.LineTop[i] - box.LineTop[firstLine], box.LineHeight[i], edge, rtl));
+            }
             nextLine++;
         }
     }
@@ -512,16 +546,19 @@ sealed class PageLayout
         var line = 0;
         var count = box.LineCount;
         var origin = y;
+        var breaks = box.Spans.Where(s => s.Run.Kind == RunKind.Column && s.Start > box.Prefix)
+            .Select(s => box.LineOf(s.Start + 1 - box.Prefix)).Where(n => n > 0).ToArray();
         while (line < count)
         {
+            var limit = breaks.FirstOrDefault(n => n > line, count);
             var fit = 0;
-            while (line + fit < count && origin + box.LineTop[line + fit] + box.LineHeight[line + fit] <= areaBottom + 0.5f) fit++;
+            while (line + fit < limit && origin + box.LineTop[line + fit] + box.LineHeight[line + fit] <= areaBottom + 0.5f) fit++;
             while (fit > 0 && line + fit < count && box.LineTop[line + fit] == box.LineTop[line + fit - 1]) fit--;
-            if (fit < count - line)
+            if (fit < limit - line)
             {
                 // Not one line alone at the foot of a page or the head of the next.
                 if (line == 0 && fit < 2 && !fresh) fit = 0;
-                else if (count - line - fit == 1 && fit > 2) fit--;
+                else if (limit - line - fit == 1 && fit > 2) fit--;
             }
             if (fit == 0)
             {
@@ -531,13 +568,13 @@ sealed class PageLayout
                     // The whole paragraph starts the next page, its pictures with it.
                     page.Floats.RemoveRange(floatsBefore, page.Floats.Count - floatsBefore);
                     exclusions.RemoveRange(exclusionsBefore, exclusions.Count - exclusionsBefore);
-                    NewPage();
-                    Flow(box);
+                    NextColumn();
+                    Flow(Ensure(box.Paragraph, areaWidth));
                     return;
                 }
                 else
                 {
-                    NewPage();
+                    NextColumn();
                     fresh = true;
                     origin = areaTop - box.LineTop[line];
                     continue;
@@ -553,7 +590,7 @@ sealed class PageLayout
             line += fit;
             if (line < count)
             {
-                NewPage();
+                NextColumn();
                 fresh = true;
                 origin = areaTop - box.LineTop[line];
             }
@@ -718,7 +755,7 @@ sealed class PageLayout
         for (var rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
         {
             var height = shape.RowHeights[rowIndex];
-            if (cursor + height > areaBottom + 0.5f && cursor > areaTop) NewPage();
+            if (cursor + height > areaBottom + 0.5f && cursor > areaTop) NextColumn();
             PlaceRow(table, shape, rowIndex, TableX(table, shape, areaX, areaWidth), cursor);
             cursor += height;
         }

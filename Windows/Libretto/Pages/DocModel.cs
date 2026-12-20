@@ -706,7 +706,8 @@ public sealed class Section
 {
     public double Width = 612, Height = 792, Top = 72, Bottom = 72, Left = 72, Right = 72, HeaderDistance = 36, FooterDistance = 36;
     public string Start = "nextPage";
-    public bool TitlePage, MirrorMargins;
+    public bool TitlePage, MirrorMargins, RightToLeft;
+    public (float X, float Width)[] Columns = [];
     public string? VerticalAlignment, FootnotePosition, EndnotePosition;
     public string? NumberFormat;
     public int? NumberStart;
@@ -733,9 +734,12 @@ public sealed class Section
             EndnotePosition = e.TryGetProperty("endnotePosition", out var ep) ? ep.GetString() : null,
             Start = e.GetProperty("start").GetString() ?? "nextPage",
             VerticalAlignment = e.TryGetProperty("va", out var alignment) ? alignment.GetString() : null,
+            RightToLeft = e.TryGetProperty("rtl", out var rtl) && rtl.GetBoolean(),
             MirrorMargins = e.TryGetProperty("mirror", out var mirror) && mirror.GetBoolean(),
             TitlePage = e.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.True,
         };
+        if (e.TryGetProperty("columns", out var columns))
+            section.Columns = columns.EnumerateArray().Select(c => (c.GetProperty("x").GetSingle(), c.GetProperty("w").GetSingle())).ToArray();
         if (e.TryGetProperty("ln", out var lines))
             section.Numbering = new(lines.GetProperty("start").GetInt64(), Math.Max(1, lines.GetProperty("by").GetInt64()),
                 lines.GetProperty("distance").GetSingle(), lines.GetProperty("restart").GetString() ?? "newPage");

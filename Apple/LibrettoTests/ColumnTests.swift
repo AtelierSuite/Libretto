@@ -120,6 +120,34 @@ struct ColumnTests {
         #expect(laid.pages <= single.pages + 1)
     }
 
+    @Test func rightToLeftColumns() throws {
+        var parts = Fixtures.parts()
+        parts["word/document.xml"] = Data("""
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+        <w:p><w:r><w:t>First</w:t><w:br w:type="column"/><w:t>Second</w:t></w:r></w:p>
+        <w:p><w:r><w:t>More</w:t><w:br w:type="column"/></w:r></w:p>
+        <w:p><w:r><w:t>Over</w:t></w:r></w:p>
+        <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/>
+        <w:lnNumType w:countBy="1" w:distance="180"/><w:cols w:num="2" w:space="720"/><w:bidi/></w:sectPr>
+        </w:body></w:document>
+        """.utf8)
+        var original = try DOCXReader.document(fromParts: parts)
+        original.pageSetup.marginTop += 100
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        #expect(saved.pageSetup.rightToLeft)
+        let laid = layOut(saved)
+        let frames = laid.layout.columnFrames(section: 0, page: 0)
+        #expect(frames[0].minX - frames[1].minX == 252)
+        let marks = laid.layout.lineNumberMarks()[0] ?? []
+        #expect(marks.map(\.edge) == [540, 288, 288])
+        #expect(marks.allSatisfy { $0.rightToLeft })
+        #expect(abs(laid.line(of: "First").minX - frames[0].minX) < 0.5)
+        #expect(abs(laid.line(of: "Second").minX - frames[1].minX) < 0.5)
+        #expect(laid.page(of: "Second") == 0)
+        #expect(laid.page(of: "Over") == 1)
+        #expect(abs(laid.line(of: "Over").minX - frames[0].minX) < 0.5)
+    }
+
     @Test("A column break starts the next column, and after the last column the next page")
     func columnBreaks() {
         let body: [Block] = [

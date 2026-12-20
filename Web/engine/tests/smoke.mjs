@@ -669,6 +669,17 @@ test("distinguishes automatic and fixed tables with a percentage cell width", ()
   assert.deepEqual(automatic.w, fixed.w);
 });
 
+test("keeps right-to-left column frames and breaks on reopen", () => {
+  const name = "RTLColumns.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const { sections, blocks } = render();
+  assert.equal(sections[0].rtl, true);
+  assert.deepEqual(sections[0].columns, [{ x: 252, w: 216 }, { x: 0, w: 216 }]);
+  assert.equal(blocks[0].r[1].k, "col");
+  assert.equal(blocks[1].r.at(-1).k, "col");
+});
+
 test("mirrors table edges without reordering stored cells", () => {
   const name = "VisualOrder.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

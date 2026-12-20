@@ -490,8 +490,10 @@ public sealed partial class PageView : Grid
             };
             foreach (var mark in page.LineNumbers)
             {
-                var width = (float)page.LeftMargin * PX - mark.Distance;
-                if (width > 0) session.DrawText(mark.Number.ToString(), new Rect(page.X, mark.Y, width, mark.Height), color, numbers);
+                numbers.HorizontalAlignment = mark.RightToLeft ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Right;
+                var x = mark.RightToLeft ? mark.Edge : page.X;
+                var width = (mark.RightToLeft ? page.X + page.Width : mark.Edge) - x;
+                if (width > 0) session.DrawText(mark.Number.ToString(), new Rect(x, mark.Y, width, mark.Height), color, numbers);
             }
         }
         var watermark = setup.Headers.GetValueOrDefault(kind)?.Mark ?? setup.Footers.GetValueOrDefault(kind)?.Mark;

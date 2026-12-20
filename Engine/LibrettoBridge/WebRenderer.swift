@@ -680,6 +680,11 @@ struct WebRenderer {
             if let start = section.pageNumberStart { output["ns"] = start }
             if let chapters = section.chapterNumbering { output["nc"] = ["l": chapters.headingLevel, "s": chapters.separator] }
             if setup.verticalAlignment != .top { output["va"] = setup.verticalAlignment.rawValue }
+            if setup.rightToLeft { output["rtl"] = true }
+            if setup.hasColumns {
+                let frames = setup.columnFrames(width: setup.contentWidth)
+                output["columns"] = frames.map { ["x": $0.x, "w": $0.width] }
+            }
             if setup.mirrorMargins { output["mirror"] = true }
             if let lines = setup.lineNumbering {
                 output["ln"] = ["by": lines.countBy, "start": lines.start, "restart": lines.restart.rawValue, "distance": lines.distance]
