@@ -437,18 +437,24 @@ public sealed class Shape
     }
 }
 
-public sealed record CombinedText(string Brackets, CombinedText.Piece[][] Rows)
+public sealed record CombinedText(string Brackets, CombinedText.Piece[][] Rows, bool? RotatedCompression = null)
 {
     public readonly record struct Piece(string Text, int Style);
     public readonly record struct Part(Piece Piece, float X, float Y, float Scale);
 
-    public static CombinedText Parse(JsonElement run) => new(run.GetProperty("brackets").GetString() ?? "",
-        run.GetProperty("rows").EnumerateArray().Select(row => row.EnumerateArray().Select(piece =>
-            new Piece(piece.GetProperty("t").GetString() ?? "", piece.GetProperty("s").GetInt32())).ToArray()).ToArray());
-
-    internal (Part[] Parts, float Width, float Height, float Baseline) Layout(int style, Func<Piece, float, (float Width, float Height, float Baseline)> measure)
+    public static CombinedText Parse(JsonElement run)
     {
-        var rows = Rows.Select(row => row.Select(piece => (Piece: piece, Size: measure(piece, 0.5f))).ToArray()).ToArray();
+        static Piece[] Read(JsonElement row) => row.EnumerateArray().Select(piece =>
+            new Piece(piece.GetProperty("t").GetString() ?? "", piece.GetProperty("s").GetInt32())).ToArray();
+        if (run.TryGetProperty("rotatedCompression", out var compress))
+            return new("", [Read(run.GetProperty("pc"))], compress.GetBoolean());
+        return new(run.GetProperty("brackets").GetString() ?? "", run.GetProperty("rows").EnumerateArray().Select(Read).ToArray());
+    }
+
+    internal (Part[] Parts, float Width, float Height, float Baseline, float RotationScale) Layout(int style, Func<Piece, float, (float Width, float Height, float Baseline)> measure)
+    {
+        var scale = RotatedCompression.HasValue ? 1 : 0.5f;
+        var rows = Rows.Select(row => row.Select(piece => (Piece: piece, Size: measure(piece, scale))).ToArray()).ToArray();
         var width = rows.Max(row => row.Sum(p => p.Size.Width));
         var height = rows.Sum(row => row.Max(p => p.Size.Height));
         var left = new Piece(Brackets.Length == 2 ? Brackets[..1] : " ", style);
@@ -463,10 +469,16 @@ public sealed record CombinedText(string Brackets, CombinedText.Piece[][] Rows)
             var baseline = row.Max(p => p.Size.Baseline);
             foreach (var part in row)
             {
-                parts.Add(new(part.Piece, x, y + baseline - part.Size.Baseline, 0.5f));
+                parts.Add(new(part.Piece, x, y + baseline - part.Size.Baseline, scale));
                 x += part.Size.Width;
             }
             y += row.Max(p => p.Size.Height);
+        }
+        if (RotatedCompression is bool compress)
+        {
+            var extent = compress ? Math.Min(width, total) : width;
+            var baseline = Math.Clamp(full.Baseline + (extent - full.Height) / 2, 0, extent);
+            return (parts.ToArray(), total, extent, baseline, extent / Math.Max(1, width));
         }
         var bracketY = (total - full.Height) / 2;
         width += leftWidth;
@@ -477,7 +489,7 @@ public sealed record CombinedText(string Brackets, CombinedText.Piece[][] Rows)
             parts.Add(new(right, width, bracketY, 1));
             width += measure(right, 1).Width;
         }
-        return (parts.ToArray(), width, total, bracketY + full.Baseline);
+        return (parts.ToArray(), width, total, bracketY + full.Baseline, 0);
     }
 }
 
@@ -1172,7 +1184,7 @@ public sealed class DocModel
             {
                 run.TokenText = run.Text;
                 if (r.TryGetProperty("math", out var math)) run.Equation = math.Clone();
-                if (r.TryGetProperty("rows", out _)) run.Combined = CombinedText.Parse(r);
+                if (r.TryGetProperty("rows", out _) || r.TryGetProperty("rotatedCompression", out _)) run.Combined = CombinedText.Parse(r);
                 if (r.TryGetProperty("ruby", out var ruby))
                     run.Guide = new Ruby(ruby.GetProperty("t").GetString() ?? "", ruby.GetProperty("s").GetInt32(),
                         ruby.GetProperty("align").GetString() ?? "center", ruby.TryGetProperty("raise", out var raise) ? raise.GetSingle() : 0);

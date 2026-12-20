@@ -35,6 +35,7 @@ sealed class Span
     public InlineBox? Box;
     public EquationBox? Equation;
     public CombinedText.Part[]? Combined;
+    public float RotationScale;
     public (RunLook Look, float BaseX, float BaseY, float GuideX)? Ruby;
     /// How far inside its box a picture is drawn, when it is drawn past its frame.
     public float PastLeft, PastTop, PastRight, PastBottom;
@@ -224,6 +225,7 @@ public sealed class ParagraphBox
                     var line = layout.LineMetrics[0];
                     return ((float)layout.LayoutBoundsIncludingTrailingWhitespace.Width, line.Height, line.Baseline);
                 });
+                span.RotationScale = block.RotationScale;
                 span.Combined = block.Parts;
                 span.Box = new InlineBox(block.Width, block.Height, block.Baseline);
             }
@@ -1131,12 +1133,26 @@ sealed class TextPainter : ICanvasTextRenderer
         var span = box.Spans.FirstOrDefault(candidate => ReferenceEquals(candidate.Box, inlineObject));
         if (span?.Combined is { } parts)
         {
-            foreach (var part in parts)
+            var original = session.Transform;
+            try
             {
-                var style = box.LookAt(part.Piece.Style);
-                using var format = AnnotationFormat(style, (float)style.Size * ParagraphBox.PX * part.Scale);
-                session.DrawText(part.Piece.Text, point.X + part.X, point.Y + part.Y, style.Color?.For(Dark) ?? TextColor, format);
+                if (span.RotationScale > 0)
+                {
+                    var up = box.WritingDirection == "btLr";
+                    var offset = up ? new Vector2((float)inlineObject.Size.Width, 0) : new Vector2(0, (float)inlineObject.Size.Height);
+                    session.Transform = Matrix3x2.CreateScale(span.RotationScale, 1)
+                        * Matrix3x2.CreateRotation(up ? MathF.PI / 2 : -MathF.PI / 2)
+                        * Matrix3x2.CreateTranslation(point + offset) * original;
+                    point = Vector2.Zero;
+                }
+                foreach (var part in parts)
+                {
+                    var style = box.LookAt(part.Piece.Style);
+                    using var format = AnnotationFormat(style, (float)style.Size * ParagraphBox.PX * part.Scale);
+                    session.DrawText(part.Piece.Text, point.X + part.X, point.Y + part.Y, style.Color?.For(Dark) ?? TextColor, format);
+                }
             }
+            finally { session.Transform = original; }
             return;
         }
         if (span?.Ruby is { } ruby && span.Run.Guide is { } guide)
