@@ -45,6 +45,7 @@ public enum DOCXReader: Sendable {
         // one's section; it writes back the single body the format allows.
         var children = bodies.flatMap(\.children)
         let finalSection = children.last?.name == "sectPr" ? children.removeLast() : nil
+        context.pageLeft = max(0, finalSection.map(PageSetupReader.pageSetup(from:))?.marginLeft ?? 1440)
         var (blocks, trailing) = context.blocks(from: children)
 
         var pageSetup = finalSection.map(PageSetupReader.pageSetup(from:)) ?? PageSetup()
@@ -180,6 +181,7 @@ private final class ReadContext {
     /// The document's linked text boxes, by the `id` they share.
     var textBoxChains: [String: (content: XMLElement?, areas: [Int: ShapeFrame])] = [:]
     /// The document grid's line pitch, which spacing measured in lines counts in.
+    var pageLeft = 0
     var gutterAtTop = false
     var linePitch: Int?
     var report = UnsupportedFeatureReport()
@@ -743,6 +745,18 @@ private final class ReadContext {
         if let indent = tblPr?.firstChild(named: "tblInd"), indent.attribute("type").map({ $0 == "dxa" }) ?? true,
            let width = indent.attribute("w").flatMap({ Int($0) }), width != 0 {
             table.indent = width
+        }
+        if let position = tblPr?.firstChild(named: "tblpPr") {
+            switch position.attribute("tblpXSpec") {
+            case "center": table.alignment = .center
+            case "right", "outside": table.alignment = .trailing
+            case "left", "inside": table.alignment = nil; table.indent = nil
+            default:
+                if let x = position.attribute("tblpX").flatMap(Int32.init) {
+                    table.alignment = nil
+                    table.indent = max(0, Int(x) - (position.attribute("horzAnchor") == "page" ? pageLeft : 0))
+                }
+            }
         }
         table.originalXML = serialize(element)
         table.originalRows = rows
