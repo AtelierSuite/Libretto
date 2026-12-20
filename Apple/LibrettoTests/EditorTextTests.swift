@@ -26,6 +26,42 @@ struct EditorTextTests {
         #expect(!read.needsRender)
     }
 
+    @Test("Word phonetic guides print above their base text and survive nearby edits")
+    @MainActor func phoneticGuide() throws {
+        let body = """
+            <w:p><w:r><w:t>Visit</w:t></w:r><w:r><w:ruby>
+            <w:rubyPr><w:rubyAlign w:val="center"/><w:hps w:val="20"/><w:hpsRaise w:val="48"/><w:hpsBaseText w:val="48"/><w:lid w:val="ja-JP"/></w:rubyPr>
+            <w:rt><w:r><w:rPr><w:color w:val="CC0000"/></w:rPr><w:t>とう</w:t></w:r><w:r><w:t>きょう</w:t></w:r></w:rt>
+            <w:rubyBase><w:r><w:rPr><w:color w:val="0000CC"/></w:rPr><w:t>東京</w:t></w:r></w:rubyBase>
+            </w:ruby></w:r><w:r><w:t>today</w:t></w:r></w:p>
+            """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let paragraph = try #require(document.allParagraphs.first)
+        #expect(paragraph.inlines.map(\.plainText).joined() == "Visit東京today")
+        let guide = try #require(paragraph.inlines[1].ruby)
+        #expect(guide.reading == "とうきょう")
+        #expect(guide.baseStyle.fontSize == 48)
+        #expect(guide.readingStyle.fontSize == 20)
+        let rendered = render(document)
+        #expect(read(rendered).blocks == document.body)
+        let page = try #require(PageSnapshots.pages(of: document).first)
+        let pixels = PageSnapshots.pixels(page)
+        var red = [Int](), blue = [Int]()
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            let contrast = Int(pixels[index]) - Int(pixels[index + 2])
+            if contrast > 60 { red.append(index / 4 / page.width) }
+            if contrast < -60 { blue.append(index / 4 / page.width) }
+        }
+        #expect(red.count > 10 && blue.count > 20)
+        #expect((red.max() ?? page.height) < (blue.min() ?? 0))
+        rendered.string.replaceCharacters(in: NSRange(location: 0, length: 5), with: "See")
+        document.body = read(rendered).blocks
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let after = try #require(saved.allParagraphs.first)
+        #expect(after.inlines.map(\.plainText).joined() == "See東京today")
+        #expect(after.inlines[1].ruby == guide)
+    }
+
     @Test("Automatic East Asian spacing crosses runs and preserves the original text and tracking")
     func scriptSpacing() throws {
         let body = """

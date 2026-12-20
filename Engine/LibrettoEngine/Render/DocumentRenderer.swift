@@ -194,6 +194,15 @@ public enum DocumentRenderer: Sendable {
                 attributes[.attachment] = equationAttachment(xml, attributes: attributes, context: context)
                 attributes[.librettoToken] = InlineBox(inline, display: TextCharacters.attachment)
                 string = TextCharacters.attachment
+            case .runChild(_, let display) where inline.ruby != nil:
+                if let ruby = inline.ruby, let display,
+                   let image = rubyAttachment(display, ruby: ruby, paragraph: paragraph, context: context) {
+                    attributes[.attachment] = image
+                    string = TextCharacters.attachment
+                } else {
+                    string = display ?? ""
+                }
+                attributes[.librettoToken] = InlineBox(inline, display: string)
             case .runChild(_, let display), .paragraphChild(_, let display):
                 let shown = display ?? ""
                 let box = InlineBox(inline, display: shown)
@@ -302,6 +311,44 @@ public enum DocumentRenderer: Sendable {
         let tallest = maximumHeight ?? context.contentHeight * 0.75
         let scale = min(1, context.contentWidth / max(width, 1), tallest / max(height, 1))
         attachment.bounds = CGRect(x: 0, y: 0, width: width * scale, height: height * scale)
+        return attachment
+    }
+
+    private static func rubyAttachment(
+        _ base: String, ruby: Inline.Ruby, paragraph: Paragraph, context: RenderContext
+    ) -> NSTextAttachment? {
+        func line(_ string: String, _ style: RunStyle) -> NSAttributedString {
+            NSAttributedString(string: string, attributes: Typography.runAttributes(
+                style, paragraph: paragraph.properties, hyperlink: nil, context: context
+            ))
+        }
+        let main = line(base, ruby.baseStyle)
+        let reading = line(ruby.reading, ruby.readingStyle)
+        let body = main.size(), guide = reading.size()
+        let font = main.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont
+        let guideFont = reading.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont
+        let above = max(guide.height, CGFloat(ruby.raise ?? 0) / 2 + (guideFont?.ascender ?? 0) - (font?.ascender ?? 0))
+        let size = CGSize(width: ceil(max(body.width, guide.width)), height: ceil(above + body.height))
+        guard size.width > 0, size.width <= 4096, size.height <= 1024 else { return nil }
+        func offset(_ width: CGFloat) -> CGFloat {
+            switch ruby.alignment {
+            case "left": return 0
+            case "right": return size.width - width
+            default: return (size.width - width) / 2
+            }
+        }
+        let attachment = NSTextAttachment()
+        attachment.image = PlatformImage.drawn(size: size) { _ in
+            reading.draw(at: CGPoint(x: offset(guide.width), y: 0))
+            main.draw(at: CGPoint(x: offset(body.width), y: above))
+        }
+        #if canImport(UIKit)
+        attachment.accessibilityLabel = "\(base)（\(ruby.reading)）"
+        #else
+        attachment.image?.accessibilityDescription = "\(base)（\(ruby.reading)）"
+        #endif
+        let scale = min(1, max(1, context.contentWidth) / size.width)
+        attachment.bounds = CGRect(x: 0, y: (font?.descender ?? 0) * scale, width: size.width * scale, height: size.height * scale)
         return attachment
     }
 
