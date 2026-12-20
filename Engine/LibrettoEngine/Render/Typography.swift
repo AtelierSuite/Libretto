@@ -212,6 +212,7 @@ public enum Typography: Sendable {
                 attributes[.underlineColor] = AdaptiveColor.platformTextColor(hex: color, on: backgroundHex, for: context.scheme)
             }
         }
+        if let threshold = style.kerningThreshold, (style.fontSize ?? 22) < threshold { attributes[.kern] = 0 }
         if let scale = style.characterScale {
             // TextKit stretches letters by the log of the factor.
             attributes[.expansion] = log(Double(scale) / 100)
@@ -456,6 +457,7 @@ public enum Typography: Sendable {
         let resolved = resolvedParagraph(direct, context: context)
         let indents = self.indents(direct: direct, resolved: resolved, context: context)
         let style = NSMutableParagraphStyle()
+        if resolved.kinsoku == true { style.lineBreakStrategy = .standard }
         if let rtl = resolved.rightToLeft { style.baseWritingDirection = rtl ? .rightToLeft : .leftToRight }
         switch resolved.alignment ?? .leading {
         case .leading: style.alignment = .natural

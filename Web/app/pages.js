@@ -112,6 +112,12 @@ export class PageEditor extends EventTarget {
       const css = [];
       if (look.f) css.push(`font-family:${look.f}`);
       css.push(`font-size:${look.v ? look.z * 0.65 : look.z}pt`);
+      if (look.kern !== undefined) css.push(`font-kerning:${look.kern ? "normal" : "none"}`);
+      if (look.em) {
+        const mark = { dot: "filled dot", comma: "filled sesame", circle: "open circle", underDot: "filled dot" }[look.em];
+        if (typeof mark === "string") css.push(`text-emphasis-style:${mark}`);
+        if (look.em === "underDot") css.push("text-emphasis-position:under right");
+      }
       if (look.b) css.push("font-weight:700");
       if (look.i) css.push("font-style:italic");
       const lines = [];
@@ -176,6 +182,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (block.sb) p.dataset.sb = block.sb;
     const s = block.s ?? {};
     const style = p.style;
+    if (s.strict !== undefined) style.lineBreak = s.strict ? "strict" : "loose";
     if (s.rtl) p.dir = "rtl";
     if (s.a) style.textAlign = s.a;
     if (s.il) style.paddingLeft = `${s.il}pt`;

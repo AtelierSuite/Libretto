@@ -368,6 +368,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
     /// A large initial letter, from `w:framePr`'s drop cap: dropped into the text or set in the margin.
     public var dropCap: DropCap?
     /// `w:snapToGrid`: whether lines keep to the section's document grid, where it has one.
+    public var kinsoku: Bool?
     public var rightToLeft: Bool?
     public var snapsToGrid: Bool?
 
@@ -394,6 +395,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
             borders: other.borders ?? borders,
             tabStops: tabStops,
             dropCap: other.dropCap ?? dropCap,
+            kinsoku: other.kinsoku ?? kinsoku,
             rightToLeft: other.rightToLeft ?? rightToLeft,
             snapsToGrid: other.snapsToGrid ?? snapsToGrid
         )
@@ -429,6 +431,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         borders: ParagraphBorders? = nil,
         tabStops: [TabStop]? = nil,
         dropCap: DropCap? = nil,
+        kinsoku: Bool? = nil,
         rightToLeft: Bool? = nil,
         snapsToGrid: Bool? = nil
     ) {
@@ -452,6 +455,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         self.borders = borders
         self.tabStops = tabStops
         self.dropCap = dropCap
+        self.kinsoku = kinsoku
         self.rightToLeft = rightToLeft
         self.snapsToGrid = snapsToGrid
     }
@@ -1416,6 +1420,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     /// `w:shd`'s fill behind the text: six-digit RGB.
     public var shadingHex: String?
     /// `w:w`: the width the letters are drawn at, as a percentage.
+    public var kerningThreshold: Int?
+    public var emphasis: String?
     public var characterScale: Int?
 
     public enum VerticalPosition: String, Sendable {
@@ -1467,6 +1473,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
             isHidden: other.isHidden ?? isHidden,
             underlineColorHex: other.underlineColorHex ?? underlineColorHex,
             shadingHex: other.shadingHex ?? shadingHex,
+            kerningThreshold: other.kerningThreshold ?? kerningThreshold,
+            emphasis: other.emphasis ?? emphasis,
             characterScale: other.characterScale ?? characterScale
         )
     }
@@ -1497,6 +1505,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         isHidden: Bool? = nil,
         underlineColorHex: String? = nil,
         shadingHex: String? = nil,
+        kerningThreshold: Int? = nil,
+        emphasis: String? = nil,
         characterScale: Int? = nil
     ) {
         self.characterStyleID = characterStyleID
@@ -1524,6 +1534,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         self.isHidden = isHidden
         self.underlineColorHex = underlineColorHex
         self.shadingHex = shadingHex
+        self.kerningThreshold = kerningThreshold
+        self.emphasis = emphasis
         self.characterScale = characterScale
     }
 }

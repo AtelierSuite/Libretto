@@ -831,6 +831,7 @@ public enum PropertyReader: Sendable {
         result.widowControl = isOn(pPr.firstChild(named: "widowControl"))
         result.contextualSpacing = isOn(pPr.firstChild(named: "contextualSpacing"))
         result.suppressesLineNumbers = isOn(pPr.firstChild(named: "suppressLineNumbers"))
+        result.kinsoku = isOn(pPr.firstChild(named: "kinsoku"))
         result.rightToLeft = isOn(pPr.firstChild(named: "bidi"))
         result.snapsToGrid = isOn(pPr.firstChild(named: "snapToGrid"))
         result.shadingHex = pPr.firstChild(named: "shd").flatMap(fill)
@@ -953,6 +954,8 @@ public enum PropertyReader: Sendable {
             result.underlineColorHex = color.uppercased()
         }
         result.shadingHex = rPr.firstChild(named: "shd").flatMap(fill)
+        result.kerningThreshold = rPr.firstChild(named: "kern")?.attribute("val").flatMap(Int.init)
+        result.emphasis = rPr.firstChild(named: "em")?.attribute("val")
         result.characterScale = rPr.firstChild(named: "w")?.attribute("val")
             .flatMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "%"))) }
             .flatMap { $0 > 0 && $0 != 100 ? min($0, 600) : nil }
