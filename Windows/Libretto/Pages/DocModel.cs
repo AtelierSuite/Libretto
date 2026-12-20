@@ -780,8 +780,34 @@ public sealed class TableRow
     public List<TableCell> Cells = new();
 }
 
+public sealed record TablePosition(string Horizontal, string Vertical, float X, float Y, string? XSpec, string? YSpec, float[] Gaps, bool Overlap)
+{
+    public static TablePosition Parse(JsonElement value) => new(
+        value.GetProperty("horizontal").GetString()!, value.GetProperty("vertical").GetString()!,
+        value.GetProperty("x").GetSingle(), value.GetProperty("y").GetSingle(),
+        value.TryGetProperty("xSpec", out var x) ? x.GetString() : null,
+        value.TryGetProperty("ySpec", out var y) ? y.GetString() : null,
+        value.GetProperty("gaps").EnumerateArray().Select(n => n.GetSingle()).ToArray(), value.GetProperty("overlap").GetBoolean());
+
+    public (float X, float Y) Origin(float pageX, float pageTop, float pageWidth, float pageHeight,
+        float left, float top, float width, float bottom, float cursor, float tableWidth, float height, bool even)
+    {
+        float start = Horizontal == "page" ? pageX : left;
+        float room = (Horizontal == "page" ? pageWidth : width) - tableWidth;
+        float x = XSpec switch
+        {
+            "center" => room / 2, "right" => room, "left" => 0,
+            "inside" => even ? room : 0, "outside" => even ? 0 : room, _ => X * ParagraphBox.PX,
+        };
+        float y = Vertical switch { "page" => pageTop, "margin" => top, _ => cursor };
+        float space = (Vertical == "page" ? pageTop + pageHeight : bottom) - y - height;
+        return (start + x, y + (YSpec switch { "center" => space / 2, "bottom" => space, "top" => 0, _ => Y * ParagraphBox.PX }));
+    }
+}
+
 public sealed class Table : Block
 {
+    public TablePosition? Position;
     public double[] Columns = [];
     public bool AutoFit;
     public bool RightToLeft;
@@ -960,6 +986,7 @@ public sealed class DocModel
         {
             case "t":
                 var table = new Table { Id = id, Container = container, Cell = cell };
+                if (e.TryGetProperty("position", out var position)) table.Position = TablePosition.Parse(position);
                 table.Columns = e.GetProperty("w").EnumerateArray().Select(width => width.GetDouble()).ToArray();
                 table.Borders = e.GetProperty("b").GetBoolean();
                 table.RightToLeft = e.TryGetProperty("rtl", out var rtlTable) && rtlTable.GetBoolean();

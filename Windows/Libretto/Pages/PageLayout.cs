@@ -82,6 +82,7 @@ sealed class PageLayout
     int columnIndex;
     /// Where text keeps clear of the floating pictures on the page being filled; `Across` keeps it from either side.
     readonly List<(Rect Rect, bool Across)> exclusions = new();
+    readonly List<(Rect Rect, bool Overlap)> floatingTables = new();
     int section, numberedSection = -1, numberedPage = -1;
     long nextLine;
     readonly Dictionary<int, float> noteReserves = new();
@@ -268,6 +269,7 @@ sealed class PageLayout
         cursor = areaTop;
         across = 0;
         exclusions.Clear();
+        floatingTables.Clear();
     }
 
     static Block DisplayBlock(Block block) => block is Preserved { ShownTable: { } table } ? table : block;
@@ -794,11 +796,39 @@ sealed class PageLayout
         return height <= capacity ? height : heights[index];
     }
 
+    bool FloatTable(Table table, TableShape shape, TablePosition anchor)
+    {
+        float height = shape.RowHeights.Sum();
+        if (height > areaBottom - areaTop || SectionAt(section).TextDirection != null) return false;
+        var (x, y) = anchor.Origin(page.X, page.Top, page.Width, page.Height, areaX, areaTop, areaWidth, areaBottom,
+            cursor, shape.Width, height, Pages.Count % 2 == 0);
+        foreach (var (prior, overlap) in floatingTables)
+        {
+            if (anchor.Overlap && overlap) continue;
+            if (x < prior.Right && x + shape.Width > prior.X && y < prior.Bottom && y + height > prior.Y) y = (float)prior.Bottom;
+        }
+        if (y < page.Top || y + height > page.Top + page.Height || x < page.X || x + shape.Width > page.X + page.Width + 0.5f) return false;
+        var gaps = anchor.Gaps;
+        var exclusion = new Rect(x - gaps[2] * PX, y - gaps[0] * PX,
+            shape.Width + (gaps[2] + gaps[3]) * PX, height + (gaps[0] + gaps[1]) * PX);
+        exclusions.Add((exclusion, false));
+        floatingTables.Add((exclusion, anchor.Overlap));
+        for (var row = 0; row < table.Rows.Count; row++)
+        {
+            PlaceRow(table, shape, row, x, y);
+            y += shape.RowHeights[row];
+        }
+        return true;
+    }
+
     void FlowTable(Table table)
     {
         var columns = SectionAt(section).Columns;
         var width = columns.Length > 1 ? columns.Min(c => c.Width) * PX : areaWidth;
         var shape = Measure(table, width);
+        if (table.Position is { } anchor && FloatTable(table, shape, anchor)) return;
+        foreach (var (prior, _) in floatingTables)
+            if (prior.Bottom > cursor && prior.Y < cursor + shape.RowHeights.Sum()) cursor = (float)prior.Bottom;
         for (var rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
         {
             var height = shape.RowHeights[rowIndex];
