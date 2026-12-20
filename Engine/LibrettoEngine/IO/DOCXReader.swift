@@ -1379,7 +1379,19 @@ public enum PageSetupReader: Sendable {
     public static func pageSetup(from sectPr: XMLElement) -> PageSetup {
         var setup = PageSetup()
         func value(_ element: XMLElement?, _ name: String) -> Int? {
-            element?.attribute(name).flatMap { Int(Double($0) ?? .nan) }
+            guard let raw = element?.attribute(name) else { return nil }
+            let scale: Double
+            switch raw.suffix(2) {
+            case "in": scale = 1440
+            case "cm": scale = 1440 / 2.54
+            case "mm": scale = 1440 / 25.4
+            case "pt": scale = 20
+            case "pc", "pi": scale = 240
+            default: scale = 1
+            }
+            let number = scale == 1 ? raw : String(raw.dropLast(2))
+            guard let amount = Double(number), let twips = Int32(exactly: (amount * scale).rounded()), twips != .min else { return nil }
+            return Int(twips)
         }
         let size = sectPr.firstChild(named: "pgSz")
         setup.width = value(size, "w") ?? setup.width
@@ -1410,7 +1422,7 @@ public enum PageSetupReader: Sendable {
         setup.headerFooters.titlePage = PropertyReader.isOn(sectPr.firstChild(named: "titlePg")) ?? false
         setup.start = sectPr.firstChild(named: "type")?.attribute("val").flatMap(SectionStart.init(rawValue:)) ?? .nextPage
         if let columns = sectPr.firstChild(named: "cols") {
-            setup.columns = max(1, value(columns, "num") ?? 1)
+            setup.columns = max(1, columns.attribute("num").flatMap { UInt16($0) }.map(Int.init) ?? 1)
             setup.columnSpacing = value(columns, "space") ?? setup.columnSpacing
             // Columns of their own widths, each with the space after it.
             if let equal = columns.attribute("equalWidth"), ["0", "false", "off"].contains(equal) {

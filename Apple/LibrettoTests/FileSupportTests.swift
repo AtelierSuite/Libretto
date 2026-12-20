@@ -103,6 +103,24 @@ struct FileSupportTests {
         }
     }
 
+    @Test("Page measurements accept explicit units and ignore unusable values")
+    func pageMeasurements() throws {
+        var parts = Fixtures.parts(body: "<w:p/>")
+        let xml = Fixtures.text(parts, "word/document.xml")
+            .replacingOccurrences(of: "gutter=\"0\"", with: "gutter=\"12.7mm\"")
+            .replacingOccurrences(of: "left=\"1080\"", with: "left=\"2.54cm\"")
+            .replacingOccurrences(of: "right=\"1080\"", with: "right=\"36pt\"")
+            .replacingOccurrences(of: "top=\"1440\"", with: "top=\"NaN\"")
+            .replacingOccurrences(of: "bottom=\"1440\"", with: "bottom=\"1e90\"")
+        parts["word/document.xml"] = Data(xml.utf8)
+        let setup = try DOCXReader.document(fromParts: parts).pageSetup
+        #expect(setup.gutter == 720)
+        #expect(setup.marginLeft == 1440)
+        #expect(setup.marginRight == 720)
+        #expect(setup.marginTop == PageSetup().marginTop)
+        #expect(setup.marginBottom == PageSetup().marginBottom)
+    }
+
     @Test("Binding gutters survive page setup edits without accumulating")
     func gutters() throws {
         var parts = Fixtures.parts(body: "<w:p/>", settings: "<w:gutterAtTop/>")
