@@ -72,7 +72,10 @@ public sealed class Picture
 {
     public string? Id;
     public double Width, Height;
-    public string? Object, Text;
+    public string? Object, Text, Alt;
+    public float Rotation;
+    public bool FlipH, FlipV;
+    public double[]? Crop;
     public Tone? Fill, Line;
     /// How text goes around it, when it floats: square, tight, through, topAndBottom, behindText, inFrontOfText.
     public string? Wrap;
@@ -96,6 +99,9 @@ public sealed class Picture
         {
             Width = r.GetProperty("w").GetDouble(), Height = r.GetProperty("h").GetDouble(),
             Id = r.TryGetProperty("id", out var id) ? id.GetString() : null,
+            Alt = r.TryGetProperty("alt", out var alt) ? alt.GetString() : null,
+            Rotation = r.TryGetProperty("rot", out var angle) ? angle.GetSingle() : 0,
+            FlipH = r.TryGetProperty("fh", out _), FlipV = r.TryGetProperty("fv", out _),
             Object = r.TryGetProperty("obj", out var kind) ? kind.GetString() : null,
             Text = r.TryGetProperty("text", out var text) ? text.GetString() : null,
             Fill = Tone.Parse(r, "fill"), Line = Tone.Parse(r, "line"),
@@ -107,6 +113,8 @@ public sealed class Picture
             OffsetY = r.TryGetProperty("fy", out var y) ? y.GetDouble() : 0,
             FromPage = r.TryGetProperty("fp", out _),
         };
+        if (r.TryGetProperty("crop", out var crop) && crop.GetArrayLength() == 4)
+            picture.Crop = crop.EnumerateArray().Select(value => value.GetDouble()).ToArray();
         if (r.TryGetProperty("wd", out var distances) && distances.GetArrayLength() == 4) picture.Distances = distances.EnumerateArray().Select(value => value.GetDouble()).ToArray();
         if (r.TryGetProperty("wb", out var bands)) picture.Bands = bands.EnumerateArray().Select(band => band.EnumerateArray().Select(value => value.GetDouble()).ToArray()).Where(band => band.Length == 4).ToArray();
         if (r.TryGetProperty("chart", out var chart)) picture.Chart = Chart.Parse(chart);

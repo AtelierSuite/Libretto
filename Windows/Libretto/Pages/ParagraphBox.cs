@@ -725,7 +725,24 @@ sealed class TextPainter : ICanvasTextRenderer
         }
         if (PictureSource(picture) is { } bitmap)
         {
-            session.DrawImage(bitmap, rect, bitmap.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
+            var source = bitmap.Bounds;
+            if (picture.Crop is { } crop && crop[0] + crop[2] < 1 && crop[1] + crop[3] < 1)
+                source = new Rect(source.Width * crop[0], source.Height * crop[1],
+                    source.Width * (1 - crop[0] - crop[2]), source.Height * (1 - crop[1] - crop[3]));
+            var original = session.Transform;
+            if (picture.Rotation != 0 || picture.FlipH || picture.FlipV)
+            {
+                var center = new Vector2((float)(rect.X + rect.Width / 2), (float)(rect.Y + rect.Height / 2));
+                var angle = picture.Rotation * MathF.PI / 180;
+                var c = Math.Abs(MathF.Cos(angle));
+                var s = Math.Abs(MathF.Sin(angle));
+                var fit = (float)Math.Min(rect.Width / Math.Max(1, rect.Width * c + rect.Height * s),
+                    rect.Height / Math.Max(1, rect.Width * s + rect.Height * c));
+                session.Transform = Matrix3x2.CreateScale(picture.FlipH ? -fit : fit, picture.FlipV ? -fit : fit, center)
+                    * Matrix3x2.CreateRotation(angle, center) * original;
+            }
+            try { session.DrawImage(bitmap, rect, source, 1, CanvasImageInterpolation.HighQualityCubic); }
+            finally { session.Transform = original; }
         }
         else
         {
