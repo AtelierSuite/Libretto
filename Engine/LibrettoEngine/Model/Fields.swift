@@ -132,6 +132,8 @@ public enum Fields: Sendable {
                     var offset = 0
                     defer { if paragraph.section != nil { section += 1 } }
                     for field in fields(in: before) where !isLocked(before[field.begin]) {
+                        let codeRange = (field.begin + 1)..<(field.separator ?? field.end)
+                        guard !before[codeRange].contains(where: { part(of: $0) == .begin }) else { continue }
                         let words = self.words(field.code)
                         guard let result = result(of: words, paragraph: paragraph, section: section, environment: environment,
                                                    bookmarks: bookmarks, sequences: &sequences) else { continue }
@@ -187,8 +189,15 @@ public enum Fields: Sendable {
             of: words, paragraph: paragraph, section: section, environment: environment, bookmarks: bookmarks, sequences: &sequences
         ) else { return nil }
         let switches = words.dropFirst()
-        guard let index = switches.firstIndex(of: "\\*"), index + 1 < switches.endIndex else { return result }
-        return text(result, switches[index + 1])
+        var output = result
+        if let index = switches.firstIndex(of: "\\#"), index + 1 < switches.endIndex {
+            guard let formatted = numericPicture(result, picture: switches[index + 1]) else { return nil }
+            output = formatted
+        }
+        for index in switches.indices where switches[index] == "\\*" && index + 1 < switches.endIndex {
+            output = text(output, switches[index + 1])
+        }
+        return output
     }
 
     private static func unformattedResult(
@@ -202,7 +211,13 @@ public enum Fields: Sendable {
             return switches[index + 1]
         }
         let format = value(after: "\\*")
+        if type.hasPrefix("=") {
+            let expression = words.prefix { !$0.hasPrefix("\\") }.joined(separator: " ").dropFirst()
+            return FieldFormula.evaluate(String(expression), bookmarks: bookmarks)
+        }
         switch type {
+        case "IF":
+            return conditional(switches)
         case "PAGE":
             if format == nil, let text = environment.pageNumberText { return text }
             return environment.pageOfParagraph(paragraph.id).map { number($0, format) }
