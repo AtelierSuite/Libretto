@@ -154,6 +154,88 @@ public enum Fields: Sendable {
         return link
     }
 
+    static func hiddenResult(_ value: String) -> InlineContent {
+        .runChild(xml: "<w:t xml:space=\"preserve\">\(XMLLite.escape(value))</w:t>", display: nil)
+    }
+
+    static func hideInstructionResults(_ inlines: inout [Inline], field: Located) {
+        var depth = 0
+        for i in (field.begin + 1)..<(field.separator ?? field.end) {
+            switch part(of: inlines[i]) {
+            case .begin?: depth += 1
+            case .end?: depth -= 1
+            default:
+                if depth > 0, case .text(let value) = inlines[i].content {
+                    inlines[i].content = hiddenResult(value)
+                }
+            }
+        }
+    }
+
+    private static func nestedResult(
+        _ source: [Inline], field: Located, depth: Int, evaluate: ([String]) -> String?
+    ) -> (value: String, code: [Inline])? {
+        guard depth < 24 else { return nil }
+        let instructions = Array(source[(field.begin + 1)..<(field.separator ?? field.end)])
+        let children = fields(in: instructions)
+        guard !children.isEmpty else {
+            guard let value = evaluate(words(field.code)) else { return nil }
+            return (value, instructions)
+        }
+        var cursor = 0, expanded = "", code: [Inline] = []
+        var quoted = false
+        let formula = field.code.trimmed.hasPrefix("=")
+        func appendLiteral(until end: Int) {
+            for inline in instructions[cursor..<end] {
+                code.append(inline)
+                if case .code(let text)? = part(of: inline) {
+                    expanded += text
+                    for character in text where character == "\"" { quoted.toggle() }
+                }
+            }
+        }
+        for child in children {
+            appendLiteral(until: child.begin)
+            let value: String
+            if isLocked(instructions[child.begin]) {
+                guard let separator = child.separator else { return nil }
+                var cached = ""
+                for inline in instructions[(separator + 1)..<child.end] {
+                    switch inline.content {
+                    case .text(let text): cached += text
+                    case .runChild(let xml, _):
+                        guard let node = XMLLite.fragment(xml, namespaces: DOCXPatcher.namespaceBindings(for: xml)),
+                              node.name == "t" else { return nil }
+                        cached += node.text
+                    default: return nil
+                    }
+                }
+                value = cached
+                code += instructions[child.begin...child.end]
+            } else {
+                guard let evaluated = nestedResult(instructions, field: child, depth: depth + 1, evaluate: evaluate) else { return nil }
+                value = evaluated.value
+                code.append(instructions[child.begin])
+                code += evaluated.code
+                let separator = child.separator.map { instructions[$0] }
+                    ?? Inline(.runChild(xml: "<w:fldChar w:fldCharType=\"separate\"/>", display: nil))
+                code.append(separator)
+                let format = child.separator.flatMap { $0 + 1 < child.end ? instructions[$0 + 1].format : nil }
+                code.append(Inline(hiddenResult(value), format: format ?? separator.format))
+                code.append(instructions[child.end])
+            }
+            guard !value.contains("\""), !value.hasPrefix("\\"), value.utf8.count <= 65536 else { return nil }
+            if !quoted && !formula {
+                expanded += "\"\(value)\""
+            } else { expanded += value }
+            guard expanded.utf8.count <= 65536 else { return nil }
+            cursor = child.end + 1
+        }
+        appendLiteral(until: instructions.count)
+        guard let value = evaluate(words(expanded)) else { return nil }
+        return (value, code)
+    }
+
     // MARK: - Updating
 
     /// The blocks with every field Libretto can work out given its result afresh.
@@ -175,11 +257,23 @@ public enum Fields: Sendable {
                     guard !contents.contains(index) else { return block }
                     for field in fields(in: before) where !isLocked(before[field.begin]) {
                         let codeRange = (field.begin + 1)..<(field.separator ?? field.end)
-                        guard !before[codeRange].contains(where: { part(of: $0) == .begin }) else { continue }
-                        let words = self.words(field.code)
-                        guard let result = result(of: words, paragraph: paragraph, section: section, environment: environment,
-                                                   bookmarks: bookmarks, sequences: &sequences) else { continue }
                         let begin = field.begin + offset
+                        let result: String
+                        if before[codeRange].contains(where: { part(of: $0) == .begin }) {
+                            var counters = sequences
+                            guard let evaluated = nestedResult(before, field: field, depth: 0, evaluate: {
+                                self.result(of: $0, paragraph: paragraph, section: section, environment: environment,
+                                            bookmarks: bookmarks, sequences: &counters)
+                            }) else { continue }
+                            sequences = counters
+                            result = evaluated.value
+                            updated.replaceSubrange((begin + 1)..<(begin + 1 + codeRange.count), with: evaluated.code)
+                            offset += evaluated.code.count - codeRange.count
+                        } else {
+                            guard let value = self.result(of: words(field.code), paragraph: paragraph, section: section,
+                                                         environment: environment, bookmarks: bookmarks, sequences: &sequences) else { continue }
+                            result = value
+                        }
                         let end = field.end + offset
                         let separator = field.separator.map { $0 + offset }
                         let format = separator.flatMap { index in
@@ -273,6 +367,7 @@ public enum Fields: Sendable {
             if let reset = value(after: "\\r").flatMap({ Int($0) }) {
                 sequences[name] = reset
             } else if !switches.contains(where: { $0.lowercased() == "\\c" }) {
+                guard sequences[name] != Int.max else { return nil }
                 sequences[name, default: 0] += 1
             }
             if switches.contains(where: { $0.lowercased() == "\\h" }) { return "" }

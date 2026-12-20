@@ -317,6 +317,7 @@ private final class ReadContext {
             }
         }
         for field in Fields.fields(in: inlines) {
+            Fields.hideInstructionResults(&inlines, field: field)
             guard let separator = field.separator, let link = Fields.hyperlink(field.code) else { continue }
             for index in (separator + 1)..<field.end where inlines[index].hyperlink == nil {
                 inlines[index].hyperlink = link

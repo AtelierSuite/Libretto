@@ -500,6 +500,22 @@ test("exposes Word hyperlink field targets without replacing the display text", 
   assert.deepEqual(links(), expected);
 });
 
+test("updates nested field instructions and displays only the outer result", () => {
+  const name = "Nested.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const refresh = page => call("updateFields", { count: 8, pages: { [render().blocks[0].id]: page } });
+  assert.deepEqual(texts(), ["Cached"]);
+  refresh(2);
+  assert.deepEqual(texts(), ["Page two"]);
+  call("undo");
+  assert.deepEqual(texts(), ["Cached"]);
+  call("redo");
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(texts(), ["Page two"]);
+  refresh(3);
+  assert.deepEqual(texts(), ["Other"]);
+});
+
 test("exposes running heading references without replacing the Word field", () => {
   const name = "Chapters.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

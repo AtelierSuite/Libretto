@@ -259,3 +259,40 @@ extension FieldUpdateTests {
         #expect(reopened.allParagraphs[0].inlines.compactMap(\.hyperlink) == links)
     }
 }
+
+extension FieldUpdateTests {
+    @Test func nestedWordFields() throws {
+        func field(_ code: String, cached: String, locked: Bool = false) -> String {
+            let lock = locked ? " w:fldLock=\"true\"" : ""
+            return """
+            <w:r><w:fldChar w:fldCharType="begin"\(lock)/></w:r>\(code)
+            <w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>\(cached)</w:t></w:r>
+            <w:r><w:fldChar w:fldCharType="end"/></w:r>
+            """
+        }
+        func code(_ text: String) -> String {
+            "<w:r><w:instrText xml:space=\"preserve\">\(text)</w:instrText></w:r>"
+        }
+        let page = field(code("PAGE"), cached: "8")
+        let formula = field(code("= ") + page + code(" * 3"), cached: "24")
+        let condition = field(code("IF ") + formula + code(" = 6 \"Correct value\" \"Wrong\""), cached: "Old")
+        let locked = field(code("PAGE"), cached: "5", locked: true)
+        let sum = field(code("= ") + locked + code(" + 1"), cached: "Old")
+        let unknown = field(code("IF ") + field(code("UNKNOWN"), cached: "1") + code(" = 1 Yes No"), cached: "Keep")
+        let body = "<w:p>" + condition + "<w:r><w:t>/</w:t></w:r>" + sum + "</w:p><w:p>" + unknown + "</w:p>"
+        var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        #expect(doc.allParagraphs.map(\.plainText) == ["Old/Old", "Keep"])
+        let id = doc.allParagraphs[0].id
+        doc.refreshFields(pages: [id: 2], count: 8, fileName: nil)
+        #expect(doc.allParagraphs.map(\.plainText) == ["Correct value/6", "Keep"])
+        let saved = try Fixtures.written(doc)
+        let xml = Fixtures.text(saved, "word/document.xml")
+        #expect(xml.contains(">2</w:t>"))
+        #expect(xml.contains(">5</w:t>"))
+        var reopened = try DOCXReader.document(fromParts: saved)
+        #expect(reopened.allParagraphs.map(\.plainText) == ["Correct value/6", "Keep"])
+        let next = reopened.allParagraphs[0].id
+        reopened.refreshFields(pages: [next: 3], count: 8, fileName: nil)
+        #expect(reopened.allParagraphs.map(\.plainText) == ["Wrong/6", "Keep"])
+    }
+}
