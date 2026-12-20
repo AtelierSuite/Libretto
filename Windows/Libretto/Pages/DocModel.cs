@@ -655,6 +655,10 @@ public sealed class Section
     public bool TitlePage;
     public string? NumberFormat;
     public int? NumberStart;
+    public sealed record Border(string Style, float Width, float Space, Tone Color);
+    public Dictionary<string, Border> Borders = new();
+    public bool FromPageEdge;
+    public string? BorderDisplay;
     public sealed record StyleReference(string Token, string Style, bool Last);
     public sealed record Margin(string Text, string Align, List<StyleReference> References);
     public Dictionary<string, Margin> Headers = new(), Footers = new();
@@ -670,6 +674,17 @@ public sealed class Section
             Start = e.GetProperty("start").GetString() ?? "nextPage",
             TitlePage = e.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.True,
         };
+        if (e.TryGetProperty("pb", out var frame))
+        {
+            section.FromPageEdge = frame.GetProperty("fp").GetBoolean();
+            section.BorderDisplay = frame.GetProperty("d").GetString();
+            foreach (var edge in frame.GetProperty("s").EnumerateObject())
+            {
+                var line = edge.Value;
+                section.Borders[edge.Name] = new(line.GetProperty("st").GetString()?.ToLowerInvariant() ?? "single",
+                    line.GetProperty("w").GetSingle(), line.GetProperty("sp").GetSingle(), Tone.Parse(line, "c") ?? default);
+            }
+        }
         if (e.TryGetProperty("nf", out var format)) section.NumberFormat = format.GetString();
         if (e.TryGetProperty("ns", out var start)) section.NumberStart = start.GetInt32();
         foreach (var (key, into) in new[] { ("head", section.Headers), ("foot", section.Footers) })

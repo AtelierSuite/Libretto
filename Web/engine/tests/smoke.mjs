@@ -405,6 +405,25 @@ test("exposes running heading references without replacing the Word field", () =
   assert.deepEqual(render().sections[0].head.default, header);
 });
 
+test("retains rotated headings and first-page borders across a save", () => {
+  const name = "PageLayout.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const check = () => {
+    const doc = render();
+    const rows = doc.blocks[0].rows;
+    assert.equal(rows[1].hx, 105);
+    for (const row of rows) assert.deepEqual(row.c.map(cell => cell.dir), ["down", "up", undefined]);
+    const border = doc.sections[0].pb;
+    assert.equal(border.d, "firstPage");
+    assert.equal(border.fp, true);
+    assert.equal(border.s.t.st, "double");
+    assert.equal(border.s.b.sp, 24);
+  };
+  check();
+  call("open", { name }, call("save", { keep: true }).payload);
+  check();
+});
+
 test("reports a malformed request rather than trapping", () => {
   const { response } = engine.call({ cmd: "nonsense" });
   assert.equal(response.ok, false);

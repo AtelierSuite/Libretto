@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Libretto.Engine;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Input;
@@ -365,10 +366,51 @@ public sealed partial class PageView : Grid
         session.DrawText(number.ToString(), new Rect(0, placement.Top + 1, placement.X - 14, placement.Box.LineHeight[0]), color, format);
     }
 
+    static void DrawPageBorders(CanvasDrawingSession session, PageInfo page, Section setup, bool dark)
+    {
+        if (setup.Borders.Count == 0 || (setup.BorderDisplay == "firstPage" && !page.FirstOfSection)
+            || (setup.BorderDisplay == "notFirstPage" && page.FirstOfSection)) return;
+
+        float Inset(string key, double margin)
+        {
+            var space = setup.Borders.TryGetValue(key, out var line) ? line.Space + line.Width / 2 : 0;
+            return (setup.FromPageEdge ? space : (float)margin - space) * PX;
+        }
+        var left = page.X + Inset("l", setup.Left);
+        var right = page.X + page.Width - Inset("r", setup.Right);
+        var top = page.Top + Inset("t", setup.Top);
+        var bottom = page.Top + page.Height - Inset("b", setup.Bottom);
+        if (left >= right || top >= bottom) return;
+        foreach (var (key, line) in setup.Borders)
+        {
+            var width = line.Width * PX;
+            if (width <= 0) continue;
+            using var stroke = new CanvasStrokeStyle
+            {
+                DashStyle = line.Style.Contains("dot") ? CanvasDashStyle.Dot :
+                    line.Style.Contains("dash") ? CanvasDashStyle.Dash : CanvasDashStyle.Solid,
+            };
+            void Draw(float offset, float thickness)
+            {
+                var x = key == "l" ? left : right;
+                var y = key == "t" ? top : bottom;
+                if (key is "t" or "b") session.DrawLine(left, y + offset, right, y + offset, line.Color.For(dark), thickness, stroke);
+                else session.DrawLine(x + offset, top, x + offset, bottom, line.Color.For(dark), thickness, stroke);
+            }
+            if (line.Style.StartsWith("double") || line.Style.StartsWith("thinthick") || line.Style.StartsWith("thickthin"))
+            {
+                Draw(-width / 3, Math.Max(0.5f * PX, width / 3));
+                Draw(width / 3, Math.Max(0.5f * PX, width / 3));
+            }
+            else Draw(0, width);
+        }
+    }
+
     void DrawMargins(CanvasDrawingSession session, PageInfo page, int index, bool dark)
     {
         if (doc!.Sections.Count == 0) return;
         var setup = doc.Sections[Math.Min(page.Section, doc.Sections.Count - 1)];
+        DrawPageBorders(session, page, setup, dark);
         var kind = page.FirstOfSection && setup.TitlePage ? "first" : doc.EvenAndOdd && index % 2 == 1 ? "even" : "default";
         var color = dark ? Color.FromArgb(255, 0xA8, 0xA8, 0xA8) : Color.FromArgb(255, 0x52, 0x52, 0x52);
         foreach (var (parts, footer) in new[] { (setup.Headers, false), (setup.Footers, true) })
