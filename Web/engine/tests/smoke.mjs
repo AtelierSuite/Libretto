@@ -354,6 +354,18 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("keeps all four emphasis styles and explicit cancellation after editing", () => {
+  const name = "Emphasis.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks } = render();
+  blocks[0].r[0].t = "京都";
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const saved = render();
+  assert.equal(saved.blocks[0].r[0].t, "京都");
+  assert.deepEqual(saved.blocks.map(b => saved.runStyles[b.r[0].s].em), ["dot", "circle", "comma", "underDot", "none"]);
+});
+
 test("keeps phonetic readings out of the base text across surrounding edits", () => {
   const name = "Ruby.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
