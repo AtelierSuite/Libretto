@@ -44,13 +44,13 @@ struct WebRenderer {
             return nil
         }.makeIterator()
         pictureSetup = setups.next() ?? document.pageSetup
-        let blocks = document.body.map { block in
+        let blocks = document.body.enumerated().map { index, block in
             let rendered: [String: Any]
             if case .table(let table) = block, pictureSetup.hasColumns {
                 let columns = pictureSetup.columnFrames(width: pictureSetup.contentWidth)
                 rendered = self.table(table, available: columns.map(\.width).min())
             } else {
-                rendered = self.block(block)
+                rendered = self.block(document.body, at: index)
             }
             if case .paragraph(let paragraph) = block, paragraph.section != nil {
                 pictureSetup = setups.next() ?? document.pageSetup
@@ -78,10 +78,10 @@ struct WebRenderer {
 
     // MARK: - Blocks
 
-    private mutating func block(_ block: Block, cell: CellAppearance? = nil) -> [String: Any] {
-        switch block {
+    private mutating func block(_ blocks: [Block], at index: Int, cell: CellAppearance? = nil) -> [String: Any] {
+        switch blocks[index] {
         case .paragraph(let paragraph):
-            return self.paragraph(paragraph, cell: cell)
+            return self.paragraph(paragraph, in: blocks, at: index, cell: cell)
         case .table(let table):
             return self.table(table)
         case .preserved(let preserved):
@@ -105,7 +105,7 @@ struct WebRenderer {
         }
     }
 
-    private mutating func paragraph(_ paragraph: Paragraph, cell: CellAppearance? = nil) -> [String: Any] {
+    private mutating func paragraph(_ paragraph: Paragraph, in blocks: [Block], at index: Int, cell: CellAppearance? = nil) -> [String: Any] {
         var styles = document.styles
         if let cell {
             // A table style's formatting sits above the document's defaults and below its styles.
@@ -113,7 +113,10 @@ struct WebRenderer {
             styles.defaultParagraphProperties = styles.defaultParagraphProperties.merged(with: cell.condition.paragraphProperties)
         }
         let direct = paragraph.properties
-        let resolved = styles.resolvedParagraphProperties(direct)
+        var resolved = styles.resolvedParagraphProperties(direct)
+        let omit = styles.contextualSpacing(resolved, in: blocks, at: index)
+        if omit.before { resolved.spacingBefore = 0 }
+        if omit.after { resolved.spacingAfter = 0 }
         var output: [String: Any] = ["k": "p", "id": paragraph.id.uuidString]
         let label = counter.label(for: direct)
         output["s"] = paragraphLook(direct: direct, resolved: resolved, isListItem: label != nil)
@@ -538,7 +541,7 @@ struct WebRenderer {
                 }
                 var cellOutput: [String: Any] = [
                     "id": cell.id.uuidString,
-                    "b": cell.blocks.map { self.block($0, cell: appearance) },
+                    "b": cell.blocks.indices.map { self.block(cell.blocks, at: $0, cell: appearance) },
                 ]
                 let margins = appearance.margins
                 cellOutput["pad"] = [margins.top, margins.right, margins.bottom, margins.left]
@@ -871,7 +874,7 @@ struct WebRenderer {
                     pictureSetup = setup
                     marginPath = margin.partPath
                     counter = ListCounter(styles: document.styles, numbering: document.numbering)
-                    part["blocks"] = blocks.map { self.block($0) }
+                    part["blocks"] = blocks.indices.map { self.block(blocks, at: $0) }
                     self.references.removeLast(self.references.count - bodyCount)
                     marginPath = nil
                     if let mark = margin.watermark {

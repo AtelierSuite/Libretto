@@ -376,8 +376,13 @@ public enum TableRenderer: Sendable {
                 }
                 let range = NSRange(location: 0, length: text.length)
                 let padding = text.emphasisPadding(in: range)
-                if padding.above + padding.below > 0, let style = (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
+                let resolved = context.styles.resolvedParagraphProperties(paragraph.properties)
+                let omit = context.styles.contextualSpacing(resolved, in: cell.blocks, at: index)
+                if text.length > 0, padding.above + padding.below > 0 || omit.before || omit.after,
+                   let style = (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
                     as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
+                    if omit.before { style.paragraphSpacingBefore = 0 }
+                    if omit.after { style.paragraphSpacing = 0 }
                     style.lineSpacing += padding.above + padding.below
                     let spaced = NSMutableAttributedString(attributedString: text)
                     spaced.addAttribute(.paragraphStyle, value: style, range: range)

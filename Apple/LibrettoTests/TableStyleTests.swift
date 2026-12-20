@@ -1,11 +1,28 @@
 import Foundation
 import CoreGraphics
+import UIKit
 import Testing
 @testable import Libretto
 @testable import LibrettoEngine
 
 @Suite("Table styles")
 struct TableStyleTests {
+    @Test func contextualCellSpacing() throws {
+        var first = Paragraph(text: "First")
+        first.properties.contextualSpacing = true
+        first.properties.spacingBefore = 240
+        first.properties.spacingAfter = 360
+        var second = Paragraph(text: "Second")
+        second.properties = first.properties
+        let cell = TableCell(blocks: [.paragraph(first), .paragraph(second)])
+        let context = RenderContext(document: WordDocument(), scheme: .light, images: ImageStore())
+        let text = TableRenderer.cellText(cell, context: context)
+        let a = try #require(text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+        let b = try #require(text.attribute(.paragraphStyle, at: text.length - 1, effectiveRange: nil) as? NSParagraphStyle)
+        #expect(a.paragraphSpacingBefore == 12 && a.paragraphSpacing == 0)
+        #expect(b.paragraphSpacingBefore == 0 && b.paragraphSpacing == 18)
+    }
+
     @Test func oversizedRow() throws {
         var document = WordDocument()
         let paragraphs = (1...140).map { Block.paragraph(Paragraph(text: "Line \($0) — 日本語")) }

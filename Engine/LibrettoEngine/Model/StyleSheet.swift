@@ -122,6 +122,15 @@ public struct StyleSheet: Equatable, Sendable {
         return result
     }
 
+    public func contextualSpacing(_ properties: ParagraphProperties, in blocks: [Block], at index: Int) -> (before: Bool, after: Bool) {
+        guard properties.contextualSpacing == true else { return (false, false) }
+        func matches(_ other: Int) -> Bool {
+            guard blocks.indices.contains(other), case .paragraph(let paragraph) = blocks[other] else { return false }
+            return (paragraph.properties.styleID ?? defaultParagraphStyleID) == (properties.styleID ?? defaultParagraphStyleID)
+        }
+        return (matches(index - 1), matches(index + 1))
+    }
+
     /// Character formatting a run ends up with, in the same order Word
     /// applies it: defaults, paragraph style, character style, direct.
     public func resolvedRunStyle(_ direct: RunStyle, paragraphStyleID: String?) -> RunStyle {

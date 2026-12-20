@@ -1008,6 +1008,16 @@ test("edits custom dates while retaining time, fractions and offset", () => {
   assert.deepEqual(texts(), ["2028-02-29T23:58:17.1234567-07:00", "2028-02-29 23:58:17", "2027-12-31T02:00:00Z"]);
 });
 
+test("omits spacing only between adjacent paragraphs of the same style within a block list", () => {
+  const name = "ContextSpacing.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks } = render();
+  const spacing = p => [p.s.sb, p.s.sa];
+  assert.deepEqual(blocks.slice(0, 2).map(spacing), [[12, 0], [0, 18]]);
+  assert.deepEqual(blocks[2].rows[0].c[0].b.map(spacing), [[12, 0], [0, 18]]);
+  assert.deepEqual(blocks.slice(3).map(spacing), [[12, 18], [12, 18]]);
+});
+
 test("resolves automatic paragraph spacing and hyphenation overrides", () => {
   const name = "Spacing.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
