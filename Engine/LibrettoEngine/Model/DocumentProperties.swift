@@ -1,5 +1,38 @@
 import Foundation
 
+struct PropertyDate {
+    let date: Date
+    let zone: TimeZone
+
+    init?(_ text: String) {
+        guard text.utf8.count >= 10, text.utf8.count <= 64, text.utf8.allSatisfy({ $0 < 128 }) else { return nil }
+        let timed = text.count > 10
+        let prefix = String(text.prefix(timed ? 19 : 10))
+        var suffix = text.dropFirst(prefix.count)
+        if suffix.first == "." {
+            let digits = suffix.dropFirst().prefix(while: \.isNumber)
+            guard !digits.isEmpty else { return nil }
+            suffix = suffix.dropFirst(1 + digits.count)
+        }
+        var seconds = 0
+        if !suffix.isEmpty && suffix != "Z" {
+            let parts = suffix.dropFirst().split(separator: ":")
+            guard suffix.first == "+" || suffix.first == "-", suffix.count == 6, parts.count == 2,
+                  parts.allSatisfy({ $0.count == 2 && $0.allSatisfy(\.isNumber) }),
+                  let h = Int(parts[0]), let m = Int(parts[1]), h <= 14, m < 60, h < 14 || m == 0 else { return nil }
+            seconds = (h * 60 + m) * 60 * (suffix.first == "-" ? -1 : 1)
+        }
+        guard let timeZone = TimeZone(secondsFromGMT: seconds) else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = timed ? "yyyy-MM-dd'T'HH:mm:ss" : "yyyy-MM-dd"
+        guard let parsed = formatter.date(from: prefix), formatter.string(from: parsed) == prefix else { return nil }
+        date = parsed
+        zone = timeZone
+    }
+}
+
 struct CustomProperty: Equatable, Sendable {
     let name: String
     let type: String
@@ -13,6 +46,7 @@ struct CustomProperty: Equatable, Sendable {
         switch type {
         case "lpwstr", "lpstr", "bstr": return .text
         case "bool": return .checkbox
+        case "date", "filetime": return PropertyDate(value) == nil ? nil : .date
         case "i4", "int", "r8", "r4": return .number
         default: return nil
         }
@@ -24,6 +58,9 @@ struct CustomProperty: Equatable, Sendable {
         case "bool":
             guard input == "1" || input == "0" else { return false }
             value = input == "1" ? "true" : "false"
+        case "date", "filetime":
+            guard input.utf8.count == 10, PropertyDate(input) != nil, PropertyDate(value) != nil else { return false }
+            value = input + value.dropFirst(10)
         case "i4", "int":
             guard let number = Int32(input) else { return false }
             value = String(number)
@@ -68,10 +105,15 @@ extension WordDocument {
                                         value: fieldProperties[key] ?? "", locked: true))
         }
         for property in customProperties {
-            let checked = ["true", "1"].contains(property.value.lowercased())
-            fields.append(WordFormField(id: property.id, title: property.name, kind: property.kind ?? .text,
-                                        value: property.kind == .checkbox ? (checked ? "1" : "0") : property.value,
-                                        locked: protection != nil || property.kind == nil))
+            let kind = property.kind
+            let value: String
+            switch kind {
+            case .checkbox: value = ["true", "1"].contains(property.value.lowercased()) ? "1" : "0"
+            case .date: value = String(property.value.prefix(10))
+            default: value = property.value
+            }
+            fields.append(WordFormField(id: property.id, title: property.name, kind: kind ?? .text,
+                                        value: value, locked: protection != nil || kind == nil))
         }
         return fields
     }

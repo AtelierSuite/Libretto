@@ -368,7 +368,10 @@ public enum Fields: Sendable {
             return number(environment.sectionPageCount ?? environment.pageCount, format)
         case "DATE", "TIME", "CREATEDATE", "SAVEDATE", "PRINTDATE":
             let picture = value(after: "\\@") ?? (type == "TIME" ? "h:mm am/pm" : "M/d/yyyy")
-            return date(environment.now, picture: picture)
+            if type == "DATE" || type == "TIME" { return date(environment.now, picture: picture) }
+            let key = type == "CREATEDATE" ? "CREATED" : type == "SAVEDATE" ? "MODIFIED" : "LASTPRINTED"
+            guard let stamp = environment.properties[key].flatMap(PropertyDate.init) else { return nil }
+            return date(stamp.date, picture: picture)
         case "SEQ":
             guard let name = switches.first else { return nil }
             if let reset = value(after: "\\r").flatMap({ Int($0) }) {
@@ -406,8 +409,11 @@ public enum Fields: Sendable {
             guard switches.isEmpty || switches.first?.hasPrefix("\\") == true else { return nil }
             return environment.properties[type]
         case "DOCPROPERTY":
-            guard let name = switches.first else { return nil }
-            return environment.properties[name.uppercased()]
+            guard let name = switches.first, let property = environment.properties[name.uppercased()] else { return nil }
+            if let picture = value(after: "\\@"), let stamp = PropertyDate(property) {
+                return date(stamp.date, picture: picture, timeZone: stamp.zone)
+            }
+            return property
         case "QUOTE":
             guard let literal = switches.first, !literal.hasPrefix("\\"),
                   switches.count == 1 || switches[1].hasPrefix("\\") else { return nil }
@@ -456,7 +462,7 @@ public enum Fields: Sendable {
     }
 
     /// A date in Word's picture: `d`, `M`, `yy`, `H`, `h`, `mm`, `am/pm` and quoted text.
-    public static func date(_ date: Date, picture: String) -> String {
+    public static func date(_ date: Date, picture: String, timeZone: TimeZone? = nil) -> String {
         var pattern = ""
         var index = picture.startIndex
         while index < picture.endIndex {
@@ -480,6 +486,7 @@ public enum Fields: Sendable {
         }
         let formatter = DateFormatter()
         formatter.locale = Locale.current
+        if let timeZone { formatter.timeZone = timeZone }
         formatter.dateFormat = pattern
         return formatter.string(from: date)
     }

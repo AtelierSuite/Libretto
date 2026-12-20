@@ -418,7 +418,8 @@ public sealed class Inspector : Grid
             else if (kind == "date")
             {
                 var date = new CalendarDatePicker { Header = title, HorizontalAlignment = HorizontalAlignment.Stretch };
-                if (DateTimeOffset.TryParse(value, out var current)) date.Date = current;
+                if (DateTimeOffset.TryParseExact(value, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var current)) date.Date = current;
                 date.DateChanged += async (_, e) =>
                 {
                     if (!syncing && e.NewDate is { } selected) await view.FillForm(id, selected.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));

@@ -402,6 +402,25 @@ test("edits custom properties in their related part and refreshes DOCPROPERTY fi
   assert.deepEqual(texts(), ["Café & Tea", "-12", "true"]);
 });
 
+test("edits custom dates while retaining time, fractions and offset", () => {
+  const name = "PropertyDates.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const field = title => call("info").result.forms.find(f => f.title === title);
+  assert.equal(field("Deadline").kind, "date");
+  assert.equal(field("Deadline").value, "2024-03-01");
+  assert.equal(field("Start").kind, "date");
+  assert.equal(field("Invalid").locked, true);
+  call("fillForm", { id: field("Deadline").id, value: "2028-02-29" });
+  call("undo");
+  assert.equal(field("Deadline").value, "2024-03-01");
+  call("redo");
+  call("fillForm", { id: field("Start").id, value: "2027-12-31" });
+  call("updateFields", { count: 1 });
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.equal(field("Deadline").value, "2028-02-29");
+  assert.deepEqual(texts(), ["2028-02-29T23:58:17.1234567-07:00", "2028-02-29 23:58:17", "2027-12-31T02:00:00Z"]);
+});
+
 test("resolves automatic paragraph spacing and hyphenation overrides", () => {
   const name = "Spacing.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
