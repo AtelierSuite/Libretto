@@ -1625,17 +1625,45 @@ public struct Table: Equatable, Sendable, Identifiable {
     public var preferredFraction: Double?
     public var cellSpacing: Int?
 
+    public var autoFit = false
+
     public func layoutWidths(available: Double) -> [Double] {
         let count = max(1, columnCount)
         let room = max(1, available)
-        let requested = preferredWidth ?? preferredFraction.map { room * $0 }
-        let widths = gridColumns.map { Double($0) / 20 }
-        guard widths.count == count, widths.allSatisfy({ $0 > 0 }) else {
-            return Array(repeating: min(room, requested ?? room) / Double(count), count: count)
+        let grid = gridColumns.map { Double($0) / 20 }
+        let complete = grid.count == count && grid.allSatisfy { $0 > 0 }
+        let total = complete ? grid.reduce(0, +) : room
+        let target = min(room, preferredWidth ?? preferredFraction.map { room * $0 } ?? total)
+        var widths = complete ? grid.map { $0 * target / total } : Array(repeating: target / Double(count), count: count)
+        var assigned = Set<Int>()
+        for row in rows {
+            var column = 0
+            for cell in row.cells {
+                let end = min(count, column + max(1, cell.gridSpan))
+                defer { column = end }
+                guard column < end, let hint = cell.preferredWidth ?? cell.preferredFraction.map({ target * $0 }) else { continue }
+                let range = column..<end
+                guard range.allSatisfy({ !assigned.contains($0) }) else { continue }
+                let scale = min(room, hint) / widths[range].reduce(0, +)
+                for index in range {
+                    widths[index] *= scale
+                    assigned.insert(index)
+                }
+            }
+            if assigned.count == count { break }
         }
-        let total = widths.reduce(0, +)
-        let scale = min(room, requested ?? total) / total
-        return widths.map { $0 * scale }
+        guard !assigned.isEmpty else { return widths }
+        let reserved = assigned.reduce(0.0) { $0 + widths[$1] }
+        let remaining = widths.indices.filter { !assigned.contains($0) }
+        if !remaining.isEmpty, reserved < target {
+            let scale = (target - reserved) / remaining.reduce(0.0) { $0 + widths[$1] }
+            for index in remaining { widths[index] *= scale }
+        } else {
+            let sum = widths.reduce(0, +)
+            let scale = (preferredWidth == nil && preferredFraction == nil ? min(room, sum) : target) / sum
+            for index in widths.indices { widths[index] *= scale }
+        }
+        return widths
     }
     public var preservedPropertiesXML: String?
     public var styleID: String?
@@ -1737,6 +1765,8 @@ public struct TableRow: Equatable, Sendable, Identifiable {
 }
 
 public struct TableCell: Equatable, Sendable, Identifiable {
+    public var preferredWidth: Double?
+    public var preferredFraction: Double?
     public var noWrap = false
     public var fitText = false
     public var shadingPattern: ShapePattern?

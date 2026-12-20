@@ -6,6 +6,36 @@ import Testing
 
 @Suite("Table styles")
 struct TableStyleTests {
+    @Test func automaticColumns() throws {
+        func xml(_ mode: String) -> String {
+            """
+            <w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="4800"/><w:tblLayout w:type="\(mode)"/></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid><w:tr>
+            <w:tc><w:tcPr><w:tcW w:type="pct" w:w="25%"/></w:tcPr><w:p><w:r><w:t>WWWWWWWWWW</w:t></w:r></w:p></w:tc>
+            <w:tc><w:p><w:r><w:t>OK</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            """
+        }
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: xml("autofit") + xml("fixed")))
+        let context = RenderContext(document: document, scheme: .light, images: ImageStore())
+        guard case .table(var automatic) = document.body[0], case .table(let fixed) = document.body[1] else {
+            Issue.record("Missing tables")
+            return
+        }
+        #expect(TableRenderer.columnWidths(fixed, context: context) == [60, 180])
+        let fitted = TableRenderer.columnWidths(automatic, context: context)
+        #expect(fitted[0] > 80)
+        #expect(abs(fitted.reduce(0, +) - 240) < 0.01)
+        TableEditing.setColumnWidth(in: &automatic, column: 0, to: 1600)
+        #expect(TableRenderer.columnWidths(automatic, context: context) == [80, 120])
+        var resized = document
+        resized.body[0] = .table(automatic)
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: resized))
+        guard case .table(let saved) = reopened.body[0] else { Issue.record("Missing resized table"); return }
+        #expect(!saved.autoFit)
+        #expect(saved.rows[0].cells[0].preferredFraction == nil)
+        #expect(TableRenderer.columnWidths(saved, context: context) == [80, 120])
+    }
+
     @Test func rowSpacing() throws {
         let row = """
         <w:tc><w:tcPr><w:tcBorders><w:right w:val="single" w:sz="8"/></w:tcBorders></w:tcPr><w:p/></w:tc>
@@ -95,7 +125,7 @@ struct TableStyleTests {
             <w:tr><w:tc><w:tcPr>\(option)</w:tcPr><w:p><w:r><w:t>Quarterly sales forecast for next year</w:t></w:r></w:p></w:tc></w:tr>
             """
         }
-        let body = #"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid>"# + rows.joined() + "</w:tbl>"
+        let body = #"<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid>"# + rows.joined() + "</w:tbl>"
         let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
         let reopened = try DOCXReader.document(from: DOCXWriter.data(from: document))
         guard case .table(let table)? = reopened.body.first else {

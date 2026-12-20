@@ -671,6 +671,7 @@ public sealed class TableRow
 public sealed class Table : Block
 {
     public double[] Columns = [];
+    public bool AutoFit;
     public bool Borders;
     public Tone? BorderColor;
     public string? Align;
@@ -841,6 +842,7 @@ public sealed class DocModel
                 var table = new Table { Id = id, Container = container, Cell = cell };
                 table.Columns = e.GetProperty("w").EnumerateArray().Select(width => width.GetDouble()).ToArray();
                 table.Borders = e.GetProperty("b").GetBoolean();
+                table.AutoFit = e.TryGetProperty("autoFit", out var automatic) && automatic.GetBoolean();
                 table.BorderColor = Tone.Parse(e, "bc");
                 if (e.TryGetProperty("a", out var align)) table.Align = align.GetString();
                 if (e.TryGetProperty("in", out var indent)) table.Indent = indent.GetDouble();

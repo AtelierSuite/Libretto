@@ -811,16 +811,8 @@ private final class ReadContext {
         table.borderColorHex = tblPr?.firstChild(named: "tblBorders").flatMap(PropertyReader.borderColor)
             ?? styles.tableBorderColor(styleID: styleID)
         table.borders = tblPr?.firstChild(named: "tblBorders").map(PropertyReader.tableBorders)
-        if let width = tblPr?.firstChild(named: "tblW"), let raw = width.attribute("w") {
-            let value = Double(raw.hasSuffix("%") ? String(raw.dropLast()) : raw) ?? 0
-            if value.isFinite && value > 0 {
-                switch width.attribute("type") ?? "dxa" {
-                case "dxa": table.preferredWidth = value / 20
-                case "pct": table.preferredFraction = value / (raw.hasSuffix("%") ? 100 : 5000)
-                default: break
-                }
-            }
-        }
+        table.autoFit = tblPr?.firstChild(named: "tblLayout")?.attribute("type") != "fixed"
+        (table.preferredWidth, table.preferredFraction) = preferredWidth(tblPr?.firstChild(named: "tblW"))
         table.cellSpacing = spacing(tblPr)
         table.cellMargins = tblPr?.firstChild(named: "tblCellMar").map(PropertyReader.cellMargins)
         table.look = PropertyReader.tableLook(tblPr?.firstChild(named: "tblLook"))
@@ -850,6 +842,17 @@ private final class ReadContext {
         return table
     }
 
+    private func preferredWidth(_ width: XMLElement?) -> (Double?, Double?) {
+        guard let width, let raw = width.attribute("w"),
+              let value = Double(raw.hasSuffix("%") ? String(raw.dropLast()) : raw),
+              value.isFinite, value >= 0.001 else { return (nil, nil) }
+        switch width.attribute("type") ?? "dxa" {
+        case "dxa": return (value / 20, nil)
+        case "pct": return (nil, value / (raw.hasSuffix("%") ? 100 : 5000))
+        default: return (nil, nil)
+        }
+    }
+
     private func cell(from element: XMLElement) -> TableCell {
         let tcPr = element.firstChild(named: "tcPr")
         var content = blocks(from: element.children.filter { $0.name != "tcPr" }).blocks
@@ -868,6 +871,7 @@ private final class ReadContext {
         }
         cell.shadingHex = tcPr?.firstChild(named: "shd").flatMap(PropertyReader.fill)
         cell.shadingPattern = tcPr?.firstChild(named: "shd").flatMap(PropertyReader.pattern)
+        (cell.preferredWidth, cell.preferredFraction) = preferredWidth(tcPr?.firstChild(named: "tcW"))
         cell.noWrap = PropertyReader.isOn(tcPr?.firstChild(named: "noWrap")) == true
         cell.fitText = PropertyReader.isOn(tcPr?.firstChild(named: "tcFitText")) == true
         cell.borders = tcPr?.firstChild(named: "tcBorders").map(PropertyReader.tableBorders)

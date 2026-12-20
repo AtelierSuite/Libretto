@@ -17,11 +17,53 @@ public enum TableRenderer: Sendable {
         table.layoutWidths(available: availableWidth).map { CGFloat($0) }
     }
 
-    public static func rowImages(_ table: Table, context: RenderContext) -> [(rowID: TableRow.ID, image: PlatformImage)] {
+    public static func columnWidths(_ table: Table, context: RenderContext) -> [CGFloat] {
+        guard table.autoFit else { return columnWidths(table, availableWidth: context.contentWidth) }
+        let appearances = TableStyling.resolvedAppearances(of: table, styles: context.styles)
+        return fittedWidths(table, appearances: appearances, context: context)
+    }
+
+    private static func fittedWidths(_ table: Table, appearances: [[CellAppearance]], context: RenderContext) -> [CGFloat] {
         let widths = columnWidths(table, availableWidth: context.contentWidth)
+        guard table.autoFit else { return widths }
+        var minima = widths.map { _ in CGFloat(1) }
+        for (r, row) in table.rows.enumerated() {
+            var column = 0
+            for (i, cell) in row.cells.enumerated() {
+                let span = max(1, cell.gridSpan)
+                defer { column += span }
+                guard cell.verticalMerge != .continue, cell.textDirection == .horizontal, !cell.fitText else { continue }
+                let appearance = appearances[r][i]
+                let text = cellText(cell, context: TableStyling.context(context, for: appearance))
+                let padding = appearance.margins.left + appearance.margins.right + row.spacing(in: table)
+                var longest: CGFloat = 0
+                if cell.noWrap {
+                    longest = text.size().width
+                } else {
+                    let string = text.string
+                    for match in string.matches(of: #/\p{Han}|\p{Hiragana}|\p{Katakana}|[^\s\p{Han}\p{Hiragana}\p{Katakana}]+/#) {
+                        let range = NSRange(match.range, in: string)
+                        longest = max(longest, text.attributedSubstring(from: range).size().width)
+                    }
+                }
+                let share = (ceil(longest) + padding + 1) / CGFloat(span)
+                for index in column..<(column + span) { minima[index] = max(minima[index], share) }
+            }
+        }
+        let required = minima.reduce(0, +)
+        let target = min(context.contentWidth, max(required, widths.reduce(0, +)))
+        if required >= target { return minima.map { $0 * target / required } }
+        let spare = zip(widths, minima).map { max(0, $0 - $1) }
+        let total = spare.reduce(0, +)
+        guard total > 0 else { return widths }
+        return zip(minima, spare).map { $0 + $1 * (target - required) / total }
+    }
+
+    public static func rowImages(_ table: Table, context: RenderContext) -> [(rowID: TableRow.ID, image: PlatformImage)] {
+        let appearances = TableStyling.resolvedAppearances(of: table, styles: context.styles)
+        let widths = fittedWidths(table, appearances: appearances, context: context)
         let tableWidth = widths.reduce(0, +)
         let ink = context.defaultTextColor
-        let appearances = TableStyling.resolvedAppearances(of: table, styles: context.styles)
         // A table with no lines at all shows where its cells are, faintly.
         let showsGridlines = !appearances.contains { $0.contains { !$0.borders.isEmpty } }
         let gridline = ink.withAlphaComponent(0.18)

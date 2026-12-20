@@ -574,12 +574,47 @@ sealed class PageLayout
     static bool Rotated(TableCell cell) => cell.Direction is "up" or "down"
         && cell.Blocks.Count > 0 && cell.Blocks.All(block => block is Paragraph p && p.Runs.All(run => run.Picture == null));
 
+    internal static void FitColumns(float[] widths, float[] minima, float available)
+    {
+        var required = minima.Sum();
+        var target = Math.Min(available, Math.Max(required, widths.Sum()));
+        var spare = widths.Select((width, i) => Math.Max(0, width - minima[i])).ToArray();
+        var total = spare.Sum();
+        for (int i = 0; i < widths.Length; i++)
+            widths[i] = required >= target ? minima[i] * target / required : minima[i] + spare[i] * (target - required) / total;
+    }
+
+    void AutoFit(Table table, float[] widths, float available)
+    {
+        var minima = Enumerable.Repeat(PX, widths.Length).ToArray();
+        foreach (var row in table.Rows)
+        {
+            var column = 0;
+            foreach (var cell in row.Cells)
+            {
+                var first = column;
+                column += cell.Span;
+                if (cell.Merge == "c" || cell.FitText || cell.Direction != null) continue;
+                foreach (var paragraph in cell.Blocks.OfType<Paragraph>())
+                {
+                    var box = Ensure(paragraph, cell.NoWrap ? 100000 : available);
+                    var length = box.Segments.Select(s => cell.NoWrap ? (float)s.Layout.LayoutBounds.Width : s.Layout.GetMinimumLineLength()).DefaultIfEmpty().Max();
+                    var padding = cell.Padding[1] + cell.Padding[3] + row.Spacing + (float)Math.Max(0, paragraph.Look.Right) + 1;
+                    var share = (length + box.TextX + padding * PX) / cell.Span;
+                    for (var i = first; i < column; i++) minima[i] = Math.Max(minima[i], share);
+                }
+            }
+        }
+        FitColumns(widths, minima, available);
+    }
+
     TableShape Measure(Table table, float available)
     {
         var shape = new TableShape();
         var count = Math.Max(table.Columns.Length, table.Rows.Count == 0 ? 0 : table.Rows.Max(row => row.Cells.Sum(cell => cell.Span)));
         shape.Columns = new float[count];
         for (var index = 0; index < count; index++) shape.Columns[index] = index < table.Columns.Length ? (float)table.Columns[index] * PX : 72 * PX;
+        if (table.AutoFit) AutoFit(table, shape.Columns, available);
         var total = shape.Columns.Sum();
         if (total > available && total > 0)
         {

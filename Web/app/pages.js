@@ -468,6 +468,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     const table = document.createElement("table");
     table.className = "pages__table";
     table.dataset.id = block.id;
+    table.style.width = `${block.w.reduce((sum, width) => sum + width, 0)}pt`;
+    if (block.autoFit) table.dataset.autoFit = "1";
     table.setAttribute(KIND, "t");
     if (block.b) table.classList.add("pages__table--bordered");
     if (block.a) table.dataset.align = block.a;
@@ -480,6 +482,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     for (const width of block.w) {
       const column = document.createElement("col");
       column.style.width = `${width}pt`;
+      column.dataset.points = String(width);
       columns.append(column);
     }
     table.append(columns);
@@ -515,6 +518,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (cell.vm === "c") return;
         const td = document.createElement("td");
         td.dataset.id = cell.id;
+        if (block.autoFit && !cell.fit && !cell.dir) {
+          td.dataset.column = starts[rowIndex][cellIndex];
+          td.dataset.padding = String((cell.pad?.[1] ?? 0) + (cell.pad?.[3] ?? 0) + gap);
+        }
         if (cell.dir) {
           td.style.writingMode = "vertical-rl";
           if (cell.dir === "up") td.style.transform = "rotate(180deg)";
@@ -522,7 +529,6 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (!cell.dir && (cell.fit || cell.nowrap)) {
           td.dataset.lineMode = cell.fit ? "fit" : "nowrap";
           td.style.overflow = "hidden";
-          table.style.width = `${block.w.reduce((sum, width) => sum + width, 0)}pt`;
         }
         const box = gap ? document.createElement("div") : td;
         if (gap) {
@@ -532,7 +538,6 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           box.className = "pages__cell-exact";
           box.style.boxSizing = "border-box";
           box.style.height = row.hx ? `${row.hx - gap}pt` : "100%";
-          table.style.width = `${block.w.reduce((sum, width) => sum + width, 0)}pt`;
           td.append(box);
         }
         if (cell.pad) box.style.padding = cell.pad.map((n) => `${n}pt`).join(" ");
@@ -688,6 +693,43 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     return reserves;
   }
 
+  fitColumns(table, available) {
+    const cols = [...table.querySelectorAll(":scope > colgroup > col")];
+    if (!cols.length) return;
+    const widths = cols.map(col => Number(col.dataset.points) * PT);
+    const minima = widths.map(() => PT);
+    const measures = [];
+    for (const row of table.rows) {
+      for (const cell of row.cells) {
+        if (cell.dataset.column === undefined) continue;
+        for (const p of cell.querySelectorAll(":scope > p, :scope > .pages__cell-exact > p")) {
+          p.style.width = "min-content";
+          p.style.overflowWrap = "normal";
+          measures.push({ p, cell });
+        }
+      }
+    }
+    for (const { p, cell } of measures) {
+      const start = Number(cell.dataset.column);
+      const share = (p.offsetWidth + PT * (Number(cell.dataset.padding) + 1)) / cell.colSpan;
+      for (let i = start; i < Math.min(cols.length, start + cell.colSpan); i++) minima[i] = Math.max(minima[i], share);
+    }
+    for (const { p } of measures) {
+      p.style.width = "";
+      p.style.overflowWrap = "";
+    }
+    const sum = values => values.reduce((a, b) => a + b, 0);
+    const required = sum(minima);
+    const target = Math.min(available, Math.max(required, sum(widths)));
+    const spare = widths.map((width, i) => Math.max(0, width - minima[i]));
+    const total = sum(spare);
+    table.style.width = `${target}px`;
+    cols.forEach((col, i) => {
+      const width = required >= target ? minima[i] * target / required : minima[i] + spare[i] * (target - required) / total;
+      col.style.width = `${width}px`;
+    });
+  }
+
   fitCells(root) {
     const paragraphs = [...root.querySelectorAll('td[data-line-mode="fit"] > p, td[data-line-mode="fit"] > .pages__cell-exact > p')];
     for (const p of paragraphs) {
@@ -729,6 +771,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const width = section.width - section.left - section.right;
       if (element.tagName === "TABLE") {
         // A table placed between the margins, or in from the leading one.
+        if (element.dataset.autoFit && !notePass) this.fitColumns(element, width);
         const room = Math.max(0, width - element.offsetWidth);
         const offset = element.dataset.align === "center" ? room / 2
           : element.dataset.align === "right" ? room

@@ -136,9 +136,12 @@ extension TableEditing {
         table.gridColumns[column] = max(144, width)
         table.preferredWidth = nil
         table.preferredFraction = nil
+        table.autoFit = false
         clearWidths(&table)
         table.preservedPropertiesXML = patchTable(table.preservedPropertiesXML) { tblPr in
             // A fixed width for the whole table would fight the columns'.
+            tblPr.children(named: "tblLayout").forEach(tblPr.removeChild)
+            tblPr.insertChild(.word("tblLayout", ["type": "fixed"]), at: tblPr.children.count)
             tblPr.children(named: "tblW").forEach(tblPr.removeChild)
             tblPr.insertChild(.word("tblW", ["w": "0", "type": "auto"]), at: tblPr.children.count)
         }
@@ -513,6 +516,8 @@ extension TableEditing {
     private static func clearWidths(_ table: inout Table) {
         for row in table.rows.indices {
             for cell in table.rows[row].cells.indices {
+                table.rows[row].cells[cell].preferredWidth = nil
+                table.rows[row].cells[cell].preferredFraction = nil
                 table.rows[row].cells[cell].preservedPropertiesXML = table.rows[row].cells[cell].preservedPropertiesXML
                     .flatMap { patchCell($0) { tcPr in tcPr.children(named: "tcW").forEach(tcPr.removeChild) } }
             }

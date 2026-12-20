@@ -658,6 +658,17 @@ test("retains both Word picture sources and skips unreadable SVG extensions", ()
   assert.equal(call("media", { id: first.id }).result.mime, "image/png");
 });
 
+test("distinguishes automatic and fixed tables with a percentage cell width", () => {
+  const name = "AutoColumns.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const [automatic, fixed] = render().blocks;
+  assert.equal(automatic.autoFit, true);
+  assert.equal(fixed.autoFit, false);
+  assert.deepEqual(fixed.w, [60, 180]);
+  assert.deepEqual(automatic.w, fixed.w);
+});
+
 test("keeps spaced cell borders independent and honors zero row spacing", () => {
   const name = "CellSpacing.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

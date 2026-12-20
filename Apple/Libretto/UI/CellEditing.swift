@@ -104,7 +104,7 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
     private func cell(at point: CGPoint) -> (table: Table, position: CellPosition, frame: CGRect)? {
         guard let (attachment, table, rect) = tableRow(at: point),
               let rowIndex = table.rows.firstIndex(where: { $0.id == attachment.rowID }) else { return nil }
-        let widths = TableRenderer.columnWidths(table, availableWidth: context.contentWidth)
+        let widths = TableRenderer.columnWidths(table, context: context)
         let x = point.x - rect.minX
         let row = table.rows[rowIndex]
         let starts = TableEditing.gridStarts(of: row)
@@ -195,7 +195,7 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
         }
         guard let rowRect, let index = TableEditing.cellIndex(in: table.rows[session.position.row], coveringColumn: session.position.column)
         else { return }
-        let widths = TableRenderer.columnWidths(table, availableWidth: context.contentWidth)
+        let widths = TableRenderer.columnWidths(table, context: context)
         let start = widths.prefix(session.position.column).reduce(0, +)
         let width = widths.dropFirst(session.position.column).prefix(max(1, table.rows[session.position.row].cells[index].gridSpan))
             .reduce(0, +)
