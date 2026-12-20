@@ -196,6 +196,10 @@ final class Bridge {
         case "fillForm":
             guard let id = r["id"] as? String, let value = r["value"] as? String,
                   session.fillForm(id, value: value) else { throw Failure(message: WordFormField.invalid) }
+        case "structure":
+            guard let id = r["id"] as? String, session.resolveStructure(id, accept: r["accept"] as? Bool ?? true) else {
+                throw Failure(message: String(localized: "Review.Section.Changes", bundle: .engine))
+            }
         case "revisions":
             session.acceptAllRevisions(r["accept"] as? Bool ?? true)
         case "revision":
@@ -425,6 +429,7 @@ final class Bridge {
             },
             "trackRevisions": document.trackRevisions,
             "hasRevisions": document.hasRevisions,
+            "structure": document.structuralChanges.map { ["id": $0.id, "label": $0.label] },
             "wordCount": document.wordCount,
             "paragraphStyles": document.styles.offeredParagraphStyles(using: used).map { ["id": $0.id, "name": $0.name] },
             "defaultStyle": document.styles.defaultParagraphStyleID ?? "",

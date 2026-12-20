@@ -711,6 +711,9 @@ public sealed partial class PageView
         if (paragraph != null) MoveTo(new Position(paragraph, Math.Clamp(offset, 0, paragraph.Length)), false);
     }
 
+    public Task ResolveStructure(string id, bool accept) =>
+        Command("structure", new JsonObject { ["id"] = id, ["accept"] = accept }, selection: false);
+
     public Task StopProtection() => Command("stopProtection", new JsonObject(), selection: false);
 
     public Task FillForm(string id, string value) => Command("fillForm", new JsonObject { ["id"] = id, ["value"] = value }, selection: false);

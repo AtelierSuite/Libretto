@@ -679,6 +679,8 @@ private final class PageInspector: InspectorPane {
 private final class ReviewInspector: InspectorPane {
     private let restriction = NSTextField(wrappingLabelWithString: "")
     private let stopButton = NSButton()
+    private let structure = NSStackView()
+    private var shownChanges: [StructuralChange] = []
     private let marks = NSPopUpButton()
     private let markName = NSTextField()
     private lazy var addMark = NSButton(title: BookmarkAnchors.add, target: self, action: #selector(addBookmark))
@@ -716,12 +718,15 @@ private final class ReviewInspector: InspectorPane {
         author.stringValue = UserDefaults.standard.string(forKey: Reviewer.nameKey) ?? ""
         author.target = self
         author.action = #selector(authorChanged)
+        structure.orientation = .vertical
+        structure.alignment = .leading
+        structure.isHidden = true
         comments.orientation = .vertical
         comments.alignment = .leading
         comments.spacing = 8
         empty.textColor = .secondaryLabelColor
         addSection(String(localized: "Review.Section.Changes"), [
-            tracking,
+            tracking, structure,
             buttons([
                 button(String(localized: "Review.Accept"), #selector(DocumentTextView.acceptChange(_:))),
                 button(String(localized: "Review.Reject"), #selector(DocumentTextView.rejectChange(_:))),
@@ -770,6 +775,26 @@ private final class ReviewInspector: InspectorPane {
         restriction.stringValue = protection?.label ?? ""
         stopButton.isHidden = protection?.requiresPassword != false
         stopButton.title = protection?.action ?? ""
+        let changes = editor.document.structuralChanges
+        if changes != shownChanges {
+            shownChanges = changes
+            structure.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            structure.isHidden = changes.isEmpty
+            for change in changes {
+                structure.addArrangedSubview(NSTextField(wrappingLabelWithString: change.label))
+                let choices = [true, false].map { accept in
+                    let title = accept ? String(localized: "Review.Accept") : String(localized: "Review.Reject")
+                    let choice = NSButton(title: title, target: self, action: #selector(resolveStructure(_:)))
+                    choice.identifier = NSUserInterfaceItemIdentifier(change.id)
+                    choice.tag = accept ? 1 : 0
+                    return choice
+                }
+                structure.addArrangedSubview(buttons(choices))
+            }
+        }
+        for row in structure.arrangedSubviews {
+            for case let button as NSButton in row.subviews { button.isEnabled = protection == nil }
+        }
         let names = BookmarkAnchors.names(in: editor.document.body).filter { !BookmarkAnchors.isHidden($0) }
         if names != marks.itemTitles {
             let selected = marks.titleOfSelectedItem
@@ -810,6 +835,13 @@ private final class ReviewInspector: InspectorPane {
             card.widthAnchor.constraint(equalTo: comments.widthAnchor).isActive = true
         }
         comments.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+    }
+
+    @objc private func resolveStructure(_ sender: NSButton) {
+        guard let editor, let id = sender.identifier?.rawValue else { return }
+        editor.flush()
+        guard editor.document.resolveStructure(id, accept: sender.tag == 1) else { return }
+        editor.commitDocument(scope: .review)
     }
 
     @objc private func chooseBookmark() { markName.stringValue = marks.titleOfSelectedItem ?? "" }

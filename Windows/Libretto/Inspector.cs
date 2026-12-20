@@ -288,6 +288,18 @@ public sealed class Inspector : Grid
                 formFields.Children.Add(stop);
             }
         }
+        if (info.TryGetProperty("structure", out var changes))
+        {
+            foreach (var change in changes.EnumerateArray())
+            {
+                var key = change.GetProperty("id").GetString() ?? "";
+                var accept = new Button { Content = Loc.T("Structure.Accept"), IsEnabled = string.IsNullOrEmpty(protection.GetString()) };
+                var reject = new Button { Content = Loc.T("Structure.Reject"), IsEnabled = accept.IsEnabled };
+                accept.Click += async (_, _) => await view.ResolveStructure(key, true);
+                reject.Click += async (_, _) => await view.ResolveStructure(key, false);
+                formFields.Children.Add(Section(change.GetProperty("label").GetString() ?? "", Line(accept, reject)));
+            }
+        }
         if (info.TryGetProperty("bookmarks", out var bookmarks))
         {
             var editable = string.IsNullOrEmpty(protection.GetString());

@@ -11,6 +11,15 @@ struct ReviewPanel: View {
     private var controller: DocumentTextController? { state.controller }
     private var hasChanges: Bool { document.hasRevisions }
 
+    private func resolve(_ change: StructuralChange, accept: Bool) {
+        guard let controller else { return }
+        controller.flush()
+        guard controller.document.resolveStructure(change.id, accept: accept) else { return }
+        state.pendingScope = .review
+        controller.render()
+        controller.onChange?(controller.document)
+    }
+
     private func answer(_ field: WordFormField) -> some View {
         FormAnswer(field: field) { value in
             guard let controller else { return false }
@@ -70,7 +79,7 @@ struct ReviewPanel: View {
                 HStack {
                     Button("Review.Previous", systemImage: "chevron.up") { controller?.selectChange(forward: false) }
                     Spacer()
-                    Text(String(format: String(localized: "Review.Count"), controller?.changeCount ?? 0))
+                    Text(String(format: String(localized: "Review.Count"), (controller?.changeCount ?? 0) + document.structuralChanges.count))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                     Spacer()
@@ -86,6 +95,18 @@ struct ReviewPanel: View {
                         .disabled(!state.isOnChange)
                 }
                 .buttonStyle(.borderless)
+                ForEach(document.structuralChanges) { change in
+                    VStack(alignment: .leading) {
+                        Text(change.label)
+                        HStack {
+                            Button("Review.Accept") { resolve(change, accept: true) }
+                            Spacer()
+                            Button("Review.Reject") { resolve(change, accept: false) }
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(document.protection != nil)
+                    }
+                }
             } header: {
                 Text("Review.Section.Changes")
             }

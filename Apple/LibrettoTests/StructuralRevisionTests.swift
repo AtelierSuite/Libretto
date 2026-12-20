@@ -35,6 +35,20 @@ struct StructuralRevisionTests {
     </w:tbl>
     """
 
+    @Test func resolveOneChange() throws {
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: table))
+        #expect(document.structuralChanges.count == 5)
+        let change = try #require(document.structuralChanges.first { $0.id.hasPrefix("grid/") })
+        #expect(document.resolveStructure(change.id, accept: false) == true)
+        #expect(document.resolveStructure(change.id, accept: false) == false)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(saved.structuralChanges.count == 4)
+        guard case .table(let result) = saved.body.first else { Issue.record("Missing table"); return }
+        #expect(result.gridColumns == [3000])
+        #expect(result.preferredWidth == 200)
+        #expect(result.rows[0].cells[0].shadingHex == "FF0000")
+    }
+
     @Test(arguments: [true, false])
     func tableChanges(accept: Bool) throws {
         var document = try DOCXReader.document(fromParts: Fixtures.parts(body: table))

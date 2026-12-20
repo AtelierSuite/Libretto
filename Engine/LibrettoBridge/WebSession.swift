@@ -1186,6 +1186,15 @@ final class WebSession {
         return true
     }
 
+    func resolveStructure(_ id: String, accept: Bool) -> Bool {
+        var updated = document
+        guard updated.resolveStructure(id, accept: accept) else { return false }
+        recordUndo()
+        document = updated
+        changed()
+        return true
+    }
+
     func acceptAllRevisions(_ accept: Bool) {
         recordUndo()
         document.resolveRevisions(accept: accept)

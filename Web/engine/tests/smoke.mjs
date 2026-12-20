@@ -369,6 +369,23 @@ test("anchors bookmarks at selections and carets across edits and reopen", () =>
   assert.deepEqual(texts(), ["ABCDEFBCD"]);
 });
 
+test("resolves a tracked grid independently and undoes it", () => {
+  const name = "Revisions.docx";
+  const input = new Uint8Array(readFileSync(new URL(name, import.meta.url)));
+  const info = call("open", { name }, input).result;
+  assert.equal(info.structure.length, 5);
+  const grid = info.structure.find((item) => item.id.startsWith("grid/"));
+  call("structure", { id: grid.id, accept: false });
+  assert.equal(call("info").result.structure.length, 4);
+  call("undo");
+  assert.equal(call("info").result.structure.length, 5);
+  call("redo");
+  call("revisions", { accept: true });
+  const saved = call("open", { name }, call("save", { keep: true }).payload).result;
+  assert.equal(saved.hasRevisions, false);
+  assert.deepEqual(saved.structure, []);
+});
+
 test("reports a malformed request rather than trapping", () => {
   const { response } = engine.call({ cmd: "nonsense" });
   assert.equal(response.ok, false);
