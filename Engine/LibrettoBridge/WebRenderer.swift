@@ -24,11 +24,13 @@ struct WebRenderer {
     /// The pictures the document shows, by relationship ID.
     private(set) var pictures: Set<String> = []
     private var counter: ListCounter
+    private let noteSeries: NoteNumbering.PageSeries
     private let noteNumbers: [String: String]
 
     init(document: WordDocument) {
         self.document = document
         counter = ListCounter(styles: document.styles, numbering: document.numbering)
+        noteSeries = NoteNumbering.pageSeries(in: document)
         noteNumbers = NoteNumbering.numbers(in: document)
     }
 
@@ -38,6 +40,7 @@ struct WebRenderer {
         let defaults = defaults()
         return [
             "blocks": blocks,
+            "noteSeries": noteSeries.labels,
             "runStyles": runStyles,
             "sections": sections(),
             "evenAndOdd": document.evenAndOddHeaders,
@@ -124,7 +127,8 @@ struct WebRenderer {
             case .image(let image):
                 run["k"] = "img"
                 run.merge(picture(image)) { _, new in new }
-            case .note:
+            case .note(let note):
+                run["group"] = noteSeries.group["\(note.kind.rawValue):\(note.id)"]
                 run["k"] = "tok"
                 run["note"] = true
                 run["t"] = Self.display(of: inline, noteNumbers: noteNumbers)

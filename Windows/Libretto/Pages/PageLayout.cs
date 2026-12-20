@@ -81,7 +81,50 @@ sealed class PageLayout
         this.doc = doc;
         this.device = device;
         if (doc.IsCode) LayoutCode(codeWidth);
-        else LayoutPages();
+        else
+        {
+            LayoutPages();
+            for (int pass = 0; pass < 3 && doc.NoteSeries.Count > 0 && RenumberNotes(); pass++)
+            {
+                Pages.Clear();
+                Placed.Clear();
+                section = 0;
+                numberedSection = numberedPage = -1;
+                LayoutPages();
+            }
+        }
+    }
+
+    bool RenumberNotes()
+    {
+        var changes = new List<(Paragraph Paragraph, Run Run, string Label)>();
+        var seen = new HashSet<Run>();
+        foreach (var current in Pages)
+        {
+            var counters = new Dictionary<string, int>();
+            foreach (var placement in current.Placements)
+            {
+                var paragraph = placement.Box.Paragraph;
+                int offset = 0;
+                foreach (var run in paragraph.Runs)
+                {
+                    int start = offset;
+                    offset += run.Length;
+                    if (run.Kind != RunKind.Token || run.NoteGroup is not string group || !doc.NoteSeries.TryGetValue(group, out var labels)) continue;
+                    int line = placement.Box.LineOf(start);
+                    if (line < placement.FirstLine || line >= placement.FirstLine + placement.LineCount || !seen.Add(run)) continue;
+                    int index = counters.GetValueOrDefault(group);
+                    counters[group] = index + 1;
+                    if (index < labels.Length && run.Text != labels[index]) changes.Add((paragraph, run, labels[index]));
+                }
+            }
+        }
+        foreach (var (paragraph, run, label) in changes)
+        {
+            run.Text = run.TokenText = label;
+            paragraph.Box = null;
+        }
+        return changes.Count > 0;
     }
 
     Section SectionAt(int index) => doc.Sections.Count == 0 ? new Section() : doc.Sections[Math.Min(index, doc.Sections.Count - 1)];

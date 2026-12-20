@@ -29,7 +29,7 @@ public final class PrintedPages {
     private let headers: HeaderFooterRenderer
 
     public init(document: WordDocument) {
-        let context = RenderContext(document: document, scheme: .light, images: ImageStore())
+        var context = RenderContext(document: document, scheme: .light, images: ImageStore())
         let rendered = DocumentRenderer.render(document.body, context: context, finalSection: document.pageSetup)
         headers = HeaderFooterRenderer(context: context)
 
@@ -41,12 +41,11 @@ public final class PrintedPages {
         // A page's floating pictures may sit in its margins, or cover it, past what its text is clipped to.
         layoutManager.drawsFloatsWithText = false
         layoutManager.styles = document.styles
-        layoutManager.footnotes = NoteLayout.notes(in: storage, document: document, context: context)
-        layoutManager.sections = SectionLayout.spans(in: storage, final: document.pageSetup)
         container = PageTextContainer()
         layoutManager.addTextContainer(container)
         storage.addLayoutManager(layoutManager)
-        let pages = layoutManager.layOutPages(in: container, startingWith: 4)
+        let pages = NoteLayout.paginate(storage, document: document, context: &context,
+                                        manager: layoutManager, container: container, estimate: 4)
         // The pages as they settled, each section's at its own size.
         let geometry = layoutManager.geometry
         texts = WordDocumentHeaderFooter(

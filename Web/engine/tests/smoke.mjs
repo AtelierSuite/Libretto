@@ -1,3 +1,4 @@
+import { PageEditor } from "../../app/pages.js";
 // Smoke tests for the WebAssembly engine, run with Node's built-ins only:
 //
 //   node Web/engine/tests/smoke.mjs [file.docx|file.md|file.pages|file.txt ...]
@@ -514,6 +515,24 @@ test("updates nested field instructions and displays only the outer result", () 
   assert.deepEqual(texts(), ["Page two"]);
   refresh(3);
   assert.deepEqual(texts(), ["Other"]);
+});
+
+test("restarts note references by page and preserves them through a paragraph edit", () => {
+  const name = "Notes.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const doc = render();
+  const marks = doc.blocks.map((block, i) => ({
+    textContent: block.r[1].t, dataset: { noteGroup: block.r[1].group },
+    getBoundingClientRect: () => ({ top: [50, 80, 1250][i] * 1.5 }),
+  }));
+  const view = { doc, zoom: 1.5, flow: { querySelectorAll: () => marks }, column: { getBoundingClientRect: () => ({ top: 0 }) } };
+  assert.equal(PageEditor.prototype.renumberNotes.call(view, [{ top: 0 }, { top: 1200 }]), true);
+  assert.deepEqual(marks.map(mark => mark.textContent), ["IV", "V", "IV"]);
+  const blocks = doc.blocks.map(({ id }) => ({ id }));
+  blocks[2] = { k: "p", id: blocks[2].id, r: [{ t: "Revised" }, { k: "tok", r: doc.blocks[2].r[1].r, t: "IV" }] };
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.equal(render().blocks[2].r[1].note, true);
 });
 
 test("exposes running heading references without replacing the Word field", () => {

@@ -110,10 +110,9 @@ final class PageEditor: NSObject, NSTextViewDelegate {
     }
 
     func relayout() {
+        pageCount = NoteLayout.paginate(storage, document: document, context: &context,
+                                        manager: layoutManager, container: container, estimate: pageCount)
         refreshCommentRanges()
-        layoutManager.footnotes = NoteLayout.notes(in: storage, document: document, context: context)
-        layoutManager.sections = SectionLayout.spans(in: storage, final: document.pageSetup)
-        pageCount = layoutManager.layOutPages(in: container, startingWith: pageCount)
         canvas.update(
             geometry: geometry, pages: pageCount,
             texts: WordDocumentHeaderFooter(

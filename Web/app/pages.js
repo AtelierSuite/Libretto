@@ -254,6 +254,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         break;
       case "tok":
         element = document.createElement("span");
+        if (run.note && run.group) element.dataset.noteGroup = run.group;
         element.className = run.note ? "pages__field pages__note" : run.eq ? "pages__field pages__equation" : "pages__field";
         element.contentEditable = "false";
         if (run.pc) {
@@ -464,7 +465,28 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.paginateFrame = requestAnimationFrame(() => this.layoutPages());
   }
 
-  layoutPages() {
+  renumberNotes(pages) {
+    if (!this.doc.noteSeries || !Object.keys(this.doc.noteSeries).length) return false;
+    const counters = new Map();
+    let changed = false;
+    const top = this.column.getBoundingClientRect().top;
+    for (const mark of this.flow.querySelectorAll("[data-note-group]")) {
+      const group = mark.dataset.noteGroup;
+      const y = (mark.getBoundingClientRect().top - top) / this.zoom;
+      const page = pages.findLastIndex(page => page.top <= y);
+      const key = `${page}:${group}`;
+      const index = counters.get(key) ?? 0;
+      counters.set(key, index + 1);
+      const label = this.doc.noteSeries[group]?.[index];
+      if (label !== undefined && mark.textContent !== label) {
+        mark.textContent = label;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  layoutPages(notePass = 0) {
     const doc = this.doc;
     if (!doc) return;
     const sections = doc.sections.map((section) => ({
@@ -620,6 +642,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.sizer.style.width = `${widest * this.zoom}px`;
     this.sizer.style.height = `${height * this.zoom}px`;
     this.column.style.transform = this.zoom === 1 ? "" : `scale(${this.zoom})`;
+    if (notePass < 3 && this.renumberNotes(pages)) return this.layoutPages(notePass + 1);
     if (sections.some((setup) => setup.ln)) this.numberLines(blocks, pages, sections);
     this.drawPages(pages, sections, widest, headings);
     this.pageCount = pages.length;

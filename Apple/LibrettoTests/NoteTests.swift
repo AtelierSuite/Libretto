@@ -132,3 +132,25 @@ struct NoteTests {
         #expect(controller.textView.text == "A Bi")
     }
 }
+
+extension NoteTests {
+    @Test func restartOnEachPage() throws {
+        let body = """
+            <w:p><w:r><w:t>First</w:t><w:footnoteReference w:id="1"/></w:r></w:p>
+            <w:p><w:r><w:t>Second</w:t><w:footnoteReference w:id="2"/></w:r></w:p>
+            <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Third</w:t><w:footnoteReference w:id="3"/></w:r></w:p>
+            """
+        let settings = "<w:footnotePr><w:numFmt w:val=\"upperRoman\"/><w:numStart w:val=\"4\"/><w:numRestart w:val=\"eachPage\"/></w:footnotePr>"
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body, settings: settings))
+        document.notes = (1...3).map { Note(kind: .footnote, id: String($0), text: "Source \($0)") }
+        let controller = DocumentTextController(document: document, scheme: .light)
+        #expect(controller.pageCount == 2)
+        #expect(controller.textView.text == "FirstIV\nSecondV\nThirdIV")
+        #expect(controller.layoutManager.notesByPage[1]?.first?.string == "IV Source 3")
+        #expect(controller.context.noteNumbers["footnote:3"] == "IV")
+        controller.flush()
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: controller.document))
+        #expect(NoteNumbering.references(in: reopened.body).map(\.id) == ["1", "2", "3"])
+        #expect(PrintedPages(document: reopened).count == 2)
+    }
+}

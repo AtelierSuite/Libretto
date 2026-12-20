@@ -332,7 +332,7 @@ public sealed class Run
     public bool LinkChanged;
     public Picture? Picture;
     /// The token's text as the engine drew it, by which it knows it untouched.
-    public string? TokenText;
+    public string? TokenText, NoteGroup;
     /// Typed by the input method and not yet settled.
     public bool Composing;
 
@@ -342,7 +342,7 @@ public sealed class Run
     {
         Reference = Reference, Markers = null, Style = Style, Kind = Kind, Text = Text, Patch = (JsonObject?)Patch?.DeepClone(),
         Link = Link, Revision = Revision, RevisionAuthor = RevisionAuthor, Track = Track, LinkChanged = LinkChanged, Picture = Picture,
-        TokenText = TokenText,
+        TokenText = TokenText, NoteGroup = NoteGroup,
     };
 
     public JsonObject Json()
@@ -727,6 +727,7 @@ public sealed class DocModel
 {
     public List<Block> Blocks = new();
     public List<RunLook> Looks = new();
+    public Dictionary<string, string[]> NoteSeries = new();
     public List<Section> Sections = new();
     public bool EvenAndOdd;
     public ParagraphLook DefaultParagraph = new();
@@ -738,6 +739,9 @@ public sealed class DocModel
     public static DocModel Parse(JsonElement e)
     {
         var doc = new DocModel();
+        if (e.TryGetProperty("noteSeries", out var series))
+            foreach (var group in series.EnumerateObject())
+                doc.NoteSeries[group.Name] = group.Value.EnumerateArray().Select(label => label.GetString() ?? "").ToArray();
         foreach (var look in e.GetProperty("runStyles").EnumerateArray()) doc.Looks.Add(RunLook.Parse(look));
         foreach (var section in e.GetProperty("sections").EnumerateArray()) doc.Sections.Add(Section.Parse(section));
         doc.EvenAndOdd = e.TryGetProperty("evenAndOdd", out var even) && even.ValueKind == JsonValueKind.True;
@@ -842,6 +846,7 @@ public sealed class DocModel
             if (run.Kind == RunKind.Token)
             {
                 run.TokenText = run.Text;
+                if (r.TryGetProperty("group", out var group)) run.NoteGroup = group.GetString();
             }
             if (run.Kind == RunKind.Image)
             {

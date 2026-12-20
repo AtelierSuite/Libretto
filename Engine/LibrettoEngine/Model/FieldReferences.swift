@@ -5,7 +5,15 @@ extension FieldEnvironment {
         properties = document.fieldProperties
         wordCount = document.wordCount
         characterCount = document.characterCount
-        let notes = NoteNumbering.numbers(in: document)
+        var notePages: [String: Int] = [:]
+        if !NoteNumbering.pageSeries(in: document).group.isEmpty {
+            for paragraph in document.allParagraphs {
+                for note in NoteNumbering.references(in: [.paragraph(paragraph)]) {
+                    notePages["\(note.kind.rawValue):\(note.id)"] = pageOfParagraph(paragraph.id)
+                }
+            }
+        }
+        let notes = NoteNumbering.numbers(in: document, pages: notePages)
         var counter = ListCounter(styles: document.styles, numbering: document.numbering)
         var open: [String: String] = [:]
         var markPages: [String: Int] = [:]

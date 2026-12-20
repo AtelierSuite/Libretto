@@ -2286,9 +2286,29 @@ public enum NoteNumbering: Sendable {
         }
     }
 
-    /// Each reference's number, by `kind:id`, in the document's formats.
-    public static func numbers(in document: WordDocument) -> [String: String] {
+    public struct PageSeries {
+        public var group: [String: String] = [:]
+        public var labels: [String: [String]] = [:]
+    }
+
+    public static func pageSeries(in document: WordDocument) -> PageSeries {
+        var series = PageSeries()
+        guard document.noteSettings.values.contains(where: { $0.restart == "eachPage" }) || document.body.contains(where: {
+            if case .paragraph(let p) = $0 { return p.section?.noteSettings.values.contains { $0.restart == "eachPage" } == true }
+            return false
+        }) else { return series }
+        _ = numbers(in: document, series: &series)
+        return series
+    }
+
+    public static func numbers(in document: WordDocument, pages: [String: Int] = [:]) -> [String: String] {
+        var series = PageSeries()
+        return numbers(in: document, pages: pages, series: &series)
+    }
+
+    private static func numbers(in document: WordDocument, pages: [String: Int] = [:], series: inout PageSeries) -> [String: String] {
         var counts: [NoteKind: Int] = [:]
+        var previous: [NoteKind: Int] = [:]
         var result: [String: String] = [:]
         var pending: [NoteReference] = []
         func finish(_ section: PageSetup) {
@@ -2299,7 +2319,16 @@ public enum NoteNumbering: Sendable {
                 for reference in pending where reference.kind == kind {
                     let key = "\(kind.rawValue):\(reference.id)"
                     guard result[key] == nil else { continue }
-                    let value = counts[kind] ?? local?.start ?? defaults?.start ?? 1
+                    let start = local?.start ?? defaults?.start ?? 1
+                    if (local?.restart ?? defaults?.restart) == "eachPage" {
+                        let group = "\(kind.rawValue)/\(start)/\(format)"
+                        series.group[key] = group
+                        let offset = series.labels[group]?.count ?? 0
+                        series.labels[group, default: []].append(ListCounter.format(start + offset, as: format))
+                        if let page = pages[key], previous[kind] != page { counts[kind] = nil }
+                    }
+                    previous[kind] = pages[key]
+                    let value = counts[kind] ?? start
                     result[key] = ListCounter.format(value, as: format)
                     counts[kind] = value + 1
                 }

@@ -10,7 +10,7 @@ struct NotesPanel: View {
 
     private var controller: DocumentTextController? { state.controller }
 
-    private var numbers: [String: String] { NoteNumbering.numbers(in: document) }
+    private var numbers: [String: String] { controller?.context.noteNumbers ?? NoteNumbering.numbers(in: document) }
 
     /// The notes of a kind, in the order the text refers to them.
     private func notes(_ kind: NoteKind) -> [Note] {

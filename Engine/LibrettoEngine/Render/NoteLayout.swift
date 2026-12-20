@@ -8,6 +8,43 @@ import AppKit
 /// Footnotes and endnotes as the page layout sets them: each footnote at
 /// the foot of the page its reference is on, the endnotes at the end.
 public enum NoteLayout: Sendable {
+    public static func paginate(
+        _ storage: NSTextStorage, document: WordDocument, context: inout RenderContext,
+        manager: PageLayoutManager, container: NSTextContainer, estimate: Int
+    ) -> Int {
+        let series = NoteNumbering.pageSeries(in: document)
+        var count = estimate
+        for pass in 0...3 {
+            manager.footnotes = notes(in: storage, document: document, context: context)
+            manager.sections = SectionLayout.spans(in: storage, final: document.pageSetup)
+            count = manager.layOutPages(in: container, startingWith: count)
+            guard pass < 3, !series.group.isEmpty else { break }
+            var pages: [String: Int] = [:]
+            var locations: [(NSRange, InlineBox, String)] = []
+            storage.enumerateAttribute(.librettoToken, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+                guard let box = value as? InlineBox, case .note(let reference) = box.inline.content else { return }
+                let key = "\(reference.kind.rawValue):\(reference.id)"
+                let glyph = manager.glyphIndexForCharacter(at: range.location)
+                guard glyph < manager.numberOfGlyphs else { return }
+                let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                pages[key] = manager.geometry.page(containing: line.midY)
+                locations.append((range, box, key))
+            }
+            let numbers = NoteNumbering.numbers(in: document, pages: pages)
+            guard numbers != context.noteNumbers else { break }
+            context.noteNumbers = numbers
+            storage.beginEditing()
+            for (range, box, key) in locations.reversed() {
+                guard let number = numbers[key], box.display != number else { continue }
+                var attributes = storage.attributes(at: range.location, effectiveRange: nil)
+                attributes[.librettoToken] = InlineBox(box.inline, display: number)
+                storage.replaceCharacters(in: range, with: NSAttributedString(string: number, attributes: attributes))
+            }
+            storage.endEditing()
+        }
+        return count
+    }
+
     public static func notes(
         in text: NSAttributedString, document: WordDocument, context: RenderContext
     ) -> [(location: Int, text: NSAttributedString)] {

@@ -338,7 +338,9 @@ final class WebSession {
                         inlines += Self.textInlines(text, like: template)
                         break
                     }
-                    if text == WebRenderer.display(of: reference, noteNumbers: [:]) || run["same"] as? Bool == true {
+                    if case .note = reference.content {
+                        inlines.append(reference)
+                    } else if text == WebRenderer.display(of: reference, noteNumbers: [:]) || run["same"] as? Bool == true {
                         inlines.append(reference)
                     } else if !text.isEmpty {
                         // Edited: what it was is gone, and what is left is plain text.
