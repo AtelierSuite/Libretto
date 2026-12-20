@@ -453,6 +453,37 @@ struct PictureTests {
 }
 
 extension PictureTests {
+    @Test func vectorAndRasterFallback() throws {
+        let (controller, latest) = makeController()
+        controller.textView.selectedRange = NSRange(location: 0, length: 0)
+        controller.insertImage(png(width: 80, height: 40))
+        var parts = try Fixtures.written(try #require(latest()))
+        let xml = Fixtures.text(parts, "word/document.xml")
+        let blip = try #require(xml.firstMatch(of: /<a:blip [^>]*?\/>/))
+        let extended = String(blip.0.dropLast(2)) + """
+            ><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">
+            <asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="Vector"/>
+            </a:ext></a:extLst></a:blip>
+            """
+        parts["word/document.xml"] = Data(xml.replacingOccurrences(of: String(blip.0), with: extended).utf8)
+        let path = "word/_rels/document.xml.rels"
+        parts[path] = Data(Fixtures.text(parts, path).replacingOccurrences(of: "</Relationships>", with: """
+            <Relationship Id="Vector" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/Vector.svg"/>
+            </Relationships>
+            """).utf8)
+        for valid in [true, false] {
+            parts["word/media/Vector.svg"] = Data((valid ? ##"<svg xmlns="http://www.w3.org/2000/svg" width="63" height="27" viewBox="0 0 63 27"><rect width="63" height="27" fill="#ec4321"/></svg>"## : "<svg").utf8)
+            let document = try DOCXReader.document(fromParts: parts)
+            guard case .image(let picture)? = document.allParagraphs.first?.inlines.first?.content else {
+                Issue.record("Expected embedded picture")
+                return
+            }
+            #expect(picture.svgRelationshipID == (valid ? "Vector" : nil))
+            let image = try #require(ImageStore().image(for: picture, in: document.package))
+            #expect(image.size == (valid ? CGSize(width: 63, height: 27) : CGSize(width: 80, height: 40)))
+        }
+    }
+
     @Test func drawingOrderAndOverlap() throws {
         let (controller, latest) = makeController()
         controller.textView.selectedRange = NSRange(location: 0, length: 0)

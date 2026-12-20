@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Libretto.Engine;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Geometry;
+using Microsoft.Graphics.Canvas.Svg;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Input;
@@ -39,7 +40,7 @@ public sealed partial class PageView : Grid
     readonly TextPainter painter = new();
     readonly DispatcherTimer blink = new() { Interval = TimeSpan.FromMilliseconds(530) };
     readonly DispatcherTimer syncTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
-    readonly Dictionary<string, CanvasBitmap?> pictures = new();
+    readonly Dictionary<(string Id, string? Svg), CanvasBitmap?> pictures = new();
 
     DocModel? doc;
     public IReadOnlyList<string> FontChanges { get; private set; } = Array.Empty<string>();
@@ -533,9 +534,10 @@ public sealed partial class PageView : Grid
     CanvasBitmap? PictureFor(Picture picture)
     {
         if (picture.Id == null) return null;
-        if (pictures.TryGetValue(picture.Id, out var bitmap)) return bitmap;
-        pictures[picture.Id] = null;
-        loading[picture.Id] = LoadPicture(picture.Id);
+        var key = (picture.Id, picture.SvgId);
+        if (pictures.TryGetValue(key, out var bitmap)) return bitmap;
+        pictures[key] = null;
+        loading[key] = LoadPicture(key, picture);
         return null;
     }
 
@@ -543,26 +545,51 @@ public sealed partial class PageView : Grid
     public async Task LoadPictures()
     {
         if (doc == null) return;
-        foreach (var id in doc.Flatten().SelectMany(paragraph => paragraph.Runs).Select(run => run.Picture?.Id).Distinct())
-        {
-            if (id == null || pictures.ContainsKey(id)) continue;
-            pictures[id] = null;
-            loading[id] = LoadPicture(id);
-        }
+        foreach (var run in doc.Flatten().SelectMany(paragraph => paragraph.Runs))
+            if (run.Picture is Picture picture) PictureFor(picture);
         await Task.WhenAll(loading.Values.ToArray());
         loading.Clear();
     }
 
-    readonly Dictionary<string, Task> loading = new();
+    readonly Dictionary<(string Id, string? Svg), Task> loading = new();
 
-    async Task LoadPicture(string id)
+    async Task LoadPicture((string Id, string? Svg) key, Picture picture)
     {
-        var result = await engine.Call("media", new JsonObject { ["id"] = id });
+        var device = CanvasDevice.GetSharedDevice();
+        if (key.Svg is string vector && CanvasSvgDocument.IsSupported(device))
+        {
+            CanvasRenderTarget? target = null;
+            try
+            {
+                var source = await engine.Call("media", new JsonObject { ["id"] = vector });
+                if (source.Ok && source.Payload != null)
+                {
+                    using var stream = new MemoryStream(source.Payload).AsRandomAccessStream();
+                    using var svg = await CanvasSvgDocument.LoadAsync(device, stream);
+                    float width = Math.Clamp((float)picture.Width * PX, 1, 2048);
+                    float height = Math.Clamp((float)picture.Height * PX, 1, 2048);
+                    target = new CanvasRenderTarget(device, width, height, 192);
+                    using (var session = target.CreateDrawingSession())
+                    {
+                        session.Clear(Color.FromArgb(0, 0, 0, 0));
+                        session.DrawSvg(svg, new Size(width, height));
+                    }
+                    pictures[key] = target;
+                    canvas.Invalidate();
+                    return;
+                }
+            }
+            catch (Exception)
+            {
+                target?.Dispose();
+            }
+        }
+        var result = await engine.Call("media", new JsonObject { ["id"] = key.Id });
         if (!result.Ok || result.Payload == null) return;
         try
         {
             using var stream = new MemoryStream(result.Payload).AsRandomAccessStream();
-            pictures[id] = await CanvasBitmap.LoadAsync(CanvasDevice.GetSharedDevice(), stream);
+            pictures[key] = await CanvasBitmap.LoadAsync(device, stream);
             canvas.Invalidate();
         }
         catch

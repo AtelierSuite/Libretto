@@ -1,5 +1,8 @@
 #if canImport(UIKit) || canImport(AppKit)
 import SwiftUI
+#if canImport(SwiftDraw)
+import SwiftDraw
+#endif
 #if canImport(UIKit)
 import UIKit
 #else
@@ -59,7 +62,22 @@ public final class ImageStore: @unchecked Sendable {
         // Each part numbers its relationships for itself.
         let key = package.documentPath + "|" + id
         if let cached = images[key] { return cached }
-        guard let data = package.data(forRelationship: id), let image = PlatformImage(data: data) else { return nil }
+        guard let data = package.data(forRelationship: id) else { return nil }
+        #if canImport(SwiftDraw)
+        if package.relationships[id]?.target.lowercased().hasSuffix(".svg") == true {
+            guard data.count <= 16 * 1024 * 1024, let svg = SwiftDraw.SVG(data: data),
+                  svg.size.width.isFinite, svg.size.height.isFinite, svg.size.width > 0, svg.size.height > 0 else { return nil }
+            let scale = min(4, 4096 / max(svg.size.width, svg.size.height))
+            #if canImport(UIKit)
+            let rendered = svg.rasterize(scale: scale)
+            #else
+            let rendered = svg.rasterize(with: svg.size, scale: scale)
+            #endif
+            images[key] = rendered
+            return rendered
+        }
+        #endif
+        guard let image = PlatformImage(data: data) else { return nil }
         images[key] = image
         return image
     }
@@ -97,6 +115,11 @@ public final class ImageStore: @unchecked Sendable {
             images[key] = drawn
             lock.unlock()
             return drawn
+        }
+        var picture = picture
+        if let id = picture.svgRelationshipID, let vector = image(forRelationship: id, in: package),
+           vector.size.width > 0, vector.size.height > 0, picture.crop.isEmpty || vector.cgImage != nil {
+            picture.relationshipID = id
         }
         guard picture.rotation.truncatingRemainder(dividingBy: 360) != 0 || picture.flipsHorizontally || picture.flipsVertically else {
             return croppedImage(for: picture, in: package)

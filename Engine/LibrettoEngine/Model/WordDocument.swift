@@ -726,6 +726,7 @@ public enum InlineContent: Equatable, Sendable {
 
 /// A picture in the flow of text.
 public struct InlineImage: Equatable, Sendable {
+    public var svgRelationshipID: String?
     /// The relationship naming the image part.
     public var relationshipID: String
     /// Points.

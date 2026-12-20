@@ -324,6 +324,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     image.style.width = `${run.w}pt`;
     image.style.height = `${run.h}pt`;
     image.dataset.picture = run.id;
+    if (run.svg) image.dataset.svg = run.svg;
     if (run.order !== undefined) {
       image.style.position = "relative";
       image.dataset.pictureOrder = String(run.order);
@@ -350,7 +351,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (run.wrap && ["square", "tight", "through", "topAndBottom"].includes(run.wrap)) {
       image.classList.add(run.align === "right" ? "pages__picture--right" : run.align === "center" ? "pages__picture--centre" : "pages__picture--left");
     }
-    const url = this.pictures.get(run.id);
+    const url = this.pictures.get(run.svg ?? run.id);
     if (url) image.src = url;
     return image;
   }
@@ -358,23 +359,29 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   /** Asks the engine for the bytes of pictures not loaded yet, and shows them. */
   async loadPictures() {
     for (const image of this.flow.querySelectorAll("img[data-picture]:not([src])")) {
-      const id = image.dataset.picture;
-      let url = this.pictures.get(id);
-      if (!url) {
-        try {
-          const { result, payload } = await this.engine.call("media", { id });
-          if (!["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/svg+xml"].includes(result.mime)) {
-            image.classList.add("pages__picture--missing");
+      for (const id of new Set([image.dataset.svg, image.dataset.picture])) {
+        if (!id) continue;
+        let url = this.pictures.get(id);
+        if (!url) {
+          try {
+            const { result, payload } = await this.engine.call("media", { id });
+            if (!["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/svg+xml"].includes(result.mime)) continue;
+            url = URL.createObjectURL(new Blob([payload], { type: result.mime }));
+            if (result.mime === "image/svg+xml") {
+              const probe = new Image();
+              probe.src = url;
+              await probe.decode();
+            }
+            this.pictures.set(id, url);
+          } catch {
+            if (url) URL.revokeObjectURL(url);
             continue;
           }
-          url = URL.createObjectURL(new Blob([payload], { type: result.mime }));
-          this.pictures.set(id, url);
-        } catch {
-          image.classList.add("pages__picture--missing");
-          continue;
         }
+        image.src = url;
+        break;
       }
-      for (const same of this.flow.querySelectorAll(`img[data-picture="${CSS.escape(id)}"]`)) same.src = url;
+      if (!image.hasAttribute("src")) image.classList.add("pages__picture--missing");
     }
   }
 

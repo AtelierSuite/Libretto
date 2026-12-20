@@ -264,6 +264,10 @@ struct WebRenderer {
         } else {
             pictures.insert(image.relationshipID)
             output["id"] = image.relationshipID
+            if let vector = image.svgRelationshipID {
+                pictures.insert(vector)
+                output["svg"] = vector
+            }
             if !image.crop.isEmpty {
                 output["crop"] = [image.crop.left, image.crop.top, image.crop.right, image.crop.bottom]
             }

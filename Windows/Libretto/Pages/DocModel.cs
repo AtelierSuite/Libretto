@@ -70,6 +70,7 @@ public enum RunKind { Text, Tab, Break, Page, Column, Image, Token }
 
 public sealed class Picture
 {
+    public string? SvgId;
     public uint StackingOrder;
     public bool AllowsOverlap = true;
     public string? Id;
@@ -100,6 +101,7 @@ public sealed class Picture
         var picture = new Picture
         {
             Width = r.GetProperty("w").GetDouble(), Height = r.GetProperty("h").GetDouble(),
+            SvgId = r.TryGetProperty("svg", out var svg) ? svg.GetString() : null,
             Id = r.TryGetProperty("id", out var id) ? id.GetString() : null,
             Alt = r.TryGetProperty("alt", out var alt) ? alt.GetString() : null,
             Rotation = r.TryGetProperty("rot", out var angle) ? angle.GetSingle() : 0,

@@ -578,9 +578,13 @@ private final class ReadContext {
     private func image(from drawing: XMLElement) -> InlineImage? {
         guard let container = drawing.children.first(where: { $0.name == "inline" || $0.name == "anchor" }),
               firstDescendant(named: "txbx", in: container) == nil,
-              let blip = firstDescendant(named: "blip", in: container),
-              let id = blip.attribute("embed") ?? blip.attribute("link")
-                ?? firstDescendant(named: "svgBlip", in: blip)?.attribute("embed") else { return nil }
+              let blip = firstDescendant(named: "blip", in: container) else { return nil }
+        let vector = firstDescendant(named: "svgBlip", in: blip)?.attribute("embed").flatMap { id -> String? in
+            guard let data = drawings.part(data: id), data.count <= 16 * 1024 * 1024,
+                  let root = try? XMLLite.parse(data), root.name == "svg", !root.children.isEmpty else { return nil }
+            return id
+        }
+        guard let id = blip.attribute("embed") ?? blip.attribute("link") ?? vector else { return nil }
         let extent = container.firstChild(named: "extent")
         let width = Double(extent?.attribute("cx") ?? "") ?? 0
         let height = Double(extent?.attribute("cy") ?? "") ?? 0
@@ -589,6 +593,7 @@ private final class ReadContext {
             relationshipID: id, width: width / 12_700, height: height / 12_700,
             xml: serialize(drawing), isFloating: container.name == "anchor"
         )
+        image.svgRelationshipID = vector
         if let source = firstDescendant(named: "srcRect", in: container) {
             func fraction(_ name: String) -> Double { (Double(source.attribute(name) ?? "") ?? 0) / 100_000 }
             image.crop = ImageCrop(left: fraction("l"), top: fraction("t"), right: fraction("r"), bottom: fraction("b"))

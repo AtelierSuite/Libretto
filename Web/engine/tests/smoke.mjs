@@ -589,6 +589,20 @@ test("keeps the vertical alignment of each section", () => {
   assert.deepEqual(modes(), ["center", "bottom", "top", "center"]);
 });
 
+test("retains both Word picture sources and skips unreadable SVG extensions", () => {
+  const name = "Vector.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const pictures = () => render().blocks.flatMap(block => block.r ?? []).filter(run => run.k === "img");
+  assert.deepEqual(pictures().map(p => p.svg), ["Vector", undefined, undefined]);
+  const field = call("info").result.forms.find(field => field.id.endsWith("/alt"));
+  call("fillForm", { id: field.id, value: "Vector shape" });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const first = pictures()[0];
+  assert.equal(first.alt, "Vector shape");
+  assert.equal(call("media", { id: first.svg }).result.mime, "image/svg+xml");
+  assert.equal(call("media", { id: first.id }).result.mime, "image/png");
+});
+
 test("sizes anchored pictures from page and margin fractions", () => {
   const name = "Relative.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
