@@ -453,6 +453,8 @@ public enum DrawingWriter: Sendable {
 
     /// A shape's graphic, for a shape or text box inserted in Libretto.
     public static func shapeGraphic(_ shape: ShapeSpec) -> String {
+        let angle = shape.rotation.truncatingRemainder(dividingBy: 360)
+        let rotation = angle.isFinite && angle != 0 ? " rot=\"\(Int((angle * 60_000).rounded()))\"" : ""
         let fill = shape.fillHex.map { "<a:solidFill><a:srgbClr val=\"\($0)\"/></a:solidFill>" } ?? "<a:noFill/>"
         let line = shape.lineHex.map {
             "<a:ln w=\"\(Int(shape.lineWidth * 12_700))\"><a:solidFill><a:srgbClr val=\"\($0)\"/></a:solidFill></a:ln>"
@@ -461,7 +463,7 @@ public enum DrawingWriter: Sendable {
             ? "" : "<wps:txbx><w:txbxContent>\(textParagraphs(shape, pPr: nil, rPr: nil))</w:txbxContent></wps:txbx>"
         return """
             <a:graphic><a:graphicData uri="\(DrawingObjectReader.shapeURI)"><wps:wsp>\
-            <wps:cNvSpPr\(shape.isTextBox ? " txBox=\"1\"" : "")/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm>\
+            <wps:cNvSpPr\(shape.isTextBox ? " txBox=\"1\"" : "")/><wps:spPr><a:xfrm\(rotation)><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm>\
             \(geometry(shape))\(fill)\(line)</wps:spPr>\(text)\
             <wps:bodyPr rot="0" vert="horz" wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" \
             anchor="\(shape.isTextBox ? "t" : "ctr")"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic>

@@ -482,6 +482,32 @@ struct PagesTests {
         #expect(xml.contains("Text box on the page"))
     }
 
+    @Test func rotatedGroupPlacement() throws {
+        func point(_ x: Float, _ y: Float) -> ProtoMessage {
+            var pair = ProtoMessage()
+            pair.set(1, .fixed32(x.bitPattern))
+            pair.set(2, .fixed32(y.bitPattern))
+            return pair
+        }
+        var geometry = ProtoMessage()
+        geometry.set(1, message: point(20, 30))
+        geometry.set(2, message: point(100, 100))
+        geometry.set(4, .fixed32(Float(90).bitPattern))
+        var picture = InlineImage(relationshipID: "rId1", width: 20, height: 20)
+        picture.rotation = 30
+        PagesConverter.place(&picture, in: geometry)
+        #expect(abs(picture.horizontalOffset - 20) < 0.001)
+        #expect(abs(picture.verticalOffset - 110) < 0.001)
+        #expect(picture.rotation == -60)
+        var box = InlineImage(relationshipID: "", width: 20, height: 20, object: .shape(ShapeSpec()))
+        PagesConverter.place(&box, in: geometry)
+        #expect(Self.shape(box)?.rotation == -90)
+        let xml = DrawingWriter.xml(for: box, id: 1)
+        #expect(xml.contains(#"rot="-5400000""#))
+        geometry.set(4, .fixed32(Float.nan.bitPattern))
+        #expect(PagesConverter.rotation(geometry) == 0)
+    }
+
     @Test("A password-protected document is recognised")
     func passwordProtected() throws {
         // `Locked.pages`: a document Pages saved with a password.

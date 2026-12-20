@@ -675,14 +675,40 @@ public struct PagesConverter {
     /// where it sits on the page, and wrapped as the group is.
     private mutating func groupObjects(_ message: ProtoMessage, page: Int) -> [InlineImage] {
         let drawable = message.message(1)
-        let corner = drawable?.message(1)?.message(1)
+        let geometry = drawable?.message(1)
         let wrap = Self.wrap(drawable?.message(3))
         return message.messages(2).flatMap { floatingObjects($0.optionalUInt(1), page: page) }.map { child in
             var placed = child
-            placed.horizontalOffset += corner?.float(1) ?? 0
-            placed.verticalOffset += corner?.float(2) ?? 0
+            Self.place(&placed, in: geometry)
             (placed.wrap, placed.wrapSide, placed.wrapDistances) = wrap
             return placed
+        }
+    }
+
+    static func rotation(_ geometry: ProtoMessage?) -> Double {
+        guard let degrees = geometry?.float(4), degrees.isFinite else { return 0 }
+        return (-degrees).truncatingRemainder(dividingBy: 360)
+    }
+
+    static func place(_ child: inout InlineImage, in geometry: ProtoMessage?) {
+        let corner = geometry?.message(1)
+        let originX = child.horizontalOffset
+        let originY = child.verticalOffset
+        child.horizontalOffset += corner?.float(1) ?? 0
+        child.verticalOffset += corner?.float(2) ?? 0
+        let angle = rotation(geometry)
+        guard angle != 0, let size = geometry?.message(2),
+              let width = size.float(1), let height = size.float(2), width.isFinite, height.isFinite else { return }
+        let radians = angle * .pi / 180
+        let x = originX + (child.width - width) / 2
+        let y = originY + (child.height - height) / 2
+        child.horizontalOffset += x * (cos(radians) - 1) - y * sin(radians)
+        child.verticalOffset += x * sin(radians) + y * (cos(radians) - 1)
+        if case .shape(var shape) = child.object {
+            shape.rotation += angle
+            child.object = .shape(shape)
+        } else {
+            child.rotation += angle
         }
     }
 
@@ -737,6 +763,7 @@ public struct PagesConverter {
         let height = size?.float(2) ?? 0
         guard width > 0 || height > 0 else { return nil }
         var spec = ShapeSpec(fillHex: nil, lineHex: nil, lineWidth: 0, isTextBox: message.bool(6) == true)
+        spec.rotation = Self.rotation(shapeArchive?.message(1)?.message(1))
         (spec.fillHex, spec.lineHex, spec.lineWidth) = shapeLook(shapeArchive?.reference(2))
         // Text of no colour of its own is black, as Pages draws it, on a fill; on the page, the page's ink.
         if spec.fillHex != nil { spec.textColorHex = "000000" }
@@ -1389,7 +1416,9 @@ public struct PagesConverter {
             path: "word/media/pages-\(identifier).\(fileExtension)", data: data,
             fileExtension: fileExtension, contentType: contentType
         )
-        return InlineImage(relationshipID: id, width: width, height: height, xml: nil)
+        var picture = InlineImage(relationshipID: id, width: width, height: height, xml: nil)
+        picture.rotation = Self.rotation(message.message(1)?.message(1))
+        return picture
     }
 
     /// An image as Word reads it: PNG and JPEG as they are, anything else as PNG.
