@@ -2871,6 +2871,41 @@
         }
       }
     },
+    "Notice.FontChanges": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Substituted fonts may change line and page breaks."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フォントの置き換えにより、改行や改ページの位置が変わることがあります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "서체 대체로 줄 바꿈과 페이지 나누기 위치가 달라질 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替换字体可能会改变换行和分页位置。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替代字體可能會改變換行和分頁位置。"
+          }
+        }
+      }
+    },
     "Unsupported.ContentControls": {
       "extractionState": "manual",
       "localizations": {

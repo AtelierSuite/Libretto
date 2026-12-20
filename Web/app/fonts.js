@@ -37,6 +37,7 @@ const probe = (() => {
 /** Whether a family is installed: text set in it measures differently from every generic fallback. */
 export function isInstalled(family) {
   const ctx = probe();
+  if (!ctx) return true;
   const sample = "mmmmmmmmmmlliWWwww@#&1234567890";
   for (const generic of ["serif", "sans-serif", "cursive"]) {
     ctx.font = `64px ${generic}`;
@@ -45,6 +46,24 @@ export function isInstalled(family) {
     if (ctx.measureText(sample).width !== fallback) return true;
   }
   return false;
+}
+
+export function substitutions(looks, installed = isInstalled) {
+  const checked = new Map();
+  const changes = new Map();
+  function available(name) {
+    if (!checked.has(name)) checked.set(name, installed(name));
+    return checked.get(name);
+  }
+  for (const { f } of looks) {
+    if (!f) continue;
+    const names = [...f.matchAll(/"([^"]+)"/g)].map(match => match[1]);
+    const requested = names.shift();
+    if (!requested || changes.has(requested) || available(requested)) continue;
+    const generic = f.slice(f.lastIndexOf('"') + 1).split(",").map(name => name.trim()).find(Boolean);
+    changes.set(requested, names.find(available) ?? (!generic || generic === "system-ui" ? null : generic));
+  }
+  return [...changes];
 }
 
 const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" });

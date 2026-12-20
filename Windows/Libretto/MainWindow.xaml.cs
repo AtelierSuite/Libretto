@@ -486,7 +486,7 @@ public sealed partial class MainWindow : Window
         TrackButton.IsChecked = tracking;
         if (trackItem != null) trackItem.IsChecked = tracking;
         var unsupported = Info.GetProperty("unsupported").GetArrayLength() + Info.GetProperty("drawnDifferently").GetArrayLength();
-        UnsupportedButton.Visibility = unsupported > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UnsupportedButton.Visibility = unsupported > 0 || view.FontChanges.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         syncing = true;
         if (isText && Info.TryGetProperty("languages", out var languages))

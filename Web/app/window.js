@@ -1695,6 +1695,15 @@ export class DocumentWindow {
     const record = draftOf ?? existing ?? { id: id ?? crypto.randomUUID() };
     this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
     this.showNotices();
+    const current = this.document;
+    await this.drawing;
+    if (this.document !== current || this.isText || !this.pages.doc) return;
+    const changes = fonts.substitutions(this.pages.doc.runStyles);
+    if (changes.length) {
+      const items = changes.map(([name, replacement]) =>
+        t("Notice.MissingFonts.Item", name, replacement ?? t("Notice.MissingFonts.SystemFont")));
+      this.showMessage([t("Notice.FontChanges"), ...items].join(" · "), "info");
+    }
   }
 
   async openRecord(record) {

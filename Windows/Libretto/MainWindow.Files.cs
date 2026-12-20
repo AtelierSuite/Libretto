@@ -180,10 +180,11 @@ public sealed partial class MainWindow
         documentPath = path;
         NoteRecent(path);
         await Loaded();
+        var warnings = new List<string>();
         if (Info.ValueKind == JsonValueKind.Object && Info.GetProperty("unsupported").GetArrayLength() > 0)
-        {
-            ShowNotice(Loc.T("Notice.UnsupportedFeatures.Message"), InfoBarSeverity.Warning);
-        }
+            warnings.Add(Loc.T("Notice.UnsupportedFeatures.Message"));
+        if (view.FontChanges.Count > 0) warnings.Add(Loc.T("Notice.FontChanges"));
+        if (warnings.Count > 0) ShowNotice(string.Join(" ", warnings), InfoBarSeverity.Warning);
     }
 
     List<(string Key, string Extension)> SaveFormats() => Info.ValueKind != JsonValueKind.Object ? new() : Info.GetProperty("saveFormats").EnumerateArray()
@@ -285,15 +286,16 @@ public sealed partial class MainWindow
     {
         if (Info.ValueKind != JsonValueKind.Object) return;
         var panel = new StackPanel { Spacing = 10, MaxWidth = 420 };
-        void Add(string key, string property)
+        void Add(string key, IReadOnlyList<string> items)
         {
-            var items = Info.GetProperty(property).EnumerateArray().Select(item => item.GetString() ?? "").ToList();
             if (items.Count == 0) return;
             panel.Children.Add(new TextBlock { Text = Loc.T(key), TextWrapping = TextWrapping.Wrap });
             panel.Children.Add(new TextBlock { Text = string.Join("\n", items.Select(item => "• " + item)), TextWrapping = TextWrapping.Wrap, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
         }
-        Add("Notice.UnsupportedFeatures.Message", "unsupported");
-        Add("Notice.DrawnDifferently.Message", "drawnDifferently");
+        List<string> Items(string property) => Info.GetProperty(property).EnumerateArray().Select(item => item.GetString() ?? "").ToList();
+        Add("Notice.UnsupportedFeatures.Message", Items("unsupported"));
+        Add("Notice.DrawnDifferently.Message", Items("drawnDifferently"));
+        Add("Notice.FontChanges", view.FontChanges);
         await Ask(new ContentDialog { Title = Loc.T("Toolbar.UnsupportedFeatures.Label"), Content = new ScrollViewer { Content = panel, MaxHeight = 420 }, CloseButtonText = Loc.T("Common.OK") });
     }
 

@@ -42,6 +42,7 @@ public sealed partial class PageView : Grid
     readonly Dictionary<string, CanvasBitmap?> pictures = new();
 
     DocModel? doc;
+    public IReadOnlyList<string> FontChanges { get; private set; } = Array.Empty<string>();
     PageLayout? layout;
     List<Paragraph> flat = new();
     Dictionary<Paragraph, int> flatIndex = new();
@@ -130,6 +131,16 @@ public sealed partial class PageView : Grid
             next = DocModel.Parse(result.Result);
             if (doc != null && !doc.IsCode) Reuse(doc, next);
         }
+        FontChanges = next.Looks.Select(look =>
+        {
+            if (look.Stack is not { Length: > 1 } stack || stack[0] != '"') return null;
+            var end = stack.IndexOf('"', 1);
+            if (end < 2) return null;
+            var requested = stack[1..end];
+            var family = look.Family ?? "Segoe UI";
+            return requested.Equals(family, StringComparison.OrdinalIgnoreCase)
+                ? null : Loc.T("Notice.MissingFonts.Item", requested, family);
+        }).OfType<string>().Distinct().ToList();
         doc = next;
         pendingLength = 0;
         pendingPatch = null;
