@@ -413,10 +413,12 @@ struct WebRenderer {
         if let color = table.borderColorHex ?? document.styles.tableBorderColor(styleID: table.styleID) {
             output["bc"] = colors(color, isText: false)
         }
-        switch table.alignment {
-        case .center?: output["a"] = "center"
-        case .trailing?: output["a"] = "right"
-        default: if let indent = points(table.indent), indent > 0 { output["in"] = indent }
+        if table.rightToLeft { output["rtl"] = true }
+        if table.alignment == nil, let indent = points(table.indent), indent > 0 { output["in"] = indent }
+        switch table.visualAlignment {
+        case .center: output["a"] = "center"
+        case .trailing: output["a"] = "right"
+        default: break
         }
         output["rows"] = table.rows.enumerated().map { rowIndex, row -> [String: Any] in
             var rowOutput: [String: Any] = ["id": row.id.uuidString]

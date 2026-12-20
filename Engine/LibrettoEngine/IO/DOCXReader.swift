@@ -811,6 +811,8 @@ private final class ReadContext {
         table.borderColorHex = tblPr?.firstChild(named: "tblBorders").flatMap(PropertyReader.borderColor)
             ?? styles.tableBorderColor(styleID: styleID)
         table.borders = tblPr?.firstChild(named: "tblBorders").map(PropertyReader.tableBorders)
+        table.rightToLeftOverride = PropertyReader.isOn(tblPr?.firstChild(named: "bidiVisual"))
+        table.styleRightToLeft = styles.tableRightToLeft(styleID: styleID)
         table.autoFit = tblPr?.firstChild(named: "tblLayout")?.attribute("type") != "fixed"
         (table.preferredWidth, table.preferredFraction) = preferredWidth(tblPr?.firstChild(named: "tblW"))
         table.cellSpacing = spacing(tblPr)
@@ -824,11 +826,12 @@ private final class ReadContext {
         }
         if let position = tblPr?.firstChild(named: "tblpPr") {
             switch position.attribute("tblpXSpec") {
-            case "center": table.alignment = .center
-            case "right", "outside": table.alignment = .trailing
-            case "left", "inside": table.alignment = nil; table.indent = nil
+            case "center": table.positionedAlignment = .center; table.indent = nil
+            case "right", "outside": table.positionedAlignment = .trailing; table.indent = nil
+            case "left", "inside": table.positionedAlignment = .leading; table.indent = nil
             default:
                 if let x = position.attribute("tblpX").flatMap(Int32.init) {
+                    table.positionedAlignment = .leading
                     table.alignment = nil
                     table.indent = max(0, Int(x) - (position.attribute("horzAnchor") == "page" ? pageLeft : 0))
                 }
@@ -1275,6 +1278,7 @@ public enum StyleReader: Sendable {
             style.tableBorderColorHex = PropertyReader.borderColor(borders)
             style.tableBorders = PropertyReader.tableBorders(borders)
         }
+        style.tableRightToLeft = PropertyReader.isOn(element.firstDescendant(atPath: "tblPr/bidiVisual"))
         style.tableCellMargins = element.firstDescendant(atPath: "tblPr/tblCellMar").map(PropertyReader.cellMargins)
         if kind == .table {
             var whole = TableCondition(runStyle: style.runStyle, paragraphProperties: style.paragraphProperties)

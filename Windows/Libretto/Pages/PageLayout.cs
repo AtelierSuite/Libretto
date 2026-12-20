@@ -708,7 +708,7 @@ sealed class PageLayout
     float TableX(Table table, TableShape shape, float x, float available) => table.Align switch
     {
         "center" => x + Math.Max(0, available - shape.Width) / 2,
-        "right" => x + Math.Max(0, available - shape.Width),
+        "right" => x + Math.Max(0, available - shape.Width - (float)table.Indent * PX),
         _ => x + (float)table.Indent * PX,
     };
 
@@ -735,11 +735,14 @@ sealed class PageLayout
         var gapInset = Math.Min(gap, Math.Max(0, height - 1)) / 2;
         height -= gapInset * 2;
         y += gapInset;
-        var cellX = x + gap / 2;
+        var offset = gap / 2;
         const float line = 0.75f;
         foreach (var cell in row.Cells)
         {
             var width = CellWidth(shape, column, cell.Span) - gap;
+            var cellX = x + table.CellOffset(shape.Width, offset, width);
+            offset += width + gap;
+            column += cell.Span;
             if (cell.Background is { } background) page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, width, height), Tone = background, Pattern = cell.Pattern });
             if (cell.Edges is { } edges)
             {
@@ -782,8 +785,6 @@ sealed class PageLayout
                         page.Placements[i].Rotation = rotation;
                         page.Placements[i].CellBounds = new Rect(cellX, y, width, height);
                     }
-                    cellX += width + gap;
-                    column += cell.Span;
                     continue;
                 }
                 var spare = Math.Max(0, height - measured - (pad[0] + pad[2]) * PX);
@@ -804,15 +805,13 @@ sealed class PageLayout
                     }
                 }
             }
-            cellX += width + gap;
-            column += cell.Span;
         }
         if (table.Borders && row.Cells.All(cell => cell.Edges == null))
         {
-            page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, line, height + line), Tone = border });
+            page.Decorations.Add(new Decoration { Rect = new Rect(x + shape.Width - gap / 2, y, line, height + line), Tone = border });
             var last = rowIndex == table.Rows.Count - 1;
             var nextStartsPage = !last && cursor + height + shape.RowHeights[rowIndex + 1] > areaBottom + 0.5f;
-            if (last || nextStartsPage) page.Decorations.Add(new Decoration { Rect = new Rect(x, y + height, cellX - x, line), Tone = border });
+            if (last || nextStartsPage) page.Decorations.Add(new Decoration { Rect = new Rect(x, y + height, shape.Width, line), Tone = border });
         }
     }
 

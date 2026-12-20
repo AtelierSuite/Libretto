@@ -276,12 +276,15 @@ extension TableEditing {
         switch format {
         case .tableLeft, .tableCenter, .tableRight:
             let alignment: ParagraphAlignment = format == .tableLeft ? .leading : format == .tableCenter ? .center : .trailing
-            table.alignment = alignment == .leading ? nil : alignment
+            let logical: ParagraphAlignment = alignment == .center ? .center
+                : (alignment == .trailing) != table.rightToLeft ? .trailing : .leading
+            if table.positionedAlignment != nil { table.positionedAlignment = alignment }
+            table.alignment = logical == .leading ? nil : logical
             table.indent = nil
             table.preservedPropertiesXML = patchTable(table.preservedPropertiesXML) { properties in
                 properties.children(named: "jc").forEach(properties.removeChild)
                 properties.children(named: "tblInd").forEach(properties.removeChild)
-                properties.insertChild(.word("jc", ["val": alignment.rawValue]), at: properties.children.count)
+                properties.insertChild(.word("jc", ["val": logical.rawValue]), at: properties.children.count)
                 if let position = properties.firstChild(named: "tblpPr") {
                     position.setWordAttribute("tblpX", nil)
                     position.setWordAttribute("tblpXSpec", alignment.rawValue)
@@ -419,6 +422,7 @@ extension TableEditing {
     /// Puts the table in a table style, or none.
     public static func setStyle(in table: inout Table, styleID: String?, styles: StyleSheet) {
         table.styleID = styleID
+        table.styleRightToLeft = styles.tableRightToLeft(styleID: styleID)
         table.preservedPropertiesXML = patchTable(table.preservedPropertiesXML) { tblPr in
             tblPr.children(named: "tblStyle").forEach(tblPr.removeChild)
             if let styleID { tblPr.insertChild(.word("tblStyle", ["val": styleID]), at: 0) }

@@ -469,6 +469,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     table.className = "pages__table";
     table.dataset.id = block.id;
     table.style.width = `${block.w.reduce((sum, width) => sum + width, 0)}pt`;
+    if (block.rtl) table.dir = "rtl";
     if (block.autoFit) table.dataset.autoFit = "1";
     table.setAttribute(KIND, "t");
     if (block.b) table.classList.add("pages__table--bordered");
@@ -518,6 +519,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (cell.vm === "c") return;
         const td = document.createElement("td");
         td.dataset.id = cell.id;
+        if (block.rtl) td.dir = "ltr";
         if (block.autoFit && !cell.fit && !cell.dir) {
           td.dataset.column = starts[rowIndex][cellIndex];
           td.dataset.padding = String((cell.pad?.[1] ?? 0) + (cell.pad?.[3] ?? 0) + gap);
@@ -774,7 +776,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (element.dataset.autoFit && !notePass) this.fitColumns(element, width);
         const room = Math.max(0, width - element.offsetWidth);
         const offset = element.dataset.align === "center" ? room / 2
-          : element.dataset.align === "right" ? room
+          : element.dataset.align === "right" ? Math.max(0, room - Number(element.dataset.indent ?? 0) * PT)
           : Number(element.dataset.indent ?? 0) * PT;
         element.style.marginLeft = `${start + offset}px`;
       } else {

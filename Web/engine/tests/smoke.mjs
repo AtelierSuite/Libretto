@@ -669,6 +669,21 @@ test("distinguishes automatic and fixed tables with a percentage cell width", ()
   assert.deepEqual(automatic.w, fixed.w);
 });
 
+test("mirrors table edges without reordering stored cells", () => {
+  const name = "VisualOrder.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const [rtl, ltr] = render().blocks;
+  assert.equal(rtl.rtl, true);
+  assert.equal(rtl.a, "right");
+  assert.equal(rtl.in, 18);
+  assert.equal(rtl.rows[0].c[0].span, 2);
+  assert.equal(rtl.rows[0].c[0].bd.r.w, 2);
+  assert.equal(rtl.rows[0].c[0].pad[1], 18);
+  assert.equal(ltr.rtl, undefined);
+  assert.equal(ltr.rows[0].c[0].bd.l.w, 2);
+});
+
 test("keeps spaced cell borders independent and honors zero row spacing", () => {
   const name = "CellSpacing.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

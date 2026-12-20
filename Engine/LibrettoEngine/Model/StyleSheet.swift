@@ -40,6 +40,7 @@ public struct StyleSheet: Equatable, Sendable {
         public var tableBorderColorHex: String?
         /// A table style's lines and cell margins for the whole table.
         public var tableBorders: TableBorders?
+        public var tableRightToLeft: Bool?
         public var tableCellMargins: CellMargins?
         /// A table style's formatting for parts of the table, by `w:tblStylePr`
         /// type, with what the style says of the whole table as `wholeTable`.
@@ -146,6 +147,10 @@ public struct StyleSheet: Equatable, Sendable {
             current = style.basedOn
         }
         return result
+    }
+
+    public func tableRightToLeft(styleID: String?) -> Bool {
+        chain(from: styleID).compactMap(\.tableRightToLeft).last ?? false
     }
 
     public func tableHasBorders(styleID: String?) -> Bool {

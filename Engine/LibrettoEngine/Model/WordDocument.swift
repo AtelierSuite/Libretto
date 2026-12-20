@@ -1626,6 +1626,16 @@ public struct Table: Equatable, Sendable, Identifiable {
     public var cellSpacing: Int?
 
     public var autoFit = false
+    public var rightToLeftOverride: Bool?
+    public var styleRightToLeft = false
+    public var rightToLeft: Bool { rightToLeftOverride ?? styleRightToLeft }
+
+    var positionedAlignment: ParagraphAlignment?
+    public var visualAlignment: ParagraphAlignment {
+        if let positionedAlignment { return positionedAlignment }
+        if alignment == .center { return .center }
+        return (alignment == .trailing) != rightToLeft ? .trailing : .leading
+    }
 
     public func layoutWidths(available: Double) -> [Double] {
         let count = max(1, columnCount)

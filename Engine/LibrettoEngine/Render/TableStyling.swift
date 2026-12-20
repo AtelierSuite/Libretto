@@ -132,6 +132,7 @@ public enum TableStyling: Sendable {
                 if let left = margins.left { points.left = Double(left) / 20 }
                 if let bottom = margins.bottom { points.bottom = Double(bottom) / 20 }
                 if let right = margins.right { points.right = Double(right) / 20 }
+                if table.rightToLeft { (points.left, points.right) = (points.right, points.left) }
                 appearances[rowIndex][cellIndex].margins = points
             }
             starts.append(rowStarts)
@@ -162,6 +163,11 @@ public enum TableStyling: Sendable {
                     let separated = table.rows[rowIndex].spacing(in: table) > 0
                         || (table.rows.indices.contains(otherRow) && table.rows[otherRow].spacing(in: table) > 0)
                     if let line = heavier(mine[side] ?? Edge(), separated ? nil : neighbour) { drawn[side] = line }
+                }
+                if table.rightToLeft {
+                    let left = drawn[.left]
+                    drawn[.left] = drawn[.right]
+                    drawn[.right] = left
                 }
                 appearances[rowIndex][cellIndex].borders = drawn
             }

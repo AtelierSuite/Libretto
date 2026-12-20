@@ -17,6 +17,12 @@ public enum TableRenderer: Sendable {
         table.layoutWidths(available: availableWidth).map { CGFloat($0) }
     }
 
+    public static func cellBounds(_ table: Table, widths: [CGFloat], column: Int, span: Int) -> (x: CGFloat, width: CGFloat) {
+        let end = column + max(1, span)
+        let x = table.rightToLeft ? widths.dropFirst(end).reduce(0, +) : widths.prefix(column).reduce(0, +)
+        return (x, widths.dropFirst(column).prefix(max(1, span)).reduce(0, +))
+    }
+
     public static func columnWidths(_ table: Table, context: RenderContext) -> [CGFloat] {
         guard table.autoFit else { return columnWidths(table, availableWidth: context.contentWidth) }
         let appearances = TableStyling.resolvedAppearances(of: table, styles: context.styles)
@@ -81,8 +87,9 @@ public enum TableRenderer: Sendable {
                 let appearance = appearances[rowIndex][cellIndex]
                 let margins = appearance.margins
                 let span = max(1, cell.gridSpan)
-                let x = widths.prefix(column).reduce(0, +) + gap / 2
-                let width = max(1, widths.dropFirst(column).prefix(span).reduce(0, +) - gap)
+                let bounds = cellBounds(table, widths: widths, column: column, span: span)
+                let x = bounds.x + gap / 2
+                let width = max(1, bounds.width - gap)
                 column += span
                 let continues = cell.verticalMerge == .continue
                 let text = continues ? nil : cellText(cell, context: TableStyling.context(context, for: appearance))

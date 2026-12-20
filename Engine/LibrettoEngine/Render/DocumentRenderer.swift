@@ -304,11 +304,13 @@ public enum DocumentRenderer: Sendable {
         if case .preserved = block { style.paragraphSpacing = 0 } else { style.paragraphSpacing = 6 }
         style.lineSpacing = 0
         if case .table(let table) = block {
-            switch table.alignment {
-            case .center?: style.alignment = .center
-            case .trailing?: style.alignment = .right
+            let indent = table.alignment == nil ? CGFloat(max(0, table.indent ?? 0)) / 20 : 0
+            switch table.visualAlignment {
+            case .center: style.alignment = .center
+            case .trailing:
+                style.alignment = .right
+                style.tailIndent = -indent
             default:
-                let indent = CGFloat(max(0, table.indent ?? 0)) / 20
                 style.firstLineHeadIndent = indent
                 style.headIndent = indent
             }

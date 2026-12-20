@@ -672,6 +672,8 @@ public sealed class Table : Block
 {
     public double[] Columns = [];
     public bool AutoFit;
+    public bool RightToLeft;
+    public float CellOffset(float width, float offset, float span) => RightToLeft ? width - offset - span : offset;
     public bool Borders;
     public Tone? BorderColor;
     public string? Align;
@@ -842,6 +844,7 @@ public sealed class DocModel
                 var table = new Table { Id = id, Container = container, Cell = cell };
                 table.Columns = e.GetProperty("w").EnumerateArray().Select(width => width.GetDouble()).ToArray();
                 table.Borders = e.GetProperty("b").GetBoolean();
+                table.RightToLeft = e.TryGetProperty("rtl", out var rtlTable) && rtlTable.GetBoolean();
                 table.AutoFit = e.TryGetProperty("autoFit", out var automatic) && automatic.GetBoolean();
                 table.BorderColor = Tone.Parse(e, "bc");
                 if (e.TryGetProperty("a", out var align)) table.Align = align.GetString();

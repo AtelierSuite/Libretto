@@ -266,6 +266,7 @@ private struct TableGridPicker: View {
                 }
             }
         }
+        .environment(\.layoutDirection, table.rightToLeft ? .rightToLeft : .leftToRight)
         .frame(height: CGFloat(table.rows.count) * 28)
         .padding(.vertical, 4)
     }

@@ -109,8 +109,7 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
         let row = table.rows[rowIndex]
         let starts = TableEditing.gridStarts(of: row)
         for (index, cell) in row.cells.enumerated() {
-            let start = widths.prefix(starts[index]).reduce(0, +)
-            let width = widths.dropFirst(starts[index]).prefix(max(1, cell.gridSpan)).reduce(0, +)
+            let (start, width) = TableRenderer.cellBounds(table, widths: widths, column: starts[index], span: cell.gridSpan)
             guard x >= start, x < start + width else { continue }
             var position = CellPosition(row: rowIndex, column: starts[index])
             // A cell that carries on a merge is edited as the cell it merges with.
@@ -196,9 +195,9 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
         guard let rowRect, let index = TableEditing.cellIndex(in: table.rows[session.position.row], coveringColumn: session.position.column)
         else { return }
         let widths = TableRenderer.columnWidths(table, context: context)
-        let start = widths.prefix(session.position.column).reduce(0, +)
-        let width = widths.dropFirst(session.position.column).prefix(max(1, table.rows[session.position.row].cells[index].gridSpan))
-            .reduce(0, +)
+        let (start, width) = TableRenderer.cellBounds(
+            table, widths: widths, column: session.position.column, span: table.rows[session.position.row].cells[index].gridSpan
+        )
         let appearances = TableStyling.resolvedAppearances(of: table, styles: context.styles)
         if appearances.indices.contains(session.position.row), appearances[session.position.row].indices.contains(index) {
             let margins = appearances[session.position.row][index].margins

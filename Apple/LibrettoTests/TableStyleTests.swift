@@ -6,6 +6,38 @@ import Testing
 
 @Suite("Table styles")
 struct TableStyleTests {
+    @Test func visualOrder() throws {
+        let xml = """
+        <w:tbl><w:tblPr><w:bidiVisual/><w:tblInd w:w="360" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="1600"/><w:gridCol w:w="2000"/></w:tblGrid>
+        <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:tcBorders><w:left w:val="single" w:sz="16" w:color="FF0000"/></w:tcBorders>
+        <w:tcMar><w:left w:type="dxa" w:w="360"/><w:right w:type="dxa" w:w="120"/></w:tcMar></w:tcPr><w:p><w:r><w:t>First</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Last</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+        """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: xml))
+        guard case .table(var table) = document.body[0] else { Issue.record("Missing table"); return }
+        let anchored = xml.replacingOccurrences(of: "<w:tblPr>", with: #"<w:tblPr><w:tblpPr w:tblpXSpec="left"/>"#)
+        let placed = try DOCXReader.document(fromParts: Fixtures.parts(body: anchored))
+        guard case .table(let floating) = placed.body[0] else { Issue.record("Missing positioned table"); return }
+        #expect(floating.visualAlignment == .leading && floating.rightToLeft)
+        let widths = TableRenderer.columnWidths(table, availableWidth: 480)
+        let first = TableRenderer.cellBounds(table, widths: widths, column: 0, span: 2)
+        let last = TableRenderer.cellBounds(table, widths: widths, column: 2, span: 1)
+        #expect(first.x == 100 && first.width == 140)
+        #expect(last.x == 0 && last.width == 100)
+        #expect(table.visualAlignment == .trailing)
+        let appearance = TableStyling.resolvedAppearances(of: table, styles: document.styles)[0][0]
+        #expect(appearance.borders[.right]?.size == 16)
+        #expect(appearance.margins.right == 18 && appearance.margins.left == 6)
+        let position = CellPosition(row: 0, column: 0)
+        TableEditing.format(.tableLeft, in: &table, from: position, to: position)
+        document.body[0] = .table(table)
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        guard case .table(let saved) = reopened.body[0] else { Issue.record("Missing saved table"); return }
+        #expect(saved.visualAlignment == .leading && saved.rightToLeft)
+        #expect(saved.rows[0].cells[0].plainText == "First")
+    }
+
     @Test func automaticColumns() throws {
         func xml(_ mode: String) -> String {
             """
