@@ -7,6 +7,29 @@ import UIKit
 @MainActor
 @Suite("Character and paragraph formatting")
 struct FormattingTests {
+    @Test func fittedRuns() throws {
+        let body = """
+        <w:p><w:r><w:rPr><w:fitText w:val="1800" w:id="12"/></w:rPr><w:t>Alpha</w:t></w:r>
+        <w:r><w:rPr><w:b/><w:fitText w:val="1800" w:id="12"/></w:rPr><w:t>Beta</w:t></w:r>
+        <w:r><w:rPr><w:fitText w:val="600" w:id="13"/></w:rPr><w:t>Condensed</w:t></w:r></w:p>
+        <w:p><w:r><w:rPr><w:w w:val="150%"/></w:rPr><w:t>Sample</w:t></w:r>
+        <w:r><w:rPr><w:w w:val="100"/></w:rPr><w:t>Sample</w:t></w:r></w:p>
+        """
+        let original = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let doc = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        let context = RenderContext(document: doc, scheme: .light, images: ImageStore())
+        let paragraphs = doc.allParagraphs
+        try #require(paragraphs.count == 2)
+        let first = DocumentRenderer.render(paragraphs[0], label: nil, context: context, withMark: false).0
+        let second = DocumentRenderer.render(paragraphs[1], label: nil, context: context, withMark: false).0
+        func width(_ text: NSAttributedString, _ start: Int, _ length: Int) -> CGFloat {
+            text.attributedSubstring(from: NSRange(location: start, length: length)).size().width
+        }
+        #expect(abs(width(first, 0, 9) - 90) < 2)
+        #expect(abs(width(first, 9, 9) - 30) < 2)
+        #expect(abs(width(second, 0, 6) / width(second, 6, 6) - 1.5) < 0.05)
+    }
+
     @Test func characterBorders() throws {
         let body = """
         <w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r>

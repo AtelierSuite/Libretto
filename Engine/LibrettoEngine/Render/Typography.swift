@@ -308,7 +308,9 @@ public enum Typography: Sendable {
             attributes[.librettoCharacterBorder] = line
         }
         if let threshold = style.kerningThreshold, (style.fontSize ?? 22) < threshold { attributes[.kern] = 0 }
-        if let scale = style.characterScale {
+        if let fit = style.fitText, style.isHidden != true || context.showsHiddenText {
+            attributes[.librettoFitText] = fit
+        } else if let scale = style.characterScale, scale != 100 {
             // TextKit stretches letters by the log of the factor.
             attributes[.expansion] = log(Double(scale) / 100)
         }

@@ -1188,7 +1188,10 @@ public enum PropertyReader: Sendable {
         result.emphasis = rPr.firstChild(named: "em")?.attribute("val")
         result.characterScale = rPr.firstChild(named: "w")?.attribute("val")
             .flatMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "%"))) }
-            .flatMap { $0 > 0 && $0 != 100 ? min($0, 600) : nil }
+            .flatMap { $0 > 0 ? min($0, 600) : nil }
+        if let fit = rPr.firstChild(named: "fitText"), let width = fit.attribute("val").flatMap(Int.init), width > 0 {
+            result.fitText = .init(width: min(width, 31680), id: fit.attribute("id"))
+        }
         return result
     }
 

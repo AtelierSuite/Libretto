@@ -615,6 +615,11 @@ struct WebRenderer {
         if let position = style.position, position != 0 { look["pos"] = Double(position) / 2 }
         if style.allCaps == true { look["caps"] = true }
         if style.smallCaps == true { look["sc"] = true }
+        if let scale = style.characterScale, scale != 100 { look["scaleX"] = Double(scale) / 100 }
+        if let fit = style.fitText {
+            look["fitWidth"] = Double(fit.width) / 20
+            look["fitId"] = fit.id
+        }
         if let line = style.characterBorder, line.style != "none" {
             let kind = line.style.lowercased()
             look["border"] = [

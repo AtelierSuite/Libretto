@@ -354,6 +354,22 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("keeps grouped fit widths and character scaling through text edits", () => {
+  const name = "RunWidths.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  for (let pass = 0; pass < 2; pass++) {
+    const { blocks, runStyles } = render();
+    assert.deepEqual(blocks[0].r.map(r => [runStyles[r.s].fitId, runStyles[r.s].fitWidth]), [["12", 90], ["12", 90], ["13", 30]]);
+    assert.deepEqual(blocks[1].r.map(r => runStyles[r.s].scaleX), [1.5, undefined]);
+    if (pass) assert.equal(blocks[0].r[1].t, "Edited");
+    else {
+      blocks[0].r[1].t = "Edited";
+      call("edit", { blocks });
+      call("open", { name }, call("save", { keep: true }).payload);
+    }
+  }
+});
+
 test("retains themed borders across adjacent runs and a text edit", () => {
   const name = "RunBorders.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

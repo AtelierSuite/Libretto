@@ -227,6 +227,7 @@ public enum DocumentRenderer: Sendable {
             lastFormat = inline.format
         }
 
+        fitRuns(output, in: NSRange(location: 0, length: output.length))
         guard withMark else { return (output, pending) }
         // The mark looks like the text before it, so an empty paragraph is as
         // tall as one with text in it.
@@ -236,6 +237,7 @@ public enum DocumentRenderer: Sendable {
         // A highlight or shading stops at the text; on the mark it would run on to the margin.
         attributes[.backgroundColor] = nil
         attributes[.librettoCharacterBorder] = nil
+        attributes[.librettoFitText] = nil
         if !pending.isEmpty { attributes[.librettoMarkers] = MarkersBox(pending) }
         output.append(NSAttributedString(string: "\n", attributes: attributes))
         return (output, [])
@@ -471,10 +473,20 @@ public enum DocumentRenderer: Sendable {
         return storage.attribute(.librettoParagraph, at: range.location, effectiveRange: nil) as? ParagraphBox
     }
 
+    private static func fitRuns(_ text: NSMutableAttributedString, in range: NSRange) {
+        text.enumerateAttribute(.librettoFitText, in: range) { value, group, _ in
+            guard let fit = value as? RunStyle.FitText else { return }
+            let natural = text.attributedSubstring(from: group).size().width
+            guard natural > 0 else { return }
+            let factor = Double(fit.width) / 20 / natural
+            text.addAttribute(.expansion, value: log(min(100, max(0.01, factor))), range: group)
+        }
+    }
+
     private static let displayKeys: [NSAttributedString.Key] = [
         .font, .foregroundColor, .backgroundColor, .underlineStyle, .strikethroughStyle, .baselineOffset,
         .underlineColor, .strikethroughColor, .kern, .expansion, .strokeWidth, .strokeColor, .shadow, .librettoAllCaps, .librettoHidden,
-        .librettoWavyUnderline,
+        .librettoWavyUnderline, .librettoCharacterBorder, .librettoFitText,
     ]
 
     private static func restyleParagraph(
@@ -507,8 +519,12 @@ public enum DocumentRenderer: Sendable {
         }
         let last = NSMaxRange(range) - 1
         if (storage.string as NSString).character(at: last) == TextCharacters.paragraphBreakUnit {
-            storage.removeAttribute(.backgroundColor, range: NSRange(location: last, length: 1))
+            let mark = NSRange(location: last, length: 1)
+            for key in [NSAttributedString.Key.backgroundColor, .librettoCharacterBorder, .librettoFitText] {
+                storage.removeAttribute(key, range: mark)
+            }
         }
+        fitRuns(storage, in: range)
     }
 
     /// Renumbers every list paragraph, after paragraphs came or went or

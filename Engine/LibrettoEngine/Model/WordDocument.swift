@@ -1498,6 +1498,11 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     public var kerningThreshold: Int?
     public var emphasis: String?
     public var characterScale: Int?
+    public struct FitText: Hashable, Sendable {
+        public var width: Int
+        public var id: String?
+    }
+    public var fitText: FitText?
     public var fontFeatures: [String: Bool]
     public var characterBorder: BorderLine?
 
@@ -1553,6 +1558,7 @@ public struct RunStyle: Equatable, Hashable, Sendable {
             kerningThreshold: other.kerningThreshold ?? kerningThreshold,
             emphasis: other.emphasis ?? emphasis,
             characterScale: other.characterScale ?? characterScale,
+            fitText: other.fitText ?? fitText,
             fontFeatures: fontFeatures.merging(other.fontFeatures) { _, direct in direct },
             characterBorder: other.characterBorder ?? characterBorder
         )
@@ -1587,6 +1593,7 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         kerningThreshold: Int? = nil,
         emphasis: String? = nil,
         characterScale: Int? = nil,
+        fitText: FitText? = nil,
         fontFeatures: [String: Bool] = [:],
         characterBorder: BorderLine? = nil
     ) {
@@ -1618,6 +1625,7 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         self.kerningThreshold = kerningThreshold
         self.emphasis = emphasis
         self.characterScale = characterScale
+        self.fitText = fitText
         self.fontFeatures = fontFeatures
         self.characterBorder = characterBorder
     }

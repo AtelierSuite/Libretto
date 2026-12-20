@@ -391,6 +391,17 @@ body {
   text-align: center;
 }
 
+.pages__scaled-run {
+  display: inline-block;
+  width: max-content;
+  white-space: pre;
+  transform-origin: left center;
+}
+
+.pages__scaled-run:dir(rtl) {
+  transform-origin: right center;
+}
+
 .pages__character-border {
   border-color: var(--pages-edge);
   -webkit-box-decoration-break: clone;

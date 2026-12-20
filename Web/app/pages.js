@@ -269,7 +269,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       p.dataset.ls = String(block.ls ?? 0);
     }
     if (block.rev) p.classList.add(block.rev.k === "ins" ? "pages__mark-ins" : "pages__mark-del");
-    let group, previous, tallest;
+    let group, previous, tallest, fitted, fitKey;
     for (const run of block.r) {
       const line = !run.k || run.k === "tok" ? this.doc.runStyles[run.s]?.border : null;
       const key = line && [line.s, line.w, line.p, ...line.c].join("|");
@@ -289,7 +289,20 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         const reach = line.p + line.w * (line.s === "double" ? 3 : 1);
         group.style.lineHeight = `${tallest * 1.2 + 2 * reach + 1}pt`;
       }
-      (line ? group : p).append(this.run(run, s.noCaps));
+      const parent = line ? group : p;
+      const look = !run.k || run.k === "tok" ? this.doc.runStyles[run.s] : null;
+      const id = look?.fitWidth && look.fitId != null ? `${look.fitId}:${look.fitWidth}` : null;
+      if (look?.fitWidth || look?.scaleX) {
+        if (!id || id !== fitKey || fitted.parentNode !== parent) {
+          fitted = document.createElement("span");
+          fitted.className = "pages__scaled-run";
+          if (look.fitWidth) fitted.dataset.fitWidth = String(look.fitWidth);
+          else fitted.dataset.scaleX = String(look.scaleX);
+          parent.append(fitted);
+        }
+        fitted.append(this.run(run, s.noCaps));
+      } else parent.append(this.run(run, s.noCaps));
+      fitKey = id;
       previous = key;
     }
     const last = block.r.at(-1);
@@ -813,6 +826,19 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   }
 
   fitCells(root) {
+    const spans = [...root.querySelectorAll(".pages__scaled-run")];
+    const widths = spans.map(span => parseFloat(getComputedStyle(span).width));
+    spans.forEach((span, i) => {
+      const width = widths[i];
+      if (!(width > 0)) {
+        span.style.marginInlineEnd = "";
+        span.style.transform = "";
+        return;
+      }
+      const target = span.dataset.fitWidth ? Number(span.dataset.fitWidth) * PT : width * Number(span.dataset.scaleX);
+      span.style.transform = `scaleX(${target / width})`;
+      span.style.marginInlineEnd = `${target - width}px`;
+    });
     const paragraphs = [...root.querySelectorAll('td[data-line-mode="fit"] > p, td[data-line-mode="fit"] > .pages__cell-exact > p')];
     for (const p of paragraphs) {
       p.style.width = "";

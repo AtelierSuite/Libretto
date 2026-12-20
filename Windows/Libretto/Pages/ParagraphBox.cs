@@ -31,6 +31,7 @@ sealed class Span
     public Run Run = null!;
     public RunLook Look = null!;
     public float Shift, Size;
+    public float? WidthFactor;
     public InlineBox? Box;
     /// How far inside its box a picture is drawn, when it is drawn past its frame.
     public float PastLeft, PastTop, PastRight, PastBottom;
@@ -318,6 +319,7 @@ public sealed class ParagraphBox
             if (span.Box != null) layout.SetInlineObject(start, 1, span.Box);
             layout.SetCustomBrush(start, length, index);
         }
+        if (Spans.Any(s => s.Look.ScaleX != 1 || s.Look.FitWidth > 0)) ScaleRuns(layout, from);
         if (doc.IsMargin && from == 0 && look.Tabs.Count > 0 && !look.RightToLeft)
         {
             var tabs = Spans.Where(s => s.Run.Kind == RunKind.Tab).ToList();
@@ -335,6 +337,43 @@ public sealed class ParagraphBox
             }
         }
         return layout;
+    }
+
+    void ScaleRuns(CanvasTextLayout layout, int from)
+    {
+        var clusters = layout.ClusterMetrics;
+        int index = 0, position = from;
+        for (int i = 0; i < Spans.Count; i++)
+        {
+            var span = Spans[i];
+            if (span.Start + span.Length <= from || span.Run.Kind is not (RunKind.Text or RunKind.Token)) continue;
+            var look = span.Look;
+            if (look.ScaleX == 1 && look.FitWidth <= 0) continue;
+            var first = i;
+            if (look.FitWidth > 0 && look.FitId != null)
+                while (i + 1 < Spans.Count && Spans[i + 1].Look.FitId == look.FitId && Spans[i + 1].Look.FitWidth == look.FitWidth
+                       && Spans[i + 1].Run.Kind is RunKind.Text or RunKind.Token) i++;
+            while (index < clusters.Length && position < span.Start) position += clusters[index++].CharacterCount;
+            var start = index;
+            var offset = position;
+            float natural = 0;
+            while (index < clusters.Length && position < Spans[i].Start + Spans[i].Length)
+            {
+                natural += clusters[index].Width;
+                position += clusters[index++].CharacterCount;
+            }
+            if (natural <= 0) continue;
+            var scale = span.WidthFactor ?? (look.FitWidth > 0 ? Math.Clamp(look.FitWidth * PX / natural, 0.01f, 100f) : look.ScaleX);
+            for (int j = first; j <= i; j++) Spans[j].WidthFactor = scale;
+            for (int k = start; k < index; k++)
+            {
+                while (first < i && offset >= Spans[first + 1].Start) first++;
+                var cluster = clusters[k];
+                var spacing = (float)Spans[first].Look.Spacing * PX + cluster.Width * (scale - 1);
+                layout.SetCharacterSpacing(offset - from, cluster.CharacterCount, 0, spacing, 0);
+                offset += cluster.CharacterCount;
+            }
+        }
     }
 
     /// Lays the lines out again clear of `next`; false if they are as they were.
@@ -766,6 +805,16 @@ sealed class TextPainter : ICanvasTextRenderer
         if (box.Paragraph.Tints is { } tints && span != null)
         {
             DrawTinted(point, fontFace, fontSize, glyphs, bidiLevel, clusterMapIndices, (int)characterIndex - box.Prefix, textString.Length, tints);
+            return;
+        }
+        if (span?.WidthFactor is float scale && scale != 1 && !isSideways)
+        {
+            var original = session.Transform;
+            var scaled = (CanvasGlyph[])glyphs.Clone();
+            for (int i = 0; i < scaled.Length; i++) scaled[i].Advance /= scale;
+            session.Transform = Matrix3x2.CreateScale(scale, 1, point) * original;
+            try { session.DrawGlyphRun(point, fontFace, fontSize, scaled, false, bidiLevel, Brush(color)); }
+            finally { session.Transform = original; }
             return;
         }
         session.DrawGlyphRun(point, fontFace, fontSize, glyphs, isSideways, bidiLevel, Brush(color));

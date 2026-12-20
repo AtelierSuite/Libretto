@@ -57,6 +57,8 @@ public sealed class RunLook
     public int Strike;
     public string? Vertical;
     public double Position, Spacing;
+    public float ScaleX = 1, FitWidth;
+    public string? FitId;
     public bool? Kerning;
     public (string Tag, bool Enabled)[] Features = [];
     public string? Stack;
@@ -72,6 +74,9 @@ public sealed class RunLook
         look.Caps = On(e, "caps");
         look.SmallCaps = On(e, "sc");
         look.Outline = On(e, "o");
+        if (e.TryGetProperty("scaleX", out var sx)) look.ScaleX = sx.GetSingle();
+        if (e.TryGetProperty("fitWidth", out var fit)) look.FitWidth = fit.GetSingle();
+        if (e.TryGetProperty("fitId", out var id)) look.FitId = id.GetString();
         if (e.TryGetProperty("kern", out var kern)) look.Kerning = kern.GetBoolean();
         if (e.TryGetProperty("features", out var features))
             look.Features = features.EnumerateObject().Where(f => f.Name.Length == 4)
@@ -93,7 +98,7 @@ public sealed class RunLook
 
     public RunLook Clone() => (RunLook)MemberwiseClone();
 
-    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Underline}|{UnderlineColor}|{Border}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{Kerning}|{string.Join(",", Features)}";
+    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Underline}|{UnderlineColor}|{Border}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{ScaleX}|{FitWidth}|{FitId}|{Kerning}|{string.Join(",", Features)}";
 }
 
 public enum RunKind { Text, Tab, Break, Page, Column, Image, Token }
