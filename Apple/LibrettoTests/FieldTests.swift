@@ -201,3 +201,36 @@ extension FieldUpdateTests {
         #expect(kept.xml.contains("Table of Contents"))
     }
 }
+
+extension FieldUpdateTests {
+    @Test func indexEntries() throws {
+        var doc = WordDocument()
+        func field(_ code: String) -> Paragraph {
+            var p = Paragraph()
+            p.inlines = Fields.inlines(code: code, result: "Cached", format: RunFormat())
+            return p
+        }
+        let index = field(#"INDEX \e " · " \l "; " \g "–""#)
+        let one = field(#"XE "Zinc" \b"#)
+        let two = field(#"XE "Zinc""#)
+        let duplicate = field(#"XE "Zinc""#)
+        let cross = field(#"XE "Apple" \t "See Fruit""#)
+        let separate = field(#"XE "Other" \f X"#)
+        var start = field(#"XE "Fruit:Pear" \r Topic"#)
+        start.inlines.insert(BookmarkAnchors.start(id: "8", name: "Topic"), at: 0)
+        var end = Paragraph(text: "Last")
+        end.inlines.append(BookmarkAnchors.end(id: "8"))
+        doc.body = [index, one, two, duplicate, cross, separate, start, end].map(Block.paragraph)
+        let pages = [one.id: 2, two.id: 4, duplicate.id: 4, start.id: 5, end.id: 7]
+        let refreshed = doc.refreshFields(pages: pages, count: 7, fileName: nil)
+        #expect(refreshed)
+        let expected = ["Apple · See Fruit", "Fruit", "Pear · 5–7", "Zinc · 2; 4"]
+        #expect(Array(doc.allParagraphs.prefix(4).map(\.plainText)) == expected)
+        let saved = try Fixtures.written(doc)
+        var reopened = try DOCXReader.document(fromParts: saved)
+        #expect(Array(reopened.allParagraphs.prefix(4).map(\.plainText)) == expected)
+        #expect(reopened.allParagraphs[3].inlines.contains { $0.format.style.isBold == true && $0.plainText == "2" })
+        reopened.refreshFields(pages: [:], count: 7, fileName: nil)
+        #expect(Array(reopened.allParagraphs.prefix(4).map(\.plainText)) == expected)
+    }
+}

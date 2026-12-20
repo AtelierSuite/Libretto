@@ -480,6 +480,15 @@ test("refreshes multiple tables of contents without changing locked lists or swi
   assert.deepEqual(rows(), expected);
 });
 
+test("refreshes a sorted Word index with cross-references and page numbers", () => {
+  const name = "Index.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const [, first, second] = render().blocks;
+  call("updateFields", { count: 6, pages: { [first.id]: 2, [second.id]: 6 } });
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(texts().slice(0, 2), ["Apple - See Fruit", "Zinc - 2, 6"]);
+});
+
 test("exposes running heading references without replacing the Word field", () => {
   const name = "Chapters.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

@@ -77,7 +77,7 @@ public enum TableOfContents: Sendable {
                 case .separate? where depth == 1: reading = false
                 case .end? where depth > 0:
                     depth -= 1
-                    if depth == 0, Fields.words(instruction).first?.uppercased() == "TOC" {
+                    if depth == 0, let name = Fields.words(instruction).first?.uppercased(), ["TOC", "INDEX"].contains(name) {
                         result.append(Span(range: first...index, code: instruction.trimmed, locked: locked, begin: begin, end: offset))
                     }
                 default: break
@@ -200,7 +200,7 @@ public enum TableOfContents: Sendable {
         var nextID = 1
         let width = Int(document.pageSetup.contentWidth * 20)
         func build(_ span: Span, in source: [Block]) -> [Block]? {
-            guard !span.locked, let options = Options(span.code),
+            guard !span.locked,
                   case .paragraph(let first) = source[span.range.lowerBound],
                   case .paragraph(let last) = source[span.range.upperBound],
                   span.begin == 0, span.end == last.inlines.count - 1,
@@ -208,6 +208,12 @@ public enum TableOfContents: Sendable {
                       guard case .paragraph(let p) = block else { return false }
                       return p.section == nil
                   }) else { return nil }
+            if Fields.words(span.code).first?.uppercased() == "INDEX" {
+                let paragraphs = document.body.enumerated().filter { !excluded.contains($0.offset) }.flatMap { $0.element.paragraphs }
+                return IndexField.rows(span.code, paragraphs: paragraphs, environment: environment,
+                                       styles: document.styles, previous: source[span.range])
+            }
+            guard let options = Options(span.code) else { return nil }
             var entries: [Entry] = [], pages: [String: Int] = [:], omit: Set<Int> = []
             for index in document.body.indices where !excluded.contains(index) {
                 guard case .paragraph(var paragraph) = document.body[index] else { continue }
@@ -265,5 +271,114 @@ public enum TableOfContents: Sendable {
             if let rows = build(span, in: document.body) { replacements.append((span.range, rows)) }
         }
         for (range, rows) in replacements.reversed() { document.body.replaceSubrange(range, with: rows) }
+    }
+}
+
+private enum IndexField {
+    struct Reference {
+        var text: String
+        var page: Int?
+        var bold: Bool
+        var italic: Bool
+    }
+
+    static func rows(_ code: String, paragraphs: [Paragraph], environment: FieldEnvironment,
+                     styles: StyleSheet, previous: ArraySlice<Block>) -> [Block]? {
+        let words = Fields.words(code)
+        var separator = ", ", between = ", ", dash = "–", identifier = "i"
+        var i = 1
+        while i < words.count {
+            guard i + 1 < words.count else { return nil }
+            let argument = words[i + 1]
+            switch words[i].lowercased() {
+            case "\\e": separator = argument
+            case "\\l": between = argument
+            case "\\g": dash = argument
+            case "\\f": identifier = argument.lowercased()
+            case "\\c", "\\z": break
+            case "\\*" where argument.uppercased() == "MERGEFORMAT": break
+            default: return nil
+            }
+            i += 2
+        }
+        var starts: [String: String] = [:], ends: [String: Int] = [:]
+        for paragraph in paragraphs {
+            for inline in paragraph.inlines {
+                guard let marker = BookmarkAnchors.marker(inline) else { continue }
+                if let name = marker.name { starts[marker.id] = name }
+                else if let name = starts[marker.id] { ends[name] = environment.pageOfParagraph(paragraph.id) }
+            }
+        }
+        var entries: [String: [Reference]] = [:]
+        for paragraph in paragraphs {
+            for field in Fields.fields(in: paragraph.inlines) {
+                let parts = Fields.words(field.code)
+                guard parts.count >= 2, parts[0].uppercased() == "XE", !parts[1].isEmpty else { continue }
+                let flags = parts.dropFirst(2).map { $0.lowercased() }
+                func argument(_ flag: String) -> String? {
+                    guard let i = flags.firstIndex(of: flag), i + 3 < parts.count else { return nil }
+                    return parts[i + 3]
+                }
+                guard (argument("\\f") ?? "i").lowercased() == identifier else { continue }
+                let page: Int?
+                let text: String
+                if let crossReference = argument("\\t") {
+                    text = crossReference
+                    page = nil
+                } else if let name = argument("\\r") {
+                    guard let start = environment.pageOfBookmark(name), let end = ends[name] else { return nil }
+                    page = start
+                    text = start == end ? String(start) : "\(start)\(dash)\(end)"
+                } else {
+                    guard let number = environment.pageOfParagraph(paragraph.id) else { return nil }
+                    page = number
+                    text = String(number)
+                }
+                let levels = parts[1].split(separator: ":").map { String($0).trimmed }
+                guard !levels.isEmpty, levels.count <= 9 else { return nil }
+                for count in 1..<levels.count {
+                    let parent = levels.prefix(count).joined(separator: ":")
+                    if entries[parent] == nil { entries[parent] = [] }
+                }
+                let key = levels.joined(separator: ":")
+                if entries[key]?.contains(where: { $0.text == text }) == true { continue }
+                entries[key, default: []].append(Reference(text: text, page: page, bold: flags.contains("\\b"), italic: flags.contains("\\i")))
+            }
+        }
+        guard !entries.isEmpty, case .paragraph(let first) = previous.first, case .paragraph(let last) = previous.last else { return nil }
+        let field = Fields.inlines(code: code, result: "", format: RunFormat())
+        let keys = entries.keys.sorted { left, right in
+            let a = left.split(separator: ":"), b = right.split(separator: ":")
+            for (x, y) in zip(a, b) where x != y {
+                return String(x).localizedStandardCompare(String(y)) == .orderedAscending
+            }
+            return a.count < b.count
+        }
+        return keys.enumerated().map { index, key in
+            let levels = key.split(separator: ":")
+            var p = Paragraph()
+            if index < previous.count { p.id = previous[previous.startIndex + index].id }
+            let name = "index \(levels.count)"
+            p.properties.styleID = styles.styles.values.first { $0.kind == .paragraph && $0.name.lowercased() == name }?.id
+            if p.properties.styleID == nil && levels.count > 1 { p.properties.indentLeft = (levels.count - 1) * 220 }
+            if index == 0 {
+                p.leadingXML = first.leadingXML
+                p.inlines += field.prefix(3)
+            }
+            p.inlines.append(Inline(.text(String(levels.last ?? ""))))
+            let refs = (entries[key] ?? []).sorted { ($0.page ?? Int.max) < ($1.page ?? Int.max) }
+            for (offset, reference) in refs.enumerated() {
+                p.inlines.append(Inline(.text(offset == 0 ? separator : between)))
+                var format = RunFormat()
+                if reference.bold { format.style.isBold = true }
+                if reference.italic { format.style.isItalic = true }
+                p.inlines.append(Inline(.text(reference.text), format: format))
+            }
+            if index == keys.count - 1 {
+                p.inlines.append(field[4])
+                p.section = last.section
+            }
+            return .paragraph(p)
+        }
     }
 }
