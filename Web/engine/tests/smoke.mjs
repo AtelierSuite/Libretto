@@ -169,6 +169,15 @@ test("opens Markdown as its source and edits it as rich text with its headings a
   assert.equal(doc.blocks[2].l, "•");
 });
 
+test("saving a cleared text file returns zero bytes", () => {
+  call("open", { name: "Clear.txt" }, new TextEncoder().encode("Erase me"));
+  call("setText", { text: "" });
+  const { payload } = call("save", { keep: true });
+  assert.deepEqual(payload, new Uint8Array(0));
+  call("open", { name: "Clear.txt" }, payload);
+  assert.equal(call("text").result.text, "");
+});
+
 test("opens source code in the code editor, colours it and saves it as it came", () => {
   const source = new TextEncoder().encode("let answer = 42 // the answer\r\n");
   const { result } = call("open", { name: "main.swift" }, source);
