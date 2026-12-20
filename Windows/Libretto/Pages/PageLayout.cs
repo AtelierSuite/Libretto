@@ -55,6 +55,7 @@ sealed class Placement
 
 sealed class Decoration
 {
+    public Shading? Pattern;
     public Rect Rect;
     public Tone Tone;
 }
@@ -678,7 +679,7 @@ sealed class PageLayout
         foreach (var cell in row.Cells)
         {
             var width = CellWidth(shape, column, cell.Span);
-            if (cell.Background is { } background) page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, width, height), Tone = background });
+            if (cell.Background is { } background) page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, width, height), Tone = background, Pattern = cell.Pattern });
             if (cell.Edges is { } edges)
             {
                 foreach (var (side, edge) in edges)

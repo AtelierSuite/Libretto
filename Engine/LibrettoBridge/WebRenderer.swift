@@ -436,6 +436,7 @@ struct WebRenderer {
                 case .continue: cellOutput["vm"] = "c"
                 case nil: break
                 }
+                if let pattern = appearance.shadingPattern { cellOutput["pattern"] = shading(pattern) }
                 if let fill = appearance.fillHex { cellOutput["bg"] = colors(fill, isText: false) }
                 return cellOutput
             }
@@ -495,6 +496,7 @@ struct WebRenderer {
             case .atLeast: look["ll"] = Double(spacing.line) / 20
             }
         }
+        if let pattern = resolved.shadingPattern { look["pattern"] = shading(pattern) }
         if let shading = resolved.shadingHex { look["bg"] = colors(shading, isText: false) }
         if let borders = resolved.borders, !borders.isEmpty {
             var edges: [String: Any] = [:]
@@ -615,6 +617,10 @@ struct WebRenderer {
     }
 
     /// A colour as `#RRGGBB` in light appearance, and as adapted for dark.
+    private func shading(_ pattern: ShapePattern) -> [String: Any] {
+        ["cells": pattern.cells, "fg": colors(pattern.foregroundHex, isText: true), "bg": colors(pattern.backgroundHex, isText: false)]
+    }
+
     private func colors(_ hex: String, isText: Bool) -> [String] {
         let light = Self.css(hex)
         let dark = AdaptiveColor.resolve(hex: hex, for: .dark, isText: isText)?.argbHex.map(Self.css) ?? light

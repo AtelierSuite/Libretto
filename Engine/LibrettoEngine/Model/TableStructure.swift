@@ -53,6 +53,7 @@ extension TableEditing {
                 tcPr.children(named: "vMerge").forEach(tcPr.removeChild)
             } }
             fresh.shadingHex = cell.shadingHex
+            fresh.shadingPattern = cell.shadingPattern
             return fresh
         })
         row.preservedPropertiesXML = model.preservedPropertiesXML.flatMap { trPr in
@@ -232,6 +233,7 @@ extension TableEditing {
                   let index = cellIndex(in: table.rows[position.row], coveringColumn: position.column) else { continue }
             var cell = table.rows[position.row].cells[index]
             cell.shadingHex = hex
+            cell.shadingPattern = nil
             cell.preservedPropertiesXML = patchCell(cell.preservedPropertiesXML ?? "<w:tcPr/>") { tcPr in
                 tcPr.children(named: "shd").forEach(tcPr.removeChild)
                 if let hex { tcPr.insertChild(.word("shd", ["val": "clear", "color": "auto", "fill": hex]), at: tcPr.children.count) }

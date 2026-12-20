@@ -366,6 +366,7 @@ final class Bridge {
                     let borders = ParagraphBorders(top: line("t"), left: line("l"), bottom: line("b"), right: line("r"))
                     properties.borders = borders.isEmpty ? nil : borders
                 case "shading":
+                    properties.shadingPattern = nil
                     properties.shadingHex = (value as? String).map { String($0.replacingOccurrences(of: "#", with: "").suffix(6)).uppercased() }
                 default:
                     break

@@ -24,6 +24,13 @@ public readonly record struct Tone(Color Light, Color Dark)
     }
 }
 
+public sealed record Shading(string Cells, Tone Foreground, Tone Background)
+{
+    public static Shading? Parse(JsonElement parent) =>
+        parent.TryGetProperty("pattern", out var pattern) && pattern.GetProperty("cells").GetString() is { Length: 64 } cells
+        && Tone.Parse(pattern, "fg") is Tone ink && Tone.Parse(pattern, "bg") is Tone paper ? new(cells, ink, paper) : null;
+}
+
 public sealed class RunLook
 {
     public string? Family;
@@ -409,6 +416,7 @@ public sealed class ParagraphLook
     public double Left, Right, First, Before, After;
     public double? LineMultiple, LineExact, LineAtLeast;
     public bool ListItem;
+    public Shading? Pattern;
     public Tone? Background;
     public Dictionary<char, (double Width, Tone Color, double Space)>? Borders;
     public string Raw = "";
@@ -428,6 +436,7 @@ public sealed class ParagraphLook
         if (e.TryGetProperty("ll", out var ll)) look.LineAtLeast = ll.GetDouble();
         look.ListItem = e.TryGetProperty("li", out var li) && li.ValueKind == JsonValueKind.True;
         look.Background = Tone.Parse(e, "bg");
+        look.Pattern = Shading.Parse(e);
         if (e.TryGetProperty("bd", out var borders))
         {
             look.Borders = new();
@@ -626,6 +635,7 @@ public sealed class TableCell
     public Dictionary<char, (float Width, Tone Color)>? Edges;
     public int Span = 1;
     public string? Merge;
+    public Shading? Pattern;
     public Tone? Background;
 }
 
@@ -800,6 +810,7 @@ public sealed class DocModel
                         if (cellJson.TryGetProperty("span", out var span)) tableCell.Span = span.GetInt32();
                         if (cellJson.TryGetProperty("vm", out var merge)) tableCell.Merge = merge.GetString();
                         tableCell.Background = Tone.Parse(cellJson, "bg");
+                        tableCell.Pattern = Shading.Parse(cellJson);
                         if (cellJson.TryGetProperty("pad", out var padding))
                             tableCell.Padding = padding.EnumerateArray().Select(value => value.GetSingle()).ToArray();
                         if (cellJson.TryGetProperty("dir", out var direction)) tableCell.Direction = direction.GetString();

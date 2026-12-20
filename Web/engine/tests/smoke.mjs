@@ -611,6 +611,22 @@ test("retains both Word picture sources and skips unreadable SVG extensions", ()
   assert.equal(call("media", { id: first.id }).result.mime, "image/png");
 });
 
+test("keeps cell stripes when changing paragraph shading to a solid color", () => {
+  const name = "Shading.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const [p, table] = render().blocks;
+  assert.equal(p.s.pattern.cells.split("1").length - 1, 13);
+  const stripes = table.rows[0].c[0].pattern;
+  assert.equal(stripes.cells, "11001100".repeat(8));
+  assert.equal(stripes.fg[0], "#0000ff");
+  call("paragraph", { a: { p: p.id, o: 0 }, set: { shading: "#FFCCCC" } });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const [updated, retained] = render().blocks;
+  assert.equal(updated.s.pattern, undefined);
+  assert.equal(updated.s.bg[0], "#ffcccc");
+  assert.deepEqual(retained.rows[0].c[0].pattern, stripes);
+});
+
 test("sizes anchored pictures from page and margin fractions", () => {
   const name = "Relative.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

@@ -377,6 +377,7 @@ public enum ParagraphStyleChoice: String, CaseIterable, Identifiable, Sendable {
 /// What a table style does to one part of a table: its header row, its
 /// banded rows, its first column and so on.
 public struct TableCondition: Equatable, Sendable {
+    public var shadingPattern: ShapePattern?
     public var runStyle = RunStyle()
     public var paragraphProperties = ParagraphProperties()
     /// Six-digit RGB cell shading.
@@ -399,6 +400,7 @@ public struct TableCondition: Equatable, Sendable {
             runStyle: runStyle.merged(with: other.runStyle),
             paragraphProperties: paragraphProperties.merged(with: other.paragraphProperties),
             fillHex: other.fillHex ?? fillHex,
+            shadingPattern: other.fillHex == nil ? shadingPattern : other.shadingPattern,
             borders: other.borders.map { (borders ?? TableBorders()).merged(with: $0) } ?? borders,
             verticalAlignment: other.verticalAlignment ?? verticalAlignment
         )
@@ -408,12 +410,14 @@ public struct TableCondition: Equatable, Sendable {
         runStyle: RunStyle = RunStyle(),
         paragraphProperties: ParagraphProperties = ParagraphProperties(),
         fillHex: String? = nil,
+        shadingPattern: ShapePattern? = nil,
         borders: TableBorders? = nil,
         verticalAlignment: TableCell.VerticalAlignment? = nil
     ) {
         self.runStyle = runStyle
         self.paragraphProperties = paragraphProperties
         self.fillHex = fillHex
+        self.shadingPattern = shadingPattern
         self.borders = borders
         self.verticalAlignment = verticalAlignment
     }

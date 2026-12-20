@@ -68,7 +68,9 @@ public enum TableRenderer: Sendable {
             let image = PlatformImage.drawn(size: size) { graphics in
                 for cell in cells {
                     let frame = CGRect(x: cell.frame.minX + 0.5, y: 0, width: cell.frame.width, height: height)
-                    if let fill = cell.fill {
+                    if let pattern = cell.appearance.shadingPattern {
+                        pattern.draw(in: frame, context: graphics, scheme: context.scheme)
+                    } else if let fill = cell.fill {
                         fill.setFill()
                         graphics.fill(frame)
                     }

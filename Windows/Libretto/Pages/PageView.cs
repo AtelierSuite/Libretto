@@ -320,7 +320,7 @@ public sealed partial class PageView : Grid
         foreach (var decoration in page.Decorations)
         {
             if (decoration.Rect.Bottom < top || decoration.Rect.Top > bottom) continue;
-            session.FillRectangle(decoration.Rect, decoration.Tone.For(isDark));
+            ParagraphBox.DrawShading(session, decoration.Rect, decoration.Tone, decoration.Pattern, isDark);
         }
         foreach (var set in page.Floats) if (set.Behind) with.DrawPicture(session, set.Picture, set.Rect);
         foreach (var placement in page.Placements)

@@ -5,6 +5,7 @@ import Foundation
 public struct CellAppearance: Equatable, Sendable {
     /// Six-digit RGB; the cell's own shading, else its style's.
     public var fillHex: String?
+    public var shadingPattern: ShapePattern?
     public var condition = TableCondition()
     /// The line on each of the cell's four sides, where it has one: its own, its style's or the
     /// table's, and the heavier of its own and its neighbour's where they meet.
@@ -72,6 +73,7 @@ public enum TableStyling: Sendable {
                     appearance.condition = appearance.condition.merged(with: condition)
                 }
                 appearance.fillHex = cell.shadingHex ?? appearance.condition.fillHex
+                appearance.shadingPattern = cell.shadingHex == nil ? appearance.condition.shadingPattern : cell.shadingPattern
                 appearance.verticalAlignment = cell.verticalAlignment ?? appearance.condition.verticalAlignment ?? .top
                 return appearance
             }

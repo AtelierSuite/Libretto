@@ -100,6 +100,7 @@ export class PageEditor extends EventTarget {
     this.pendingStyle = null;
     this.styleSheet.textContent = this.styles(doc);
     this.filters.replaceChildren();
+    this.tiles = new Map();
     const fragment = document.createDocumentFragment();
     for (const block of doc.blocks) fragment.append(this.block(block));
     const anchors = [...fragment.querySelectorAll("[data-picture-order]")];
@@ -177,6 +178,28 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     return this.paragraph(block);
   }
 
+  shading(style, { bg, pattern }) {
+    const fill = (theme) => {
+      if (!pattern) return bg[theme];
+      const key = pattern.cells + pattern.bg[theme] + pattern.fg[theme];
+      if (this.tiles.has(key)) return this.tiles.get(key);
+      const tile = document.createElement("canvas");
+      tile.width = tile.height = 8;
+      const context = tile.getContext("2d");
+      context.fillStyle = pattern.bg[theme];
+      context.fillRect(0, 0, 8, 8);
+      context.fillStyle = pattern.fg[theme];
+      for (let i = 0; i < 64; i++) {
+        if (pattern.cells[i] === "1") context.fillRect(i % 8, Math.floor(i / 8), 1, 1);
+      }
+      const value = `url("${tile.toDataURL()}") repeat`;
+      this.tiles.set(key, value);
+      return value;
+    };
+    style.setProperty("--pages-shading", fill(0));
+    style.setProperty("--pages-shading-dark", fill(1));
+  }
+
   paragraph(block) {
     const p = document.createElement("p");
     p.className = "pages__p";
@@ -211,8 +234,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (s.le) style.lineHeight = `${s.le}pt`;
     if (s.ll) style.minHeight = `${s.ll}pt`;
     if (s.bg) {
-      style.setProperty("--pages-shading", s.bg[0]);
-      style.setProperty("--pages-shading-dark", s.bg[1]);
+      this.shading(style, s);
       p.classList.add("pages__p--shaded");
     }
     if (s.bd) {
@@ -507,8 +529,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (cell.span > 1) td.colSpan = cell.span;
         if (spans[rowIndex][cellIndex] > 1) td.rowSpan = spans[rowIndex][cellIndex];
         if (cell.bg) {
-          td.style.setProperty("--pages-shading", cell.bg[0]);
-          td.style.setProperty("--pages-shading-dark", cell.bg[1]);
+          this.shading(td.style, cell);
           td.classList.add("pages__cell--shaded");
         }
         // An exact row is that tall whatever its cells hold, as a table row on its own is not.

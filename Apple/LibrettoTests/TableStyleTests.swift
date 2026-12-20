@@ -1,10 +1,51 @@
 import Foundation
+import CoreGraphics
 import Testing
 @testable import Libretto
 @testable import LibrettoEngine
 
 @Suite("Table styles")
 struct TableStyleTests {
+    @Test func patternedShading() throws {
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: """
+            <w:p><w:pPr><w:shd w:val="pct20" w:color="FF0000" w:fill="FFFFFF"/></w:pPr><w:r><w:t>Gray</w:t></w:r></w:p>
+            <w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid><w:tr>
+            <w:tc><w:tcPr><w:shd w:val="vertStripe" w:color="0000FF"/></w:tcPr><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>
+            </w:tr></w:tbl>
+            """))
+        let properties = try #require(document.allParagraphs.first?.properties)
+        let pattern = try #require(properties.shadingPattern)
+        #expect(pattern.cells.filter { $0 == "1" }.count == 13)
+        #expect(properties.merged(with: ParagraphProperties()).shadingPattern == pattern)
+        #expect(properties.merged(with: ParagraphProperties(shadingHex: "FFCCCC")).shadingPattern == nil)
+        guard case .table(let table) = document.body[1] else {
+            Issue.record("Expected a table")
+            return
+        }
+        let appearance = TableStyling.appearances(of: table, styles: document.styles)[0][0]
+        #expect(appearance.shadingPattern?.cells == String(repeating: "11001100", count: 8))
+        #expect(appearance.shadingPattern?.foregroundHex == "0000FF")
+        #expect(appearance.shadingPattern?.backgroundHex == "FFFFFF")
+        let inherited = TableCondition(fillHex: "FFCCCC", shadingPattern: pattern)
+        #expect(inherited.merged(with: TableCondition()).shadingPattern == pattern)
+        #expect(inherited.merged(with: TableCondition(fillHex: "FFFFFF")).shadingPattern == nil)
+        let image = try #require(PrintedPages(document: document).image(0, scale: 2))
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        try pixels.withUnsafeMutableBytes { bytes in
+            let context = try #require(CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: 4 * width, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        var red = 0, blue = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 1] < 80 {
+            if pixels[i] > 190 { red += 1 }
+            if pixels[i + 2] > 190 { blue += 1 }
+        }
+        #expect(red > 100)
+        #expect(blue > 100)
+    }
+
     private func styles() -> StyleSheet {
         var sheet = StyleSheet()
         var style = StyleSheet.Style(id: "Banded", name: "Banded", kind: .table)

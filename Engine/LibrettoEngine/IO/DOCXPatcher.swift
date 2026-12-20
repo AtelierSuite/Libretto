@@ -115,7 +115,7 @@ public enum DOCXPatcher: Sendable {
             if new.suppressesLineNumbers != old.suppressesLineNumbers {
                 set("suppressLineNumbers", flag(new.suppressesLineNumbers))
             }
-            if new.shadingHex != old.shadingHex {
+            if new.shadingHex != old.shadingHex || new.shadingPattern != old.shadingPattern {
                 set("shd", new.shadingHex.map { ["val": "clear", "color": "auto", "fill": $0] })
             }
             if new.borders != old.borders {

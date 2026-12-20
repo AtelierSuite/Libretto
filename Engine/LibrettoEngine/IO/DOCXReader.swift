@@ -859,6 +859,7 @@ private final class ReadContext {
             cell.verticalMerge = merge.attribute("val") == "restart" ? .restart : .continue
         }
         cell.shadingHex = tcPr?.firstChild(named: "shd").flatMap(PropertyReader.fill)
+        cell.shadingPattern = tcPr?.firstChild(named: "shd").flatMap(PropertyReader.pattern)
         cell.borders = tcPr?.firstChild(named: "tcBorders").map(PropertyReader.tableBorders)
         cell.verticalAlignment = tcPr?.firstChild(named: "vAlign")?.attribute("val")
             .flatMap(TableCell.VerticalAlignment.init(rawValue:))
@@ -931,6 +932,7 @@ public enum PropertyReader: Sendable {
         result.rightToLeft = isOn(pPr.firstChild(named: "bidi"))
         result.snapsToGrid = isOn(pPr.firstChild(named: "snapToGrid"))
         result.shadingHex = pPr.firstChild(named: "shd").flatMap(fill)
+        result.shadingPattern = pPr.firstChild(named: "shd").flatMap(pattern)
         if let pBdr = pPr.firstChild(named: "pBdr") {
             var borders = ParagraphBorders()
             borders.top = borderLine(pBdr.firstChild(named: "top"))
@@ -1093,6 +1095,25 @@ public enum PropertyReader: Sendable {
         }.first
     }
 
+    private static let stripes = [
+        "horzStripe": "dkHorz", "vertStripe": "dkVert", "diagStripe": "dkUpDiag", "reverseDiagStripe": "dkDnDiag",
+        "horzCross": "dkCross", "diagCross": "dkDiagCross", "thinHorzStripe": "horz", "thinVertStripe": "vert",
+        "thinDiagStripe": "upDiag", "thinReverseDiagStripe": "dnDiag", "thinHorzCross": "cross", "thinDiagCross": "diagCross",
+    ]
+
+    static func pattern(_ shading: XMLElement) -> ShapePattern? {
+        guard let name = shading.attribute("val") else { return nil }
+        let preset: String
+        if let stripe = stripes[name] { preset = stripe }
+        else if name.hasPrefix("pct"), let value = Int(name.dropFirst(3)), (1...99).contains(value) { preset = name }
+        else { return nil }
+        func color(_ key: String, fallback: String) -> String {
+            guard let hex = shading.attribute(key), hex.count == 6, UInt32(hex, radix: 16) != nil else { return fallback }
+            return hex.uppercased()
+        }
+        return ShapePattern(preset: preset, foregroundHex: color("color", fallback: "000000"), backgroundHex: color("fill", fallback: "FFFFFF"))
+    }
+
     /// A shading's fill, unless it is automatic.
     public static func fill(_ shading: XMLElement) -> String? {
         let background = shading.attribute("fill").flatMap { $0 == "auto" ? nil : $0.uppercased() }
@@ -1100,6 +1121,7 @@ public enum PropertyReader: Sendable {
         if pattern == "nil" { return nil }
         let foreground = shading.attribute("color").flatMap { $0 == "auto" ? nil : $0.uppercased() } ?? "000000"
         if pattern == "solid" { return foreground }
+        if stripes[pattern] != nil { return background ?? "FFFFFF" }
         guard pattern.hasPrefix("pct"), let percent = Int(pattern.dropFirst(3)), (0...100).contains(percent),
               let ink = UInt32(foreground, radix: 16), let paper = UInt32(background ?? "FFFFFF", radix: 16)
         else { return background }
@@ -1243,6 +1265,7 @@ public enum StyleReader: Sendable {
         if kind == .table {
             var whole = TableCondition(runStyle: style.runStyle, paragraphProperties: style.paragraphProperties)
             whole.fillHex = element.firstDescendant(atPath: "tcPr/shd").flatMap(PropertyReader.fill)
+            whole.shadingPattern = element.firstDescendant(atPath: "tcPr/shd").flatMap(PropertyReader.pattern)
             whole.verticalAlignment = element.firstDescendant(atPath: "tcPr/vAlign")?.attribute("val")
                 .flatMap(TableCell.VerticalAlignment.init(rawValue:))
             style.tableConditions[.wholeTable] = whole
@@ -1254,6 +1277,7 @@ public enum StyleReader: Sendable {
                     condition.paragraphProperties = PropertyReader.paragraphProperties(from: pPr)
                 }
                 condition.fillHex = part.firstDescendant(atPath: "tcPr/shd").flatMap(PropertyReader.fill)
+                condition.shadingPattern = part.firstDescendant(atPath: "tcPr/shd").flatMap(PropertyReader.pattern)
                 condition.borders = part.firstDescendant(atPath: "tcPr/tcBorders").map(PropertyReader.tableBorders)
                 condition.verticalAlignment = part.firstDescendant(atPath: "tcPr/vAlign")?.attribute("val")
                     .flatMap(TableCell.VerticalAlignment.init(rawValue:))

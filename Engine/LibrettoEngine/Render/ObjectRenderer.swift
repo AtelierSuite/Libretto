@@ -941,4 +941,25 @@ private struct ChartDrawing {
         value.formatted(.number.precision(.fractionLength(0...2)))
     }
 }
+
+extension ShapePattern {
+    func draw(in rect: CGRect, context: CGContext, scheme: ColorScheme) {
+        guard let tile = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
+                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        let foreground = AdaptiveColor.platformColor(hex: foregroundHex, for: scheme, isText: true) ?? .black
+        let background = AdaptiveColor.platformColor(hex: backgroundHex, for: scheme, isText: false) ?? .white
+        tile.setFillColor(background.cgColor)
+        tile.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        tile.setFillColor(foreground.cgColor)
+        for (index, bit) in cells.enumerated() where bit == "1" {
+            tile.fill(CGRect(x: index % 8, y: 7 - index / 8, width: 1, height: 1))
+        }
+        guard let image = tile.makeImage() else { return }
+        context.saveGState()
+        context.clip(to: rect)
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(x: rect.minX, y: rect.minY, width: 6, height: 6), byTiling: true)
+        context.restoreGState()
+    }
+}
 #endif

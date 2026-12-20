@@ -380,6 +380,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
     public var mirrorsIndents: Bool?
     /// Six-digit RGB behind the paragraph.
     public var shadingHex: String?
+    public var shadingPattern: ShapePattern?
     public var borders: ParagraphBorders?
     /// Tab stops, in twips from the margin; a style's are added to, or cleared by, a paragraph's own.
     public var tabStops: [TabStop]?
@@ -411,6 +412,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
             suppressesLineNumbers: other.suppressesLineNumbers ?? suppressesLineNumbers,
             mirrorsIndents: other.mirrorsIndents ?? mirrorsIndents,
             shadingHex: other.shadingHex ?? shadingHex,
+            shadingPattern: other.shadingHex == nil ? shadingPattern : other.shadingPattern,
             borders: other.borders ?? borders,
             tabStops: tabStops,
             dropCap: other.dropCap ?? dropCap,
@@ -451,6 +453,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         suppressesLineNumbers: Bool? = nil,
         mirrorsIndents: Bool? = nil,
         shadingHex: String? = nil,
+        shadingPattern: ShapePattern? = nil,
         borders: ParagraphBorders? = nil,
         tabStops: [TabStop]? = nil,
         dropCap: DropCap? = nil,
@@ -476,6 +479,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         self.suppressesLineNumbers = suppressesLineNumbers
         self.mirrorsIndents = mirrorsIndents
         self.shadingHex = shadingHex
+        self.shadingPattern = shadingPattern
         self.borders = borders
         self.tabStops = tabStops
         self.dropCap = dropCap
@@ -1127,6 +1131,12 @@ public struct ShapePattern: Equatable, Hashable, Sendable {
         self.backgroundHex = backgroundHex
     }
 
+    public var cells: String {
+        String((0..<64).map { index -> Character in
+            Self.isForeground(preset, x: index % 8, y: index / 8) == true ? "1" : "0"
+        })
+    }
+
     /// Whether a tile pixel, `x` across and `y` down from 0 to 7, is in the foreground colour;
     /// `nil` for a preset not drawn as Word draws it.
     public static func isForeground(_ preset: String, x: Int, y: Int) -> Bool? {
@@ -1152,6 +1162,8 @@ public struct ShapePattern: Equatable, Hashable, Sendable {
         case "cross", "lgGrid": return lines(x, period: 8, width: 1) || lines(y, period: 8, width: 1)
         case "smGrid": return lines(x, period: 4, width: 1) || lines(y, period: 4, width: 1)
         case "diagCross": return lines(x - y + 8, period: 8, width: 1) || lines(x + y, period: 8, width: 1)
+        case "dkCross": return lines(x, period: 4, width: 2) || lines(y, period: 4, width: 2)
+        case "dkDiagCross": return lines(x - y + 8, period: 4, width: 2) || lines(x + y, period: 4, width: 2)
         case "smCheck": return (x / 2 + y / 2) % 2 == 0
         case "lgCheck": return (x / 4 + y / 4) % 2 == 0
         default:
@@ -1718,6 +1730,7 @@ public struct TableRow: Equatable, Sendable, Identifiable {
 }
 
 public struct TableCell: Equatable, Sendable, Identifiable {
+    public var shadingPattern: ShapePattern?
     public var id = UUID()
     public var blocks: [Block]
     public var preservedPropertiesXML: String?

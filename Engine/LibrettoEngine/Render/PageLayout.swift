@@ -1402,6 +1402,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 return other.page == decoration.page && other.column == decoration.column
                     && other.properties.borders == decoration.properties.borders
                     && other.properties.shadingHex == decoration.properties.shadingHex
+                    && other.properties.shadingPattern == decoration.properties.shadingPattern
                     && other.paragraph.location != decoration.paragraph.location
                     && (NSMaxRange(other.paragraph) == decoration.paragraph.location
                         || NSMaxRange(decoration.paragraph) == other.paragraph.location)
@@ -1421,7 +1422,9 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 rect.size.height = max(rect.height, decorations[index + 1].rect.minY - rect.minY)
             }
             let frame = rect.offsetBy(dx: origin.x, dy: origin.y)
-            if let fill = decoration.properties.shadingHex.flatMap({ AdaptiveColor.platformColor(hex: $0, for: scheme, isText: false) }) {
+            if let pattern = decoration.properties.shadingPattern, let context = PlatformGraphics.currentContext {
+                pattern.draw(in: frame, context: context, scheme: scheme)
+            } else if let fill = decoration.properties.shadingHex.flatMap({ AdaptiveColor.platformColor(hex: $0, for: scheme, isText: false) }) {
                 fill.setFill()
                 PlatformGraphics.fill(frame)
             }

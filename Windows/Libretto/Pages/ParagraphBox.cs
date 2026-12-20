@@ -51,6 +51,24 @@ sealed class Segment
 /// A paragraph laid out to a width: its lines, and where its characters fall.
 public sealed class ParagraphBox
 {
+    internal static void DrawShading(CanvasDrawingSession session, Rect rect, Tone background, Shading? pattern, bool dark)
+    {
+        if (pattern == null)
+        {
+            session.FillRectangle(rect, background.For(dark));
+            return;
+        }
+        var cells = pattern.Cells.Select(bit => (bit == '1' ? pattern.Foreground : pattern.Background).For(dark)).ToArray();
+        using var tile = CanvasBitmap.CreateFromColors(session, cells, 8, 8);
+        using var brush = new CanvasImageBrush(session, tile)
+        {
+            ExtendX = CanvasEdgeBehavior.Wrap, ExtendY = CanvasEdgeBehavior.Wrap,
+            Interpolation = CanvasImageInterpolation.NearestNeighbor,
+            Transform = Matrix3x2.CreateTranslation((float)rect.X, (float)rect.Y),
+        };
+        session.FillRectangle(rect, brush);
+    }
+
     public const float PX = 96f / 72f;
     const float Narrowest = 72 * PX;
 
@@ -468,7 +486,8 @@ public sealed class ParagraphBox
         if (Paragraph.Look.Background is { } background)
         {
             float Reach(char side) => Paragraph.Look.Borders is { } all && all.TryGetValue(side, out var edge) ? (float)edge.Space * PX : 0;
-            session.FillRectangle(edgeLeft - Reach('l'), top, edgeWidth + Reach('l') + Reach('r'), height, background.For(dark));
+            DrawShading(session, new Rect(edgeLeft - Reach('l'), top, edgeWidth + Reach('l') + Reach('r'), height),
+                background, Paragraph.Look.Pattern, dark);
         }
         if (Paragraph.Look.Borders is { } borders)
         {

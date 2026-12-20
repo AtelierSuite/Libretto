@@ -743,7 +743,10 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     }
 
     func setShading(_ hex: String?) {
-        editParagraphs { $0.shadingHex = hex.map { String($0.suffix(6)).uppercased() } }
+        editParagraphs {
+            $0.shadingHex = hex.map { String($0.suffix(6)).uppercased() }
+            $0.shadingPattern = nil
+        }
     }
 
     /// Borders around the paragraphs; none at all takes away any the style gives.
