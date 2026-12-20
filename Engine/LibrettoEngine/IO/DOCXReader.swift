@@ -547,6 +547,7 @@ private final class ReadContext {
             image.flipsVertically = ["1", "true"].contains(transform.attribute("flipV") ?? "")
         }
         let properties = container.firstChild(named: "docPr")
+        image.clickRelationshipID = properties?.firstChild(named: "hlinkClick")?.attribute("id")
         image.altText = (properties?.attribute("descr") ?? properties?.attribute("title")).flatMap { $0.isEmpty ? nil : $0 }
         if let properties, let flag = firstDescendant(named: "decorative", in: properties) {
             image.isDecorative = ["1", "true", "on"].contains(flag.attribute("val") ?? "")

@@ -500,3 +500,40 @@ extension PictureTests {
         #expect(xml.contains("r:link=\"link\""))
     }
 }
+
+extension PictureTests {
+    @Test("Editing a picture link leaves other users of the same relationship alone")
+    func pictureLinks() throws {
+        let body = """
+            <w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><wp:extent cx="127000" cy="254000"/>
+            <wp:docPr name="Graph" id="7"><a:hlinkClick r:id="rIdLink" tooltip="Report"/></wp:docPr>
+            <a:graphic><a:graphicData><a:blip r:link="link"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
+            """
+        var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body + body))
+        func links(_ document: WordDocument) -> [WordFormField] {
+            document.pictureFields.filter { $0.id.hasSuffix("/link") }
+        }
+        let original = "https://example.com/"
+        let replacement = "https://example.org/?q=1&lang=en"
+        #expect(links(doc).map(\.value) == [original, original])
+        let id = try #require(links(doc).first?.id)
+        let rejected = doc.editInspectorField(id, value: "javascript:alert(1)")
+        #expect(!rejected)
+        #expect(doc.package.addedLinks.isEmpty)
+        let firstEdit = doc.editInspectorField(id, value: "https://example.org/draft")
+        try #require(firstEdit)
+        let edited = doc.editInspectorField(id, value: replacement)
+        try #require(edited)
+        #expect(Array(doc.package.addedLinks.values) == [replacement])
+        let parts = try Fixtures.written(doc)
+        #expect(Fixtures.text(parts, "word/document.xml").contains("tooltip=\"Report\""))
+        doc = try DOCXReader.document(fromParts: parts)
+        #expect(links(doc).map(\.value) == [replacement, original])
+        let newID = try #require(links(doc).first?.id)
+        let cleared = doc.editInspectorField(newID, value: "")
+        try #require(cleared)
+        doc = try DOCXReader.document(fromParts: Fixtures.written(doc))
+        #expect(links(doc).map(\.value) == ["", original])
+    }
+}

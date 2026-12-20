@@ -455,6 +455,9 @@ test("edits one picture independently of another that uses the same media", () =
   assert.equal(pictures().length, 3);
   assert.equal(pictures()[1].id, pictures()[2].id);
   const set = (key, value) => call("fillForm", { id: fields().filter(f => f.id.endsWith("/" + key))[1].id, value });
+  const links = () => fields().filter(f => f.id.endsWith("/link")).map(f => f.value);
+  const address = "https://example.org/report?a=1&b=2";
+  set("link", address);
   set("alt", "Sales & costs");
   set("rotation", "30");
   set("flipH", "1");
@@ -471,6 +474,10 @@ test("edits one picture independently of another that uses the same media", () =
   assert.equal(pictures()[1].alt, "Sales & costs");
   assert.equal(pictures()[2].alt, undefined);
   assert.equal(pictures()[2].rot, undefined);
+  assert.deepEqual(links(), ["", address, ""]);
+  set("link", "");
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(links(), ["", "", ""]);
 });
 
 test("reports a malformed request rather than trapping", () => {

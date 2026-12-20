@@ -308,6 +308,28 @@ public enum DrawingWriter: Sendable {
         if let alt = image.altText, alt != (properties.attribute("descr") ?? properties.attribute("title")) {
             properties.setAttribute("descr", alt)
         }
+        if image.clickLinkEdited { updateClick(properties, id: image.clickRelationshipID) }
+        updateDecorative(properties, image: image)
+    }
+
+    private static func updateClick(_ properties: XMLElement, id: String?) {
+        let click = properties.firstChild(named: "hlinkClick")
+        if let id {
+            if let click {
+                if click.attribute("id") != id {
+                    click.setAttribute(click.attribute("id") == nil ? "r:id" : "id", id)
+                    click.setAttribute("action", nil)
+                }
+            } else if let node = XMLLite.fragment("<a:hlinkClick/>", namespaces: OOXML.standardNamespaces) {
+                node.setAttribute("r:id", id)
+                properties.insertChild(node, at: 0)
+            }
+        } else if let click {
+            properties.removeChild(click)
+        }
+    }
+
+    private static func updateDecorative(_ properties: XMLElement, image: InlineImage) {
         let list = properties.firstChild(named: "extLst")
         if let flag = list?.children.compactMap({ $0.firstChild(named: "decorative") }).first {
             flag.setAttribute("val", image.isDecorative ? "1" : "0")

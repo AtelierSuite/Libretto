@@ -749,6 +749,8 @@ public struct InlineImage: Equatable, Sendable {
     public var rotation: Double = 0
     public var flipsHorizontally = false
     public var flipsVertically = false
+    public var clickRelationshipID: String?
+    var clickLinkEdited = false
     /// `wp:docPr`'s description, for assistive technology.
     public var altText: String?
     public var isDecorative = false

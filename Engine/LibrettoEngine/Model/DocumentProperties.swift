@@ -42,6 +42,12 @@ extension WordDocument {
                                                 value: value, locked: protection != nil))
                 }
                 field("alt", String(localized: "Pictures.Description", bundle: .engine), .text, image.altText ?? "")
+                let address = image.clickRelationshipID.flatMap { id -> String? in
+                    if let added = package.addedLinks[id] { return added }
+                    guard let link = package.relationships[id], link.type == OOXML.hyperlinkType else { return nil }
+                    return link.target
+                }
+                field("link", String(localized: "Pictures.Link", bundle: .engine), .text, address ?? "")
                 field("decorative", String(localized: "Pictures.Decorative", bundle: .engine), .checkbox, image.isDecorative ? "1" : "0")
                 field("rotation", String(localized: "Pictures.Rotation", bundle: .engine), .number, String(image.rotation))
                 field("flipH", String(localized: "Pictures.FlipH", bundle: .engine), .checkbox, image.flipsHorizontally ? "1" : "0")
@@ -55,6 +61,15 @@ extension WordDocument {
         let parts = id.split(separator: "/")
         guard protection == nil, parts.count == 4, let target = UUID(uuidString: String(parts[1])),
               let index = Int(parts[2]) else { return false }
+        var oldLink: String?
+        var newLink: (String, String)?
+        if parts[3] == "link", !value.isEmpty {
+            guard !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 0xFFFE || $0.value == 0xFFFF }),
+                  let url = URL(string: value), let scheme = url.scheme?.lowercased(),
+                  (["https", "http"].contains(scheme) && url.host?.isEmpty == false)
+                    || (scheme == "mailto" && !url.path.isEmpty) else { return false }
+            newLink = (package.unusedRelationshipID(), value)
+        }
         func edit(_ blocks: inout [Block]) -> Bool {
             for i in blocks.indices {
                 switch blocks[i] {
@@ -65,6 +80,10 @@ extension WordDocument {
                     case "alt":
                         guard !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 0xFFFE || $0.value == 0xFFFF }) else { return false }
                         picture.altText = value
+                    case "link":
+                        oldLink = picture.clickRelationshipID
+                        picture.clickRelationshipID = newLink?.0
+                        picture.clickLinkEdited = true
                     case "rotation":
                         guard let angle = Double(value), angle.isFinite else { return false }
                         picture.rotation = angle.truncatingRemainder(dividingBy: 360)
@@ -75,7 +94,7 @@ extension WordDocument {
                         else { picture.flipsVertically = value == "1" }
                     default: return false
                     }
-                    let transform = parts[3] != "alt" && parts[3] != "decorative"
+                    let transform = ["rotation", "flipH", "flipV"].contains(parts[3])
                     if let xml = DrawingWriter.updatingPicture(picture, transform: transform) {
                         picture.xml = xml
                     } else {
@@ -96,7 +115,18 @@ extension WordDocument {
             }
             return false
         }
-        return edit(&body)
+        guard edit(&body) else { return false }
+        if let oldLink, package.addedLinks[oldLink] != nil, !allParagraphs.contains(where: { paragraph in
+            paragraph.inlines.contains { run in
+                if run.hyperlink?.relationshipID == oldLink { return true }
+                if case .image(let image) = run.content { return image.clickRelationshipID == oldLink }
+                return false
+            }
+        }) {
+            package.addedLinks[oldLink] = nil
+        }
+        if let (id, address) = newLink { package.addedLinks[id] = address }
+        return true
     }
 
     public mutating func editInspectorField(_ id: String, value: String) -> Bool {
