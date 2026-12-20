@@ -389,70 +389,114 @@ extension Revisions {
 }
 
 private struct MoveRange {
-    let paragraph: UUID
     let indices: ClosedRange<Int>
     let kind: Revision.Kind
 }
 
 extension Revisions {
-    fileprivate static func moves(in paragraphs: [Paragraph]) -> [(String, [MoveRange])] {
+    fileprivate static func moves(in paragraphs: [Paragraph], trailing: [String]) -> [(String, [MoveRange])] {
         var ranges: [String: [MoveRange]] = [:]
         var names: [String] = []
-        for paragraph in paragraphs {
-            var starts: [String: (String, Int)] = [:]
-            for (index, inline) in paragraph.inlines.enumerated() {
-                guard case .paragraphChild(let xml, _) = inline.content, xml.contains("Range"),
-                      xml.contains("move"), let marker = element(xml), let id = marker.attribute("id") else { continue }
-                let kind: Revision.Kind
-                switch marker.name {
-                case "moveFromRangeStart", "moveFromRangeEnd": kind = .moveFrom
-                case "moveToRangeStart", "moveToRangeEnd": kind = .moveTo
-                default: continue
-                }
-                let key = kind.rawValue + "/" + id
-                if marker.name.hasSuffix("Start") {
-                    if let name = marker.attribute("name"), !name.isEmpty { starts[key] = (name, index) }
-                } else if let (name, start) = starts.removeValue(forKey: key),
-                          paragraph.inlines[(start + 1)..<index].contains(where: { $0.revision?.kind == kind }) {
-                    if ranges[name] == nil { names.append(name) }
-                    ranges[name, default: []].append(MoveRange(paragraph: paragraph.id, indices: start...index, kind: kind))
-                }
+        var starts: [String: (String, Int)] = [:]
+        var lastRun: [Revision.Kind: Int] = [:]
+        // Each leading element, inline and paragraph mark occupies one position in reading order.
+        var position = 0
+        func visit(_ xml: String) {
+            guard xml.contains("Range"), xml.contains("move"), let marker = element(xml),
+                  let id = marker.attribute("id") else { return }
+            let kind: Revision.Kind
+            switch marker.name {
+            case "moveFromRangeStart", "moveFromRangeEnd": kind = .moveFrom
+            case "moveToRangeStart", "moveToRangeEnd": kind = .moveTo
+            default: return
+            }
+            let key = kind.rawValue + "/" + id
+            if marker.name.hasSuffix("Start") {
+                if let name = marker.attribute("name"), !name.isEmpty { starts[key] = (name, position) }
+            } else if let (name, start) = starts.removeValue(forKey: key), let last = lastRun[kind], last > start {
+                if ranges[name] == nil { names.append(name) }
+                ranges[name, default: []].append(MoveRange(indices: start...position, kind: kind))
             }
         }
+        for paragraph in paragraphs {
+            for xml in paragraph.leadingXML { visit(xml); position += 1 }
+            for inline in paragraph.inlines {
+                if case .paragraphChild(let xml, _) = inline.content { visit(xml) }
+                if let kind = inline.revision?.kind { lastRun[kind] = position }
+                position += 1
+            }
+            if let kind = paragraph.markRevision?.kind { lastRun[kind] = position }
+            position += 1
+        }
+        for xml in trailing { visit(xml); position += 1 }
         return names.compactMap { name in
             guard let pair = ranges[name], pair.count == 2, pair[0].kind != pair[1].kind,
-                  pair[0].paragraph != pair[1].paragraph || !pair[0].indices.overlaps(pair[1].indices) else { return nil }
+                  !pair[0].indices.overlaps(pair[1].indices) else { return nil }
             return ("move/" + name, pair)
         }
     }
 
-    fileprivate static func resolveMove(_ pair: [MoveRange], in blocks: inout [Block], accept: Bool) {
-        for index in blocks.indices {
-            switch blocks[index] {
-            case .paragraph(var paragraph):
-                let ranges = pair.filter { $0.paragraph == paragraph.id }
-                guard !ranges.isEmpty else { continue }
-                paragraph.inlines = paragraph.inlines.enumerated().compactMap { offset, inline in
-                    guard let range = ranges.first(where: { $0.indices.contains(offset) }) else { return inline }
-                    if offset == range.indices.lowerBound || offset == range.indices.upperBound { return nil }
-                    guard inline.revision?.kind == range.kind else { return inline }
-                    guard range.kind.adds == accept else { return nil }
-                    var retained = inline
-                    retained.revision = nil
-                    return retained
-                }
-                paragraph.originalXML = nil
-                blocks[index] = .paragraph(paragraph)
-            case .table(var table):
-                for row in table.rows.indices {
-                    for cell in table.rows[row].cells.indices {
-                        resolveMove(pair, in: &table.rows[row].cells[cell].blocks, accept: accept)
-                    }
-                }
-                blocks[index] = .table(table)
-            case .preserved: break
-            }
+    fileprivate static func resolveMove(_ pair: [MoveRange], in body: inout [Block], trailing: inout [String], accept: Bool) {
+        var position = 0
+        func boundary() -> Bool {
+            pair.contains { $0.indices.lowerBound == position || $0.indices.upperBound == position }
         }
+        func keepXML(_ xml: String) -> Bool {
+            defer { position += 1 }
+            return !boundary()
+        }
+        func resolve(_ blocks: inout [Block]) {
+            var result: [Block] = []
+            var join = false
+            for block in blocks {
+                let joining = join
+                join = false
+                switch block {
+                case .paragraph(var paragraph):
+                    let end = position + paragraph.leadingXML.count + paragraph.inlines.count
+                    guard joining || pair.contains(where: { $0.indices.overlaps(position...end) }) else {
+                        position = end + 1
+                        result.append(block)
+                        continue
+                    }
+                    paragraph.leadingXML = paragraph.leadingXML.filter(keepXML)
+                    paragraph.inlines = paragraph.inlines.compactMap { inline in
+                        defer { position += 1 }
+                        if boundary() { return nil }
+                        guard let kind = inline.revision?.kind,
+                              pair.contains(where: { $0.kind == kind && $0.indices.contains(position) }) else { return inline }
+                        guard kind.adds == accept else { return nil }
+                        var retained = inline
+                        retained.revision = nil
+                        return retained
+                    }
+                    if let kind = paragraph.markRevision?.kind,
+                       pair.contains(where: { $0.kind == kind && $0.indices.contains(position) }) {
+                        paragraph.markRevision = nil
+                        join = kind.adds != accept
+                    }
+                    position += 1
+                    if joining, case .paragraph(let previous) = result.last {
+                        result.removeLast()
+                        paragraph.leadingXML = previous.leadingXML + paragraph.leadingXML
+                        paragraph.inlines = previous.inlines + paragraph.inlines
+                    }
+                    paragraph.originalXML = nil
+                    result.append(.paragraph(paragraph))
+                case .table(var table):
+                    for row in table.rows.indices {
+                        for cell in table.rows[row].cells.indices {
+                            resolve(&table.rows[row].cells[cell].blocks)
+                        }
+                    }
+                    result.append(.table(table))
+                case .preserved: result.append(block)
+                }
+            }
+            blocks = result
+        }
+        resolve(&body)
+        trailing = trailing.filter(keepXML)
     }
 }
 
@@ -518,7 +562,7 @@ extension WordDocument {
         if pageSetup.preservedXML?.contains("sectPrChange") == true {
             changes.append(.init(id: "finalSection", label: "\(sectionTitle) \(section)", container: nil))
         }
-        for (offset, move) in Revisions.moves(in: allParagraphs).enumerated() {
+        for (offset, move) in Revisions.moves(in: allParagraphs, trailing: trailingXML).enumerated() {
             let title = String(localized: "Structure.Move", bundle: .engine)
             changes.append(.init(id: move.0, label: "\(title) \(offset + 1)", container: nil))
         }
@@ -529,8 +573,8 @@ extension WordDocument {
     public mutating func resolveStructure(_ id: String, accept: Bool) -> Bool {
         guard protection == nil else { return false }
         if id.hasPrefix("move/") {
-            guard let pair = Revisions.moves(in: allParagraphs).first(where: { $0.0 == id }) else { return false }
-            Revisions.resolveMove(pair.1, in: &body, accept: accept)
+            guard let pair = Revisions.moves(in: allParagraphs, trailing: trailingXML).first(where: { $0.0 == id }) else { return false }
+            Revisions.resolveMove(pair.1, in: &body, trailing: &trailingXML, accept: accept)
             return true
         }
         guard let target = structuralChanges.first(where: { $0.id == id }) else { return false }

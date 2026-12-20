@@ -317,6 +317,18 @@ test("tracks browser text replacements across a save and rejects them without lo
   assert.deepEqual(texts(), ["A😄B"]);
 });
 
+test("settles moved paragraph breaks and preserves adjacent text", () => {
+  const name = "MultiMove.docx";
+  const bytes = new Uint8Array(readFileSync(new URL(name, import.meta.url)));
+  for (const accept of [true, false]) {
+    const { result } = call("open", { name }, bytes);
+    call("structure", { id: result.structure[0].id, accept });
+    const reopened = call("open", { name }, call("save", { keep: true }).payload);
+    assert.equal(reopened.result.structure.length, 0);
+    assert.deepEqual(texts(), accept ? ["AB", "CX", "YD"] : ["AX", "YB", "CD"]);
+  }
+});
+
 test("reviews named move ranges as a pair and leaves other changes pending", () => {
   const name = "PairedMove.docx";
   const bytes = new Uint8Array(readFileSync(new URL(name, import.meta.url)));

@@ -90,6 +90,30 @@ struct StructuralRevisionTests {
     }
 
     @Test(arguments: [true, false])
+    func reviewMultiParagraphMove(accept: Bool) throws {
+        let body = """
+        <w:moveFromRangeStart w:id="1" w:name="pair"/>
+        <w:p><w:pPr><w:rPr><w:moveFrom w:id="2"/></w:rPr></w:pPr>
+        <w:r><w:t>A</w:t></w:r><w:moveFrom w:id="3"><w:r><w:delText>X</w:delText></w:r></w:moveFrom></w:p>
+        <w:p><w:moveFrom w:id="4"><w:r><w:delText>Y</w:delText></w:r></w:moveFrom>
+        <w:moveFromRangeEnd w:id="1"/><w:r><w:t>B</w:t></w:r></w:p>
+        <w:p><w:pPr><w:rPr><w:moveTo w:id="5"/></w:rPr></w:pPr>
+        <w:r><w:t>C</w:t></w:r><w:moveToRangeStart w:id="6" w:name="pair"/>
+        <w:moveTo w:id="7"><w:r><w:t>X</w:t></w:r></w:moveTo></w:p>
+        <w:p><w:moveTo w:id="8"><w:r><w:t>Y</w:t></w:r></w:moveTo><w:r><w:t>D</w:t></w:r></w:p>
+        <w:moveToRangeEnd w:id="6"/>
+        """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let change = try #require(document.structuralChanges.first)
+        let resolved = document.resolveStructure(change.id, accept: accept)
+        #expect(resolved)
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(!reopened.hasRevisions)
+        #expect(reopened.allParagraphs.map(\.plainText) == (accept ? ["AB", "CX", "YD"] : ["AX", "YB", "CD"]))
+        #expect(!Fixtures.text(reopened.package.parts, "word/document.xml").contains("w:move"))
+    }
+
+    @Test(arguments: [true, false])
     func sectionsAndMoves(accept: Bool) throws {
         let section = """
         <w:sectPr><w:pgMar w:left="1000"/><w:sectPrChange w:id="1"><w:sectPr><w:pgMar w:left="2000"/></w:sectPr></w:sectPrChange></w:sectPr>
