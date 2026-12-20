@@ -31,7 +31,7 @@ public enum TableRenderer: Sendable {
             var column = 0
             var cells: [(
                 frame: CGRect, text: NSAttributedString?, textHeight: CGFloat, fill: PlatformColor?, continues: Bool,
-                appearance: CellAppearance
+                appearance: CellAppearance, direction: ShapeSpec.TextDirection
             )] = []
             var height: CGFloat = 14
             for (cellIndex, cell) in row.cells.enumerated() {
@@ -45,15 +45,17 @@ public enum TableRenderer: Sendable {
                 let text = continues ? nil : cellText(cell, context: TableStyling.context(context, for: appearance))
                 var textHeight: CGFloat = 0
                 if let text {
+                    let vertical = cell.textDirection != .horizontal
+                    let measure = vertical ? max(1, context.contentHeight * 0.9) : max(1, width - margins.left - margins.right)
                     let bounds = text.boundingRect(
-                        with: CGSize(width: max(1, width - margins.left - margins.right), height: .greatestFiniteMagnitude),
+                        with: CGSize(width: measure, height: .greatestFiniteMagnitude),
                         options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
                     )
                     textHeight = ceil(bounds.height)
-                    height = max(height, textHeight + margins.top + margins.bottom)
+                    height = max(height, (vertical ? ceil(bounds.width) : textHeight) + margins.top + margins.bottom)
                 }
                 let fill = appearance.fillHex.flatMap { AdaptiveColor.platformColor(hex: $0, for: context.scheme, isText: false) }
-                cells.append((CGRect(x: x, y: 0, width: width, height: 0), text, textHeight, fill, continues, appearance))
+                cells.append((CGRect(x: x, y: 0, width: width, height: 0), text, textHeight, fill, continues, appearance, cell.textDirection))
             }
             if let twips = row.height {
                 let fixed = CGFloat(twips) / 20
@@ -76,16 +78,27 @@ public enum TableRenderer: Sendable {
                             x: frame.minX + margins.left, y: frame.minY + margins.top,
                             width: frame.width - margins.left - margins.right, height: frame.height - margins.top - margins.bottom
                         )
+                        graphics.saveGState()
+                        graphics.clip(to: frame)
+                        var cellTextHeight = cell.textHeight
+                        if cell.direction != .horizontal {
+                            graphics.translateBy(x: textFrame.midX, y: textFrame.midY)
+                            graphics.rotate(by: cell.direction == .down ? .pi / 2 : -.pi / 2)
+                            textFrame = CGRect(x: -textFrame.height / 2, y: -textFrame.width / 2,
+                                               width: textFrame.height, height: textFrame.width)
+                            cellTextHeight = ceil(text.boundingRect(
+                                with: CGSize(width: max(1, textFrame.width), height: .greatestFiniteMagnitude),
+                                options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
+                            ).height)
+                        }
                         // Text shorter than its cell sits where the cell says.
-                        let spare = max(0, textFrame.height - cell.textHeight)
+                        let spare = max(0, textFrame.height - cellTextHeight)
                         switch cell.appearance.verticalAlignment {
                         case .top: break
                         case .center: textFrame.origin.y += spare / 2
                         case .bottom: textFrame.origin.y += spare
                         }
                         if cell.appearance.verticalAlignment != .top { textFrame.size.height -= spare }
-                        graphics.saveGState()
-                        graphics.clip(to: frame)
                         text.draw(with: textFrame, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
                         graphics.restoreGState()
                     }

@@ -1646,6 +1646,7 @@ public struct TableCell: Equatable, Sendable, Identifiable {
     public var id = UUID()
     public var blocks: [Block]
     public var preservedPropertiesXML: String?
+    public var textDirection: ShapeSpec.TextDirection = .horizontal
     public var gridSpan = 1
     public var verticalMerge: VerticalMerge?
     /// Six-digit RGB background.

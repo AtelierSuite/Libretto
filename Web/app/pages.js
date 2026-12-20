@@ -382,6 +382,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (cell.vm === "c") return;
         const td = document.createElement("td");
         td.dataset.id = cell.id;
+        if (cell.dir) {
+          td.style.writingMode = "vertical-rl";
+          if (cell.dir === "up") td.style.transform = "rotate(180deg)";
+        }
         if (cell.pad) td.style.padding = cell.pad.map((n) => `${n}pt`).join(" ");
         if (cell.va) td.style.verticalAlign = cell.va === "center" ? "middle" : cell.va;
         if (cell.bd) {

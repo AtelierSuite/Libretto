@@ -728,7 +728,12 @@ private final class ReadContext {
         if case .paragraph = content.last {} else { content.append(.paragraph(Paragraph())) }
         var cell = TableCell(blocks: content)
         cell.preservedPropertiesXML = tcPr.flatMap { serialize($0) }
-        cell.gridSpan = Int(tcPr?.firstChild(named: "gridSpan")?.attribute("val") ?? "") ?? 1
+        cell.gridSpan = max(1, min(32767, Int(tcPr?.firstChild(named: "gridSpan")?.attribute("val") ?? "") ?? 1))
+        switch tcPr?.firstChild(named: "textDirection")?.attribute("val") {
+        case "tbRl", "tbRlV": cell.textDirection = .down
+        case "btLr": cell.textDirection = .up
+        default: break
+        }
         if let merge = tcPr?.firstChild(named: "vMerge") {
             cell.verticalMerge = merge.attribute("val") == "restart" ? .restart : .continue
         }

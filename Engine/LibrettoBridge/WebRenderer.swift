@@ -377,6 +377,7 @@ struct WebRenderer {
                 ]
                 let margins = appearance.margins
                 cellOutput["pad"] = [margins.top, margins.right, margins.bottom, margins.left]
+                if cell.textDirection != .horizontal { cellOutput["dir"] = cell.textDirection.rawValue }
                 cellOutput["va"] = appearance.verticalAlignment.rawValue
                 var edges: [String: Any] = [:]
                 for (key, side) in [("t", TableBorders.Side.top), ("r", .right), ("b", .bottom), ("l", .left)] {
