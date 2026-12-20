@@ -399,6 +399,7 @@ export class DocumentWindow {
   }
 
   run(id) {
+    if (this.engine.failure) return;
     const command = this.commands[id];
     if (!command || command.enabled === false) return;
     return Promise.resolve(command.run()).catch((error) => this.showMessage(error.message, "error"));
@@ -968,10 +969,22 @@ export class DocumentWindow {
         this.updateLook();
       })();
     });
-    this.engine.addEventListener("fatal", () => this.showMessage(t("Web.Error.Engine"), "error", {
-      action: { label: t("Web.Error.Reload"), run: () => location.reload() },
-      sticky: true,
-    }));
+    this.engine.addEventListener("fatal", () => {
+      this.root.querySelectorAll(".ds-sheet-backdrop").forEach((sheet) => sheet.remove());
+      this.banners.replaceChildren();
+      const dialog = document.createElement("dialog");
+      dialog.className = "ds-sheet ds-alert";
+      dialog.setAttribute("aria-labelledby", "engine-error");
+      dialog.innerHTML = `<div class="ds-sheet__body"><h2 class="ds-sheet__title" id="engine-error"></h2></div>
+        <div class="ds-sheet__buttons"><button class="ds-button ds-button--primary" type="button"></button></div>`;
+      dialog.querySelector("h2").textContent = t("Web.Error.Engine");
+      const reload = dialog.querySelector("button");
+      reload.textContent = t("Web.Error.Reload");
+      reload.addEventListener("click", () => location.reload());
+      dialog.addEventListener("cancel", (event) => event.preventDefault());
+      document.body.append(dialog);
+      dialog.showModal();
+    }, { once: true });
     for (const editor of [this.pages, this.code]) {
       editor.addEventListener("command", (event) => this.run(event.detail));
       editor.addEventListener("message", (event) => this.showMessage(event.detail, "error"));
@@ -1112,7 +1125,7 @@ export class DocumentWindow {
   // MARK: - Messages
 
   showMessage(text, kind = "info", { action = null, sticky = false } = {}) {
-    if (!text) return;
+    if (!text || this.engine.failure) return;
     const banner = document.createElement("div");
     banner.className = `ds-notification ds-notification--${kind === "info" ? "info" : kind} app__banner`;
     banner.setAttribute("role", kind === "error" ? "alert" : "status");
