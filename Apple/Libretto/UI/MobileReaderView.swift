@@ -143,7 +143,7 @@ struct MobileLayout {
                            let picture = context.images.image(for: image, in: document.package, scheme: context.scheme) {
                             // An object's picture reaches past its frame as far as it is turned or has effects.
                             let width = image.object == nil ? image.width : picture.size.width
-                            items.append(MobileItem(id: "\(id)-image-\(offset)", content: .image(picture, width: width, label: image.altText)))
+                            items.append(MobileItem(id: "\(id)-image-\(offset)", content: .image(picture, width: width, label: image.isDecorative ? "" : image.altText)))
                             lastWasSpacer = false
                         }
                     }
@@ -366,6 +366,7 @@ private struct MobileItemView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
                 .accessibilityLabel(label.map { Text($0) } ?? Text("Mobile.Picture"))
+                .accessibilityHidden(label == "")
         case .table(let table):
             MobileTableView(table: table)
                 .padding(.vertical, 8)

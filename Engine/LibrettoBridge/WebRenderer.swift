@@ -240,7 +240,7 @@ struct WebRenderer {
             if image.rotation.truncatingRemainder(dividingBy: 360) != 0 { output["rot"] = image.rotation }
             if image.flipsHorizontally { output["fh"] = true }
             if image.flipsVertically { output["fv"] = true }
-            if let alt = image.altText { output["alt"] = alt }
+            if let alt = image.accessibleDescription { output["alt"] = alt }
         }
         if image.isFloating {
             output["wrap"] = image.wrap.rawValue

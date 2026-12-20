@@ -293,19 +293,33 @@ public struct BodyWriter: Sendable {
 public enum DrawingWriter: Sendable {
     nonisolated(unsafe) private static let graphicPattern = #/<(?<prefix>[\w.\-]+):graphic\b.*</\k<prefix>:graphic>/#.dotMatchesNewlines()
     private static func properties(for image: InlineImage, id: Int) -> String {
-        if let xml = image.xml {
+        let fallback = "<wp:docPr id=\"\(id)\" name=\"Picture \(id)\"/>"
+        let original = image.xml.flatMap { xml -> String? in
             let namespaces = DOCXPatcher.namespaceBindings(for: xml)
-            if let drawing = XMLLite.fragment(xml, namespaces: namespaces),
-               let container = drawing.children.first(where: { $0.name == "anchor" || $0.name == "inline" }),
-               let properties = container.firstChild(named: "docPr") {
-                if let alt = image.altText, alt != (properties.attribute("descr") ?? properties.attribute("title")) {
-                    properties.setAttribute("descr", alt)
-                }
-                if let kept = XMLLite.serialize(properties, inheritedNamespaces: namespaces) { return kept }
+            guard let drawing = XMLLite.fragment(xml, namespaces: namespaces),
+                  let container = drawing.children.first(where: { $0.name == "anchor" || $0.name == "inline" }),
+                  let properties = container.firstChild(named: "docPr") else { return nil }
+            return XMLLite.serialize(properties, inheritedNamespaces: namespaces)
+        } ?? fallback
+        return DOCXPatcher.editing(original) { properties in
+            if let alt = image.altText, alt != (properties.attribute("descr") ?? properties.attribute("title")) {
+                properties.setAttribute("descr", alt)
             }
-        }
-        let description = image.altText.map { " descr=\"\(XMLLite.escape($0))\"" } ?? ""
-        return "<wp:docPr id=\"\(id)\" name=\"Picture \(id)\"\(description)/>"
+            let list = properties.firstChild(named: "extLst")
+            if let flag = list?.children.compactMap({ $0.firstChild(named: "decorative") }).first {
+                flag.setAttribute("val", image.isDecorative ? "1" : "0")
+            } else if image.isDecorative {
+                let xml = """
+                    <a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}">\
+                    <adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext>
+                    """
+                let parent = list ?? properties
+                let fragment = list == nil ? "<a:extLst>\(xml)</a:extLst>" : xml
+                if let node = XMLLite.fragment(fragment, namespaces: OOXML.standardNamespaces) {
+                    parent.insertChild(node, at: parent.children.count)
+                }
+            }
+        } ?? original
     }
 
     public static func xml(for image: InlineImage, id fallbackID: Int) -> String {
@@ -318,7 +332,7 @@ public enum DrawingWriter: Sendable {
             made = pictureGraphic(relationshipID: image.relationshipID, id: fallbackID)
         }
         var graphic = image.xml.flatMap { xml in xml.firstMatch(of: graphicPattern).map { String($0.output.0) } } ?? made
-        graphic = resized(graphic, cx: cx, cy: cy, crop: image.crop)
+        graphic = resized(graphic, cx: cx, cy: cy, image: image)
         if case .shape(let shape) = image.object, image.xml != nil, shape.text != shape.originalText {
             graphic = retexted(graphic, shape)
         }
@@ -478,9 +492,16 @@ public enum DrawingWriter: Sendable {
     }
 
     /// The graphic at a new size, and a picture's crop.
-    private static func resized(_ graphic: String, cx: Int, cy: Int, crop: ImageCrop) -> String {
-        DOCXPatcher.editing(graphic) { root in
+    private static func resized(_ graphic: String, cx: Int, cy: Int, image: InlineImage) -> String {
+        let crop = image.crop
+        return DOCXPatcher.editing(graphic) { root in
             func visit(_ element: XMLElement) {
+                if element.name == "xfrm", element.parent?.name == "spPr", image.object == nil {
+                    let angle = image.rotation.truncatingRemainder(dividingBy: 360)
+                    element.setAttribute("rot", angle.isFinite && angle != 0 ? String(Int((angle * 60_000).rounded())) : nil)
+                    element.setAttribute("flipH", image.flipsHorizontally ? "1" : nil)
+                    element.setAttribute("flipV", image.flipsVertically ? "1" : nil)
+                }
                 if element.name == "ext", element.parent?.name == "xfrm" {
                     element.setAttribute("cx", String(cx))
                     element.setAttribute("cy", String(cy))

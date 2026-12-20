@@ -248,6 +248,15 @@ public enum DocumentRenderer: Sendable {
         let attachment = ImageAttachment()
         attachment.inline = inline
         attachment.image = context.images.image(for: image, in: context.package, scheme: context.scheme) ?? PlatformImage.symbol("photo")
+        #if canImport(UIKit)
+        attachment.accessibilityLabel = image.accessibleDescription
+        attachment.accessibilityElementsHidden = image.isDecorative
+        #else
+        if let copy = attachment.image?.copy() as? NSImage {
+            copy.accessibilityDescription = image.accessibleDescription
+            attachment.image = copy
+        }
+        #endif
         // A floating picture takes no room in its line: the page layout sets it where it sits. It is
         // as tall as the text around it, so a paragraph holding nothing else keeps a line, as in Word.
         guard image.wrap == .inline else {

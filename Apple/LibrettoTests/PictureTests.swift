@@ -105,6 +105,33 @@ struct PictureTests {
         #expect(image.rotation == 15)
         #expect(image.flipsHorizontally && !image.flipsVertically)
         #expect(image.altText == "A chart")
+        var edited = image
+        edited.isDecorative = true
+        edited.altText = "Updated & checked"
+        edited.rotation = -30
+        edited.flipsHorizontally = false
+        edited.flipsVertically = true
+        let xml = DrawingWriter.xml(for: edited, id: 1)
+        let body = """
+            <w:p xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                 xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                 xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:r>\(xml)</w:r></w:p>
+            """
+        let reopened = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        guard case .image(var result) = reopened.allParagraphs.first?.inlines.first?.content else {
+            Issue.record("Missing edited picture")
+            return
+        }
+        #expect(result.rotation == -30)
+        #expect(!result.flipsHorizontally && result.flipsVertically)
+        #expect(result.isDecorative)
+        #expect(result.altText == "Updated & checked")
+        #expect(result.accessibleDescription == nil)
+        result.isDecorative = false
+        let cleared = DrawingWriter.xml(for: result, id: 1)
+        #expect(cleared.contains("decorative"))
+        #expect(cleared.contains("val=\"0\""))
+        #expect(result.accessibleDescription == "Updated & checked")
     }
 
     @Test("Wrap distances come from the anchor, else the wrapping, else Word's own")

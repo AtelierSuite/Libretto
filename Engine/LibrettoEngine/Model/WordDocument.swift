@@ -751,6 +751,8 @@ public struct InlineImage: Equatable, Sendable {
     public var flipsVertically = false
     /// `wp:docPr`'s description, for assistive technology.
     public var altText: String?
+    public var isDecorative = false
+    public var accessibleDescription: String? { isDecorative ? nil : altText }
     /// Changed in Libretto, so its drawing is written afresh around the picture it holds.
     public var isEdited = false
     /// What the drawing is, when it is not a picture from an image part: a
