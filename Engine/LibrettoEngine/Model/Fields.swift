@@ -8,6 +8,11 @@ public struct FieldEnvironment {
     /// The page number a bookmark starts on.
     public var pageOfBookmark: (String) -> Int? = { _ in nil }
     public var properties: [String: String] = [:]
+    var paragraphOrder: [UUID: Int] = [:]
+    var bookmarkOrder: [String: Int] = [:]
+    var bookmarkLabels: [String: String] = [:]
+    var bookmarkNotes: [String: String] = [:]
+    var styleReference: (String, UUID, Bool) -> String? = { _, _, _ in nil }
     public var pageCount = 1
     public var now = Date()
     public var wordCount = 0
@@ -235,8 +240,19 @@ public enum Fields: Sendable {
             }
             if switches.contains(where: { $0.lowercased() == "\\h" }) { return "" }
             return number(sequences[name] ?? 1, format)
-        case "REF":
+        case "STYLEREF":
+            guard let style = switches.first else { return nil }
+            return environment.styleReference(style, paragraph.id, switches.contains("\\l"))
+        case "REF", "NOTEREF":
             guard let name = switches.first else { return nil }
+            if switches.contains("\\p"), let target = environment.bookmarkOrder[name], let here = environment.paragraphOrder[paragraph.id],
+               target != here {
+                return target < here ? String(localized: "Fields.Above", bundle: .engine) : String(localized: "Fields.Below", bundle: .engine)
+            }
+            if type == "NOTEREF" { return environment.bookmarkNotes[name] }
+            if switches.contains(where: { ["\\n", "\\r", "\\w"].contains($0) }) {
+                return environment.bookmarkLabels[name]?.trimmingCharacters(in: CharacterSet(charactersIn: ".):"))
+            }
             return bookmarks[name]
         case "PAGEREF":
             guard let name = switches.first else { return nil }

@@ -1,0 +1,62 @@
+import Foundation
+
+extension FieldEnvironment {
+    public mutating func useReferences(in document: WordDocument) {
+        properties = document.fieldProperties
+        wordCount = document.wordCount
+        characterCount = document.characterCount
+        let notes = NoteNumbering.numbers(in: document)
+        var counter = ListCounter(styles: document.styles, numbering: document.numbering)
+        var open: [String: String] = [:]
+        var markPages: [String: Int] = [:]
+        var styled: [String: [(order: Int, value: String)]] = [:]
+        for (order, paragraph) in document.allParagraphs.enumerated() {
+            paragraphOrder[paragraph.id] = order
+            let label = counter.label(for: paragraph.properties)
+            if let id = paragraph.properties.styleID {
+                var keys = Set([id.lowercased()])
+                if let name = document.styles.styles[id]?.name { keys.insert(name.lowercased()) }
+                if let level = document.styles.headingLevel(ofStyle: id) { keys.insert(String(level)) }
+                for key in keys { styled[key, default: []].append((order, paragraph.plainText)) }
+            }
+            for inline in paragraph.inlines {
+                if let marker = BookmarkAnchors.marker(inline) {
+                    if let name = marker.name {
+                        open[marker.id] = name
+                        markPages[name] = pageOfParagraph(paragraph.id)
+                        bookmarkOrder[name] = order
+                        bookmarkLabels[name] = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else { open[marker.id] = nil }
+                }
+                if case .note(let note) = inline.content {
+                    for name in open.values where bookmarkNotes[name] == nil {
+                        bookmarkNotes[name] = notes["\(note.kind.rawValue):\(note.id)"]
+                    }
+                }
+            }
+        }
+        let previous = pageOfBookmark
+        pageOfBookmark = { previous($0) ?? markPages[$0] }
+        let order = paragraphOrder
+        styleReference = { name, paragraph, fromEnd in
+            guard let matches = styled[name.lowercased()], let index = order[paragraph] else { return nil }
+            if fromEnd { return matches.last?.value }
+            return matches.last(where: { $0.order < index })?.value ?? matches.first(where: { $0.order > index })?.value
+        }
+    }
+}
+
+extension WordDocument {
+    public static var refreshFieldsTitle: String { String(localized: "Fields.Refresh", bundle: .engine) }
+
+    @discardableResult
+    public mutating func refreshFields(pages: [UUID: Int], count: Int, fileName: String?) -> Bool {
+        guard protection == nil else { return false }
+        var environment = FieldEnvironment(pageOfParagraph: { pages[$0] }, pageCount: count, fileName: fileName)
+        environment.useReferences(in: self)
+        let updated = Fields.update(body, environment: environment)
+        guard updated != body else { return false }
+        body = updated
+        return true
+    }
+}

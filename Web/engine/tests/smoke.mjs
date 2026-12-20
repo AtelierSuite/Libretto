@@ -386,6 +386,15 @@ test("resolves a tracked grid independently and undoes it", () => {
   assert.deepEqual(saved.structure, []);
 });
 
+test("updates Word fields using host pagination, file name and document content", () => {
+  const name = "Fields.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const id = render().blocks[0].id;
+  call("updateFields", { count: 6, pages: { [id]: 4 } });
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(texts(), ["Chapter one", "Chapter one", "4", name, "6", "3.14", "Yes"]);
+});
+
 test("reports a malformed request rather than trapping", () => {
   const { response } = engine.call({ cmd: "nonsense" });
   assert.equal(response.ok, false);

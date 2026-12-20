@@ -711,6 +711,22 @@ public sealed partial class PageView
         if (paragraph != null) MoveTo(new Position(paragraph, Math.Clamp(offset, 0, paragraph.Length)), false);
     }
 
+    public async Task UpdateFields()
+    {
+        if (layout == null || busy || IsCode) return;
+        await Flush();
+        var pages = new JsonObject();
+        foreach (var page in layout.Pages)
+        {
+            foreach (var placement in page.Placements)
+            {
+                var id = placement.Box.Paragraph.Id;
+                if (!pages.ContainsKey(id)) pages[id] = page.Number;
+            }
+        }
+        await Command("updateFields", new JsonObject { ["pages"] = pages, ["count"] = PageCount }, selection: false);
+    }
+
     public Task ResolveStructure(string id, bool accept) =>
         Command("structure", new JsonObject { ["id"] = id, ["accept"] = accept }, selection: false);
 

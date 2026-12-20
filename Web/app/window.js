@@ -878,6 +878,7 @@ export class DocumentWindow {
         }).join("")
         + section(t("Review.Section.Changes"),
           `<span class="ds-form__label"></span><span class="ds-form__control">${check("track", t("Review.TrackChanges"), info.trackRevisions)}</span>`
+          + row("", `<button class="ds-button" data-update-fields${info.protection ? " disabled" : ""}>${escapeHTML(t("Fields.Refresh"))}</button>`)
           + (info.structure ?? []).map((change, index) => row(change.label,
             ["Accept", "Reject"].map((action) =>
               `<button class="ds-button" data-structure="${index}" data-action="${action}"${info.protection ? " disabled" : ""}>${escapeHTML(t("Structure." + action))}</button>`
@@ -919,6 +920,10 @@ export class DocumentWindow {
         input.dispatchEvent(new Event("change"));
       });
     }
+    inspector.querySelector("[data-update-fields]")?.addEventListener("click", async () => {
+      try { await this.pages.updateFields(); }
+      catch (error) { this.showMessage(error.message, "error"); }
+    });
     for (const button of inspector.querySelectorAll("[data-structure]")) {
       const { id } = this.engine.info.structure[Number(button.dataset.structure)];
       button.addEventListener("click", async () => {

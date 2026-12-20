@@ -679,6 +679,7 @@ private final class PageInspector: InspectorPane {
 private final class ReviewInspector: InspectorPane {
     private let restriction = NSTextField(wrappingLabelWithString: "")
     private let stopButton = NSButton()
+    private lazy var refreshFields = NSButton(title: WordDocument.refreshFieldsTitle, target: self, action: #selector(updateFields))
     private let structure = NSStackView()
     private var shownChanges: [StructuralChange] = []
     private let marks = NSPopUpButton()
@@ -726,7 +727,7 @@ private final class ReviewInspector: InspectorPane {
         comments.spacing = 8
         empty.textColor = .secondaryLabelColor
         addSection(String(localized: "Review.Section.Changes"), [
-            tracking, structure,
+            tracking, structure, refreshFields,
             buttons([
                 button(String(localized: "Review.Accept"), #selector(DocumentTextView.acceptChange(_:))),
                 button(String(localized: "Review.Reject"), #selector(DocumentTextView.rejectChange(_:))),
@@ -775,6 +776,7 @@ private final class ReviewInspector: InspectorPane {
         restriction.stringValue = protection?.label ?? ""
         stopButton.isHidden = protection?.requiresPassword != false
         stopButton.title = protection?.action ?? ""
+        refreshFields.isEnabled = protection == nil
         let changes = editor.document.structuralChanges
         if changes != shownChanges {
             shownChanges = changes
@@ -836,6 +838,8 @@ private final class ReviewInspector: InspectorPane {
         }
         comments.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
     }
+
+    @objc private func updateFields() { editor?.updateFields() }
 
     @objc private func resolveStructure(_ sender: NSButton) {
         guard let editor, let id = sender.identifier?.rawValue else { return }

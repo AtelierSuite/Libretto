@@ -196,6 +196,8 @@ final class Bridge {
         case "fillForm":
             guard let id = r["id"] as? String, let value = r["value"] as? String,
                   session.fillForm(id, value: value) else { throw Failure(message: WordFormField.invalid) }
+        case "updateFields":
+            session.updateFields(r["pages"] as? [String: Int] ?? [:], count: r["count"] as? Int ?? 1)
         case "structure":
             guard let id = r["id"] as? String, session.resolveStructure(id, accept: r["accept"] as? Bool ?? true) else {
                 throw Failure(message: String(localized: "Review.Section.Changes", bundle: .engine))

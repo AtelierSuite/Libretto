@@ -2,6 +2,22 @@ import AppKit
 import LibrettoEngine
 
 extension PageEditor {
+    func updateFields() {
+        flush()
+        let numbers = WordDocumentHeaderFooter(document: document, layout: layoutManager, pages: pageCount).pageNumbers(count: pageCount)
+        var pages: [UUID: Int] = [:]
+        storage.enumerateAttribute(.librettoParagraph, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let paragraph = (value as? ParagraphBox)?.paragraph, pages[paragraph.id] == nil else { return }
+            let glyph = layoutManager.glyphIndexForCharacter(at: range.location)
+            guard glyph < layoutManager.numberOfGlyphs else { return }
+            let index = geometry.page(containing: layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).midY)
+            if numbers.indices.contains(index) { pages[paragraph.id] = numbers[index] }
+        }
+        if document.refreshFields(pages: pages, count: pageCount, fileName: canvas.window?.representedURL?.lastPathComponent) {
+            commitDocument(scope: .other)
+        }
+    }
+
     // MARK: - Where comments are
 
     func refreshCommentRanges() {

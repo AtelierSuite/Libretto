@@ -288,6 +288,9 @@ public sealed class Inspector : Grid
                 formFields.Children.Add(stop);
             }
         }
+        var updateFields = new Button { Content = Loc.T("Fields.Refresh"), IsEnabled = string.IsNullOrEmpty(protection.GetString()) };
+        updateFields.Click += async (_, _) => await view.UpdateFields();
+        formFields.Children.Add(updateFields);
         if (info.TryGetProperty("structure", out var changes))
         {
             foreach (var change in changes.EnumerateArray())

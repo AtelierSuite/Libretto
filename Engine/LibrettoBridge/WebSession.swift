@@ -1186,6 +1186,18 @@ final class WebSession {
         return true
     }
 
+    func updateFields(_ pages: [String: Int], count: Int) {
+        var positions: [UUID: Int] = [:]
+        for (key, value) in pages {
+            if let id = UUID(uuidString: key) { positions[id] = value }
+        }
+        var updated = document
+        guard updated.refreshFields(pages: positions, count: count, fileName: file.fileName) else { return }
+        recordUndo()
+        document = updated
+        changed()
+    }
+
     func resolveStructure(_ id: String, accept: Bool) -> Bool {
         var updated = document
         guard updated.resolveStructure(id, accept: accept) else { return false }

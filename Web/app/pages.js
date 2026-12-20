@@ -528,6 +528,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         element.style.marginTop = top > cursor ? `${top - cursor}px` : "";
         cursor = top + height;
       }
+      element.dataset.pageIndex = String(pages.length - 1);
       if (element.dataset.h && element.dataset.l) {
         headings.push({ page: pages.length - 1, level: Number(element.dataset.h), number: element.dataset.l.trim().replace(/[.):]+$/, "") });
       }
@@ -567,6 +568,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       counted = starts && start !== undefined ? start : counted + 1;
       return counted;
     });
+    this.pageNumbers = numbers;
     const sheets = pages.map((page, index) => {
       const setup = sections[page.section];
       const sheet = document.createElement("div");
@@ -789,6 +791,16 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     let current = node.nodeType === Node.ELEMENT_NODE ? node : node.parentNode;
     while (current && current.parentNode !== this.flow) current = current.parentNode;
     return current && current.parentNode === this.flow ? current : null;
+  }
+
+  async updateFields() {
+    await this.sync();
+    const pages = {};
+    for (const paragraph of this.flow.querySelectorAll("p[data-id]")) {
+      const index = paragraph.closest("[data-page-index]")?.dataset.pageIndex;
+      if (index !== undefined && this.pageNumbers?.[index] !== undefined) pages[paragraph.dataset.id] = this.pageNumbers[index];
+    }
+    await this.engine.call("updateFields", { pages, count: this.pageCount });
   }
 
   scheduleSync() {

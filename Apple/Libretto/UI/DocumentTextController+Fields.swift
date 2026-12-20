@@ -25,7 +25,7 @@ extension DocumentTextController {
             pageOfParagraph: { pages[$0] }, pageOfBookmark: { bookmarkPages[$0] }, pageCount: pageCount,
             wordCount: document.wordCount, characterCount: document.characterCount, fileName: state?.fileName
         )
-        environment.properties = document.fieldProperties
+        environment.useReferences(in: document)
         return environment
     }
 
