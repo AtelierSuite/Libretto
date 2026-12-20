@@ -907,6 +907,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.column.style.width = `${widest}px`;
     this.column.style.transform = this.zoom === 1 ? "" : `scale(${this.zoom})`;
 
+    const active = document.getSelection();
+    const selected = sections.some(s => s.columns?.length || s.mirror) && active?.rangeCount
+      && this.flow.contains(active.anchorNode) && this.flow.contains(active.focusNode)
+      ? this.selection() : null;
     this.observer.disconnect();
     // Undo the last layout's pushes, then measure every block as it falls with none.
     for (const spacer of this.flow.querySelectorAll(".pages__spacer")) spacer.remove();
@@ -918,6 +922,12 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       element.style.marginBottom = "";
       element.style.translate = "";
       for (const run of element.querySelectorAll(":scope > [data-shifted]")) {
+        if (run.fragmentOf && run.previousSibling === run.fragmentOf && !run.children.length) {
+          run.fragmentOf.append(...run.childNodes);
+          run.fragmentOf.normalize();
+          run.remove();
+          continue;
+        }
         run.style.position = run.style.left = run.style.top = "";
         delete run.dataset.shifted;
       }
@@ -980,6 +990,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     const headings = [];
     const positioned = [];
     let pendingColumn = false;
+    let shiftedColumns = false;
     blocks.forEach((element, index) => {
       const setup = sections[Math.min(section, sections.length - 1)];
       const columnX = () => (setup.columns?.[column]?.x ?? 0) * PT;
@@ -1190,9 +1201,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         }
         const overflow = top + height > area.bottom + 0.5;
         const oversized = height > area.bottom - area.top;
-        const split = overflow && element.tagName === "P" && !firstBreak && !setup.columns?.length
+        const offsetRuns = setup.columns?.length || (setup.mirror && setup.left !== setup.right);
+        const split = overflow && element.tagName === "P" && !firstBreak
           && !obstacles.length && (oversized || (!element.dataset.kn && !element.dataset.kl))
-          && (!setup.mirror || setup.left === setup.right);
+          && (!offsetRuns || (setup.columns?.every(c => c.w === setup.columns[0].w) !== false
+            && runs.every(run => run.tagName === "SPAN" && !run.hasAttribute(KIND) && !run.children.length)));
         const layout = split ? this.paragraphLines(element) : null;
         if (top + (firstBreak?.offsetTop ?? height) > area.bottom && top > area.top
           && !layout?.canStart(area.bottom - top)) {
@@ -1211,32 +1224,47 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         const initialX = columnX() + pages.at(-1).left;
         let shift = 0;
         if (layout && top + height > area.bottom + 0.5) {
+          const shifts = [];
+          const spacers = document.createDocumentFragment();
           let start = top + layout.padding;
           let from = 0;
-          const spacers = document.createDocumentFragment();
           while (from < layout.count) {
             const room = area.bottom - start;
             const end = layout.breakAt(from, room);
             if (end <= from || end === layout.count) break;
-            pages.at(-1).split = true;
-            area = newPage();
-            pages.at(-1).split = true;
-            // Exclude the page gap without splitting text nodes or changing selection offsets.
-            const spacer = document.createElement("span");
-            spacer.className = "pages__spacer pages__placeholder";
-            spacer.contentEditable = "false";
-            spacer.setAttribute("aria-hidden", "true");
-            spacer.style.cssFloat = "left";
-            spacer.style.width = "100%";
-            spacer.style.height = (area.top - start) + "px";
+            const current = pages.at(-1);
             const boundary = layout.edges[end] - layout.edges[from];
-            spacer.style.shapeOutside = "inset(" + Math.min(room, boundary + 1) + "px 0 0)";
-            spacers.append(spacer);
-            start = area.top;
+            current.split = true;
+            current.textBottom = Math.max(current.textBottom ?? 0, start + boundary - current.top);
+            advance();
+            pages.at(-1).split = true;
+            if (offsetRuns) {
+              const y = layout.padding + layout.edges[end];
+              shift = top - origin - y;
+              shifts.push({ y, dx: columnX() + pages.at(-1).left - initialX, dy: shift });
+            } else {
+              // Exclude the page gap without splitting text nodes or changing selection offsets.
+              const spacer = document.createElement("span");
+              spacer.className = "pages__spacer pages__placeholder";
+              spacer.contentEditable = "false";
+              spacer.setAttribute("aria-hidden", "true");
+              spacer.style.cssFloat = "left";
+              spacer.style.width = "100%";
+              spacer.style.height = (top - start) + "px";
+              spacer.style.shapeOutside = "inset(" + Math.min(room, boundary + 1) + "px 0 0)";
+              spacers.append(spacer);
+            }
+            start = top;
             from = end;
           }
-          element.prepend(spacers);
-          height = heightOf(element);
+          if (shifts.length) {
+            this.shiftColumnRuns(element, shifts);
+            shiftedColumns = true;
+            element.style.marginBottom = `${shift}px`;
+          } else if (spacers.childNodes.length) {
+            element.prepend(spacers);
+            height = heightOf(element);
+          }
         }
         if (firstBreak) {
           for (const run of runs.slice(leading)) {
@@ -1294,6 +1322,15 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.flow.style.top = `${flowTop}px`;
     this.flow.style.minHeight = `${Math.max(0, pages.at(-1).top + pages.at(-1).height - (sections[pages.at(-1).section].bottom) - flowTop)}px`;
 
+    if (selected) {
+      const moved = (node, offset, original) => {
+        const current = node && this.position(node, offset);
+        return current?.o !== original.o || current?.p !== original.p;
+      };
+      if (moved(active.anchorNode, active.anchorOffset, selected.anchor) || moved(active.focusNode, active.focusOffset, selected.focus)) {
+        this.select(selected.anchor, selected.focus);
+      }
+    }
     const changed = this.renumberNotes(pages);
     const measured = this.placeNotes(pages, sections, newPage);
     if (notePass < 4 && (changed || measured.some((size, index) => size > (reserved[index] ?? 0)))) {
@@ -1303,6 +1340,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     }
     const height = pages.at(-1).top + pages.at(-1).height;
     this.column.style.height = `${height}px`;
+    this.column.style.overflow = shiftedColumns ? "clip" : "";
     this.sizer.style.width = `${widest * this.zoom}px`;
     this.sizer.style.height = `${height * this.zoom}px`;
     if (sections.some((setup) => setup.ln)) this.numberLines(blocks, pages, sections);
@@ -1311,6 +1349,49 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.pageTops = pages.map((page) => page.top);
     this.observer.observe(this.flow, { childList: true, subtree: true, characterData: true });
     this.dispatchEvent(new CustomEvent("pages", { detail: { count: pages.length } }));
+  }
+
+  shiftColumnRuns(element, shifts) {
+    const range = document.createRange();
+    const origin = element.getBoundingClientRect().top;
+    const middle = rect => ((rect.top + rect.bottom) / 2 - origin) / this.zoom;
+    const pieces = [];
+    let index = 0;
+    for (const run of element.children) {
+      run.normalize();
+      const text = run.firstChild;
+      if (!text?.length) continue;
+      const rects = run.getClientRects();
+      if (!rects.length) continue;
+      while (index < shifts.length && middle(rects[0]) >= shifts[index].y) index++;
+      if (index) pieces.push({ run, offset: 0, ...shifts[index - 1] });
+      while (index < shifts.length && middle(rects[rects.length - 1]) >= shifts[index].y) {
+        const shift = shifts[index++];
+        let low = 0, high = text.length;
+        while (low < high) {
+          const mid = (low + high) >>> 1;
+          range.setStart(text, mid);
+          range.setEnd(text, mid + 1);
+          if (middle(range.getBoundingClientRect()) < shift.y) low = mid + 1;
+          else high = mid;
+        }
+        if (low < text.length) pieces.push({ run, offset: low, ...shift });
+      }
+    }
+    // Split from the end so offsets remain relative to the original run.
+    for (const { run, offset, dx, dy } of pieces.reverse()) {
+      const part = offset ? run.cloneNode(false) : run;
+      if (offset) {
+        part.fragmentOf = run;
+        delete part.dataset.m;
+        part.append(run.firstChild.splitText(offset));
+        run.after(part);
+      }
+      part.dataset.shifted = "1";
+      part.style.position = "relative";
+      part.style.left = `${dx}px`;
+      part.style.top = `${dy}px`;
+    }
   }
 
   paragraphLines(element) {
@@ -1364,22 +1445,21 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (firstRun > 0) range.setStart(block, firstRun);
         const rects = [...range.getClientRects()].filter((rect) => rect.height > 0 && rect.width > 0);
         if (!rects.length) rects.push(block.getBoundingClientRect());
-        let bottom = -Infinity;
-        let previousColumn;
+        const bottoms = new Map();
         let page = pages[index];
         const left = block.getBoundingClientRect().left;
-        const base = parseFloat(block.style.marginLeft) - (this.column.offsetWidth - page.width) / 2 - page.left;
+        const base = parseFloat(block.style.marginLeft) - (this.column.offsetWidth - page.width) / 2;
         for (const rect of rects) {
           const middle = (rect.top + rect.bottom) / 2;
-          const center = base + ((rect.left + rect.right) / 2 - left) / this.zoom;
-          const column = setup.columns?.find(c => center >= c.x * PT && center <= (c.x + c.w) * PT);
-          if (middle <= bottom && previousColumn === column) continue;
           while (index + 1 < pages.length && (middle - origin) / this.zoom >= pages[index + 1].top) {
             page = pages[++index];
             if (lines.restart === "newPage") next = lines.start;
           }
-          previousColumn = column;
-          bottom = rect.bottom;
+          const center = base - page.left + ((rect.left + rect.right) / 2 - left) / this.zoom;
+          const distance = c => Math.max(c.x * PT - center, center - (c.x + c.w) * PT, 0);
+          const column = setup.columns?.reduce((best, c) => !best || distance(c) < distance(best) ? c : best, null);
+          if (middle <= (bottoms.get(column) ?? -Infinity)) continue;
+          bottoms.set(column, rect.bottom);
           if (next % lines.by === 0) {
             const start = page.left + (column?.x ?? 0) * PT;
             const width = column ? column.w * PT : page.width - page.left - page.right;
