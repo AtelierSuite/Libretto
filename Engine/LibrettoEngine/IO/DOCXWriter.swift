@@ -563,6 +563,14 @@ public enum DrawingWriter: Sendable {
         let crop = image.crop
         return DOCXPatcher.editing(graphic) { root in
             func visit(_ element: XMLElement) {
+                if element.name == "wgp" {
+                    // The enclosing extent scales the group. Child frames stay in group coordinates.
+                    if let extent = element.firstDescendant(atPath: "grpSpPr/xfrm/ext") {
+                        extent.setAttribute("cx", String(cx))
+                        extent.setAttribute("cy", String(cy))
+                    }
+                    return
+                }
                 if element.name == "xfrm", element.parent?.name == "spPr", image.object == nil {
                     updateTransform(element, image: image)
                 }

@@ -266,6 +266,13 @@ struct ShapeTests {
         #expect(abs(rect.y + 12.5) < 0.001)
         #expect(group.shapes[1].rotation == -90)
         #expect(group.shapes.allSatisfy { $0.flipsHorizontally })
+        let inline = try #require(document.allParagraphs.first?.inlines.first)
+        guard case .image(var drawing) = inline.content else { Issue.record("no drawing"); return }
+        drawing.width *= 2
+        drawing.height *= 2
+        let resized = DrawingWriter.xml(for: drawing, id: 1)
+        #expect(resized.contains(#"<a:ext cx="1270000" cy="635000""#))
+        #expect(resized.contains(#"<a:ext cx="5080000" cy="2540000""#))
     }
 
     @Test("A group's shapes are drawn where they are in it")
