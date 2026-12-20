@@ -71,3 +71,38 @@ if (first[0].GetProperty("text").GetString() != "First page box" ||
     second[0].GetProperty("fy").GetDouble() != 72)
     throw new InvalidDataException("Page layout changed on reopen");
 Console.WriteLine("Both Pages text boxes retained their positions");
+
+var scratch = Directory.CreateTempSubdirectory();
+try
+{
+    const string file = "NestedInline.docx";
+    var path = Path.Combine(scratch.FullName, file);
+    var id = Open(file).GetProperty("forms")[0].GetProperty("id").GetString();
+    var original = File.ReadAllBytes(Path.Combine(args[1], file));
+    await Libretto.DocumentOutput.Write(path, original);
+    Call(new { cmd = "fillForm", id, value = "First" });
+    var snapshot = Call(new { cmd = "save", keep = true });
+    if (snapshot.State?.Edited != true) throw new InvalidDataException("Save cleared pending edits before writing");
+    try
+    {
+        await Libretto.DocumentOutput.Write(path, snapshot.Payload!, new CancellationToken(true));
+        throw new InvalidDataException("Cancelled save succeeded");
+    }
+    catch (OperationCanceledException) { }
+    if (!File.ReadAllBytes(path).SequenceEqual(original) || scratch.GetFiles().Length != 1)
+        throw new InvalidDataException("Cancelled save affected destination");
+    var current = Call(new { cmd = "info" }).Result.GetProperty("forms")[0].GetProperty("id").GetString();
+    Call(new { cmd = "fillForm", id = current, value = "Second" });
+    await Libretto.DocumentOutput.Write(path, snapshot.Payload!);
+    var confirmed = Call(new { cmd = "saved", revision = snapshot.Result.GetProperty("revision").GetString() });
+    if (confirmed.Result.GetBoolean() || confirmed.State?.Edited != true)
+        throw new InvalidDataException("Older save cleared newer edits");
+    CheckText("By Second!");
+    Open(file, File.ReadAllBytes(path));
+    CheckText("By First!");
+    Console.WriteLine("Cancelled and overlapping saves preserved the correct revisions");
+}
+finally
+{
+    scratch.Delete(recursive: true);
+}

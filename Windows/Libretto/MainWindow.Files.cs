@@ -8,6 +8,7 @@ namespace Libretto;
 
 public sealed partial class MainWindow
 {
+    bool saving;
     const int RecentLimit = 10;
     static readonly string RecentStore = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Libretto", "recent.json");
@@ -89,7 +90,7 @@ public sealed partial class MainWindow
     /// Whether the document can go: it has no changes, they were saved, or the user chose to lose them.
     async Task<bool> ConfirmDiscard()
     {
-        if (prompting) return false;
+        if (prompting || saving) return false;
         await view.Flush();
         await engine.Call("info");
         if (engine.State?.Edited != true) return true;
@@ -207,7 +208,7 @@ public sealed partial class MainWindow
     async Task<bool> Write(string path, string format, bool keep)
     {
         await view.Flush();
-        var result = await engine.Call("save", new JsonObject { ["format"] = format, ["keep"] = keep, ["author"] = AuthorName });
+        var result = await engine.Call("save", new JsonObject { ["format"] = format, ["keep"] = true, ["author"] = AuthorName });
         if (!result.Ok)
         {
             await ShowMessage(result.Error ?? "");
@@ -215,8 +216,13 @@ public sealed partial class MainWindow
         }
         try
         {
-            await File.WriteAllBytesAsync(path, result.Payload ?? []);
-            return true;
+            if (result.Payload == null && format is "docx" or "docm" or "pages")
+                throw new InvalidDataException();
+            await DocumentOutput.Write(path, result.Payload ?? []);
+            if (keep) return true;
+            await view.Flush();
+            var confirmed = await engine.Call("saved", new JsonObject { ["revision"] = result.Result.GetProperty("revision").GetString() });
+            return confirmed.Ok && confirmed.Result.GetBoolean();
         }
         catch (Exception error)
         {
@@ -234,6 +240,14 @@ public sealed partial class MainWindow
     }
 
     async Task<bool> Save(bool choose)
+    {
+        if (saving) return false;
+        saving = true;
+        try { return await SaveDocument(choose); }
+        finally { saving = false; }
+    }
+
+    async Task<bool> SaveDocument(bool choose)
     {
         var formats = SaveFormats();
         if (formats.Count == 0) return false;
