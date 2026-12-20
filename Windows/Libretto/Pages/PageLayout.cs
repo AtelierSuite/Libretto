@@ -838,16 +838,91 @@ sealed class PageLayout
             var height = shape.RowHeights[rowIndex];
             var required = RequiredHeight(shape.RowHeights, rowIndex, table.Rows[rowIndex].KeepRows, areaBottom - areaTop);
             if (cursor + required > areaBottom + 0.5f && cursor > areaTop) NextColumn();
+            if (height > areaBottom - areaTop && FlowTallRow(table, shape, rowIndex)) continue;
             PlaceRow(table, shape, rowIndex, TableX(table, shape, areaX, areaWidth), cursor);
             cursor += height;
         }
         cursor += TableAfter;
     }
 
-    void PlaceRow(Table table, TableShape shape, int rowIndex, float x, float y)
+    bool FlowTallRow(Table table, TableShape shape, int rowIndex)
     {
         var row = table.Rows[rowIndex];
-        var height = shape.RowHeights[rowIndex];
+        if (row.ExactHeight != null || row.Cells.Any(cell => cell.Merge != null || cell.RowSpan > 1 ||
+            Rotated(cell) || shape.LineWidths.ContainsKey(cell) || cell.Blocks.Any(block =>
+                block is not Paragraph paragraph || paragraph.Runs.Any(run => run.Picture is { Floats: true })))) return false;
+
+        var gap = shape.Gaps[rowIndex];
+        var cells = new List<(TableCell Cell, float X, Queue<ParagraphBox> Boxes)>();
+        int column = 0;
+        float offset = gap / 2;
+        foreach (var cell in row.Cells)
+        {
+            var width = CellWidth(shape, column, cell.Span) - gap;
+            var inner = Math.Max(24, width - (cell.Padding[1] + cell.Padding[3]) * PX);
+            var boxes = new Queue<ParagraphBox>();
+            foreach (Paragraph paragraph in cell.Blocks)
+            {
+                var box = Ensure(paragraph, inner);
+                box.Wrap([]);
+                boxes.Enqueue(box);
+            }
+            cells.Add((cell, table.CellOffset(shape.Width, offset, width) + cell.Padding[3] * PX, boxes));
+            column += cell.Span;
+            offset += width + gap;
+        }
+        if (cells.All(cell => cell.Boxes.Count == 0)) return false;
+        var starts = new int[cells.Count];
+        while (true)
+        {
+            var x = TableX(table, shape, areaX, areaWidth);
+            float height = 0;
+            for (int i = 0; i < cells.Count; i++)
+            {
+                var (cell, left, boxes) = cells[i];
+                var top = cursor + gap / 2 + cell.Padding[0] * PX;
+                var bottom = areaBottom - gap / 2 - cell.Padding[2] * PX;
+                var placed = false;
+                while (boxes.TryPeek(out var box))
+                {
+                    int start = starts[i], end = start;
+                    var y = top + (start == 0 ? box.Before : 0);
+                    while (end < box.LineCount && y + box.LineTop[end] - box.LineTop[start] + box.LineHeight[end] <= bottom + 0.5f) end++;
+                    if (end == start && end < box.LineCount)
+                    {
+                        if (placed) break;
+                        end++;
+                    }
+                    if (end > start)
+                    {
+                        Place(box, start, end - start, x + left, y);
+                        placed = true;
+                        top = y + box.LineTop[end - 1] - box.LineTop[start] + box.LineHeight[end - 1];
+                    }
+                    if (end < box.LineCount)
+                    {
+                        starts[i] = end;
+                        break;
+                    }
+                    starts[i] = 0;
+                    boxes.Dequeue();
+                    if (boxes.Count > 0) top += box.After;
+                }
+                height = Math.Max(height, top - cursor + gap / 2 + cell.Padding[2] * PX);
+            }
+            bool more = cells.Any(cell => cell.Boxes.Count > 0);
+            height = more ? areaBottom - cursor : Math.Max(14 * PX, height);
+            PlaceRow(table, shape, rowIndex, x, cursor, height);
+            cursor += height;
+            if (!more) return true;
+            NextColumn();
+        }
+    }
+
+    void PlaceRow(Table table, TableShape shape, int rowIndex, float x, float y, float? fragmentHeight = null)
+    {
+        var row = table.Rows[rowIndex];
+        var height = fragmentHeight ?? shape.RowHeights[rowIndex];
         var border = table.BorderColor ?? DefaultBorder;
         var column = 0;
         var gap = shape.Gaps[rowIndex];
@@ -886,7 +961,7 @@ sealed class PageLayout
                 page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, line, height), Tone = border });
                 if (cell.Merge != "c") page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, width, line), Tone = border });
             }
-            if (shape.ContentHeights.TryGetValue(cell, out var measured))
+            if (fragmentHeight == null && shape.ContentHeights.TryGetValue(cell, out var measured))
             {
                 var pad = cell.Padding;
                 if (Rotated(cell))
