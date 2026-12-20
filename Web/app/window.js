@@ -597,10 +597,10 @@ export class DocumentWindow {
   }
 
   async tableOperation(op) {
-    const look = this.pages.lookAtSelection();
+    const look = this.pages.lookAtSelection() ?? this.look;
     if (!look?.cell) return;
     await this.pages.sync();
-    await this.engine.call("table", { cell: look.cell, op });
+    await this.engine.call("table", { cell: look.cell, endCell: look.endCell, op });
   }
 
   async resolveRevisions(accept) {
@@ -824,7 +824,10 @@ export class DocumentWindow {
           `<span class="ds-form__label"></span><span class="ds-form__control">${check("keepNext", t("Paragraph.KeepWithNext"), spacing.keepNext)}</span>`
           + `<span class="ds-form__label"></span><span class="ds-form__control">${check("pageBreakBefore", t("Paragraph.PageBreakBefore"), spacing.pageBreakBefore)}</span>`);
     } else if (this.inspectorPane === "table") {
-      body = section(t("Table.Section.RowsColumns"), `<span class="ds-form__label"></span><span class="ds-form__control app__inspector-buttons">${["rowAbove", "rowBelow", "columnBefore", "columnAfter"].map(button).join("")}</span>`
+      const formats = (info.cellFormats ?? []).map(({ op, label }) => `<option value="${escapeHTML(op)}">${escapeHTML(label)}</option>`).join("");
+      body = (info.protection ? "" : section(t("Table.Section.Cells"), row("", popup("cellFormat", t("Cells.Title"),
+        `<option value="">${escapeHTML(t("Cells.Title"))}</option>${formats}`))))
+        + section(t("Table.Section.RowsColumns"), `<span class="ds-form__label"></span><span class="ds-form__control app__inspector-buttons">${["rowAbove", "rowBelow", "columnBefore", "columnAfter"].map(button).join("")}</span>`
         + `<span class="ds-form__label"></span><span class="ds-form__control app__inspector-buttons">${["deleteRow", "deleteColumn"].map(button).join("")}</span>`)
         + section(t("Table.Section.Table"), `<span class="ds-form__label"></span><span class="ds-form__control app__inspector-buttons">${["headerRow", "deleteTable"].map(button).join("")}</span>`);
     } else if (this.isText || this.isPreview) {
@@ -1004,6 +1007,10 @@ export class DocumentWindow {
     const value = field.type === "checkbox" ? field.checked : field.value;
     const setup = this.engine.info?.pageSetup;
     switch (name) {
+      case "cellFormat":
+        field.value = "";
+        if (value) return this.tableOperation(value);
+        break;
       case "font": return this.format({ f: value || null });
       case "size": return Number(value) > 0 && this.format({ z: Number(value) });
       case "color": return this.format({ c: value });

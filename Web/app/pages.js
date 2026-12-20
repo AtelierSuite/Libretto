@@ -1583,6 +1583,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     look.listed = paragraph?.dataset.l !== undefined;
     look.inTable = Boolean(paragraph?.closest("td"));
     look.cell = paragraph?.closest("td")?.dataset.id ?? null;
+    look.endCell = this.paragraphOf(range.endContainer)?.closest("td")?.dataset.id;
     return look;
   }
 

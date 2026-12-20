@@ -658,6 +658,30 @@ test("retains both Word picture sources and skips unreadable SVG extensions", ()
   assert.equal(call("media", { id: first.id }).result.mime, "image/png");
 });
 
+test("formats a reversed range of cells, undoes and saves only the selected rows", () => {
+  const name = "FitCells.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const cells = () => render().blocks[0].rows.map(row => row.c[0]);
+  const [first, second] = cells();
+  const format = op => call("table", { cell: second.id, endCell: first.id, op });
+  format("alignCenter");
+  call("undo");
+  assert.equal(cells()[0].va, "top");
+  call("redo");
+  format("margin6");
+  format("borderDouble");
+  format("wrap");
+  call("open", { name }, call("save", { keep: true }).payload);
+  const saved = cells();
+  assert.equal(saved[2].va, "top");
+  for (const cell of saved.slice(0, 2)) {
+    assert.equal(cell.va, "center");
+    assert.deepEqual(cell.pad, [6, 6, 6, 6]);
+    assert.equal(cell.bd.l.s, "double");
+    assert.ok(!cell.fit && !cell.nowrap);
+  }
+});
+
 test("preserves fit text, no wrap and explicit off settings in table cells", () => {
   const name = "FitCells.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

@@ -6,6 +6,45 @@ import Testing
 
 @Suite("Table styles")
 struct TableStyleTests {
+    @Test func formatVerticalMerge() {
+        func cell() -> TableCell { TableCell(blocks: [.paragraph(Paragraph())]) }
+        var table = Table(rows: (0..<4).map { _ in TableRow(cells: [cell(), cell()]) }, gridColumns: [1200, 1200], hasBorders: true)
+        TableEditing.merge(in: &table, rows: 0...2, columns: 1...1)
+        let middle = CellPosition(row: 1, column: 1)
+        TableEditing.format(.margin3, in: &table, from: middle, to: middle)
+        let margins: [Int?] = table.rows.map { $0.cells[1].margins?.top }
+        #expect(margins == [60, 60, 60, nil])
+        #expect(table.rows.allSatisfy { $0.cells[0].margins == nil })
+    }
+
+    @Test func formatCellRange() throws {
+        let cell = "<w:tc><w:p/></w:tc>"
+        let body = """
+        <w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="1200"/><w:gridCol w:w="1200"/></w:tblGrid>
+        <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:shd w:fill="123456"/><w:hideMark/></w:tcPr><w:p/></w:tc>\(cell)</w:tr>
+        <w:tr>\(cell)\(cell)\(cell)</w:tr></w:tbl>
+        """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        guard case .table(var table)? = document.body.first else { Issue.record("Missing table"); return }
+        for option in [TableEditing.CellFormat.alignBottom, .margin6, .borderDouble, .noWrap, .fitText] {
+            TableEditing.format(option, in: &table, from: CellPosition(row: 1, column: 2), to: CellPosition(row: 0, column: 1))
+        }
+        document.body[0] = .table(table)
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        guard case .table(let saved)? = reopened.body.first else { Issue.record("Missing saved table"); return }
+        let merged = saved.rows[0].cells[0]
+        #expect(merged.gridSpan == 2)
+        #expect(merged.shadingHex == "123456")
+        #expect(merged.preservedPropertiesXML?.contains("hideMark") == true)
+        #expect(saved.rows[1].cells[0].verticalAlignment == nil)
+        for cell in saved.rows[0].cells + saved.rows[1].cells.dropFirst() {
+            #expect(cell.verticalAlignment == .bottom)
+            #expect(cell.margins?.right == 120)
+            #expect(cell.fitText && !cell.noWrap)
+            #expect(cell.borders?.sides.values.compactMap { $0?.style } == Array(repeating: "double", count: 4))
+        }
+    }
+
     @Test func fitAndNoWrap() throws {
         let rows = ["<w:tcFitText/>", "<w:noWrap/>", #"<w:noWrap w:val="0"/><w:tcFitText w:val="off"/>"#].map { option in
             """

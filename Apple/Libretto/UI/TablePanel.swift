@@ -84,6 +84,13 @@ struct TablePanel: View {
                 .buttonStyle(.borderless)
 
                 Section("Table.Section.Cells") {
+                    Menu(TableEditing.CellFormat.title) {
+                        ForEach(TableEditing.CellFormat.allCases, id: \.self) { format in
+                            Button(format.label) {
+                                edit { TableEditing.format(format, in: &$0, from: anchor, to: corner) }
+                            }
+                        }
+                    }
                     Button("Table.Merge", systemImage: "rectangle.compress.vertical") {
                         edit { TableEditing.merge(in: &$0, rows: rows, columns: columns) }
                         corner = anchor

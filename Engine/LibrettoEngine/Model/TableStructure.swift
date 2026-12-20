@@ -227,6 +227,106 @@ extension TableEditing {
 
     // MARK: - Appearance
 
+    public enum CellFormat: String, CaseIterable, Sendable {
+        case alignTop, alignCenter, alignBottom
+        case borderSingle, borderDouble, borderDotted, borderDashed, borderNone
+        case margin0, margin3, margin6, margin12
+        case wrap, noWrap, fitText
+
+        public static var title: String { String(localized: "Cells.Title", bundle: .engine) }
+        public static var startLabel: String { String(localized: "Cells.Start", bundle: .engine) }
+        public static var endLabel: String { String(localized: "Cells.End", bundle: .engine) }
+
+        public var label: String {
+            switch self {
+            case .alignTop: return String(localized: "Cells.alignTop", bundle: .engine)
+            case .alignCenter: return String(localized: "Cells.alignCenter", bundle: .engine)
+            case .alignBottom: return String(localized: "Cells.alignBottom", bundle: .engine)
+            case .borderSingle: return String(localized: "Cells.borderSingle", bundle: .engine)
+            case .borderDouble: return String(localized: "Cells.borderDouble", bundle: .engine)
+            case .borderDotted: return String(localized: "Cells.borderDotted", bundle: .engine)
+            case .borderDashed: return String(localized: "Cells.borderDashed", bundle: .engine)
+            case .borderNone: return String(localized: "Cells.borderNone", bundle: .engine)
+            case .wrap: return String(localized: "Cells.wrap", bundle: .engine)
+            case .noWrap: return String(localized: "Cells.noWrap", bundle: .engine)
+            case .fitText: return String(localized: "Cells.fitText", bundle: .engine)
+            case .margin0: return String(localized: "Cells.margin0", bundle: .engine)
+            case .margin3: return String(localized: "Cells.margin3", bundle: .engine)
+            case .margin6: return String(localized: "Cells.margin6", bundle: .engine)
+            case .margin12: return String(localized: "Cells.margin12", bundle: .engine)
+            }
+        }
+    }
+
+    public static func format(_ format: CellFormat, in table: inout Table, from start: CellPosition, to end: CellPosition) {
+        let columns = min(start.column, end.column)...max(start.column, end.column)
+        let rows = min(start.row, end.row)...max(start.row, end.row)
+        for row in table.rows.indices where rows.contains(row) {
+            let starts = gridStarts(of: table.rows[row])
+            for i in starts.indices {
+                let cell = table.rows[row].cells[i]
+                guard columns.overlaps(starts[i]..<(starts[i] + max(1, cell.gridSpan))) else { continue }
+                apply(format, to: &table.rows[row].cells[i])
+                guard cell.verticalMerge != nil else { continue }
+                for step in [-1, 1] where !rows.contains(row + step) {
+                    var next = row + step
+                    var merge = cell.verticalMerge
+                    while table.rows.indices.contains(next),
+                          let j = cellIndex(in: table.rows[next], coveringColumn: starts[i]),
+                          let other = table.rows[next].cells[j].verticalMerge,
+                          table.rows[next].cells[j].gridSpan == cell.gridSpan,
+                          step < 0 ? merge == .continue : other == .continue {
+                        apply(format, to: &table.rows[next].cells[j])
+                        merge = other
+                        next += step
+                    }
+                }
+            }
+        }
+    }
+
+    private static func apply(_ format: CellFormat, to cell: inout TableCell) {
+        var updated = cell
+        let xml = patchCell(cell.preservedPropertiesXML ?? "<w:tcPr/>") { properties in
+            func replace(_ name: String, _ child: XMLElement) {
+                properties.children(named: name).forEach(properties.removeChild)
+                properties.insertChild(child, at: properties.children.count)
+            }
+            switch format {
+            case .alignTop, .alignCenter, .alignBottom:
+                let alignment: TableCell.VerticalAlignment = format == .alignTop ? .top : format == .alignCenter ? .center : .bottom
+                replace("vAlign", .word("vAlign", ["val": alignment.rawValue]))
+                updated.verticalAlignment = alignment
+            case .margin0, .margin3, .margin6, .margin12:
+                let points = format == .margin0 ? 0 : format == .margin3 ? 3 : format == .margin6 ? 6 : 12
+                let margins = XMLElement.word("tcMar")
+                for side in ["top", "left", "bottom", "right"] {
+                    margins.insertChild(.word(side, ["w": String(points * 20), "type": "dxa"]), at: margins.children.count)
+                }
+                replace("tcMar", margins)
+                updated.margins = PropertyReader.cellMargins(margins)
+            case .borderSingle, .borderDouble, .borderDotted, .borderDashed, .borderNone:
+                let borders = properties.firstChild(named: "tcBorders") ?? .word("tcBorders")
+                let styles: [CellFormat: String] = [.borderSingle: "single", .borderDouble: "double", .borderDotted: "dotted", .borderDashed: "dashed"]
+                for side in ["start", "end", "top", "left", "bottom", "right"] { borders.children(named: side).forEach(borders.removeChild) }
+                for (index, side) in ["top", "left", "bottom", "right"].enumerated() {
+                    let attributes = styles[format].map { ["val": $0, "sz": format == .borderDouble ? "18" : "8", "color": "auto"] } ?? ["val": "nil"]
+                    borders.insertChild(.word(side, attributes), at: index)
+                }
+                replace("tcBorders", borders)
+                updated.borders = PropertyReader.tableBorders(borders)
+            case .wrap, .fitText, .noWrap:
+                updated.noWrap = format == .noWrap
+                updated.fitText = format == .fitText
+                replace("noWrap", .word("noWrap", ["val": updated.noWrap ? "1" : "0"]))
+                replace("tcFitText", .word("tcFitText", ["val": updated.fitText ? "1" : "0"]))
+            }
+        }
+        guard let xml else { return }
+        updated.preservedPropertiesXML = xml
+        cell = updated
+    }
+
     public static func setShading(in table: inout Table, cells: [CellPosition], hex: String?) {
         for position in cells {
             guard table.rows.indices.contains(position.row),

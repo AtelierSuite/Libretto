@@ -433,6 +433,10 @@ private final class TableSection: NSStackView {
     private var editor: PageEditor? { pane?.editor }
     private let grid = NSStackView()
     private let header = NSButton(checkboxWithTitle: String(localized: "Table.Look.HeaderRow"), target: nil, action: nil)
+    private let startCell = NSPopUpButton()
+    private let endCell = NSPopUpButton()
+    private let formats = NSPopUpButton(frame: .zero, pullsDown: true)
+    private var positions: [CellPosition] = []
     private var tableID: Table.ID?
     private var shown: Table?
 
@@ -462,7 +466,20 @@ private final class TableSection: NSStackView {
         ])
         columns.distribution = .fillEqually
         let delete = Self.button(String(localized: "ActionBar.DeleteTable"), self, #selector(deleteTable))
-        for view in [line, title, grid, header, rows, columns, delete] {
+        let range = NSStackView(views: [startCell, NSTextField(labelWithString: "–"), endCell])
+        startCell.widthAnchor.constraint(equalTo: endCell.widthAnchor).isActive = true
+        startCell.setAccessibilityLabel(TableEditing.CellFormat.startLabel)
+        endCell.setAccessibilityLabel(TableEditing.CellFormat.endLabel)
+        startCell.target = self
+        startCell.action = #selector(startChanged)
+        formats.addItem(withTitle: TableEditing.CellFormat.title)
+        for format in TableEditing.CellFormat.allCases {
+            formats.addItem(withTitle: format.label)
+            formats.lastItem?.representedObject = format
+        }
+        formats.target = self
+        formats.action = #selector(formatCells)
+        for view in [line, title, grid, range, formats, header, rows, columns, delete] {
             addArrangedSubview(view)
             if view !== title && view !== header { view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true }
         }
@@ -497,6 +514,17 @@ private final class TableSection: NSStackView {
             shown = table
             return
         }
+        let cells = table.rows.enumerated().flatMap { row, value in
+            TableEditing.gridStarts(of: value).map { CellPosition(row: row, column: $0) }
+        }
+        if tableID != table.id || cells != positions {
+            positions = cells
+            let labels = cells.map { "R\($0.row + 1)C\($0.column + 1)" }
+            for picker in [startCell, endCell] {
+                picker.removeAllItems()
+                picker.addItems(withTitles: labels)
+            }
+        }
         tableID = table.id
         shown = table
         grid.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -529,6 +557,17 @@ private final class TableSection: NSStackView {
         change(&table)
         shown = table
         editor.replaceTable(table)
+    }
+
+    @objc private func startChanged() {
+        endCell.selectItem(at: startCell.indexOfSelectedItem)
+    }
+
+    @objc private func formatCells() {
+        guard let format = formats.selectedItem?.representedObject as? TableEditing.CellFormat,
+              positions.indices.contains(startCell.indexOfSelectedItem), positions.indices.contains(endCell.indexOfSelectedItem) else { return }
+        let start = positions[startCell.indexOfSelectedItem], end = positions[endCell.indexOfSelectedItem]
+        edit { TableEditing.format(format, in: &$0, from: start, to: end) }
     }
 
     @objc private func cellEdited(_ sender: NSTextField) {

@@ -753,7 +753,7 @@ public sealed partial class PageView
     public Task TableOperation(string operation)
     {
         var cell = CurrentCell;
-        return cell == null ? Task.CompletedTask : Command("table", new JsonObject { ["op"] = operation, ["cell"] = cell }, selection: false);
+        return cell == null ? Task.CompletedTask : Command("table", new JsonObject { ["op"] = operation, ["cell"] = cell, ["endCell"] = anchor.Paragraph.Cell?.Id }, selection: false);
     }
 
     public async Task InsertPicture(byte[] bytes)

@@ -35,7 +35,7 @@ public sealed class Inspector : Grid
     readonly ComboBox styleBox = Combo(), fontBox = Combo(), highlightBox = Combo(), lineBox = Combo(), paperBox = Combo(), orientationBox = Combo();
     readonly NumberBox sizeBox = Number(1, 1, 400), beforeBox = Number(2, 0, 400), afterBox = Number(2, 0, 400);
     static readonly string[] PageAlignments = ["top", "center", "bottom", "both"];
-    readonly ComboBox pageAlignment = Combo();
+    readonly ComboBox pageAlignment = Combo(), cellFormat = Combo();
     readonly TextBlock mirrored = Caption();
     readonly NumberBox gutterBox = Number(1, 0, 200);
     readonly NumberBox topBox = Number(1, 0, 200), bottomBox = Number(1, 0, 200), leftBox = Number(1, 0, 200), rightBox = Number(1, 0, 200);
@@ -219,6 +219,14 @@ public sealed class Inspector : Grid
         pageBreakBefore.Click += (_, _) => Apply(() => view.SetParagraph(Set("pageBreakBefore", pageBreakBefore.IsChecked == true)));
 
         tableSection.Children.Add(new TextBlock { Text = Loc.T("Panel.Table.Title"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        cellFormat.PlaceholderText = Loc.T("Cells.Title");
+        cellFormat.SelectionChanged += (_, _) =>
+        {
+            if (syncing || cellFormat.SelectedItem is not ComboBoxItem { Tag: string operation }) return;
+            cellFormat.SelectedIndex = -1;
+            Apply(() => view.TableOperation(operation));
+        };
+        tableSection.Children.Add(cellFormat);
         tableSection.Children.Add(Pair(Wide("Table.InsertAbove", "rowAbove"), Wide("Table.InsertBelow", "rowBelow")));
         tableSection.Children.Add(Pair(Wide("Table.InsertLeft", "columnBefore"), Wide("Table.InsertRight", "columnAfter")));
         tableSection.Children.Add(Pair(Wide("Table.DeleteRow", "deleteRow"), Wide("Table.DeleteColumn", "deleteColumn")));
@@ -483,6 +491,10 @@ public sealed class Inspector : Grid
             syncing = false;
             return;
         }
+        cellFormat.IsEnabled = string.IsNullOrEmpty(info.GetProperty("protection").GetString());
+        if (cellFormat.Items.Count == 0 && info.TryGetProperty("cellFormats", out var formats))
+            foreach (var format in formats.EnumerateArray())
+                cellFormat.Items.Add(new ComboBoxItem { Content = format.GetProperty("label").GetString(), Tag = format.GetProperty("op").GetString() });
         styles = window.StyleEntries();
         styleBox.Items.Clear();
         foreach (var entry in styles) styleBox.Items.Add(entry.Label);

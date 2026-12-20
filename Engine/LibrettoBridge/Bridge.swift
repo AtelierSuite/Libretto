@@ -156,7 +156,7 @@ final class Bridge {
             )
         case "table":
             guard let cell = (r["cell"] as? String).flatMap(UUID.init(uuidString:)) else { throw Failure(message: "No cell.") }
-            table(r["op"] as? String ?? "", cell: cell)
+            table(r["op"] as? String ?? "", cell: cell, end: (r["endCell"] as? String).flatMap(UUID.init(uuidString:)))
 
         // Links and comments
         case "link":
@@ -381,12 +381,22 @@ final class Bridge {
         }
     }
 
-    private func table(_ operation: String, cell: UUID) {
+    private func table(_ operation: String, cell: UUID, end: UUID?) {
         if operation == "deleteTable" {
             session.deleteTable(containing: cell)
             return
         }
         session.editTable(containing: cell) { table, row, column in
+            if let format = TableEditing.CellFormat(rawValue: operation) {
+                let start = CellPosition(row: row, column: column)
+                var last = start
+                if let end, let r = table.rows.firstIndex(where: { $0.cells.contains { $0.id == end } }),
+                   let i = table.rows[r].cells.firstIndex(where: { $0.id == end }) {
+                    last = CellPosition(row: r, column: TableEditing.gridStarts(of: table.rows[r])[i])
+                }
+                TableEditing.format(format, in: &table, from: start, to: last)
+                return
+            }
             switch operation {
             case "rowAbove": TableEditing.insertRow(in: &table, at: row, below: false)
             case "rowBelow": TableEditing.insertRow(in: &table, at: row, below: true)
@@ -435,6 +445,7 @@ final class Bridge {
             "hasMacros": document.hasMacros,
             "properties": document.fieldProperties,
             "bookmarks": session.bookmarks(),
+            "cellFormats": TableEditing.CellFormat.allCases.map { ["op": $0.rawValue, "label": $0.label] },
             "protection": document.protection?.label ?? "",
             "protectionAction": document.protection?.requiresPassword == false ? document.protection?.action ?? "" : "",
             "allowsTyping": document.allowsTyping,
