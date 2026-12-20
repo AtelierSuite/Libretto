@@ -329,6 +329,7 @@ public sealed class Shape
     public double OutlineWidth, OutlineHeight;
     public List<(char Kind, double[] Values)>? Outline;
     public List<ShapeParagraph>? Paragraphs;
+    public List<(double Width, double Height)>? PreviousBoxes;
 
     public bool IsLine => Outline == null && Geometry is "line" or "straightConnector1" or "bentConnector3" or "curvedConnector3";
 
@@ -379,6 +380,8 @@ public sealed class Shape
             Direction = e.TryGetProperty("td", out var direction) ? direction.GetString() : null,
             Anchor = e.TryGetProperty("ta", out var anchor) ? anchor.GetString() : null,
         };
+        if (e.TryGetProperty("previousBoxes", out var boxes))
+            shape.PreviousBoxes = boxes.EnumerateArray().Select(box => (box[0].GetDouble(), box[1].GetDouble())).ToList();
         shape.Fill = Hex(e, "fill", shape.FillAlpha);
         shape.Line = Hex(e, "line", shape.LineAlpha);
         shape.TextColor = Hex(e, "tc");

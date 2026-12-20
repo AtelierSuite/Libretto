@@ -420,45 +420,86 @@ static class ShapePainter
             area = new Rect(-area.Height / 2, -area.Width / 2, area.Height, area.Width);
         }
         var paragraphs = shape.Paragraphs ?? [new ShapeParagraph { Runs = [new ShapeRun { Text = shape.Text, Size = (shape.FontSize ?? 11) * scale }] }];
+        CanvasTextLayout Layout(ShapeParagraph paragraph, int skip, double width)
+        {
+            var text = string.Concat(paragraph.Runs.Select(run => run.Text));
+            var first = paragraph.Runs.FirstOrDefault();
+            using var format = new CanvasTextFormat
+            {
+                FontFamily = first?.Family ?? "Segoe UI", FontSize = (float)(first?.Size ?? 11), WordWrapping = CanvasWordWrapping.Wrap,
+                HorizontalAlignment = (paragraph.Align ?? (shape.Paragraphs != null && shape.IsTextBox ? "left" : "center")) switch
+                {
+                    "center" => CanvasHorizontalAlignment.Center, "right" => CanvasHorizontalAlignment.Right,
+                    "both" => CanvasHorizontalAlignment.Justified, _ => CanvasHorizontalAlignment.Left,
+                },
+            };
+            if (shape.Paragraphs == null) format.HorizontalAlignment = shape.IsTextBox ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Center;
+            if (paragraph.LineMultiple is { } multiple && Math.Abs(multiple - 1) > 0.01)
+            {
+                format.LineSpacingMode = CanvasLineSpacingMode.Proportional;
+                format.LineSpacing = (float)multiple;
+                format.LineSpacingBaseline = (float)multiple;
+            }
+            var layout = new CanvasTextLayout(session, text[skip..], format, (float)width, 0);
+            var at = 0;
+            foreach (var run in paragraph.Runs)
+            {
+                var removed = Math.Min(skip, run.Text.Length);
+                skip -= removed;
+                var length = run.Text.Length - removed;
+                if (length == 0) continue;
+                if (run.Family != null) layout.SetFontFamily(at, length, run.Family);
+                layout.SetFontSize(at, length, (float)(run.Size ?? 11));
+                if (run.Bold) layout.SetFontWeight(at, length, new FontWeight { Weight = 700 });
+                if (run.Italic) layout.SetFontStyle(at, length, FontStyle.Italic);
+                if (run.Underline) layout.SetUnderline(at, length, true);
+                if (run.Strike) layout.SetStrikethrough(at, length, true);
+                layout.SetColor(at, length, run.Color ?? fallback);
+                at += length;
+            }
+            return layout;
+        }
+
         var laid = new List<(CanvasTextLayout Layout, float Before, float After)>();
         try
         {
+            if (shape.PreviousBoxes is { } previous)
+            {
+                int index = 0, skip = 0;
+                for (int i = 0; i <= previous.Count; i++)
+                {
+                    bool current = i == previous.Count;
+                    var box = current ? (Width: area.Width, Height: area.Height) : previous[i];
+                    double y = 0;
+                    while (index < paragraphs.Count)
+                    {
+                        var paragraph = paragraphs[index];
+                        if (skip == 0) y += paragraph.Before;
+                        using var layout = Layout(paragraph, skip, box.Width);
+                        double start = y;
+                        foreach (var metric in layout.LineMetrics)
+                        {
+                            if (y + metric.Height > box.Height + 0.01) break;
+                            y += metric.Height;
+                            skip += metric.CharacterCount;
+                        }
+                        if (current && y > start)
+                        {
+                            using var clip = session.CreateLayer(1, new Rect(area.X, area.Y + start, box.Width, y - start));
+                            session.DrawTextLayout(layout, (float)area.X, (float)(area.Y + start), fallback);
+                        }
+                        if (skip < paragraph.Runs.Sum(run => run.Text.Length)) break;
+                        index++;
+                        skip = 0;
+                        y += paragraph.After;
+                    }
+                }
+                return;
+            }
             float height = 0;
             foreach (var paragraph in paragraphs)
             {
-                var text = string.Concat(paragraph.Runs.Select(run => run.Text));
-                var first = paragraph.Runs.FirstOrDefault();
-                using var format = new CanvasTextFormat
-                {
-                    FontFamily = first?.Family ?? "Segoe UI", FontSize = (float)(first?.Size ?? 11), WordWrapping = CanvasWordWrapping.Wrap,
-                    HorizontalAlignment = (paragraph.Align ?? (shape.Paragraphs != null && shape.IsTextBox ? "left" : "center")) switch
-                    {
-                        "center" => CanvasHorizontalAlignment.Center, "right" => CanvasHorizontalAlignment.Right,
-                        "both" => CanvasHorizontalAlignment.Justified, _ => CanvasHorizontalAlignment.Left,
-                    },
-                };
-                if (shape.Paragraphs == null) format.HorizontalAlignment = shape.IsTextBox ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Center;
-                if (paragraph.LineMultiple is { } multiple && Math.Abs(multiple - 1) > 0.01)
-                {
-                    format.LineSpacingMode = CanvasLineSpacingMode.Proportional;
-                    format.LineSpacing = (float)multiple;
-                    format.LineSpacingBaseline = (float)multiple;
-                }
-                var layout = new CanvasTextLayout(session, text, format, (float)area.Width, 0);
-                var at = 0;
-                foreach (var run in paragraph.Runs)
-                {
-                    var length = run.Text.Length;
-                    if (length == 0) continue;
-                    if (run.Family != null) layout.SetFontFamily(at, length, run.Family);
-                    layout.SetFontSize(at, length, (float)(run.Size ?? 11));
-                    if (run.Bold) layout.SetFontWeight(at, length, new FontWeight { Weight = 700 });
-                    if (run.Italic) layout.SetFontStyle(at, length, FontStyle.Italic);
-                    if (run.Underline) layout.SetUnderline(at, length, true);
-                    if (run.Strike) layout.SetStrikethrough(at, length, true);
-                    layout.SetColor(at, length, run.Color ?? fallback);
-                    at += length;
-                }
+                var layout = Layout(paragraph, 0, area.Width);
                 laid.Add((layout, (float)paragraph.Before, (float)paragraph.After));
                 height += (float)paragraph.Before + (float)layout.LayoutBounds.Height + (float)paragraph.After;
             }
