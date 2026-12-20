@@ -737,6 +737,33 @@ public struct InlineImage: Equatable, Sendable {
     /// Floating pictures are shown in line, which is the nearest a reflowing
     /// view can come to where they sit on the page.
     public var isFloating = false
+    public var stackingOrder: UInt32 = 251659264
+    public var layoutInCell = true
+    public var allowsOverlap = true
+    public struct RelativeSize: Equatable, Sendable {
+        var origin: String
+        var factor: Double
+
+        func value(extent: Double, start: Double, end: Double, fallback: Double) -> Double {
+            let span: Double
+            switch origin {
+            case "page": span = extent
+            case "margin": span = extent - start - end
+            case "leftMargin", "topMargin", "insideMargin": span = start
+            case "rightMargin", "bottomMargin", "outsideMargin": span = end
+            default: return fallback
+            }
+            return span > 0 ? span * factor : fallback
+        }
+    }
+    public var relativeWidth: RelativeSize?
+    public var relativeHeight: RelativeSize?
+
+    public func resolvedSize(pageWidth: Double, pageHeight: Double, left: Double, right: Double,
+                             top: Double, bottom: Double) -> (width: Double, height: Double) {
+        (relativeWidth?.value(extent: pageWidth, start: left, end: right, fallback: width) ?? width,
+         relativeHeight?.value(extent: pageHeight, start: top, end: bottom, fallback: height) ?? height)
+    }
     /// How text goes around it, if it floats.
     public var wrap: ImageWrap = .inline
     /// Where a floating picture sits: across, by alignment or an offset in points

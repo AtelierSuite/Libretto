@@ -453,6 +453,74 @@ struct PictureTests {
 }
 
 extension PictureTests {
+    @Test func drawingOrderAndOverlap() throws {
+        let (controller, latest) = makeController()
+        controller.textView.selectedRange = NSRange(location: 0, length: 0)
+        controller.insertImage(png(width: 80, height: 40))
+        var document = try #require(latest())
+        var paragraph = try #require(document.allParagraphs.first)
+        guard case .image(var image)? = paragraph.inlines.first?.content else {
+            Issue.record("Expected a picture")
+            return
+        }
+        image.isFloating = true
+        image.wrap = .inFrontOfText
+        image.stackingOrder = 90
+        image.allowsOverlap = false
+        image.layoutInCell = false
+        paragraph.inlines[0].content = .image(image)
+        image.stackingOrder = 10
+        paragraph.inlines.insert(Inline(.image(image)), at: 1)
+        document.body = [.paragraph(paragraph)]
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let rendered = DocumentTextController(document: reopened, scheme: .light)
+        let floats = rendered.layoutManager.placedFloats
+        try #require(floats.count == 2)
+        #expect(floats.map(\.stackingOrder) == [10, 90])
+        #expect(floats[0].frame.minY >= floats[1].frame.maxY)
+        if case .image(let first)? = reopened.allParagraphs.first?.inlines.first?.content {
+            #expect(!first.layoutInCell)
+            #expect(!first.allowsOverlap)
+        }
+    }
+
+    @Test func relativePictureSizes() throws {
+        let (controller, latest) = makeController()
+        controller.textView.selectedRange = NSRange(location: 0, length: 0)
+        controller.insertImage(png(width: 200, height: 100))
+        controller.textView.selectedRange = NSRange(location: 0, length: 1)
+        controller.updateSelectedImage { $0.wrap = .inFrontOfText }
+        var parts = try Fixtures.written(try #require(latest()))
+        let relative = """
+            <wp14:sizeRelH relativeFrom="margin"><wp14:pctWidth>50000</wp14:pctWidth></wp14:sizeRelH>
+            <wp14:sizeRelV relativeFrom="page"><wp14:pctHeight>12500</wp14:pctHeight></wp14:sizeRelV>
+            """
+        let xml = Fixtures.text(parts, "word/document.xml")
+            .replacingOccurrences(of: "<wp:anchor ", with: #"<wp:anchor xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" "#)
+            .replacingOccurrences(of: "</wp:anchor>", with: relative + "</wp:anchor>")
+        parts["word/document.xml"] = Data(xml.utf8)
+        var document = try DOCXReader.document(fromParts: parts)
+        document.pageSetup.width = 14400
+        document.pageSetup.height = 15840
+        document.pageSetup.marginLeft = 1440
+        document.pageSetup.marginRight = 1440
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let rendered = DocumentTextController(document: reopened, scheme: .light)
+        let frame = try #require(rendered.layoutManager.placedFloats.first?.frame)
+        #expect(abs(frame.width - 288) < 0.01)
+        #expect(abs(frame.height - 99) < 0.01)
+        rendered.textView.selectedRange = NSRange(location: 0, length: 1)
+        rendered.updateSelectedImage { $0.crop.left = 0.1 }
+        rendered.flush()
+        let cropped = Fixtures.text(try Fixtures.written(rendered.document), "word/document.xml")
+        #expect(cropped.contains("<wp14:pctWidth>50000</wp14:pctWidth>"))
+        rendered.updateSelectedImage { $0.width = 111 }
+        rendered.flush()
+        let resized = Fixtures.text(try Fixtures.written(rendered.document), "word/document.xml")
+        #expect(!resized.contains("wp14:pctWidth"))
+        #expect(resized.contains("<wp14:pctHeight>12500</wp14:pctHeight>"))
+    }
+
     @Test("Picture annotations keep anchor attributes, effects and click targets")
     func preserveDrawing() throws {
         let body = """

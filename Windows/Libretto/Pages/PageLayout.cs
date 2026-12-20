@@ -291,6 +291,13 @@ sealed class PageLayout
         var counted = 0;
         for (var index = 0; index < Pages.Count; index++)
         {
+            var floats = Pages[index].Floats;
+            if (floats.Count > 1)
+            {
+                var ordered = floats.OrderBy(f => f.Picture.StackingOrder).ToArray();
+                floats.Clear();
+                floats.AddRange(ordered);
+            }
             var setup = SectionAt(Pages[index].Section);
             if (setup.VerticalAlignment != null) AlignPage(Pages[index], setup, noteReserves.GetValueOrDefault(index));
             var start = setup.NumberStart;
@@ -423,6 +430,12 @@ sealed class PageLayout
             _ => reserved ? y + kept.Top * PX : y + picture.OffsetY * PX,
         };
         var placed = new Rect(left, top, size.Width, size.Height);
+        foreach (var prior in page.Floats.Where(f => !picture.AllowsOverlap || !f.Picture.AllowsOverlap).OrderBy(f => f.Rect.Top))
+        {
+            if (prior.Rect.Left < placed.Right && placed.Left < prior.Rect.Right && prior.Rect.Top < placed.Bottom
+                && placed.Top < prior.Rect.Bottom && prior.Rect.Bottom + placed.Height <= areaBottom)
+                placed.Y = prior.Rect.Bottom;
+        }
         page.Floats.Add(new FloatPlacement { Picture = picture, Rect = placed, Behind = picture.Wrap == "behindText", Paragraph = paragraph, Offset = offset });
         if (!excludes) return;
         var frame = new Rect(placed.X - kept.Left * PX, placed.Y - kept.Top * PX, placed.Width + (kept.Left + kept.Right) * PX, placed.Height + (kept.Top + kept.Bottom) * PX);

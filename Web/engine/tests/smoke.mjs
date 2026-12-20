@@ -589,6 +589,18 @@ test("keeps the vertical alignment of each section", () => {
   assert.deepEqual(modes(), ["center", "bottom", "top", "center"]);
 });
 
+test("sizes anchored pictures from page and margin fractions", () => {
+  const name = "Relative.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const picture = () => render().blocks.flatMap(block => block.r ?? []).find(run => run.k === "img");
+  const { w, h, order, overlap } = picture();
+  assert.deepEqual([w, h, order, overlap], [234, 99, 73, false]);
+  call("pageSetup", { width: 720 });
+  assert.equal(picture().w, 288);
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.equal(picture().w, 288);
+});
+
 test("edits one picture independently of another that uses the same media", () => {
   const name = "floating-picture.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL("../../../Apple/LibrettoTests/Resources/Rendering/" + name, import.meta.url))));

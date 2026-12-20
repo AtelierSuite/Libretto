@@ -99,6 +99,9 @@ export class PageEditor extends EventTarget {
     this.styleSheet.textContent = this.styles(doc);
     const fragment = document.createDocumentFragment();
     for (const block of doc.blocks) fragment.append(this.block(block));
+    const anchors = [...fragment.querySelectorAll("[data-picture-order]")];
+    anchors.sort((a, b) => Number(a.dataset.pictureOrder) - Number(b.dataset.pictureOrder));
+    anchors.forEach((image, index) => { image.style.zIndex = String(index + 1); });
     this.flow.replaceChildren(fragment);
     this.loadPictures();
     this.observer.observe(this.flow, { childList: true, subtree: true, characterData: true });
@@ -321,6 +324,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     image.style.width = `${run.w}pt`;
     image.style.height = `${run.h}pt`;
     image.dataset.picture = run.id;
+    if (run.order !== undefined) {
+      image.style.position = "relative";
+      image.dataset.pictureOrder = String(run.order);
+    }
     const turns = [];
     if (run.rot && run.w > 0 && run.h > 0) {
       const angle = run.rot * Math.PI / 180;

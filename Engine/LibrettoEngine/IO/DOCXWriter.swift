@@ -420,14 +420,24 @@ public enum DrawingWriter: Sendable {
         case .topAndBottom: wrap = "<wp:wrapTopAndBottom/>"
         default: wrap = "<wp:wrapNone/>"
         }
+        func relative(_ size: InlineImage.RelativeSize?, _ axis: String, _ dimension: String) -> String {
+            guard let size else { return "" }
+            let value = Int((size.factor * 100_000).rounded())
+            return """
+                <wp14:sizeRel\(axis) xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" \
+                relativeFrom="\(XMLLite.escape(size.origin))"><wp14:pct\(dimension)>\(value)</wp14:pct\(dimension)></wp14:sizeRel\(axis)>
+                """
+        }
+        let sizes = relative(image.relativeWidth, "H", "Width") + relative(image.relativeHeight, "V", "Height")
         let behind = image.wrap == .behindText ? "1" : "0"
         let distances = image.wrapDistances
         func emu(_ points: Double) -> Int { Int((points * 12_700).rounded()) }
         return """
             <w:drawing><wp:anchor distT="\(emu(distances.top))" distB="\(emu(distances.bottom))" \
             distL="\(emu(distances.left))" distR="\(emu(distances.right))" simplePos="0" \
-            relativeHeight="251659264" behindDoc="\(behind)" locked="0" layoutInCell="1" allowOverlap="1">\
-            <wp:simplePos x="0" y="0"/>\(horizontal)\(vertical)\(common)\(wrap)\(tail)</wp:anchor></w:drawing>
+            relativeHeight="\(image.stackingOrder)" behindDoc="\(behind)" locked="0" \
+            layoutInCell="\(image.layoutInCell ? 1 : 0)" allowOverlap="\(image.allowsOverlap ? 1 : 0)">\
+            <wp:simplePos x="0" y="0"/>\(horizontal)\(vertical)\(common)\(wrap)\(tail)\(sizes)</wp:anchor></w:drawing>
             """
     }
 

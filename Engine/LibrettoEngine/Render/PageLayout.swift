@@ -414,6 +414,8 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         public var page: Int
         public var image: PlatformImage
         public var behindText: Bool
+        var stackingOrder: UInt32 = 0
+        var allowsOverlap = true
         /// The picture's character in the text, which takes no room of its own.
         public var location: Int
 
@@ -454,8 +456,11 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let shape = geometry.shape(page)
         let isOnPage = picture.isHorizontalFromPage && picture.verticalAnchor == .page
         let room = isOnPage ? shape.size : CGSize(width: shape.contentWidth, height: shape.contentHeight * 0.9)
-        let scale = min(1, room.width / max(picture.width, 1), room.height / max(picture.height, 1))
-        return CGSize(width: picture.width * scale, height: picture.height * scale)
+        let size = picture.resolvedSize(pageWidth: shape.size.width, pageHeight: shape.size.height,
+                                        left: shape.margins.left, right: shape.margins.right,
+                                        top: shape.margins.top, bottom: shape.margins.bottom)
+        let scale = min(1, room.width / max(size.width, 1), room.height / max(size.height, 1))
+        return CGSize(width: size.width * scale, height: size.height * scale)
     }
 
     /// The room the first line of a paragraph makes above itself for the
@@ -548,11 +553,18 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             case .margin: y = geometry.textTop(page) + picture.verticalOffset
             case .page: y = geometry.textTop(page) - shape.margins.top + picture.verticalOffset
             }
-            let placed = CGRect(x: pageX - geometry.textLeft, y: y, width: size.width, height: size.height)
-            floats.append(PlacedFloat(
-                frame: drawn.around(placed), page: page, image: image, behindText: picture.wrap == .behindText,
-                location: range.location
-            ))
+            var placed = CGRect(x: pageX - geometry.textLeft, y: y, width: size.width, height: size.height)
+            for prior in floats.filter({ $0.page == page && (!picture.allowsOverlap || !$0.allowsOverlap) })
+                .sorted(by: { $0.frame.minY < $1.frame.minY }) where prior.frame.intersects(placed) {
+                if prior.frame.maxY + placed.height <= geometry.textBottom(page) {
+                    placed.origin.y = prior.frame.maxY
+                }
+            }
+            var item = PlacedFloat(frame: drawn.around(placed), page: page, image: image,
+                                   behindText: picture.wrap == .behindText, location: range.location)
+            item.stackingOrder = picture.stackingOrder
+            item.allowsOverlap = picture.allowsOverlap
+            floats.append(item)
             let frame = kept.around(placed)
             // Clear of the picture by the document's wrap distances.
             let distance = picture.wrapDistances
@@ -599,6 +611,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             default: break
             }
         }
+        floats.sort { $0.stackingOrder < $1.stackingOrder }
         return (floats, exclusions)
     }
 

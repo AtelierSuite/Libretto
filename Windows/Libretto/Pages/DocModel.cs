@@ -70,6 +70,8 @@ public enum RunKind { Text, Tab, Break, Page, Column, Image, Token }
 
 public sealed class Picture
 {
+    public uint StackingOrder;
+    public bool AllowsOverlap = true;
     public string? Id;
     public double Width, Height;
     public string? Object, Text, Alt;
@@ -105,6 +107,8 @@ public sealed class Picture
             Object = r.TryGetProperty("obj", out var kind) ? kind.GetString() : null,
             Text = r.TryGetProperty("text", out var text) ? text.GetString() : null,
             Fill = Tone.Parse(r, "fill"), Line = Tone.Parse(r, "line"),
+            StackingOrder = r.TryGetProperty("order", out var order) ? order.GetUInt32() : 0,
+            AllowsOverlap = !r.TryGetProperty("overlap", out var overlap) || overlap.GetBoolean(),
             Wrap = r.TryGetProperty("wrap", out var wrap) ? wrap.GetString() : null,
             Align = r.TryGetProperty("align", out var align) ? align.GetString() : null,
             VerticalAnchor = r.TryGetProperty("fa", out var anchor) ? anchor.GetString() : null,

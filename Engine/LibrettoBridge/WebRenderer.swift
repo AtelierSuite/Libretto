@@ -23,6 +23,7 @@ struct WebRenderer {
     private var runStyleIndex: [String: Int] = [:]
     /// The pictures the document shows, by relationship ID.
     private(set) var pictures: Set<String> = []
+    private var pictureSetup = PageSetup()
     private var counter: ListCounter
     private let noteSeries: NoteNumbering.PageSeries
     private let noteNumbers: [String: String]
@@ -36,7 +37,18 @@ struct WebRenderer {
 
     /// The whole document: its blocks, the run looks they use, and its sections.
     mutating func render() -> [String: Any] {
-        let blocks = document.body.map { self.block($0) }
+        var setups = document.body.compactMap { block -> PageSetup? in
+            if case .paragraph(let paragraph) = block { return paragraph.section }
+            return nil
+        }.makeIterator()
+        pictureSetup = setups.next() ?? document.pageSetup
+        let blocks = document.body.map { block in
+            let rendered = self.block(block)
+            if case .paragraph(let paragraph) = block, paragraph.section != nil {
+                pictureSetup = setups.next() ?? document.pageSetup
+            }
+            return rendered
+        }
         let defaults = defaults()
         var separators: [String: Any] = [:]
         for separator in document.noteSeparators {
@@ -207,7 +219,12 @@ struct WebRenderer {
         return URL(string: relationship.target)
     }
 
-    private mutating func picture(_ image: InlineImage) -> [String: Any] {
+    private mutating func picture(_ source: InlineImage) -> [String: Any] {
+        var image = source
+        let margins = pictureSetup.layoutMargins
+        (image.width, image.height) = source.resolvedSize(pageWidth: Double(pictureSetup.width) / 20,
+            pageHeight: Double(pictureSetup.height) / 20, left: margins.left / 20, right: margins.right / 20,
+            top: margins.top / 20, bottom: Double(pictureSetup.marginBottom) / 20)
         var output: [String: Any] = ["w": image.width, "h": image.height]
         if let object = image.object {
             switch object {
@@ -257,6 +274,8 @@ struct WebRenderer {
         }
         if image.isFloating {
             output["wrap"] = image.wrap.rawValue
+            output["order"] = image.stackingOrder
+            output["overlap"] = image.allowsOverlap
             if let alignment = image.alignment { output["align"] = alignment.rawValue }
             output["fx"] = image.horizontalOffset
             output["fy"] = image.verticalOffset

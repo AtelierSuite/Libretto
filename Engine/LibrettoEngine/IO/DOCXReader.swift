@@ -1313,6 +1313,19 @@ public enum StyleReader: Sendable {
 /// Where a floating drawing sits, and how text goes around it.
 public enum DrawingReader: Sendable {
     public static func readPlacement(of anchor: XMLElement, into image: inout InlineImage) {
+        image.stackingOrder = anchor.attribute("relativeHeight").flatMap(UInt32.init) ?? 0
+        image.layoutInCell = !["0", "false", "off"].contains(anchor.attribute("layoutInCell") ?? "")
+        image.allowsOverlap = !["0", "false", "off"].contains(anchor.attribute("allowOverlap") ?? "")
+        func relative(_ axis: String, _ dimension: String) -> InlineImage.RelativeSize? {
+            guard let size = anchor.firstChild(named: "sizeRel" + axis),
+                  let origin = size.attribute("relativeFrom"),
+                  let text = size.firstChild(named: "pct" + dimension)?.text.trimmed else { return nil }
+            let fraction = text.hasSuffix("%") ? Double(text.dropLast()).map { $0 / 100 } : Double(text).map { $0 / 100_000 }
+            guard let fraction, fraction > 0, fraction <= 10 else { return nil }
+            return .init(origin: origin, factor: fraction)
+        }
+        image.relativeWidth = relative("H", "Width")
+        image.relativeHeight = relative("V", "Height")
         let behind = ["1", "true", "on"].contains(anchor.attribute("behindDoc") ?? "")
         if anchor.firstChild(named: "wrapSquare") != nil {
             image.wrap = .square

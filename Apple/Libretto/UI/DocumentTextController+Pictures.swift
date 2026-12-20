@@ -24,6 +24,8 @@ extension DocumentTextController {
         var picture = image
         change(&picture)
         guard picture != image else { return }
+        if picture.width != image.width { picture.relativeWidth = nil }
+        if picture.height != image.height { picture.relativeHeight = nil }
         picture.isEdited = true
         var inline = attachment.inline
         inline.content = .image(picture)
