@@ -502,6 +502,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (run.obj) {
       const box = document.createElement("span");
       box.className = "pages__object";
+      if (run.decorative) box.setAttribute("aria-hidden", "true");
       box.contentEditable = "false";
       box.style.width = `${run.w}pt`;
       box.style.height = `${run.h}pt`;

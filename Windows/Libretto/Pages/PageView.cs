@@ -11,6 +11,7 @@ using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -754,6 +755,8 @@ public sealed partial class PageView : Grid
     void PlaceInput()
     {
         if (CaretRect(focus) is not { } caret) return;
+        var description = focus.Paragraph.RunAt(focus.Offset)?.Picture?.Alt ?? "";
+        if (AutomationProperties.GetHelpText(input) != description) AutomationProperties.SetHelpText(input, description);
         var x = caret.X * zoom + OriginX;
         var y = caret.Y * zoom - scrollY;
         input.Height = Math.Max(12, caret.Height * zoom);

@@ -322,6 +322,7 @@ struct WebRenderer {
         var output: [String: Any] = ["w": image.width, "h": image.height]
         if let alt = image.accessibleDescription { output["alt"] = alt }
         if let object = image.object {
+            if image.isDecorative { output["decorative"] = true }
             switch object {
             case .shape(let shape):
                 output["obj"] = "shape"

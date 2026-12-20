@@ -724,14 +724,18 @@ private final class ReadContext {
             image.flipsHorizontally = ["1", "true"].contains(transform.attribute("flipH") ?? "")
             image.flipsVertically = ["1", "true"].contains(transform.attribute("flipV") ?? "")
         }
-        let properties = container.firstChild(named: "docPr")
-        image.clickRelationshipID = properties?.firstChild(named: "hlinkClick")?.attribute("id")
-        image.altText = (properties?.attribute("descr") ?? properties?.attribute("title")).flatMap { $0.isEmpty ? nil : $0 }
-        if let properties, let flag = firstDescendant(named: "decorative", in: properties) {
-            image.isDecorative = ["1", "true", "on"].contains(flag.attribute("val") ?? "")
-        }
+        readDrawingProperties(container, into: &image)
         if container.name == "anchor" { DrawingReader.readPlacement(of: container, into: &image) }
         return image
+    }
+
+    private func readDrawingProperties(_ container: XMLElement, into image: inout InlineImage) {
+        guard let properties = container.firstChild(named: "docPr") else { return }
+        image.clickRelationshipID = properties.firstChild(named: "hlinkClick")?.attribute("id") ?? image.clickRelationshipID
+        image.altText = ["descr", "title"].compactMap { properties.attribute($0) }.first { !$0.trimmed.isEmpty } ?? image.altText
+        if let flag = firstDescendant(named: "decorative", in: properties) {
+            image.isDecorative = ["1", "true", "on"].contains(flag.attribute("val") ?? "")
+        }
     }
 
     /// A drawing that is not a picture, as an object to draw: a shape, a chart, a diagram.
@@ -750,6 +754,7 @@ private final class ReadContext {
             xml: serialize(kept), isFloating: container.name == "anchor"
         )
         image.object = object
+        readDrawingProperties(container, into: &image)
         if container.name == "anchor" { placeFloating(&image, from: container) }
         if DrawingObjectReader.isDrawnSimplified(container, package: drawings) { report.insert(.simplifiedObjects) }
         return image
@@ -790,6 +795,7 @@ private final class ReadContext {
         }
         guard var picture else { return nil }
         if let container {
+            readDrawingProperties(container, into: &picture)
             let extent = container.firstChild(named: "extent")
             if let width = Double(extent?.attribute("cx") ?? ""), let height = Double(extent?.attribute("cy") ?? ""),
                width > 0, height > 0 {

@@ -658,6 +658,19 @@ test("keeps Word drawing effects, group frames and linked text areas through edi
   }
 });
 
+test("keeps chart descriptions and decorative flags through a save", () => {
+  const name = "ChartDescriptions.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks } = render();
+  blocks[0].r[0].t = "Edited";
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const [, labelled, decorative] = render().blocks;
+  assert.equal(labelled.r[0].alt, "Market share");
+  assert.equal(decorative.r[0].decorative, true);
+  assert.equal(decorative.r[0].alt, undefined);
+});
+
 test("resolves reversed and logarithmic axes by ID and clips hidden points", () => {
   const name = "ChartAxes.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

@@ -236,6 +236,24 @@ struct ShapeTests {
         #expect(!document.unsupportedFeatures.features.contains(.simplifiedObjects))
     }
 
+    @Test func shapeDescriptions() throws {
+        let drawing = Self.anchored(Self.shape(text: "Sales"))
+        let labelled = drawing.replacingOccurrences(of: #"name="Shape""#, with: #"name="Shape" descr="" title="Monthly sales""#)
+        let decorative = drawing.replacingOccurrences(of: #"name="Shape"/>"#, with: """
+        name="Shape" descr="Ignored"><a:extLst><a:ext uri="decorative">
+        <adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/>
+        </a:ext></a:extLst></wp:docPr>
+        """)
+        let document = try Self.document(body: labelled + decorative)
+        let images = document.allParagraphs.flatMap(\.inlines).compactMap { inline -> InlineImage? in
+            if case .image(let image) = inline.content { return image }
+            return nil
+        }
+        try #require(images.count == 2)
+        #expect(images[0].accessibleDescription == "Monthly sales")
+        #expect(images[1].isDecorative && images[1].accessibleDescription == nil)
+    }
+
     @Test func nestedGroupTransforms() throws {
         let xml = Self.group
             .replacingOccurrences(of: #"<wpg:grpSpPr><a:xfrm><a:off x="0""#, with: #"<wpg:grpSpPr><a:xfrm flipH="1"><a:off x="0""#)

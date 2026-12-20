@@ -1,7 +1,7 @@
 const palette = ["4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "264478", "9E480E"];
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
-export function chartImage({ chart, w, h, alt }) {
+export function chartImage({ chart, w, h, alt, decorative }) {
   if (!(w > 0 && h > 0) || !chart.series.length) return null;
   const canvas = document.createElement("canvas");
   const scale = Math.min(3, 2048 / Math.max(w, h));
@@ -181,7 +181,7 @@ export function chartImage({ chart, w, h, alt }) {
   }
   const image = document.createElement("img");
   image.src = canvas.toDataURL();
-  image.alt = alt || chart.title || names.join(", ");
+  image.alt = decorative ? "" : alt || chart.title || names.join(", ");
   image.draggable = false;
   image.style.width = "100%";
   image.style.height = "100%";
