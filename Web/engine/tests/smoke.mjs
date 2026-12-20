@@ -332,6 +332,17 @@ test("fills an inline child without replacing its parent or locked sibling", () 
   assert.deepEqual(texts(), ["By Ana!"]);
 });
 
+test("reopens a formatted legacy date as a calendar value", () => {
+  const name = "LegacyDate.docx";
+  const { result } = call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const [field] = result.forms;
+  assert.equal(field.value, "2024-02-27");
+  call("fillForm", { id: field.id, value: "2024-02-29" });
+  const saved = call("open", { name }, call("save", { keep: true }).payload);
+  assert.equal(saved.result.forms[0].value, "2024-02-29");
+  assert.deepEqual(texts(), ["29/02/2024"]);
+});
+
 test("refreshes local, full and relative list references", () => {
   const name = "ListRefs.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

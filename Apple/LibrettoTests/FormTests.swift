@@ -120,6 +120,23 @@ struct FormTests {
         #expect(legacyRuns[2].format.style.isItalic == true)
     }
 
+    @Test func formattedLegacyDate() throws {
+        let definition = #"<w:textInput><w:type w:val="date"/><w:format w:val="dd/MM/yyyy"/></w:textInput>"#
+        let body = legacy("FORMTEXT", definition).replacingOccurrences(of: ">old<", with: ">27/02/2024<")
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let field = try #require(document.formFields.first)
+        #expect(field.value == "2024-02-27")
+        #expect(document.fillForm(field.id, value: "2024-02-29") == true)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(saved.formFields.first?.value == "2024-02-29")
+        #expect(saved.allParagraphs.first?.plainText == "29/02/2024")
+        let date = try #require(Fields.dateFormatter(picture: "dd/MM/yyyy").date(from: "29/02/2024"))
+        let day = DateFormatter()
+        day.locale = Locale.current
+        day.dateFormat = "EEEE"
+        #expect(Fields.date(date, picture: "dddd 'day' dd") == day.string(from: date) + " day 29")
+    }
+
     @Test func legacyFields() throws {
         let body = legacy("FORMTEXT", "<w:textInput><w:maxLength w:val=\"3\"/><w:format w:val=\"Uppercase\"/></w:textInput>")
             + legacy("FORMCHECKBOX", "<w:checkBox><w:checked w:val=\"0\"/></w:checkBox>")

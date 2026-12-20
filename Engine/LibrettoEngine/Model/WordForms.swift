@@ -217,7 +217,12 @@ private struct FormScan {
             field.limit = min(32767, max(0, input.firstChild(named: "maxLength")?.attribute("val").flatMap(Int.init) ?? 0))
             switch input.firstChild(named: "type")?.attribute("val") {
             case "number": field.kind = .number
-            case "date": field.kind = .date
+            case "date":
+                field.kind = .date
+                let picture = input.firstChild(named: "format")?.attribute("val") ?? "yyyy-MM-dd"
+                if !display.isEmpty, let date = Fields.dateFormatter(picture: picture).date(from: display) {
+                    field.value = FormTarget.dateParser().string(from: date)
+                }
             case "regular", nil: break
             default: field.locked = true
             }
@@ -366,6 +371,13 @@ private struct FormTarget {
         }
     }
 
+    static func dateParser() -> DateFormatter {
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyy-MM-dd"
+        return parser
+    }
+
     func answer(_ input: String, field: WordFormField) -> Answer? {
         let format = properties.firstDescendant(atPath: "textInput/format")?.attribute("val")
         var display = input
@@ -377,9 +389,7 @@ private struct FormTarget {
         case .list: guard field.options.contains(input) else { return nil }
         case .combo: break
         case .date:
-            let parser = DateFormatter()
-            parser.locale = Locale(identifier: "en_US_POSIX")
-            parser.dateFormat = "yyyy-MM-dd"
+            let parser = Self.dateParser()
             guard let date = parser.date(from: input), parser.string(from: date) == input else { return nil }
             display = Fields.date(date, picture: properties.firstDescendant(atPath: "date/dateFormat")?.attribute("val") ?? format ?? "yyyy-MM-dd")
         case .number:

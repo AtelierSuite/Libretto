@@ -467,20 +467,34 @@ public enum Fields: Sendable {
 
     /// A date in Word's picture: `d`, `M`, `yy`, `H`, `h`, `mm`, `am/pm` and quoted text.
     public static func date(_ date: Date, picture: String, timeZone: TimeZone? = nil) -> String {
+        dateFormatter(picture: picture, timeZone: timeZone).string(from: date)
+    }
+
+    static func dateFormatter(picture: String, timeZone: TimeZone? = nil) -> DateFormatter {
         var pattern = ""
+        var quoted = false
         var index = picture.startIndex
         while index < picture.endIndex {
             let rest = picture[index...]
-            if rest.lowercased().hasPrefix("am/pm") {
+            if quoted || rest.first == "'" {
+                if rest.first == "'" { quoted.toggle() }
+                pattern.append(picture[index])
+                index = picture.index(after: index)
+                continue
+            }
+            if rest.hasPrefix("ddd") {
+                let long = rest.hasPrefix("dddd")
+                pattern += long ? "EEEE" : "EEE"
+                index = picture.index(index, offsetBy: long ? 4 : 3)
+                continue
+            }
+            if rest.prefix(5).lowercased() == "am/pm" {
                 pattern += "a"
                 index = picture.index(index, offsetBy: 5)
                 continue
             }
             let character = picture[index]
             switch character {
-            case "'":
-                // Quoted text stays as it is, as it does in Unicode patterns.
-                pattern.append(character)
             case "d", "M", "y", "H", "h", "m", "s":
                 pattern.append(character)
             default:
@@ -492,7 +506,7 @@ public enum Fields: Sendable {
         formatter.locale = Locale.current
         if let timeZone { formatter.timeZone = timeZone }
         formatter.dateFormat = pattern
-        return formatter.string(from: date)
+        return formatter
     }
 
     /// Each bookmark's text, across the paragraphs it spans.
