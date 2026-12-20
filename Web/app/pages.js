@@ -255,6 +255,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       if (s.hl) style.setProperty("hyphenate-limit-lines", String(s.hl));
     }
     if (s.strict !== undefined) style.lineBreak = s.strict ? "strict" : "loose";
+    if (s.spaceLatin !== undefined || s.spaceDigits !== undefined) {
+      style.textAutospace = "no-autospace";
+      if (s.spaceLatin || s.spaceDigits) p.dataset.autospace = s.spaceLatin && s.spaceDigits ? "both" : s.spaceLatin ? "latin" : "digits";
+    }
     if (s.rtl) p.dir = "rtl";
     if (s.a) style.textAlign = s.a;
     if (block.mi) {
@@ -336,7 +340,50 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     const last = block.r.at(-1);
     // An empty paragraph, or one ending in a line break, needs a break the caret can stand after.
     if (!block.r.length || last?.k === "br") p.append(placeholder());
+    if (p.dataset.autospace) this.spaceScripts(p);
     return p;
+  }
+
+  spaceScripts(p) {
+    for (const space of p.querySelectorAll(".pages__script-gap")) space.remove();
+    p.normalize();
+    const latin = p.dataset.autospace !== "digits";
+    const digits = p.dataset.autospace !== "latin";
+    const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    const gaps = [];
+    let east = false, narrow = false, previous;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (previous && node.parentElement !== previous.parentElement && node.parentElement.previousSibling !== previous.parentElement) {
+        east = narrow = false;
+      }
+      if (node.parentElement.closest("[data-k]")) {
+        east = narrow = false;
+        continue;
+      }
+      let offset = 0;
+      for (const char of node.data) {
+        if (!/\p{Mark}/u.test(char)) {
+          const nextEast = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u.test(char);
+          const nextNarrow = (latin && /\p{Script=Latin}/u.test(char) && char.codePointAt(0) < 0xff00) || (digits && /[0-9]/.test(char));
+          if (east && nextNarrow && !offset) gaps.push({ node: previous, offset: previous.length });
+          else if ((east && nextNarrow) || (narrow && nextEast)) gaps.push({ node, offset });
+          east = nextEast;
+          narrow = nextNarrow;
+        }
+        offset += char.length;
+      }
+      previous = node;
+    }
+    for (const { node, offset } of gaps.reverse()) {
+      const gap = document.createElement("span");
+      gap.className = "pages__script-gap pages__placeholder";
+      gap.contentEditable = "false";
+      gap.setAttribute("aria-hidden", "true");
+      gap.style.paddingInlineStart = "0.125em";
+      if (offset === node.length) node.after(gap);
+      else (offset ? node.splitText(offset) : node).before(gap);
+    }
   }
 
   run(run, noCaps = false) {
@@ -908,12 +955,17 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.column.style.transform = this.zoom === 1 ? "" : `scale(${this.zoom})`;
 
     const active = document.getSelection();
-    const selected = sections.some(s => s.columns?.length || s.mirror) && active?.rangeCount
+    const respace = this.composing ? [] : this.flow.querySelectorAll("[data-respace]");
+    const selected = (respace.length || sections.some(s => s.columns?.length || s.mirror)) && active?.rangeCount
       && this.flow.contains(active.anchorNode) && this.flow.contains(active.focusNode)
       ? this.selection() : null;
     this.observer.disconnect();
     // Undo the last layout's pushes, then measure every block as it falls with none.
     for (const spacer of this.flow.querySelectorAll(".pages__spacer")) spacer.remove();
+    for (const p of respace) {
+      delete p.dataset.respace;
+      this.spaceScripts(p);
+    }
     const blocks = [...this.flow.children];
     let sectionIndex = 0;
     for (const element of blocks) {
@@ -1327,7 +1379,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         const current = node && this.position(node, offset);
         return current?.o !== original.o || current?.p !== original.p;
       };
-      if (moved(active.anchorNode, active.anchorOffset, selected.anchor) || moved(active.focusNode, active.focusOffset, selected.focus)) {
+      if (respace.length || moved(active.anchorNode, active.anchorOffset, selected.anchor)
+        || moved(active.focusNode, active.focusOffset, selected.focus)) {
         this.select(selected.anchor, selected.focus);
       }
     }
@@ -1866,7 +1919,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (found) return found;
     const last = paragraph.lastChild;
     if (last?.nodeType === Node.TEXT_NODE) return { node: last, offset: last.data.length };
-    const placeholderIndex = [...paragraph.childNodes].findIndex((child) => child.classList?.contains("pages__placeholder") && !child.classList.contains("pages__spacer"));
+    const placeholderIndex = [...paragraph.childNodes].findIndex((child) => child.classList?.contains("pages__placeholder") && !child.classList.contains("pages__spacer") && !child.classList.contains("pages__script-gap"));
     return { node: paragraph, offset: placeholderIndex >= 0 ? placeholderIndex : paragraph.childNodes.length };
   }
 
@@ -1897,6 +1950,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       }
       const top = this.topLevel(record.target);
       if (top) this.dirty.add(top);
+      const p = this.paragraphOf(record.target);
+      if (p?.dataset.autospace) p.dataset.respace = "1";
       if (record.type === "childList" && [...record.addedNodes, ...record.removedNodes].some((node) => node.nodeName === "P" || node.nodeName === "DIV")) {
         this.structureChanged = true;
       }
@@ -2051,6 +2106,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
 
   bindInput() {
     const flow = this.flow;
+    flow.addEventListener("compositionstart", () => { this.composing = true; });
+    flow.addEventListener("compositionend", () => {
+      this.composing = false;
+      if (flow.querySelector("[data-respace]")) this.paginate();
+    });
     flow.addEventListener("beforeinput", (event) => this.beforeInput(event));
     flow.addEventListener("keydown", (event) => this.keyDown(event));
     flow.addEventListener("paste", (event) => {
