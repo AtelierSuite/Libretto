@@ -2070,6 +2070,14 @@ public struct Watermark: Equatable, Sendable {
 /// A header or footer: what it holds, as the pages draw it, and the text of it,
 /// which is what is edited. `{PAGE}` stands for the page number field, which is filled in per page.
 public struct HeaderFooterText: Equatable, Sendable {
+    public struct StyleReference: Equatable, Sendable {
+        public var style: String
+        public var last: Bool
+        public var token: String
+    }
+    public var styleReferences: [StyleReference] = []
+    public var runningTemplate: String?
+
     public var text: String
     /// The part's content as read, drawn while the text is as it was; empty for one made in Libretto.
     public var blocks: [Block] = []
@@ -2090,7 +2098,7 @@ public struct HeaderFooterText: Equatable, Sendable {
 
     /// Whether it shows nothing on the page: no text, and nothing else it would draw.
     public var isBlank: Bool {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && watermark == nil
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && watermark == nil && (isEdited || styleReferences.isEmpty)
             && (isEdited || blocks.isEmpty || !hasRichContent)
     }
 

@@ -30,12 +30,12 @@ public final class HeaderFooterRenderer {
         let footer = texts.footer(forPage: page)
         if let watermark = header?.watermark ?? footer?.watermark { draw(watermark, shape: shape) }
         if let header {
-            layout(header, number: number, count: count, shape: shape, top: section.headerDistance)?.draw()
+            layout(header, texts: texts, page: page, number: number, count: count, shape: shape, top: section.headerDistance)?.draw()
         }
-        if let footer, let measured = layout(footer, number: number, count: count, shape: shape, top: 0) {
+        if let footer, let measured = layout(footer, texts: texts, page: page, number: number, count: count, shape: shape, top: 0) {
             let top = max(0, shape.size.height - section.footerDistance - measured.height)
             if measured.hasFloats {
-                layout(footer, number: number, count: count, shape: shape, top: top)?.draw()
+                layout(footer, texts: texts, page: page, number: number, count: count, shape: shape, top: top)?.draw()
             } else {
                 measured.draw(offset: top)
             }
@@ -47,14 +47,16 @@ public final class HeaderFooterRenderer {
         guard let header = texts.header(forPage: page) else { return 0 }
         let section = texts.section(forPage: page)
         let number = ListCounter.format(texts.pageNumber(forPage: page), as: section.pageNumberFormat ?? "decimal")
-        guard let layout = layout(header, number: number, count: count, shape: shape, top: section.headerDistance) else { return 0 }
+        guard let layout = layout(header, texts: texts, page: page, number: number, count: count, shape: shape, top: section.headerDistance) else { return 0 }
         return section.headerDistance + layout.height
     }
 
     private func layout(
-        _ text: HeaderFooterText, number: String, count: Int, shape: PageGeometry.Shape, top: CGFloat
+        _ text: HeaderFooterText, texts: WordDocumentHeaderFooter, page: Int, number: String, count: Int, shape: PageGeometry.Shape, top: CGFloat
     ) -> Layout? {
+        let titles = text.styleReferences.map { texts.styleText($0.style, on: page, last: $0.last) ?? "" }
         let key = [
+            titles.joined(separator: "\u{2}"),
             text.partPath ?? "", text.isFooter ? "f" : "h", text.isEdited ? text.text : "", "\(text.alignment)", number, "\(count)",
             "\(shape.size)", "\(shape.margins.left)", "\(shape.margins.right)", "\(top)", "\(text.blocks.count)",
         ].joined(separator: "\u{1}")
@@ -62,6 +64,7 @@ public final class HeaderFooterRenderer {
         var environment = FieldEnvironment(pageOfParagraph: { _ in nil }, pageCount: count)
         environment.properties = context.fieldProperties
         environment.pageNumberText = number
+        environment.styleReference = { style, _, last in texts.styleText(style, on: page, last: last) }
         let blocks = Self.resolved(
             Fields.update(HeaderFooterReader.blocks(of: text, styles: context.styles), environment: environment),
             environment: environment
@@ -92,7 +95,8 @@ public final class HeaderFooterRenderer {
                         case .runChild(let xml, "\u{25A2}"?):
                             paragraph.inlines[index].content = .runChild(xml: xml, display: nil)
                         case .paragraphChild(let xml, _):
-                            guard let match = xml.firstMatch(of: #/^<(?:[\w.\-]+:)?fldSimple\s[^>]*?instr="([^"]*)"/#),
+                            guard !xml.contains("fldLock=\"1\""), !xml.contains("fldLock=\"true\""), !xml.contains("fldLock=\"on\""),
+                                  let match = xml.firstMatch(of: #/^<(?:[\w.\-]+:)?fldSimple\s[^>]*?instr="([^"]*)"/#),
                                   let result = Fields.result(
                                       of: Fields.words(XMLLite.unescape(String(match.output.1))), paragraph: paragraph,
                                       environment: environment, bookmarks: [:], sequences: &sequences

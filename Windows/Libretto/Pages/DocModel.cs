@@ -655,7 +655,9 @@ public sealed class Section
     public bool TitlePage;
     public string? NumberFormat;
     public int? NumberStart;
-    public Dictionary<string, (string Text, string Align)> Headers = new(), Footers = new();
+    public sealed record StyleReference(string Token, string Style, bool Last);
+    public sealed record Margin(string Text, string Align, List<StyleReference> References);
+    public Dictionary<string, Margin> Headers = new(), Footers = new();
 
     public static Section Parse(JsonElement e)
     {
@@ -675,7 +677,14 @@ public sealed class Section
             if (!e.TryGetProperty(key, out var parts) || parts.ValueKind != JsonValueKind.Object) continue;
             foreach (var part in parts.EnumerateObject())
             {
-                into[part.Name] = (part.Value.GetProperty("t").GetString() ?? "", part.Value.GetProperty("a").GetString() ?? "left");
+                var references = new List<StyleReference>();
+                if (part.Value.TryGetProperty("refs", out var refs))
+                {
+                    foreach (var entry in refs.EnumerateArray())
+                        references.Add(new(entry.GetProperty("token").GetString() ?? "", entry.GetProperty("style").GetString() ?? "",
+                            entry.GetProperty("last").GetBoolean()));
+                }
+                into[part.Name] = new Margin(part.Value.GetProperty("t").GetString() ?? "", part.Value.GetProperty("a").GetString() ?? "left", references);
             }
         }
         return section;

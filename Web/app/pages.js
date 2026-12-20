@@ -569,6 +569,21 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       return counted;
     });
     this.pageNumbers = numbers;
+    const titles = new Map();
+    const runningTitle = (reference, index) => {
+      const key = reference.style.toLowerCase();
+      if (!titles.has(key)) {
+        const entries = [];
+        for (const p of this.flow.querySelectorAll("p[data-st], p[data-h]")) {
+          if (p.dataset.st?.toLowerCase() !== key && p.dataset.h !== key) continue;
+          entries.push({ page: Number(p.closest("[data-page-index]")?.dataset.pageIndex), value: p.textContent.trim() });
+        }
+        titles.set(key, entries);
+      }
+      const entries = titles.get(key);
+      const local = entries.filter((entry) => entry.page === index);
+      return (local.at(reference.last ? -1 : 0) ?? entries.findLast((entry) => entry.page < index) ?? entries[0])?.value ?? "";
+    };
     const sheets = pages.map((page, index) => {
       const setup = sections[page.section];
       const sheet = document.createElement("div");
@@ -606,7 +621,9 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         element.style.right = `${setup.right}px`;
         element.style[isFooter ? "bottom" : "top"] = `${(isFooter ? setup.fd : setup.hd) * PT}px`;
         element.style.textAlign = { center: "center", right: "right", both: "justify" }[text.a] ?? "left";
-        element.textContent = text.t.replaceAll("{PAGE}", number).replaceAll("{NUMPAGES}", String(pages.length));
+        let margin = text.t.replaceAll("{PAGE}", number).replaceAll("{NUMPAGES}", String(pages.length));
+        for (const reference of text.refs ?? []) margin = margin.replace(reference.token, () => runningTitle(reference, index));
+        element.textContent = margin;
         sheet.append(element);
       }
       return sheet;

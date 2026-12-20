@@ -49,6 +49,15 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
     /// The number of the chapter heading each page is in, where its section leads page numbers with one.
     public var pageChapters: [Int: String] = [:]
     public var evenAndOdd = false
+    private var running: [String: [Int: [String]]] = [:]
+
+    func styleText(_ name: String, on page: Int, last: Bool) -> String? {
+        guard let entries = running[name.lowercased()] else { return nil }
+        if let values = entries[page] { return last ? values.last : values.first }
+        if let previous = entries.keys.filter({ $0 < page }).max() { return entries[previous]?.last }
+        if let following = entries.keys.filter({ $0 > page }).min() { return entries[following]?.first }
+        return nil
+    }
 
     public init() {}
 
@@ -158,6 +167,26 @@ extension WordDocumentHeaderFooter {
     public init(document: WordDocument, layout: PageLayoutManager, pages: Int) {
         self.init(document: document, sections: layout.sections.map(\.setup), pageSections: layout.pageSections)
         pageChapters = layout.pageChapters(pages: pages)
+        let needed = Set(document.headerFooters.values.flatMap(\.styleReferences).map { $0.style.lowercased() })
+        guard !needed.isEmpty, let storage = layout.textStorage else { return }
+        let string = storage.string as NSString
+        var resolved: [String: [Int: [String]]] = [:]
+        var seen: Set<UUID> = []
+        storage.enumerateAttribute(.librettoParagraph, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let paragraph = (value as? ParagraphBox)?.paragraph, seen.insert(paragraph.id).inserted,
+                  let id = paragraph.properties.styleID else { return }
+            var keys = Set([id.lowercased()])
+            if let name = document.styles.styles[id]?.name { keys.insert(name.lowercased()) }
+            if let level = document.styles.headingLevel(ofStyle: id) { keys.insert(String(level)) }
+            keys.formIntersection(needed)
+            guard !keys.isEmpty else { return }
+            let glyph = layout.glyphIndexForCharacter(at: range.location)
+            guard glyph < layout.numberOfGlyphs else { return }
+            let page = layout.geometry.page(containing: layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).midY)
+            let title = string.substring(with: string.paragraphRange(for: range)).trimmed
+            for key in keys { resolved[key, default: [:]][page, default: []].append(title) }
+        }
+        running = resolved
     }
 }
 #endif

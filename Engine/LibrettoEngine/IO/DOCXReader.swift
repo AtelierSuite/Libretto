@@ -1471,6 +1471,18 @@ public enum HeaderFooterReader: Sendable {
             $0.firstDescendant(atPath: "pPr/jc")?.attribute("val").flatMap(ParagraphAlignment.init(ooxml:))
         }.first ?? .leading
         var text = HeaderFooterText(text: lines.joined(separator: "\n"), alignment: alignment)
+        var references: [HeaderFooterText.StyleReference] = []
+        let template = paragraphs.map { paragraph in
+            fieldAwareText(of: paragraph) { style, last in
+                let token = "{STYLEREF_\(references.count)}"
+                references.append(.init(style: style, last: last, token: token))
+                return token
+            }
+        }
+        if !references.isEmpty {
+            text.styleReferences = references
+            text.runningTemplate = template.filter { !$0.trimmed.isEmpty }.joined(separator: "\n")
+        }
         let namespaces = root.namespaceDeclarations
         let first = root.children.first { $0.name == "p" }
         text.paragraphPropertiesXML = first?.firstChild(named: "pPr")
@@ -1554,9 +1566,20 @@ public enum HeaderFooterReader: Sendable {
 
     /// Text with `PAGE` and `NUMPAGES` fields replaced by placeholders, since
     /// the result Word last stored is only right for one page.
-    private static func fieldAwareText(of element: XMLElement) -> String {
+    private static func fieldAwareText(of element: XMLElement, styleToken: ((String, Bool) -> String)? = nil) -> String {
         var output = ""
         var instruction = ""
+        var locked = false
+        func placeholder(for code: String) -> String? {
+            guard !locked else { return nil }
+            let words = Fields.words(code)
+            switch words.first?.uppercased() {
+            case "PAGE": return HeaderFooterText.pageNumberPlaceholder
+            case "NUMPAGES", "SECTIONPAGES": return HeaderFooterText.pageCountPlaceholder
+            case "STYLEREF" where words.count > 1: return styleToken?(words[1], words.contains("\\l"))
+            default: return nil
+            }
+        }
         // Inside a field: collecting its code, then skipping its stale result.
         var state: (inCode: Bool, skippingResult: Bool) = (false, false)
         func visit(_ node: XMLElement) {
@@ -1564,6 +1587,7 @@ public enum HeaderFooterReader: Sendable {
             case "fldChar":
                 switch node.attribute("fldCharType") {
                 case "begin":
+                    locked = ["1", "on", "true"].contains(node.attribute("fldLock") ?? "")
                     state = (true, false)
                     instruction = ""
                 case "separate":
@@ -1575,12 +1599,14 @@ public enum HeaderFooterReader: Sendable {
                 case "end":
                     if state.inCode, let placeholder = placeholder(for: instruction) { output += placeholder }
                     state = (false, false)
+                    locked = false
                 default: break
                 }
             case "instrText":
                 instruction += node.text
             case "fldSimple":
-                if let placeholder = placeholder(for: node.attribute("instr") ?? "") {
+                if !["1", "on", "true"].contains(node.attribute("fldLock") ?? ""),
+                   let placeholder = placeholder(for: node.attribute("instr") ?? "") {
                     output += placeholder
                 } else {
                     node.children.forEach(visit)
@@ -1595,15 +1621,6 @@ public enum HeaderFooterReader: Sendable {
         }
         visit(element)
         return output
-    }
-
-    private static func placeholder(for instruction: String) -> String? {
-        let word = instruction.trimmed.split(separator: " ").first.map { $0.uppercased() }
-        switch word {
-        case "PAGE": return HeaderFooterText.pageNumberPlaceholder
-        case "NUMPAGES", "SECTIONPAGES": return HeaderFooterText.pageCountPlaceholder
-        default: return nil
-        }
     }
 
     /// Every `w:t` (and equation text) inside an element, in order.

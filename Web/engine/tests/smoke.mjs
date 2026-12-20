@@ -395,6 +395,16 @@ test("updates Word fields using host pagination, file name and document content"
   assert.deepEqual(texts(), ["Chapter one", "Chapter one", "4", name, "6", "3.14", "Yes"]);
 });
 
+test("exposes running heading references without replacing the Word field", () => {
+  const name = "Chapters.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const header = render().sections[0].head.default;
+  assert.equal(header.t, "Chapter - {STYLEREF_0}");
+  assert.equal(header.refs[0].style, "Heading1");
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(render().sections[0].head.default, header);
+});
+
 test("reports a malformed request rather than trapping", () => {
   const { response } = engine.call({ cmd: "nonsense" });
   assert.equal(response.ok, false);

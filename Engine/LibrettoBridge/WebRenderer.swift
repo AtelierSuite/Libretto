@@ -619,8 +619,15 @@ struct WebRenderer {
             }
             func texts(_ parts: [HeaderFooterKind: HeaderFooterText]) -> [String: Any] {
                 parts.reduce(into: [:]) { result, entry in
-                    guard !entry.value.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                    result[entry.key.rawValue] = ["t": entry.value.text, "a": entry.value.alignment.rawValue]
+                    let margin = entry.value
+                    let text = margin.isEdited ? margin.text : margin.runningTemplate ?? margin.text
+                    guard !text.trimmed.isEmpty else { return }
+                    let references = margin.styleReferences.map { reference -> [String: Any] in
+                        let name = reference.style.lowercased()
+                        let style = document.styles.styles.values.first { $0.name.lowercased() == name }?.id ?? reference.style
+                        return ["token": reference.token, "style": style, "last": reference.last]
+                    }
+                    result[entry.key.rawValue] = ["t": text, "a": margin.alignment.rawValue, "refs": margin.isEdited ? [] : references]
                 }
             }
             output["head"] = texts(section.headers)

@@ -371,6 +371,8 @@ public sealed partial class PageView : Grid
         {
             if (!parts.TryGetValue(kind, out var part)) continue;
             var text = part.Text.Replace("{PAGE}", FormatNumber(page.Number, setup.NumberFormat)).Replace("{NUMPAGES}", layout!.Pages.Count.ToString());
+            foreach (var reference in part.References)
+                text = text.Replace(reference.Token, RunningTitle(reference, index));
             using var format = new CanvasTextFormat
             {
                 FontSize = 10 * PX, WordWrapping = CanvasWordWrapping.Wrap,
@@ -388,6 +390,26 @@ public sealed partial class PageView : Grid
             if (rect.Height < 8) rect.Height = 14 * PX;
             session.DrawText(text, rect, color, format);
         }
+    }
+
+    string RunningTitle(Section.StyleReference reference, int index)
+    {
+        if (layout == null) return "";
+        string? current = null, preceding = null;
+        for (int i = 0; i < layout.Pages.Count; i++)
+        {
+            foreach (var placement in layout.Pages[i].Placements)
+            {
+                var paragraph = placement.Box.Paragraph;
+                if (placement.FirstLine != 0 || !(string.Equals(paragraph.StyleId, reference.Style, StringComparison.OrdinalIgnoreCase)
+                    || (paragraph.Heading > 0 && paragraph.Heading.ToString() == reference.Style))) continue;
+                if (i < index) preceding = paragraph.Text;
+                else if (i > index) return current ?? preceding ?? paragraph.Text;
+                else if (current == null || reference.Last) current = paragraph.Text;
+            }
+            if (i == index && (current != null || preceding != null)) break;
+        }
+        return current ?? preceding ?? "";
     }
 
     static string FormatNumber(int number, string? format) => format switch

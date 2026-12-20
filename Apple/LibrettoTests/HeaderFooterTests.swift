@@ -69,9 +69,11 @@ struct HeaderFooterTests {
             "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>\(text)</w:t></w:r></w:p>"
         }
         let pageBreak = "<w:p><w:r><w:t>Text</w:t></w:r><w:r><w:br w:type=\"page\"/></w:r></w:p>"
-        var document = try DOCXReader.document(fromParts: Fixtures.parts(
-            body: heading("Intro") + pageBreak + pageBreak + heading("Methods") + "<w:p><w:r><w:t>End</w:t></w:r></w:p>"
-        ))
+        var parts = Fixtures.parts(body: heading("Intro") + pageBreak + pageBreak + heading("Methods") + "<w:p><w:r><w:t>End</w:t></w:r></w:p>")
+        parts["word/header1.xml"] = Data("""
+            <w:hdr xmlns:w="\(OOXML.wordNamespace)"><w:p><w:fldSimple w:instr="STYLEREF Heading1"><w:r><w:t>old</w:t></w:r></w:fldSimple></w:p></w:hdr>
+            """.utf8)
+        var document = try DOCXReader.document(fromParts: parts)
         document.pageSetup.chapterNumbering = PageSetup.ChapterNumbering(headingLevel: 1)
         let context = RenderContext(document: document, scheme: .light, images: ImageStore())
         let storage = NSTextStorage(
@@ -87,6 +89,9 @@ struct HeaderFooterTests {
         #expect(pages == 3)
         let texts = WordDocumentHeaderFooter(document: document, layout: layout, pages: pages)
         #expect((0..<3).map(texts.chapterPrefix(forPage:)) == ["1-", "1-", "2-"])
+        #expect((0..<3).map { texts.styleText("Heading1", on: $0, last: false) } == ["Intro", "Intro", "Methods"])
+        #expect(texts.header(forPage: 0)?.runningTemplate == "{STYLEREF_0}")
+        #expect(texts.header(forPage: 0)?.text == "old")
     }
 
     @Test("A section that starts its page numbers over is numbered from its start")
