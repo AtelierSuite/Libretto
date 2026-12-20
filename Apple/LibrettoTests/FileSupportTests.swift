@@ -1,0 +1,74 @@
+import Foundation
+import Testing
+@testable import LibrettoEngine
+
+@Suite("Word file support")
+struct FileSupportTests {
+    @Test("Binding gutters survive page setup edits without accumulating")
+    func gutters() throws {
+        var parts = Fixtures.parts(body: "<w:p/>", settings: "<w:gutterAtTop/>")
+        let xml = Fixtures.text(parts, "word/document.xml").replacingOccurrences(of: "gutter=\"0\"", with: "gutter=\"360\"")
+        parts["word/document.xml"] = Data(xml.utf8)
+        var document = try DOCXReader.document(fromParts: parts)
+        document.pageSetup.marginTop = 720
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(reopened.pageSetup.layoutMargins.top == 1080)
+        #expect(reopened.pageSetup.marginTop == 720)
+        #expect(reopened.pageSetup.contentHeight == 666)
+    }
+
+    @Test("Complex script runs and percentage shading")
+    func script() throws {
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: """
+            <w:p><w:pPr><w:bidi/><w:shd w:val="pct25" w:fill="FFFFFF" w:color="000000"/></w:pPr>
+            <w:r><w:rPr><w:rtl/><w:bCs/><w:iCs/><w:szCs w:val="36"/></w:rPr><w:t>مرحبا</w:t></w:r></w:p>
+            """))
+        let paragraph = try #require(document.allParagraphs.first)
+        #expect(paragraph.properties.rightToLeft == true)
+        #expect(paragraph.properties.shadingHex == "BFBFBF")
+        let style = try #require(paragraph.inlines.first?.format.style)
+        #expect(style.fontSize == 36 && style.isBold == true && style.isItalic == true)
+    }
+
+    @Test("Section note numbering restarts with the configured format")
+    func notes() throws {
+        let body = """
+            <w:p><w:pPr><w:sectPr><w:footnotePr><w:numFmt w:val="upperRoman"/></w:footnotePr></w:sectPr></w:pPr>
+            <w:r><w:footnoteReference w:id="1"/></w:r></w:p><w:p><w:r><w:footnoteReference w:id="2"/></w:r></w:p>
+            """
+        let settings = "<w:footnotePr><w:numStart w:val=\"4\"/><w:numRestart w:val=\"eachSect\"/></w:footnotePr>"
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body, settings: settings))
+        #expect(NoteNumbering.numbers(in: document) == ["footnote:1": "IV", "footnote:2": "4"])
+    }
+
+    @Test("Built-in and custom properties supply fields without overwriting missing results")
+    func properties() throws {
+        var parts = Fixtures.parts(body: "<w:p/>")
+        parts["docProps/core.xml"] = Data("<coreProperties><creator>Ada</creator></coreProperties>".utf8)
+        parts["docProps/custom.xml"] = Data("<Properties><property name=\"Project Name\"><lpwstr>Tea</lpwstr></property></Properties>".utf8)
+        let document = try DOCXReader.document(fromParts: parts)
+        var environment = FieldEnvironment()
+        environment.properties = document.fieldProperties
+        let blocks = ["AUTHOR", "DOCPROPERTY \"Project Name\"", "DOCPROPERTY Unknown"].map { code in
+            var paragraph = Paragraph()
+            paragraph.inlines = Fields.inlines(code: code, result: "cached", format: RunFormat())
+            return Block.paragraph(paragraph)
+        }
+        let values = Fields.update(blocks, environment: environment).flatMap(\.paragraphs).map(\.plainText)
+        #expect(values == ["Ada", "Tea", "cached"])
+    }
+
+    @Test("Percentage widths keep column proportions until a column is resized")
+    func preferredWidth() throws {
+        let body = """
+            <w:tbl><w:tblPr><w:tblW w:type="pct" w:w="2500"/></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="3000"/></w:tblGrid>
+            <w:tr><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>
+            """
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        guard case .table(var table) = document.body.first else { Issue.record("Missing table"); return }
+        #expect(table.layoutWidths(available: 480) == [60, 180])
+        TableEditing.setColumnWidth(in: &table, column: 0, to: 2000)
+        #expect(table.layoutWidths(available: 480) == [100, 150])
+    }
+}
