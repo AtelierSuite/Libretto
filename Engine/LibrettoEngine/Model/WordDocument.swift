@@ -1814,6 +1814,7 @@ public struct PageSetup: Equatable, Sendable {
     public var formProtected: Bool?
     public var gutter = 0
     public var gutterAtTop = false
+    public var mirrorMargins = false
     public var rightGutter = false
 
     public var layoutMargins: (top: Double, left: Double, right: Double) {

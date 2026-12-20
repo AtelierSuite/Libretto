@@ -205,6 +205,7 @@ extension Revisions {
               let node = element(xml) else { return setup }
         var result = PageSetupReader.pageSetup(from: node)
         result.gutterAtTop = setup.gutterAtTop
+        result.mirrorMargins = setup.mirrorMargins
         result.preservedXML = xml
         result.original = result.values
         return result

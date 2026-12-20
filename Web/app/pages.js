@@ -482,7 +482,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const index = Math.min(section, sections.length - 1);
       const setup = sections[index];
       const top = pages.length ? pages.at(-1).top + pages.at(-1).height + PAGE_GAP : 0;
-      pages.push({ top, height: setup.height, width: setup.width, section: index });
+      const mirrored = setup.mirror && pages.length % 2 === 1;
+      const left = mirrored ? setup.right : setup.left;
+      const right = mirrored ? setup.left : setup.right;
+      pages.push({ top, height: setup.height, width: setup.width, section: index, left, right });
       return { top: top + setup.top, bottom: top + setup.height - setup.bottom };
     };
     // Everything is in the column's coordinates: a block's push is how far
@@ -501,12 +504,19 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const runs = element.tagName === "P" ? [...element.childNodes].filter((child) => !child.classList?.contains("pages__placeholder")) : [];
       for (let i = 0; i + 1 < runs.length && runs[i].getAttribute?.(KIND) === "page"; i++) startPage();
       const height = heights[index];
+      const setup = sections[Math.min(section, sections.length - 1)];
+      const align = () => {
+        if (!setup.mirror || pages.length % 2 !== 0) return;
+        element.style.marginLeft = `${parseFloat(element.style.marginLeft) + setup.right - setup.left}px`;
+      };
       if (element.tagName === "TABLE") {
         // A table breaks between its rows.
         const rows = [...element.rows];
         const measured = rowHeights.get(element);
         if (top + (measured[0] ?? 0) > area.bottom && top > area.top) startPage();
         element.style.marginTop = top > cursor ? `${top - cursor}px` : "";
+        align();
+        const firstLeft = pages.at(-1).left;
         const frame = height - measured.reduce((sum, rowHeight) => sum + rowHeight, 0);
         let rowY = top;
         measured.forEach((rowHeight, rowIndex) => {
@@ -523,12 +533,15 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
             rows[rowIndex].before(spacer);
             rowY = area.top;
           }
+          const shift = pages.at(-1).left - firstLeft;
+          rows[rowIndex].style.transform = shift ? `translateX(${shift}px)` : "";
           rowY += rowHeight;
         });
         cursor = rowY + Math.max(0, frame);
       } else {
         if (top + height > area.bottom && top > area.top) startPage();
         element.style.marginTop = top > cursor ? `${top - cursor}px` : "";
+        align();
         cursor = top + height;
       }
       element.dataset.pageIndex = String(pages.length - 1);
@@ -585,7 +598,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           bottom = rect.bottom;
           if (next % lines.by === 0) {
             const page = pages[index];
-            (page.marks ??= []).push({ number: next, y: (middle - origin) / this.zoom - page.top, x: setup.left - lines.distance * PT });
+            (page.marks ??= []).push({ number: next, y: (middle - origin) / this.zoom - page.top, x: page.left - lines.distance * PT });
           }
           next++;
         }
@@ -641,7 +654,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         const frame = document.createElement("div");
         frame.className = "pages__border";
         const inset = (key) => (borders.s[key] ? borders.s[key].sp + borders.s[key].w / 2 : 0) * PT;
-        const edges = { t: ["top", setup.top], l: ["left", setup.left], b: ["bottom", setup.bottom], r: ["right", setup.right] };
+        const edges = { t: ["top", setup.top], l: ["left", page.left], b: ["bottom", setup.bottom], r: ["right", page.right] };
         for (const [key, [side, margin]] of Object.entries(edges)) {
           frame.style[side] = `${borders.fp ? inset(key) : margin - inset(key)}px`;
           const line = borders.s[key];
@@ -665,8 +678,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (!text) continue;
         const element = document.createElement("div");
         element.className = `pages__margin-text ${isFooter ? "pages__footer" : "pages__header"}`;
-        element.style.left = `${setup.left}px`;
-        element.style.right = `${setup.right}px`;
+        element.style.left = `${page.left}px`;
+        element.style.right = `${page.right}px`;
         element.style[isFooter ? "bottom" : "top"] = `${(isFooter ? setup.fd : setup.hd) * PT}px`;
         element.style.textAlign = { center: "center", right: "right", both: "justify" }[text.a] ?? "left";
         let margin = text.t.replaceAll("{PAGE}", number).replaceAll("{NUMPAGES}", String(pages.length));

@@ -376,8 +376,8 @@ public sealed partial class PageView : Grid
             var space = setup.Borders.TryGetValue(key, out var line) ? line.Space + line.Width / 2 : 0;
             return (setup.FromPageEdge ? space : (float)margin - space) * PX;
         }
-        var left = page.X + Inset("l", setup.Left);
-        var right = page.X + page.Width - Inset("r", setup.Right);
+        var left = page.X + Inset("l", page.LeftMargin);
+        var right = page.X + page.Width - Inset("r", page.RightMargin);
         var top = page.Top + Inset("t", setup.Top);
         var bottom = page.Top + page.Height - Inset("b", setup.Bottom);
         if (left >= right || top >= bottom) return;
@@ -422,7 +422,7 @@ public sealed partial class PageView : Grid
             };
             foreach (var mark in page.LineNumbers)
             {
-                var width = (float)setup.Left * PX - mark.Distance;
+                var width = (float)page.LeftMargin * PX - mark.Distance;
                 if (width > 0) session.DrawText(mark.Number.ToString(), new Rect(page.X, mark.Y, width, mark.Height), color, numbers);
             }
         }
@@ -441,8 +441,8 @@ public sealed partial class PageView : Grid
                 },
                 VerticalAlignment = footer ? CanvasVerticalAlignment.Bottom : CanvasVerticalAlignment.Top,
             };
-            var x = page.X + (float)setup.Left * PX;
-            var width = (float)(setup.Width - setup.Left - setup.Right) * PX;
+            var x = page.X + (float)page.LeftMargin * PX;
+            var width = (float)(setup.Width - page.LeftMargin - page.RightMargin) * PX;
             var rect = footer
                 ? new Rect(x, page.Top + page.Height - (float)setup.Bottom * PX, width, (float)(setup.Bottom - setup.FooterDistance) * PX)
                 : new Rect(x, page.Top + (float)setup.HeaderDistance * PX, width, Math.Max(12, (float)(setup.Top - setup.HeaderDistance) * PX));

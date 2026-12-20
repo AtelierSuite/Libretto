@@ -1,9 +1,42 @@
 import Foundation
+import PDFKit
 import Testing
 @testable import LibrettoEngine
 
 @Suite("Word file support")
 struct FileSupportTests {
+    @Test("Facing pages alternate their inside margin and gutter after saving")
+    func facingPages() throws {
+        let body = """
+            <w:p><w:r><w:t>Facing</w:t><w:br w:type="page"/></w:r></w:p>
+            <w:p><w:r><w:t>Facing</w:t><w:br w:type="page"/></w:r></w:p>
+            <w:p><w:r><w:t>Facing</w:t></w:r></w:p>
+            """
+        var parts = Fixtures.parts(body: body, settings: "<w:mirrorMargins/>")
+        let xml = Fixtures.text(parts, "word/document.xml").replacingOccurrences(of: "gutter=\"0\"", with: "gutter=\"360\"")
+        parts["word/document.xml"] = Data(xml.utf8)
+        var document = try DOCXReader.document(fromParts: parts)
+        document.pageSetup.marginLeft = 1440
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let pages = PageGeometry(setup: reopened.pageSetup, gap: 20)
+        #expect(pages.shape(0).margins.left == 90)
+        #expect(pages.shape(1).margins.left == 54)
+        #expect(pages.shape(1).margins.right == 90)
+        #expect(pages.shape(2).margins.left == 90)
+        #expect(pages.textLeft == 54)
+        #expect(pages.contentWidth == 504)
+        #expect(pages.sides(of: 0).first?.maxX == 36)
+        #expect(pages.sides(of: 1).first?.minX == 468)
+        let pdf = try #require(PDFDocument(data: PDFExporter.data(from: reopened)))
+        try #require(pdf.pageCount == 3)
+        for (index, expected) in [90.0, 54.0, 90.0].enumerated() {
+            let page = try #require(pdf.page(at: index))
+            let range = try #require((page.string as NSString?)?.range(of: "Facing"))
+            try #require(range.location != NSNotFound)
+            #expect(abs(page.characterBounds(at: range.location).minX - expected) < 2)
+        }
+    }
+
     @Test("Binding gutters survive page setup edits without accumulating")
     func gutters() throws {
         var parts = Fixtures.parts(body: "<w:p/>", settings: "<w:gutterAtTop/>")

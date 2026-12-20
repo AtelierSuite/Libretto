@@ -9,6 +9,7 @@ public sealed class PageInfo
     public int Section, Number;
     public float X, Top, Width, Height;
     public bool FirstOfSection;
+    public double LeftMargin, RightMargin;
     internal readonly List<(long Number, float Y, float Height, float Distance)> LineNumbers = new();
     internal readonly List<Placement> Placements = new();
     internal readonly List<Decoration> Decorations = new();
@@ -90,8 +91,10 @@ sealed class PageLayout
         var setup = SectionAt(section);
         var top = Pages.Count == 0 ? Gap : page.Top + page.Height + Gap;
         var first = Pages.Count == 0 || page.Section != Math.Min(section, Math.Max(0, doc.Sections.Count - 1));
+        var mirror = setup.MirrorMargins && Pages.Count % 2 == 1;
         page = new PageInfo
         {
+            LeftMargin = mirror ? setup.Right : setup.Left, RightMargin = mirror ? setup.Left : setup.Right,
             Section = Math.Min(section, Math.Max(0, doc.Sections.Count - 1)), Top = top,
             Width = (float)setup.Width * PX, Height = (float)setup.Height * PX, FirstOfSection = first,
         };
@@ -99,7 +102,7 @@ sealed class PageLayout
         Pages.Add(page);
         areaTop = top + (float)setup.Top * PX;
         areaBottom = top + (float)(setup.Height - setup.Bottom) * PX;
-        areaX = page.X + (float)setup.Left * PX;
+        areaX = page.X + (float)page.LeftMargin * PX;
         areaWidth = Math.Max(48, (float)(setup.Width - setup.Left - setup.Right) * PX);
         cursor = areaTop;
         exclusions.Clear();

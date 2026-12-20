@@ -20,9 +20,11 @@ public struct PageGeometry: Equatable, Sendable {
     public struct Shape: Equatable, Sendable {
         public var size: CGSize
         public var margins: PlatformEdgeInsets
+        fileprivate var mirrored: Bool
 
         public init(setup: PageSetup) {
             size = setup.size
+            mirrored = setup.mirrorMargins
             margins = PlatformEdgeInsets(
                 top: CGFloat(setup.layoutMargins.top) / 20, left: CGFloat(setup.layoutMargins.left) / 20,
                 bottom: CGFloat(setup.marginBottom) / 20, right: CGFloat(setup.layoutMargins.right) / 20
@@ -64,17 +66,25 @@ public struct PageGeometry: Equatable, Sendable {
         }
     }
 
-    public func shape(_ index: Int) -> Shape { shapes[min(max(0, index), shapes.count - 1)] }
+    public func shape(_ index: Int) -> Shape {
+        var result = shapes[min(max(0, index), shapes.count - 1)]
+        if result.mirrored && index % 2 == 1 {
+            (result.margins.left, result.margins.right) = (result.margins.right, result.margins.left)
+        }
+        return result
+    }
 
     /// The first page's size and margins.
     public var pageSize: CGSize { shapes[0].size }
     public var margins: PlatformEdgeInsets { shapes[0].margins }
 
     /// Where the container's left edge is on a page: the leftmost any page's text starts.
-    public var textLeft: CGFloat { shapes.map(\.margins.left).min() ?? 0 }
+    public var textLeft: CGFloat {
+        shapes.map { $0.mirrored ? min($0.margins.left, $0.margins.right) : $0.margins.left }.min() ?? 0
+    }
     /// The container's width: to the rightmost any page's text reaches.
     public var contentWidth: CGFloat {
-        (shapes.map { $0.size.width - $0.margins.right }.max() ?? 0) - textLeft
+        (shapes.map { $0.size.width - ($0.mirrored ? min($0.margins.left, $0.margins.right) : $0.margins.right) }.max() ?? 0) - textLeft
     }
     /// The least height of text on any page: what must fit on whichever page it falls.
     public var contentHeight: CGFloat { shapes.map(\.contentHeight).min() ?? 0 }

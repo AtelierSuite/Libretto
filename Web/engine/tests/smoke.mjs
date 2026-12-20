@@ -413,6 +413,9 @@ test("retains rotated headings and first-page borders across a save", () => {
     const rows = doc.blocks[0].rows;
     assert.equal(rows[1].hx, 105);
     for (const row of rows) assert.deepEqual(row.c.map(cell => cell.dir), ["down", "up", undefined]);
+    assert.equal(doc.sections[0].mirror, true);
+    assert.equal(doc.sections[0].ml, 90);
+    assert.equal(doc.sections[0].mr, 54);
     assert.deepEqual(doc.sections[0].ln, { by: 2, start: 10, distance: 18, restart: "newPage" });
     assert.equal(doc.blocks[1].sln, true);
     const border = doc.sections[0].pb;

@@ -39,6 +39,7 @@ public enum DOCXReader: Sendable {
         )
         context.textBoxChains = DrawingObjectReader.textBoxChains(in: root)
         context.gutterAtTop = PropertyReader.isOn(settings?.firstChild(named: "gutterAtTop")) == true
+        context.mirrorMargins = PropertyReader.isOn(settings?.firstChild(named: "mirrorMargins")) == true
         context.linePitch = linePitch
         // Some writers split the body in two. Rather than lose what the
         // later ones hold, Libretto reads them as one, ending with the last
@@ -50,6 +51,7 @@ public enum DOCXReader: Sendable {
 
         var pageSetup = finalSection.map(PageSetupReader.pageSetup(from:)) ?? PageSetup()
         pageSetup.gutterAtTop = context.gutterAtTop
+        pageSetup.mirrorMargins = context.mirrorMargins
         pageSetup.preservedXML = finalSection.flatMap { context.serialize($0) }
         pageSetup.original = pageSetup.values
 
@@ -181,6 +183,7 @@ private final class ReadContext {
     /// The document grid's line pitch, which spacing measured in lines counts in.
     var pageLeft = 0
     var gutterAtTop = false
+    var mirrorMargins = false
     var linePitch: Int?
     var report = UnsupportedFeatureReport()
 
@@ -267,6 +270,7 @@ private final class ReadContext {
             if let sectPr = pPr.firstChild(named: "sectPr") {
                 var section = PageSetupReader.pageSetup(from: sectPr)
                 section.gutterAtTop = gutterAtTop
+                section.mirrorMargins = mirrorMargins
                 section.preservedXML = serialize(sectPr)
                 section.original = section.values
                 paragraph.section = section
