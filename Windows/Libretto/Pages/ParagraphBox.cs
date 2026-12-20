@@ -34,6 +34,7 @@ sealed class Span
     public float? WidthFactor;
     public InlineBox? Box;
     public EquationBox? Equation;
+    public (RunLook Look, float BaseX, float BaseY, float GuideX)? Ruby;
     /// How far inside its box a picture is drawn, when it is drawn past its frame.
     public float PastLeft, PastTop, PastRight, PastBottom;
 }
@@ -209,6 +210,20 @@ public sealed class ParagraphBox
                 span.Size *= 0.65f;
             }
             span.Shift -= (float)runLook.Position * PX;
+            if (run.Kind == RunKind.Token && run.Guide is { } guide && run.Text == run.TokenText && span.Length > 0)
+            {
+                var reading = doc.Looks[Math.Clamp(guide.Style, 0, doc.Looks.Count - 1)];
+                using var baseFormat = TextPainter.RubyFormat(runLook, span.Size);
+                using var guideFormat = TextPainter.RubyFormat(reading, (float)reading.Size * PX);
+                using var body = new CanvasTextLayout(device, run.Text, baseFormat, 0, 0);
+                using var annotation = new CanvasTextLayout(device, guide.Text, guideFormat, 0, 0);
+                var line = body.LineMetrics[0];
+                var top = annotation.LineMetrics[0];
+                var position = guide.Position((float)body.LayoutBounds.Width, line.Baseline,
+                    (float)annotation.LayoutBounds.Width, top.Baseline, top.Height, PX);
+                span.Ruby = (reading, position.BaseX, position.BaseY, position.GuideX);
+                span.Box = new InlineBox(position.Width, position.BaseY + line.Height, position.BaseY + line.Baseline);
+            }
             if (run.Kind == RunKind.Token && run.Equation is { } math && run.Text == run.TokenText && span.Length > 0)
             {
                 var equation = EquationBox.Layout(math, span.Size, TextWidth, tallest, MeasureMath);
@@ -1024,6 +1039,13 @@ sealed class TextPainter : ICanvasTextRenderer
         }
     }
 
+    internal static CanvasTextFormat RubyFormat(RunLook look, float size) => new()
+    {
+        FontFamily = look.Family ?? "Segoe UI", FontSize = size, WordWrapping = CanvasWordWrapping.NoWrap,
+        FontWeight = new FontWeight { Weight = (ushort)(look.Bold ? 700 : 400) },
+        FontStyle = look.Italic ? FontStyle.Italic : FontStyle.Normal,
+    };
+
     internal static CanvasTextFormat MathFormat(float size, bool italic) => new()
     {
         FontFamily = "Cambria Math", FontSize = size, WordWrapping = CanvasWordWrapping.NoWrap,
@@ -1055,6 +1077,14 @@ sealed class TextPainter : ICanvasTextRenderer
     public void DrawInlineObject(Vector2 point, ICanvasTextInlineObject inlineObject, bool isSideways, bool isRightToLeft, object brush, CanvasGlyphOrientation glyphOrientation)
     {
         var span = box.Spans.FirstOrDefault(candidate => ReferenceEquals(candidate.Box, inlineObject));
+        if (span?.Ruby is { } ruby && span.Run.Guide is { } guide)
+        {
+            using var body = RubyFormat(span.Look, span.Size);
+            using var annotation = RubyFormat(ruby.Look, (float)ruby.Look.Size * ParagraphBox.PX);
+            session.DrawText(span.Run.Text, point.X + ruby.BaseX, point.Y + ruby.BaseY, span.Look.Color?.For(Dark) ?? TextColor, body);
+            session.DrawText(guide.Text, point.X + ruby.GuideX, point.Y, ruby.Look.Color?.For(Dark) ?? TextColor, annotation);
+            return;
+        }
         if (span?.Equation is { } equation)
         {
             DrawMath(point, equation, span.Look.Color?.For(Dark) ?? TextColor);

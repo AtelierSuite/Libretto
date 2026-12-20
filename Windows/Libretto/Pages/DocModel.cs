@@ -435,6 +435,17 @@ public sealed class Shape
     }
 }
 
+public sealed record Ruby(string Text, int Style, string Alignment, float Raise)
+{
+    public (float Width, float BaseX, float BaseY, float GuideX) Position(
+        float bodyWidth, float bodyBaseline, float guideWidth, float guideBaseline, float guideHeight, float scale)
+    {
+        var width = Math.Max(bodyWidth, guideWidth);
+        float Offset(float w) => Alignment switch { "left" => 0, "right" => width - w, _ => (width - w) / 2 };
+        return (width, Offset(bodyWidth), Math.Max(guideHeight, Raise * scale + guideBaseline - bodyBaseline), Offset(guideWidth));
+    }
+}
+
 public sealed class Run
 {
     public int? Reference;
@@ -452,6 +463,7 @@ public sealed class Run
     /// The token's text as the engine drew it, by which it knows it untouched.
     public string? TokenText, NoteGroup, NoteKey;
     public JsonElement? Equation;
+    public Ruby? Guide;
     /// Typed by the input method and not yet settled.
     public bool Composing;
 
@@ -461,7 +473,7 @@ public sealed class Run
     {
         Reference = Reference, Markers = null, Style = Style, Kind = Kind, Text = Text, Patch = (JsonObject?)Patch?.DeepClone(),
         Link = Link, Revision = Revision, RevisionAuthor = RevisionAuthor, Track = Track, LinkChanged = LinkChanged, Picture = Picture,
-        TokenText = TokenText, Equation = Equation, NoteGroup = NoteGroup, NoteKey = NoteKey,
+        TokenText = TokenText, Equation = Equation, Guide = Guide, NoteGroup = NoteGroup, NoteKey = NoteKey,
     };
 
     public JsonObject Json()
@@ -1113,6 +1125,9 @@ public sealed class DocModel
             {
                 run.TokenText = run.Text;
                 if (r.TryGetProperty("math", out var math)) run.Equation = math.Clone();
+                if (r.TryGetProperty("ruby", out var ruby))
+                    run.Guide = new Ruby(ruby.GetProperty("t").GetString() ?? "", ruby.GetProperty("s").GetInt32(),
+                        ruby.GetProperty("align").GetString() ?? "center", ruby.TryGetProperty("raise", out var raise) ? raise.GetSingle() : 0);
                 if (r.TryGetProperty("noteKey", out var key)) run.NoteKey = key.GetString();
                 if (r.TryGetProperty("group", out var group)) run.NoteGroup = group.GetString();
             }
