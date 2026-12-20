@@ -453,6 +453,35 @@ struct PictureTests {
 }
 
 extension PictureTests {
+    @Test func pictureAdjustments() throws {
+        let (controller, latest) = makeController()
+        controller.textView.selectedRange = NSRange(location: 0, length: 0)
+        controller.insertImage(png(width: 80, height: 40))
+        let document = try #require(latest())
+        guard case .image(var picture)? = document.allParagraphs.first?.inlines.first?.content else {
+            Issue.record("Expected a picture")
+            return
+        }
+        let blip = try XMLLite.parse(Data("""
+            <blip><grayscl/><lum bright="10000" contrast="-50000"/><alphaModFix amt="50%"/></blip>
+            """.utf8))
+        let store = ImageStore()
+        let original = try #require(store.image(for: picture, in: document.package))
+        picture.colorMatrix = DrawingReader.pictureMatrix(blip)
+        let image = try #require(store.image(for: picture, in: document.package))
+        #expect(image !== original)
+        let cg = try #require(image.cgImage)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        try pixel.withUnsafeMutableBytes { bytes in
+            let context = try #require(CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        #expect(abs(Int(pixel[3]) - 128) <= 1)
+        #expect(pixel[0] == pixel[1] && pixel[1] == pixel[2])
+        #expect((45...109).contains(pixel[0]))
+    }
+
     @Test func vectorAndRasterFallback() throws {
         let (controller, latest) = makeController()
         controller.textView.selectedRange = NSRange(location: 0, length: 0)

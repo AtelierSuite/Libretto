@@ -410,19 +410,20 @@ public enum DrawingObjectReader: Sendable {
     /// The colour a fill or reference holds: an RGB value, a theme colour, or a system colour, with any shading applied.
     public static func color(in element: XMLElement?) -> String? {
         guard let element else { return nil }
-        for child in element.children {
-            var base: String?
-            switch child.name {
-            case "srgbClr": base = child.attribute("val")
-            case "schemeClr": base = child.attribute("val").flatMap { themeColors[$0] }
-            case "sysClr": base = child.attribute("lastClr")
-            case "prstClr": base = ["black": "000000", "white": "FFFFFF", "red": "FF0000", "blue": "0000FF", "green": "00FF00"][child.attribute("val") ?? ""]
-            default: continue
-            }
-            guard let hex = base?.uppercased() else { continue }
-            return adjusted(hex, by: child)
+        return element.children.lazy.compactMap { color(for: $0) }.first
+    }
+
+    static func color(for child: XMLElement) -> String? {
+        var base: String?
+        switch child.name {
+        case "srgbClr": base = child.attribute("val")
+        case "schemeClr": base = child.attribute("val").flatMap { themeColors[$0] }
+        case "sysClr": base = child.attribute("lastClr")
+        case "prstClr": base = ["black": "000000", "white": "FFFFFF", "red": "FF0000", "blue": "0000FF", "green": "00FF00"][child.attribute("val") ?? ""]
+        default: return nil
         }
-        return nil
+        guard let hex = base?.uppercased() else { return nil }
+        return adjusted(hex, by: child)
     }
 
     /// `a:lumMod` and `a:lumOff`, `a:tint` and `a:shade`, as near as RGB comes.

@@ -51,6 +51,7 @@ export class PageEditor extends EventTarget {
     host.innerHTML = `
       <div class="pages__sizer">
         <div class="pages__column">
+          <svg class="pages__filters" aria-hidden="true" width="0" height="0" style="position:absolute"></svg>
           <div class="pages__sheets" aria-hidden="true"></div>
           <div class="pages__flow ds-document-content" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true"></div>
         </div>
@@ -58,6 +59,7 @@ export class PageEditor extends EventTarget {
       <style class="pages__styles"></style>`;
     this.sizer = host.querySelector(".pages__sizer");
     this.column = host.querySelector(".pages__column");
+    this.filters = host.querySelector(".pages__filters");
     this.sheets = host.querySelector(".pages__sheets");
     this.flow = host.querySelector(".pages__flow");
     this.styleSheet = host.querySelector(".pages__styles");
@@ -97,6 +99,7 @@ export class PageEditor extends EventTarget {
     this.structureChanged = false;
     this.pendingStyle = null;
     this.styleSheet.textContent = this.styles(doc);
+    this.filters.replaceChildren();
     const fragment = document.createDocumentFragment();
     for (const block of doc.blocks) fragment.append(this.block(block));
     const anchors = [...fragment.querySelectorAll("[data-picture-order]")];
@@ -325,6 +328,16 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     image.style.height = `${run.h}pt`;
     image.dataset.picture = run.id;
     if (run.svg) image.dataset.svg = run.svg;
+    if (run.matrix?.length === 20) {
+      const filter = document.createElementNS(this.filters.namespaceURI, "filter");
+      filter.id = "picture-" + crypto.randomUUID();
+      filter.setAttribute("color-interpolation-filters", "sRGB");
+      const matrix = document.createElementNS(this.filters.namespaceURI, "feColorMatrix");
+      matrix.setAttribute("values", run.matrix.join(" "));
+      filter.append(matrix);
+      this.filters.append(filter);
+      image.style.filter = `url(#${filter.id})`;
+    }
     if (run.order !== undefined) {
       image.style.position = "relative";
       image.dataset.pictureOrder = String(run.order);

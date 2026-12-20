@@ -264,6 +264,7 @@ struct WebRenderer {
         } else {
             pictures.insert(image.relationshipID)
             output["id"] = image.relationshipID
+            output["matrix"] = image.colorMatrix
             if let vector = image.svgRelationshipID {
                 pictures.insert(vector)
                 output["svg"] = vector

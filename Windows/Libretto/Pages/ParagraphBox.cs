@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
+using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.Text;
 using Windows.Foundation;
 using Windows.UI;
@@ -741,7 +742,26 @@ sealed class TextPainter : ICanvasTextRenderer
                 session.Transform = Matrix3x2.CreateScale(picture.FlipH ? -fit : fit, picture.FlipV ? -fit : fit, center)
                     * Matrix3x2.CreateRotation(angle, center) * original;
             }
-            try { session.DrawImage(bitmap, rect, source, 1, CanvasImageInterpolation.HighQualityCubic); }
+            try
+            {
+                if (picture.ColorMatrix is { Length: 20 } m)
+                {
+                    using var adjusted = new ColorMatrixEffect
+                    {
+                        Source = bitmap, ClampOutput = true,
+                        ColorMatrix = new Matrix5x4
+                        {
+                            M11 = m[0], M12 = m[5], M13 = m[10], M14 = m[15],
+                            M21 = m[1], M22 = m[6], M23 = m[11], M24 = m[16],
+                            M31 = m[2], M32 = m[7], M33 = m[12], M34 = m[17],
+                            M41 = m[3], M42 = m[8], M43 = m[13], M44 = m[18],
+                            M51 = m[4], M52 = m[9], M53 = m[14], M54 = m[19],
+                        },
+                    };
+                    session.DrawImage(adjusted, rect, source, 1, CanvasImageInterpolation.HighQualityCubic);
+                }
+                else session.DrawImage(bitmap, rect, source, 1, CanvasImageInterpolation.HighQualityCubic);
+            }
             finally { session.Transform = original; }
         }
         else

@@ -1,5 +1,6 @@
 #if canImport(UIKit) || canImport(AppKit)
 import SwiftUI
+import CoreImage
 #if canImport(SwiftDraw)
 import SwiftDraw
 #endif
@@ -121,17 +122,26 @@ public final class ImageStore: @unchecked Sendable {
            vector.size.width > 0, vector.size.height > 0, picture.crop.isEmpty || vector.cgImage != nil {
             picture.relationshipID = id
         }
-        guard picture.rotation.truncatingRemainder(dividingBy: 360) != 0 || picture.flipsHorizontally || picture.flipsVertically else {
+        guard picture.colorMatrix != nil || picture.rotation.truncatingRemainder(dividingBy: 360) != 0 || picture.flipsHorizontally || picture.flipsVertically else {
             return croppedImage(for: picture, in: package)
         }
-        let key = "\(package.documentPath)|\(picture.relationshipID)#\(picture.crop)#\(picture.rotation),\(picture.flipsHorizontally),\(picture.flipsVertically)"
+        let key = "\(package.documentPath)|\(picture.relationshipID)#\(picture.crop)#\(picture.colorMatrix ?? [])#\(picture.width)x\(picture.height)#\(picture.rotation),\(picture.flipsHorizontally),\(picture.flipsVertically)"
         lock.lock()
         if let cached = images[key] {
             lock.unlock()
             return cached
         }
         lock.unlock()
-        guard let source = croppedImage(for: picture, in: package) else { return nil }
+        guard var source = croppedImage(for: picture, in: package) else { return nil }
+        if let matrix = picture.colorMatrix, let adjusted = Self.adjusted(source, matrix: matrix) {
+            source = adjusted
+        }
+        if picture.rotation == 0 && !picture.flipsHorizontally && !picture.flipsVertically {
+            lock.lock()
+            images[key] = source
+            lock.unlock()
+            return source
+        }
         let size = CGSize(width: picture.width, height: picture.height)
         let angle = picture.rotation * .pi / 180
         // Turned about its centre, and made smaller if need be so all of it stays inside its frame.
@@ -152,6 +162,25 @@ public final class ImageStore: @unchecked Sendable {
         images[key] = result
         lock.unlock()
         return result
+    }
+
+    private static let filterContext = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
+
+    private static func adjusted(_ source: PlatformImage, matrix: [Double]) -> PlatformImage? {
+        guard let image = source.cgImage, matrix.count == 20 else { return nil }
+        func row(_ i: Int) -> CIVector {
+            CIVector(x: matrix[i], y: matrix[i + 1], z: matrix[i + 2], w: matrix[i + 3])
+        }
+        let filtered = CIImage(cgImage: image).applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": row(0), "inputGVector": row(5), "inputBVector": row(10), "inputAVector": row(15),
+            "inputBiasVector": CIVector(x: matrix[4], y: matrix[9], z: matrix[14], w: matrix[19]),
+        ])
+        guard let output = filterContext.createCGImage(filtered, from: filtered.extent) else { return nil }
+        #if canImport(UIKit)
+        return PlatformImage(cgImage: output, scale: source.scale, orientation: source.imageOrientation)
+        #else
+        return PlatformImage(cgImage: output, size: source.size)
+        #endif
     }
 
     private func croppedImage(for picture: InlineImage, in package: DocumentPackage) -> PlatformImage? {

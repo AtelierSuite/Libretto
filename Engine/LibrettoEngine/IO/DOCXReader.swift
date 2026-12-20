@@ -594,6 +594,7 @@ private final class ReadContext {
             xml: serialize(drawing), isFloating: container.name == "anchor"
         )
         image.svgRelationshipID = vector
+        image.colorMatrix = DrawingReader.pictureMatrix(blip)
         if let source = firstDescendant(named: "srcRect", in: container) {
             func fraction(_ name: String) -> Double { (Double(source.attribute(name) ?? "") ?? 0) / 100_000 }
             image.crop = ImageCrop(left: fraction("l"), top: fraction("t"), right: fraction("r"), bottom: fraction("b"))
@@ -1317,6 +1318,50 @@ public enum StyleReader: Sendable {
 
 /// Where a floating drawing sits, and how text goes around it.
 public enum DrawingReader: Sendable {
+    static func pictureMatrix(_ blip: XMLElement) -> [Double]? {
+        let identity: [Double] = [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0]
+        var matrix = identity
+        func percentage(_ value: String?, fallback: Double = 0) -> Double {
+            guard let value else { return fallback }
+            let percent = value.hasSuffix("%")
+            guard let number = Double(percent ? String(value.dropLast()) : value), number.isFinite else { return fallback }
+            return min(1, max(-1, number / (percent ? 100 : 100_000)))
+        }
+        func channels(_ color: XMLElement) -> [Double]? {
+            guard let hex = DrawingObjectReader.color(for: color), hex.count == 6, let rgb = Int(hex, radix: 16) else { return nil }
+            return [16, 8, 0].map { Double((rgb >> $0) & 255) / 255 }
+        }
+        for effect in blip.children {
+            switch effect.name {
+            case "alphaModFix":
+                matrix[18] *= max(0, percentage(effect.attribute("amt"), fallback: 1))
+            case "lum":
+                let brightness = percentage(effect.attribute("bright"))
+                let contrast = percentage(effect.attribute("contrast"))
+                let slope = contrast < 0 ? 1 + contrast : 1 / max(0.01, 1 - contrast)
+                for row in [0, 5, 10] {
+                    for index in row..<(row + 5) { matrix[index] *= slope }
+                    matrix[row + 4] += (1 - slope) / 2 + brightness
+                }
+            case "grayscl", "duotone":
+                var low = [0.0, 0, 0], high = [1.0, 1, 1]
+                if effect.name == "duotone" {
+                    guard effect.children.count == 2, let a = channels(effect.children[0]), let b = channels(effect.children[1]) else { continue }
+                    low = a
+                    high = b
+                }
+                for column in 0..<5 {
+                    let gray = matrix[column] * 0.2126 + matrix[5 + column] * 0.7152 + matrix[10 + column] * 0.0722
+                    for row in 0..<3 {
+                        matrix[5 * row + column] = gray * (high[row] - low[row]) + (column == 4 ? low[row] : 0)
+                    }
+                }
+            default: continue
+            }
+        }
+        return matrix != identity && matrix.allSatisfy({ $0.isFinite && abs($0) <= 10_000 }) ? matrix : nil
+    }
+
     public static func readPlacement(of anchor: XMLElement, into image: inout InlineImage) {
         image.stackingOrder = anchor.attribute("relativeHeight").flatMap(UInt32.init) ?? 0
         image.layoutInCell = !["0", "false", "off"].contains(anchor.attribute("layoutInCell") ?? "")

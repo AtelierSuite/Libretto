@@ -597,8 +597,12 @@ test("retains both Word picture sources and skips unreadable SVG extensions", ()
   const field = call("info").result.forms.find(field => field.id.endsWith("/alt"));
   call("fillForm", { id: field.id, value: "Vector shape" });
   call("open", { name }, call("save", { keep: true }).payload);
-  const first = pictures()[0];
+  const [first, gray, red] = pictures();
   assert.equal(first.alt, "Vector shape");
+  assert.equal(first.matrix, undefined);
+  assert.deepEqual(gray.matrix.slice(0, 5), [0.1063, 0.3576, 0.0361, 0, 0.35]);
+  assert.equal(gray.matrix[18], 0.5);
+  assert.deepEqual(red.matrix.slice(0, 5), [0, 0, 0, 0, 1]);
   assert.equal(call("media", { id: first.svg }).result.mime, "image/svg+xml");
   assert.equal(call("media", { id: first.id }).result.mime, "image/png");
 });
