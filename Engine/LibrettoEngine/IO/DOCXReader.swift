@@ -1165,8 +1165,11 @@ public enum PropertyReader: Sendable {
         }
         if let outline = rPr.firstChild(named: "textOutline") {
             result.outline = outline.firstChild(named: "noFill") == nil
-            if let fill = outline.firstChild(named: "solidFill"), let hex = effectColor(fill) {
-                let width = outline.attribute("w") == nil ? 0.75 : points(outline, "w")
+            let width = outline.attribute("w") == nil ? 0.75 : points(outline, "w")
+            if let fill = outline.firstChild(named: "gradFill"),
+               let gradient = DrawingObjectReader.gradient(fill, resolve: effectColor), let first = gradient.stops.first {
+                result.textStroke = .init(width: width, colorHex: first.colorHex, alpha: first.alpha, gradient: gradient)
+            } else if let fill = outline.firstChild(named: "solidFill"), let hex = effectColor(fill) {
                 result.textStroke = .init(width: width, colorHex: hex, alpha: DrawingObjectReader.alpha(in: fill))
             }
         }

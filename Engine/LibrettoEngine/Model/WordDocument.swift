@@ -1481,6 +1481,7 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         public var width: Double
         public var colorHex: String
         public var alpha: Double
+        public var gradient: ShapeGradient?
     }
     public var textStroke: TextStroke?
     public var fillAlpha: Double?

@@ -150,7 +150,7 @@ export class PageEditor extends EventTarget {
       if (look.ls) css.push(`letter-spacing:${look.ls}pt`); // design-lint-allow: content
       const rgba = (hex, alpha) => "#" + hex + Math.round(255 * alpha).toString(16).padStart(2, "0");
       if (look.o) css.push("-webkit-text-stroke:0.75px currentColor;-webkit-text-fill-color:transparent");
-      if (look.stroke) css.push(`-webkit-text-stroke:${look.stroke.w}pt ${rgba(look.stroke.c, look.stroke.a)}`);
+      if (look.stroke && !look.stroke.grad) css.push(`-webkit-text-stroke:${look.stroke.w}pt ${rgba(look.stroke.c, look.stroke.a)}`);
       if (look.grad) {
         const stops = look.grad.stops.map(([position, hex, alpha]) => `${rgba(hex, alpha)} ${position * 100}%`);
         if (stops.length === 1) stops.push(stops[0]);
@@ -386,6 +386,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (run.r !== undefined) element.dataset.r = String(run.r);
     if (run.m) element.dataset.m = run.m.join(",");
     if (run.s !== undefined && run.k !== "br") element.classList.add(`r${run.s}`);
+    if (this.doc.runStyles[run.s]?.stroke?.grad && !run.k) element.dataset.stroke = String(run.s);
     if (run.href) {
       element.classList.add("pages__link");
       element.dataset.href = run.href;
@@ -1333,6 +1334,74 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.sheets.replaceChildren(...sheets);
     this.fitCells(this.sheets);
     this.loadPictures(this.sheets);
+    this.drawTextOutlines();
+  }
+
+  drawTextOutlines() {
+    this.column.querySelector(".pages__outlines")?.remove();
+    const runs = this.column.querySelectorAll("[data-stroke]");
+    if (!runs.length) return;
+    const svg = (name, attributes = {}) => {
+      const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+      for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+      return node;
+    };
+    const layer = svg("svg", { class: "pages__outlines", "aria-hidden": "true" });
+    const origin = this.column.getBoundingClientRect();
+    for (const run of runs) {
+      const { grad, w } = this.doc.runStyles[run.dataset.stroke].stroke;
+      const id = "stroke-" + crypto.randomUUID();
+      const angle = (grad.lin?.[0] ?? 0) * Math.PI / 180;
+      const dx = Math.cos(angle) / 2, dy = Math.sin(angle) / 2;
+      const [l, t, r, b] = grad.path ?? [];
+      const gradient = grad.path
+        ? svg("radialGradient", { id, cx: (1 + l - r) / 2, cy: (1 + t - b) / 2 })
+        : svg("linearGradient", { id, x1: 0.5 - dx, y1: 0.5 - dy, x2: 0.5 + dx, y2: 0.5 + dy });
+      for (const [offset, color, alpha] of grad.stops) {
+        gradient.append(svg("stop", { offset, "stop-color": "#" + color, "stop-opacity": alpha }));
+      }
+      layer.append(gradient);
+      const style = getComputedStyle(run);
+      const walker = document.createTreeWalker(run, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const range = document.createRange();
+        let start = 0;
+        while (start < node.length) {
+          range.setStart(node, start);
+          let end = Math.min(node.length, start + 32);
+          range.setEnd(node, end);
+          while (end < node.length && range.getClientRects().length <= 1) {
+            end = Math.min(node.length, start + (end - start) * 2);
+            range.setEnd(node, end);
+          }
+          if (range.getClientRects().length > 1) {
+            let low = start + 1, high = end;
+            while (low < high) {
+              const mid = Math.ceil((low + high) / 2);
+              range.setEnd(node, mid);
+              if (range.getClientRects().length > 1) high = mid - 1;
+              else low = mid;
+            }
+            end = low;
+            range.setEnd(node, end);
+          }
+          const rect = range.getBoundingClientRect();
+          const text = svg("text", {
+            x: (rect.left - origin.left) / this.zoom, y: (rect.top + rect.height / 2 - origin.top) / this.zoom,
+            "dominant-baseline": "central", fill: "none", stroke: `url(#${id})`, "stroke-width": w * PT,
+            "stroke-linejoin": "round", textLength: rect.width / this.zoom, lengthAdjust: "spacingAndGlyphs",
+          });
+          for (const key of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontFeatureSettings", "letterSpacing", "textTransform"]) {
+            text.style[key] = style[key];
+          }
+          text.textContent = node.data.slice(start, end);
+          if (rect.width && text.textContent.trim()) layer.append(text);
+          start = end;
+        }
+      }
+    }
+    this.column.append(layer);
   }
 
   setZoom(zoom) {
@@ -1721,7 +1790,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (this.pendingStyle && event.data) {
           event.preventDefault();
           this.insertText(event.data, this.pendingStyle);
-        } else if (event.cancelable && !event.isComposing && this.replaceScaledText(event.data)) {
+        } else if (event.cancelable && !event.isComposing && this.replaceStyledText(event.data)) {
           event.preventDefault();
         }
         return;
@@ -1804,13 +1873,13 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   }
 
   // Replacing an entire run can make the browser discard its formatting spans.
-  replaceScaledText(text) {
+  replaceStyledText(text) {
     const selection = document.getSelection();
     if (!text || /[\r\n]/.test(text) || !selection?.rangeCount || selection.isCollapsed) return false;
     const range = selection.getRangeAt(0);
     const node = range.startContainer;
     if (node !== range.endContainer || node.nodeType !== Node.TEXT_NODE || !this.flow.contains(node) ||
-        !node.parentElement.closest(".pages__scaled-run") || node.parentElement.closest('[contenteditable="false"]')) return false;
+        !node.parentElement.closest("[data-r], .pages__scaled-run") || node.parentElement.closest('[contenteditable="false"]')) return false;
     const start = range.startOffset;
     node.replaceData(start, range.endOffset - start, text);
     selection.collapse(node, start + text.length);
@@ -1831,7 +1900,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       return;
     }
     if (!style) {
-      if (!this.replaceScaledText(text)) document.execCommand("insertText", false, text);
+      if (!this.replaceStyledText(text)) document.execCommand("insertText", false, text);
       return;
     }
     this.insertElement(() => {

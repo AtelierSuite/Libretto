@@ -224,6 +224,15 @@ body {
   transform-origin: 0 0;
 }
 
+.pages__outlines {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  user-select: none;
+  white-space: pre;
+}
+
 .pages__sheets {
   position: absolute;
   inset: 0;

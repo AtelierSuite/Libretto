@@ -7,6 +7,45 @@ import UIKit
 @MainActor
 @Suite("Character and paragraph formatting")
 struct FormattingTests {
+    @Test func wordTextStrokes() throws {
+        let body = """
+        <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">
+        <w:r><w:rPr><w:sz w:val="64"/><w:b/>
+        <w14:textFill><w14:gradFill><w14:gsLst>
+        <w14:gs w14:pos="0"><w14:srgbClr w14:val="FF0000"/></w14:gs>
+        <w14:gs w14:pos="100000"><w14:srgbClr w14:val="0000FF"/></w14:gs>
+        </w14:gsLst><w14:lin w14:ang="0"/></w14:gradFill></w14:textFill>
+        <w14:textOutline w14:w="12700"><w14:solidFill><w14:srgbClr w14:val="00FF00"/></w14:solidFill></w14:textOutline>
+        </w:rPr><w:t>Gradient</w:t></w:r></w:p>
+        <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">
+        <w:r><w:rPr><w:sz w:val="64"/><w:b/>
+        <w14:textFill><w14:noFill/></w14:textFill>
+        <w14:textOutline w14:w="25400"><w14:gradFill><w14:gsLst>
+        <w14:gs w14:pos="0"><w14:srgbClr w14:val="FF00FF"/></w14:gs>
+        <w14:gs w14:pos="100000"><w14:srgbClr w14:val="00FFFF"/></w14:gs>
+        </w14:gsLst><w14:lin w14:ang="0"/></w14:gradFill></w14:textOutline>
+        </w:rPr><w:t>Outlined</w:t></w:r></w:p>
+        """
+        let original = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let doc = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        let page = try #require(PrintedPages(document: doc).image(0, scale: 2))
+        let pixels = PageSnapshots.pixels(page)
+        var red = 0, blue = 0, green = 0, purple = 0, cyan = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let r = pixels[i], g = pixels[i + 1], b = pixels[i + 2]
+            if r > 160 && b < 95 && g < 80 { red += 1 }
+            if b > 160 && r < 95 && g < 80 { blue += 1 }
+            if g > 220 && r < 60 && b < 60 { green += 1 }
+            if r > 180 && b > 220 && g < 80 { purple += 1 }
+            if g > 180 && b > 220 && r < 80 { cyan += 1 }
+        }
+        #expect(red > 100)
+        #expect(blue > 100)
+        #expect(green > 100)
+        #expect(purple > 100)
+        #expect(cyan > 100)
+    }
+
     @Test func wordTextFills() throws {
         let body = """
         <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">

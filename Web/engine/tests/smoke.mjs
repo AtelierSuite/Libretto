@@ -354,6 +354,25 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("keeps independent stroke and fill gradients after text edits", () => {
+  const name = "TextStrokes.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  for (let pass = 0; pass < 2; pass++) {
+    const { blocks, runStyles } = render();
+    const [filled, hollow] = blocks.map(block => runStyles[block.r[0].s]);
+    assert.deepEqual(filled.grad.stops, [[0, "FF0000", 1], [1, "0000FF", 1]]);
+    assert.equal(filled.stroke.c, "00FF00");
+    assert.equal(hollow.inkAlpha, 0);
+    assert.deepEqual(hollow.stroke.grad.stops, [[0, "FF00FF", 1], [1, "00FFFF", 1]]);
+    if (pass) assert.equal(blocks[1].r[0].t, "Edited");
+    else {
+      blocks[1].r[0].t = "Edited";
+      call("edit", { blocks });
+      call("open", { name }, call("save", { keep: true }).payload);
+    }
+  }
+});
+
 test("retains Word gradient stops, translucent ink and an independent stroke", () => {
   const name = "TextFills.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

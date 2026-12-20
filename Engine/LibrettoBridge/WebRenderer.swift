@@ -634,7 +634,9 @@ struct WebRenderer {
         if let emphasis = style.emphasis { look["em"] = emphasis }
         if let spacing = style.characterSpacing, spacing != 0 { look["ls"] = Double(spacing) / 20 }
         if let stroke = style.textStroke {
-            look["stroke"] = ["c": stroke.colorHex, "a": stroke.alpha, "w": stroke.width] as [String: Any]
+            var edge: [String: Any] = ["c": stroke.colorHex, "a": stroke.alpha, "w": stroke.width]
+            if let gradient = stroke.gradient { edge["grad"] = Self.describe(gradient) }
+            look["stroke"] = edge
         } else if style.outline == true { look["o"] = true }
         if let alpha = style.fillAlpha, alpha < 1 { look["inkAlpha"] = alpha }
         if let gradient = style.textGradient { look["grad"] = Self.describe(gradient) }

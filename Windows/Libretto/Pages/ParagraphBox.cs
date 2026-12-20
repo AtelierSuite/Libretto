@@ -838,7 +838,12 @@ sealed class TextPainter : ICanvasTextRenderer
                     target.FillGeometry(path, fill);
                 }
                 else if (!style.Outline) target.FillGeometry(path, color);
-                if (style.Stroke is { } stroke && style.StrokeWidth > 0) target.DrawGeometry(path, stroke, style.StrokeWidth * ParagraphBox.PX);
+                if (style.StrokeGradient?.Stops is { Count: > 1 } edge && style.StrokeWidth > 0)
+                {
+                    using var ink = ShapePainter.GradientBrush(target, style.StrokeGradient, path.ComputeBounds(), edge, Matrix3x2.Identity);
+                    target.DrawGeometry(path, ink, style.StrokeWidth * ParagraphBox.PX);
+                }
+                else if (style.Stroke is { } stroke && style.StrokeWidth > 0) target.DrawGeometry(path, stroke, style.StrokeWidth * ParagraphBox.PX);
                 else if (style.Outline) target.DrawGeometry(path, color, fontSize * 0.03f);
                 return;
             }

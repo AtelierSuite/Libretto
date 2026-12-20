@@ -64,8 +64,8 @@ public sealed class RunLook
     public double Size = 11;
     public bool Bold, Italic, Caps, SmallCaps, Outline, LegacyShadow;
     public TextEffect? Shadow, Glow;
-    public Shape? Gradient;
-    public string? GradientKey;
+    public Shape? Gradient, StrokeGradient;
+    public string? GradientKey, StrokeGradientKey;
     public Color? Stroke;
     public float StrokeWidth, InkAlpha = 1;
     public string? Underline;
@@ -104,6 +104,12 @@ public sealed class RunLook
             ink.A = (byte)Math.Round(stroke.GetProperty("a").GetDouble() * 255);
             look.Stroke = ink;
             look.StrokeWidth = stroke.GetProperty("w").GetSingle();
+            if (stroke.TryGetProperty("grad", out var edge))
+            {
+                look.StrokeGradientKey = edge.GetRawText();
+                look.StrokeGradient = new Shape();
+                look.StrokeGradient.ReadGradient(edge);
+            }
         }
         look.LegacyShadow = On(e, "sh");
         look.Shadow = TextEffect.Parse(e, "shadow");
@@ -132,7 +138,7 @@ public sealed class RunLook
 
     public RunLook Clone() => (RunLook)MemberwiseClone();
 
-    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Stroke}|{StrokeWidth}|{GradientKey}|{InkAlpha}|{LegacyShadow}|{Shadow}|{Glow}|{Underline}|{UnderlineColor}|{Border}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{ScaleX}|{FitWidth}|{FitId}|{Kerning}|{string.Join(",", Features)}";
+    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Stroke}|{StrokeWidth}|{GradientKey}|{StrokeGradientKey}|{InkAlpha}|{LegacyShadow}|{Shadow}|{Glow}|{Underline}|{UnderlineColor}|{Border}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{ScaleX}|{FitWidth}|{FitId}|{Kerning}|{string.Join(",", Features)}";
 }
 
 public enum RunKind { Text, Tab, Break, Page, Column, Image, Token }

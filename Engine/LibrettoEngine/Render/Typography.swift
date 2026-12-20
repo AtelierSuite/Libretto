@@ -339,6 +339,7 @@ public enum Typography: Sendable {
         if let alpha = style.fillAlpha { attributes[.foregroundColor] = ink.withAlphaComponent(alpha) }
         if let gradient = style.textGradient { attributes[.librettoGradient] = gradient }
         if let stroke = style.textStroke {
+            if let gradient = stroke.gradient { attributes[.librettoStrokeGradient] = gradient }
             attributes[.strokeWidth] = -100 * stroke.width * fontScale / max(1, font.pointSize)
             attributes[.strokeColor] = ObjectRenderer.color(stroke.colorHex).withAlphaComponent(stroke.alpha)
         } else if style.outline == true {
