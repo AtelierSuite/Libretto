@@ -11,6 +11,18 @@ struct ReviewPanel: View {
     private var controller: DocumentTextController? { state.controller }
     private var hasChanges: Bool { Revisions.contains(document.body) }
 
+    private func answer(_ field: WordFormField) -> some View {
+        FormAnswer(field: field) { value in
+            guard let controller else { return false }
+            controller.flush()
+            guard controller.document.editInspectorField(field.id, value: value) else { return false }
+            state.pendingScope = field.id.hasPrefix("property/") ? .review : .form
+            controller.render()
+            controller.onChange?(controller.document)
+            return true
+        }
+    }
+
     var body: some View {
         Form {
             if let protection = document.protection {
@@ -32,15 +44,14 @@ struct ReviewPanel: View {
             if !fields.isEmpty {
                 Section(WordFormField.heading) {
                     ForEach(fields) { field in
-                        FormAnswer(field: field) { answer in
-                            guard let controller else { return false }
-                            controller.flush()
-                            guard controller.document.fillForm(field.id, value: answer) else { return false }
-                            state.pendingScope = .form
-                            controller.render()
-                            controller.onChange?(controller.document)
-                            return true
-                        }.disabled(field.locked || !document.allowsForms)
+                        answer(field).disabled(field.locked || !document.allowsForms)
+                    }
+                }
+            }
+            Section {
+                DisclosureGroup(WordDocument.propertiesHeading) {
+                    ForEach(document.propertyFields) { field in
+                        answer(field).disabled(field.locked)
                     }
                 }
             }

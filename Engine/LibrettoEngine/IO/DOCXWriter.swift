@@ -9,6 +9,7 @@ import Foundation
 public enum DOCXWriter: Sendable {
     public static func data(from document: WordDocument) throws -> Data {
         var parts = document.package.parts
+        document.writeProperties(to: &parts)
         var package = PackageEditor(parts: parts, documentPath: document.package.documentPath)
 
         parts[document.package.documentPath] = Data(documentXML(document).utf8)

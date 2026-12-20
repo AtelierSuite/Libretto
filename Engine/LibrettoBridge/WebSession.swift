@@ -1115,7 +1115,7 @@ final class WebSession {
 
     func fillForm(_ id: String, value: String) -> Bool {
         var updated = document
-        guard updated.fillForm(id, value: value) else { return false }
+        guard updated.editInspectorField(id, value: value) else { return false }
         recordUndo()
         document = updated
         changed()

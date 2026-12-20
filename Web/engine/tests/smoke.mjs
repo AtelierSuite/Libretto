@@ -335,6 +335,18 @@ test("fills a protected form, rejects body edits and reopens with the answer", (
   assert.equal(call("open", { name }, call("save", { keep: true }).payload).result.allowsTyping, true);
 });
 
+test("edits Word metadata and preserves it when saving with a reviewer name", () => {
+  const name = "Metadata.docx";
+  call("new", { name });
+  call("fillForm", { id: "property/TITLE", value: "Café & Tea" });
+  call("fillForm", { id: "property/COMPANY", value: "Example" });
+  const saved = call("save", { author: "Ada" }).payload;
+  const { properties } = call("open", { name }, saved).result;
+  assert.equal(properties.TITLE, "Café & Tea");
+  assert.equal(properties.COMPANY, "Example");
+  assert.equal(properties.LASTSAVEDBY, "Ada");
+});
+
 test("reports a malformed request rather than trapping", () => {
   const { response } = engine.call({ cmd: "nonsense" });
   assert.equal(response.ok, false);

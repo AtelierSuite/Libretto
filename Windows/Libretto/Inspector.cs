@@ -290,11 +290,18 @@ public sealed class Inspector : Grid
         }
         if (!info.TryGetProperty("forms", out var forms) || forms.GetArrayLength() == 0) return;
         var controls = new StackPanel { Spacing = 8 };
-        formFields.Children.Add(Section(Loc.T("Forms.Title"), controls));
+        string heading = "";
         foreach (var field in forms.EnumerateArray())
         {
             string Read(string name) => field.GetProperty(name).GetString() ?? "";
             var id = Read("id");
+            var titleKey = id.StartsWith("property/", StringComparison.Ordinal) ? "Properties.Title" : "Forms.Title";
+            if (titleKey != heading)
+            {
+                heading = titleKey;
+                controls = new StackPanel { Spacing = 8 };
+                formFields.Children.Add(Section(Loc.T(heading), controls));
+            }
             var value = Read("value");
             var title = Read("title");
             var kind = Read("kind");

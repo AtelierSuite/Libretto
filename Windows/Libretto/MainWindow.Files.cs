@@ -206,7 +206,7 @@ public sealed partial class MainWindow
     async Task<bool> Write(string path, string format, bool keep)
     {
         await view.Flush();
-        var result = await engine.Call("save", new JsonObject { ["format"] = format, ["keep"] = keep });
+        var result = await engine.Call("save", new JsonObject { ["format"] = format, ["keep"] = keep, ["author"] = AuthorName });
         if (!result.Ok)
         {
             await ShowMessage(result.Error ?? "");

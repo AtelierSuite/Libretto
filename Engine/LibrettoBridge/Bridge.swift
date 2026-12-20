@@ -75,7 +75,9 @@ final class Bridge {
             return info()
         case "save":
             let format = (r["format"] as? String).flatMap(DocumentFile.Format.init(key:)) ?? session.file.defaultSaveFormat
-            output = try session.file.data(as: format)
+            var copy = session.file
+            copy.document.saveAuthor = r["author"] as? String
+            output = try copy.data(as: format)
             if r["keep"] as? Bool != true { session.markSaved() }
             return ["fileName": session.file.fileName(for: format), "format": format.key, "mime": format.mimeType]
         case "rename":
@@ -403,7 +405,7 @@ final class Bridge {
             "protection": document.protection?.label ?? "",
             "protectionAction": document.protection?.requiresPassword == false ? document.protection?.action ?? "" : "",
             "allowsTyping": document.allowsTyping,
-            "forms": document.formFields.map { field -> [String: Any] in
+            "forms": (document.formFields + document.propertyFields).map { field -> [String: Any] in
                 ["id": field.id, "title": field.title, "kind": field.kind.rawValue, "value": field.value,
                  "options": field.options, "limit": field.limit, "locked": field.locked || !document.allowsForms]
             },

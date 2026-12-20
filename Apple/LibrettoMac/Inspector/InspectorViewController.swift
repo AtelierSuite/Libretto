@@ -758,7 +758,7 @@ private final class ReviewInspector: InspectorPane {
         restriction.stringValue = protection?.label ?? ""
         stopButton.isHidden = protection?.requiresPassword != false
         stopButton.title = protection?.action ?? ""
-        showForms(editor.document.formFields)
+        showForms(editor.document.formFields + editor.document.propertyFields)
         tracking.state = editor.document.trackRevisions ? .on : .off
         let selected = Set(state.selectedCommentIDs)
         let all = editor.document.comments
@@ -803,8 +803,13 @@ private final class ReviewInspector: InspectorPane {
         formFields.arrangedSubviews.forEach { $0.removeFromSuperview() }
         formFields.isHidden = fields.isEmpty
         guard !fields.isEmpty else { return }
-        formFields.addArrangedSubview(header(WordFormField.heading))
+        var heading = ""
         for field in fields {
+            let title = field.id.hasPrefix("property/") ? WordDocument.propertiesHeading : WordFormField.heading
+            if title != heading {
+                formFields.addArrangedSubview(header(title))
+                heading = title
+            }
             let control: NSControl
             switch field.kind {
             case .checkbox:
@@ -857,9 +862,9 @@ private final class ReviewInspector: InspectorPane {
         else if let picker = sender as? NSDatePicker { value = dateFormat.string(from: picker.dateValue) }
         else { value = sender.stringValue }
         editor.flush()
-        guard editor.document.fillForm(id, value: value) else {
+        guard editor.document.editInspectorField(id, value: value) else {
             shownFields = []
-            showForms(editor.document.formFields)
+            showForms(editor.document.formFields + editor.document.propertyFields)
             if let window {
                 let alert = NSAlert()
                 alert.messageText = WordFormField.invalid

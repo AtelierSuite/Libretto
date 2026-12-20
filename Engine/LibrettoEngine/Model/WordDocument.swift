@@ -46,6 +46,8 @@ public struct WordDocument: Equatable, Sendable {
     /// Body-level elements after the last block, before the section properties.
     public var trailingXML: [String] = []
     /// The original package, part by part, for writing back what is not modelled.
+    var editedProperties: Set<String> = []
+    public var saveAuthor: String?
     public var fieldProperties: [String: String] = [:]
     public var package: DocumentPackage
     public var unsupportedFeatures: UnsupportedFeatureReport
