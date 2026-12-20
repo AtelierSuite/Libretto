@@ -1,5 +1,6 @@
 #if canImport(UIKit) || canImport(AppKit)
 import SwiftUI
+import CoreText
 #if canImport(UIKit)
 import UIKit
 #else
@@ -291,7 +292,9 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
 
     /// Notes to set at the foot of the page their reference falls on: where
     /// the reference is in the text, and the note as it is drawn.
-    public var footnotes: [(location: Int, text: NSAttributedString, beneath: Bool)] = []
+    public var footnotes: [(location: Int, text: NSAttributedString, kind: NoteKind, beneath: Bool)] = []
+    var noteSeparators: [(kind: NoteKind, continuation: Bool, separator: PageNotes.Separator)] = []
+    public private(set) var separatorsByPage: [Int: PageNotes.Separator] = [:]
     public private(set) var noteTops: [Int: CGFloat] = [:]
     /// What each page keeps clear at its foot for its notes, and the notes.
     public private(set) var noteHeights: [Int: CGFloat] = [:]
@@ -353,7 +356,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             }
         }
         positionNotes()
-        return pages
+        return max(pages, (notesByPage.keys.max() ?? -1) + 1)
     }
 
     private func positionNotes() {
@@ -694,28 +697,85 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
 
     private func placeNotes() -> (byPage: [Int: [NSAttributedString]], heights: [Int: CGFloat]) {
         guard let storage = textStorage else { return ([:], [:]) }
+        separatorsByPage.removeAll(keepingCapacity: true)
         var byPage: [Int: [NSAttributedString]] = [:]
-        for note in footnotes where note.location < storage.length {
+        var heights: [Int: CGFloat] = [:]
+        var page = 0
+        let ordered = footnotes.compactMap { note -> (page: Int, kind: NoteKind, text: NSAttributedString)? in
+            guard note.location < storage.length else { return nil }
             let glyph = glyphIndexForCharacter(at: note.location)
-            guard glyph < numberOfGlyphs else { continue }
+            guard glyph < numberOfGlyphs else { return nil }
             let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            byPage[geometry.page(containing: line.minY + 0.5), default: []].append(note.text)
-        }
-        let heights = Dictionary(uniqueKeysWithValues: byPage.map { page, texts in
-            let shape = geometry.shape(page)
-            let height = texts.reduce(Self.noteSeparatorSpace) { total, text in
-                total + ceil(text.boundingRect(
-                    with: CGSize(width: shape.contentWidth, height: .greatestFiniteMagnitude),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
-                ).height) + 2
+            return (geometry.page(containing: line.minY + 0.5), note.kind, note.text)
+        }.sorted { $0.page < $1.page }
+        for note in ordered {
+            page = max(page, note.page)
+            var offset = 0
+            let setter = CTFramesetterCreateWithAttributedString(note.text)
+            while offset < note.text.length {
+                let shape = geometry.shape(page)
+                let width = shape.contentWidth
+                if heights[page] == nil {
+                    let continued = page > note.page
+                    let separator = noteSeparators.first { $0.kind == note.kind && $0.continuation == continued }?.separator
+                        ?? PageNotes.Separator(rule: continued ? .full : .short, label: NSAttributedString(string: ""))
+                    separatorsByPage[page] = separator
+                    heights[page] = Self.separatorHeight(separator, width: width)
+                }
+                let limit = shape.contentHeight * 0.6
+                let used = heights[page] ?? 0
+                let available = limit - used - 2
+                let remaining = note.text.length - offset
+                var fit = CFRange()
+                _ = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(location: offset, length: remaining),
+                    nil, CGSize(width: max(width, 1), height: max(1, available)), &fit)
+                var length = min(remaining, fit.length)
+                if length == 0 && byPage[page] != nil {
+                    page += 1
+                    continue
+                }
+                let typesetter = CTFramesetterGetTypesetter(setter)
+                if length == 0 {
+                    length = CTTypesetterSuggestLineBreak(typesetter, offset, max(width, 1))
+                    if length == 0 { length = (note.text.string as NSString).rangeOfComposedCharacterSequence(at: offset).length }
+                }
+                var fragment = note.text.attributedSubstring(from: NSRange(location: offset, length: length))
+                var height = Self.noteHeight(fragment, width: width)
+                // Core Text and NSString drawing may use different line leading.
+                var constraint = available
+                while height > available && length > 1 {
+                    constraint -= max(1, height - available)
+                    guard constraint > 0 else { break }
+                    _ = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(location: offset, length: remaining),
+                        nil, CGSize(width: max(width, 1), height: constraint), &fit)
+                    guard fit.length > 0, fit.length < length else { break }
+                    length = fit.length
+                    fragment = note.text.attributedSubstring(from: NSRange(location: offset, length: length))
+                    height = Self.noteHeight(fragment, width: width)
+                }
+                if height > available && byPage[page] != nil {
+                    page += 1
+                    continue
+                }
+                byPage[page, default: []].append(fragment)
+                heights[page] = min(shape.contentHeight * 0.9, used + height + 2)
+                offset += length
+                if offset < note.text.length { page += 1 }
             }
-            // Never so much that the page has no room left for its own text.
-            return (page, min(height, shape.contentHeight * 0.6))
-        })
+        }
         return (byPage, heights)
     }
 
-    /// Draws a page's notes at its foot, under a short rule.
+    private static func noteHeight(_ text: NSAttributedString, width: CGFloat) -> CGFloat {
+        ceil(text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                               options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height)
+    }
+
+    private static func separatorHeight(_ separator: PageNotes.Separator?, width: CGFloat) -> CGFloat {
+        guard let separator, separator.label.length > 0 else { return noteSeparatorSpace }
+        return noteHeight(separator.label, width: width) + (separator.rule == .none ? 2 : noteSeparatorSpace)
+    }
+
     // MARK: - Line numbers
 
     /// A line's number, where it goes on its page: the line's top and height, and how far left of the text it ends.
@@ -780,11 +840,21 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         }
     }
 
-    public static func drawNotes(_ notes: [NSAttributedString], in frame: CGRect, color: PlatformColor) {
+    public static func drawNotes(_ notes: [NSAttributedString], separator: PageNotes.Separator? = nil, in frame: CGRect, color: PlatformColor) {
         guard !notes.isEmpty else { return }
-        color.withAlphaComponent(0.5).setFill()
-        PlatformGraphics.fill(CGRect(x: frame.minX, y: frame.minY + noteSeparatorSpace / 2 - 0.25, width: min(144, frame.width / 3), height: 0.5))
-        var y = frame.minY + noteSeparatorSpace
+        let rule = separator?.rule ?? .short
+        if rule != .none {
+            color.withAlphaComponent(0.5).setFill()
+            let width = rule == .full ? frame.width : min(144, frame.width / 3)
+            PlatformGraphics.fill(CGRect(x: frame.minX, y: frame.minY + noteSeparatorSpace / 2 - 0.25, width: width, height: 0.5))
+        }
+        let space = separatorHeight(separator, width: frame.width)
+        if let label = separator?.label, label.length > 0 {
+            let offset = rule == .none ? CGFloat.zero : noteSeparatorSpace
+            label.draw(with: CGRect(x: frame.minX, y: frame.minY + offset, width: frame.width, height: space - offset),
+                       options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        }
+        var y = frame.minY + space
         for text in notes {
             let rect = CGRect(x: frame.minX, y: y, width: frame.width, height: frame.maxY - y)
             text.draw(with: rect, options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine], context: nil)

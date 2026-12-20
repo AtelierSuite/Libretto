@@ -30,7 +30,13 @@ public struct WordDocument: Equatable, Sendable {
     public var protection: DocumentProtection?
     public var trackRevisions = false
     public var originalTrackRevisions = false
-    /// Footnotes and endnotes, from their parts, separators left out; and as read.
+    public struct NoteSeparator: Equatable, Sendable {
+        public var kind: NoteKind
+        public var continuation: Bool
+        public var rule: Bool
+        public var paragraphs: [Paragraph]
+    }
+    public var noteSeparators: [NoteSeparator] = []
     public var notes: [Note] = [] {
         didSet { noteIDs.update(for: notes) }
     }

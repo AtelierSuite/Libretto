@@ -141,6 +141,13 @@ public enum DOCXReader: Sendable {
             guard let path = document.package.path(ofPartOfType: OOXML.notesType(kind)),
                   let root = parts[path].flatMap({ try? XMLLite.parse($0) }) else { continue }
             let context = reader(forPartAt: path, root: root)
+            for element in root.children(named: kind.rawValue) {
+                guard let type = element.attribute("type"), type == "separator" || type == "continuationSeparator" else { continue }
+                let paragraphs = element.children(named: "p")
+                let rule = paragraphs.contains { $0.children(named: "r").contains { $0.firstChild(named: type) != nil } }
+                document.noteSeparators.append(.init(kind: kind, continuation: type == "continuationSeparator",
+                                                     rule: rule, paragraphs: paragraphs.map(context.paragraph(from:))))
+            }
             document.notes += NoteReader.notes(from: root, kind: kind, paragraph: context.paragraph(from:))
         }
         document.originalNotes = document.notes

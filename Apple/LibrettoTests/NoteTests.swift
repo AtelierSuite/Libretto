@@ -1,4 +1,5 @@
 import Foundation
+import PDFKit
 import Testing
 import UIKit
 @testable import Libretto
@@ -134,6 +135,39 @@ struct NoteTests {
 }
 
 extension NoteTests {
+    @Test func continuedNote() throws {
+        var parts = Fixtures.parts(body: #"<w:p><w:r><w:t>Claim</w:t><w:footnoteReference w:id="1"/></w:r></w:p>"#)
+        let content = (1000..<2300).map(String.init).joined(separator: " ")
+        parts["word/footnotes.xml"] = Data("""
+            <w:footnotes xmlns:w="\(Fixtures.w)">
+            <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:t>Sources</w:t></w:r></w:p></w:footnote>
+            <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:t>Continued</w:t></w:r></w:p></w:footnote>
+            <w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> \(content)</w:t></w:r></w:p></w:footnote>
+            </w:footnotes>
+            """.utf8)
+        let rels = String(decoding: parts["word/_rels/document.xml.rels"]!, as: UTF8.self)
+        parts["word/_rels/document.xml.rels"] = Data(rels.replacingOccurrences(of: "</Relationships>", with: """
+            <Relationship Id="rIdNotes" Type="\(OOXML.notesType(.footnote))" Target="footnotes.xml"/></Relationships>
+            """).utf8)
+        let original = try DOCXReader.document(fromParts: parts)
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        let controller = DocumentTextController(document: reopened, scheme: .light)
+        let pages = controller.pageCount
+        #expect(pages > 1)
+        let fragments = (0..<pages).flatMap { controller.layoutManager.notesByPage[$0] ?? [] }
+        #expect(fragments.map(\.string).joined() == "1 " + content)
+        let pdf = try #require(PDFDocument(data: PDFExporter.data(from: reopened)))
+        #expect(pdf.pageCount == pages)
+        var numbers: [String] = []
+        for page in 0..<pages {
+            let text = try #require(pdf.page(at: page)?.string)
+            #expect(text.contains(page == 0 ? "Sources" : "Continued"))
+            numbers += text.split(whereSeparator: \.isWhitespace).filter { $0.count == 4 && Int($0) != nil }.map(String.init)
+        }
+        #expect(numbers.count == 1300)
+        #expect(numbers.joined(separator: " ") == content)
+    }
+
     @Test func customMarks() throws {
         let body = """
             <w:p><w:r><w:t>Claim</w:t><w:footnoteReference w:id="1" w:customMarkFollows="1"/><w:t>†.</w:t></w:r>

@@ -113,7 +113,7 @@ final class PageCanvasView: NSView {
             PageLayoutManager.drawLineNumbers(lineNumbers[index] ?? [], shape: shape, color: ink)
             headers?.draw(texts, page: index, of: pages, shape: shape)
             if let pageNotes = notes.byPage[index], let height = notes.heights[index] {
-                PageLayoutManager.drawNotes(pageNotes, in: CGRect(
+                PageLayoutManager.drawNotes(pageNotes, separator: notes.separators[index], in: CGRect(
                     x: shape.margins.left, y: notes.tops[index] ?? (shape.margins.top + shape.contentHeight - height),
                     width: shape.contentWidth, height: height
                 ), color: .labelColor)

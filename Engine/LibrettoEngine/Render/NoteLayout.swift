@@ -13,6 +13,11 @@ public enum NoteLayout: Sendable {
         manager: PageLayoutManager, container: NSTextContainer, estimate: Int
     ) -> Int {
         let series = NoteNumbering.pageSeries(in: document)
+        manager.noteSeparators = document.noteSeparators.map { separator in
+            let label = formatted(separator.paragraphs, context: context)
+            let rule: PageNotes.Separator.Rule = separator.rule ? (separator.continuation ? .full : .short) : .none
+            return (separator.kind, separator.continuation, PageNotes.Separator(rule: rule, label: label))
+        }
         var count = estimate
         for pass in 0...3 {
             manager.sections = SectionLayout.spans(in: storage, final: document.pageSetup)
@@ -48,13 +53,13 @@ public enum NoteLayout: Sendable {
     public static func notes(
         in text: NSAttributedString, document: WordDocument, context: RenderContext,
         sections: [PageLayoutManager.SectionSpan]? = nil
-    ) -> [(location: Int, text: NSAttributedString, beneath: Bool)] {
+    ) -> [(location: Int, text: NSAttributedString, kind: NoteKind, beneath: Bool)] {
         guard !document.notes.isEmpty else { return [] }
         let notes = Dictionary(document.notes.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let spans = sections ?? SectionLayout.spans(in: text, final: document.pageSetup)
         var section = 0
-        var footnotes: [(location: Int, text: NSAttributedString, beneath: Bool)] = []
-        var endnotes: [(location: Int, text: NSAttributedString, beneath: Bool)] = []
+        var footnotes: [(location: Int, text: NSAttributedString, kind: NoteKind, beneath: Bool)] = []
+        var endnotes: [(location: Int, text: NSAttributedString, kind: NoteKind, beneath: Bool)] = []
         var seen: Set<String> = []
         text.enumerateAttribute(.librettoToken, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let box = value as? InlineBox, case .note(let reference) = box.inline.content else { return }
@@ -65,11 +70,11 @@ public enum NoteLayout: Sendable {
             let span = section < spans.count ? spans[section] : nil
             let position = span?.setup.noteSettings[reference.kind]?.position ?? document.noteSettings[reference.kind]?.position
             if reference.kind == .footnote {
-                footnotes.append((range.location, drawn, position == "beneathText"))
+                footnotes.append((range.location, drawn, .footnote, position == "beneathText"))
             } else {
                 let last = max(0, text.length - 1)
                 let end = position == "sectEnd" ? min(span?.end ?? last, last) : last
-                endnotes.append((end, drawn, position == "sectEnd" || position == "docEnd"))
+                endnotes.append((end, drawn, .endnote, position == "sectEnd" || position == "docEnd"))
             }
         }
         return footnotes + endnotes

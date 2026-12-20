@@ -155,9 +155,16 @@ public struct PageNotes: Equatable {
     public var byPage: [Int: [NSAttributedString]] = [:]
     public var heights: [Int: CGFloat] = [:]
 
+    public struct Separator: Equatable {
+        public enum Rule { case none, short, full }
+        var rule: Rule
+        var label: NSAttributedString
+    }
+    public var separators: [Int: Separator] = [:]
     public var tops: [Int: CGFloat] = [:]
 
-    public init(byPage: [Int: [NSAttributedString]] = [:], heights: [Int: CGFloat] = [:], tops: [Int: CGFloat] = [:]) {
+    public init(byPage: [Int: [NSAttributedString]] = [:], heights: [Int: CGFloat] = [:], tops: [Int: CGFloat] = [:], separators: [Int: Separator] = [:]) {
+        self.separators = separators
         self.tops = tops
         self.byPage = byPage
         self.heights = heights
