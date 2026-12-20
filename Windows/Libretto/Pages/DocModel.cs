@@ -512,13 +512,34 @@ public abstract class Block
 public sealed class ParagraphLook
 {
     public List<(float Position, string Alignment)> Tabs = new();
-    public bool RightToLeft;
+    public bool RightToLeft, SpaceLatin, SpaceDigits;
     public string Align = "left";
     public double Left, Right, First, Before, After;
     public double? LineMultiple, LineExact, LineAtLeast;
     public bool ListItem;
     public string? LabelAlign, Suffix;
     public double TabInterval = 36;
+
+    public IEnumerable<(int Start, int Length, int East)> ScriptGaps(string text, int from)
+    {
+        if (!SpaceLatin && !SpaceDigits) yield break;
+        var previous = from;
+        bool east = false, narrow = false;
+        for (var at = from; at < text.Length;)
+        {
+            var size = System.Globalization.StringInfo.GetNextTextElementLength(text, at);
+            if (!Rune.TryGetRuneAt(text, at, out var rune)) rune = Rune.ReplacementChar;
+            var nextEast = Rune.IsLetter(rune) && rune.Value is >= 0x1100 and <= 0x11FF
+                or >= 0x2E80 and <= 0x9FFF or >= 0xA960 and <= 0xA97F or >= 0xAC00 and <= 0xD7FF
+                or >= 0xF900 and <= 0xFAFF or >= 0xFF61 and <= 0xFFEF or >= 0x1B000 and <= 0x1B16F or >= 0x20000 and <= 0x323AF;
+            var nextNarrow = (SpaceDigits && rune.Value is >= '0' and <= '9') || (SpaceLatin && rune.Value < 0x250 && Rune.IsLetter(rune));
+            if ((east && nextNarrow) || (narrow && nextEast)) yield return (previous, at - previous, east ? previous : at);
+            previous = at;
+            east = nextEast;
+            narrow = nextNarrow;
+            at += size;
+        }
+    }
 
     public (double LabelX, double FirstLineShift) LabelPlacement(double width, double space, double available)
     {
@@ -550,6 +571,8 @@ public sealed class ParagraphLook
         if (e.TryGetProperty("tabs", out var tabs))
             foreach (var stop in tabs.EnumerateArray())
                 look.Tabs.Add((stop.GetProperty("p").GetSingle(), stop.GetProperty("a").GetString() ?? "left"));
+        look.SpaceLatin = e.TryGetProperty("spaceLatin", out var latin) && latin.GetBoolean();
+        look.SpaceDigits = e.TryGetProperty("spaceDigits", out var digits) && digits.GetBoolean();
         look.RightToLeft = e.TryGetProperty("rtl", out var rtl) && rtl.GetBoolean();
         if (e.TryGetProperty("a", out var a)) look.Align = a.GetString() ?? "left";
         look.Left = Number(e, "il");

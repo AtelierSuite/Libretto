@@ -338,6 +338,14 @@ public sealed class ParagraphBox
             if (span.Box != null) layout.SetInlineObject(start, length, span.Box);
             layout.SetCustomBrush(start, length, index);
         }
+        var spanIndex = 0;
+        foreach (var gap in look.ScriptGaps(text, from))
+        {
+            while (spanIndex + 1 < Spans.Count && Spans[spanIndex + 1].Start <= gap.Start) spanIndex++;
+            var span = Spans[spanIndex];
+            var east = spanIndex + 1 < Spans.Count && Spans[spanIndex + 1].Start <= gap.East ? Spans[spanIndex + 1] : span;
+            layout.SetCharacterSpacing(gap.Start - from, gap.Length, 0, (float)span.Look.Spacing * PX + east.Size / 8, 0);
+        }
         if (Spans.Any(s => s.Look.ScaleX != 1 || s.Look.FitWidth > 0)) ScaleRuns(layout, from);
         if (doc.IsMargin && from == 0 && look.Tabs.Count > 0 && !look.RightToLeft)
         {
