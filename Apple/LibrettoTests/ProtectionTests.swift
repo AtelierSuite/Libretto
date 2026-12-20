@@ -44,6 +44,41 @@ struct ProtectionTests {
         #expect(!original.permits(edited, edit: .typing))
     }
 
+    @Test func trackedBasePreservesDocumentContent() throws {
+        let original = try read("trackedChanges", body: """
+        <w:p><w:bookmarkStart w:id="1" w:name="Title"/><w:r><w:t>Original</w:t></w:r>
+        <w:bookmarkEnd w:id="1"/></w:p>
+        """)
+        var edited = original
+        var paragraph = original.allParagraphs[0]
+        paragraph.inlines[1].format.style.isBold = true
+        edited.body = [.paragraph(paragraph)]
+        #expect(!original.permits(edited, edit: .typing))
+        paragraph = original.allParagraphs[0]
+        paragraph.inlines.removeFirst()
+        edited.body = [.paragraph(paragraph)]
+        #expect(!original.permits(edited, edit: .typing))
+        edited = original
+        edited.trailingXML = ["<w:p/>"]
+        #expect(!original.permits(edited, edit: .typing))
+    }
+
+    @Test func trackedSplitAndDeletionPreserveOriginal() throws {
+        let original = try read("trackedChanges")
+        var edited = original
+        var last = original.allParagraphs[0]
+        var first = last.splitCopy()
+        first.inlines[0].content = .text("Ori")
+        first.markRevision = Revision(kind: .insertion)
+        last.inlines[0].content = .text("ginal")
+        last.inlines[0].revision = Revision(kind: .deletion)
+        edited.body = [.paragraph(first), .paragraph(last)]
+        #expect(original.permits(edited, edit: .typing))
+        first.inlines[0].content = .text("Other")
+        edited.body = [.paragraph(first), .paragraph(last)]
+        #expect(!original.permits(edited, edit: .typing))
+    }
+
     @Test func unclosedRangeIsNotEditable() throws {
         let original = try read("readOnly", body: """
         <w:p><w:permStart w:id="4" w:edGrp="everyone"/><w:r><w:t>After</w:t></w:r></w:p>

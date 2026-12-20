@@ -97,21 +97,53 @@ extension WordDocument {
             var expected = self
             return expected.fillForm(id, value: value) && expected == next
         }
-        guard next.protection == protection, next.pageSetup == pageSetup, next.headerFooters == headerFooters,
-              next.styles == styles, next.numbering == numbering, next.trackRevisions == trackRevisions,
-              next.notes == notes, next.package == package, next.evenAndOddHeaders == evenAndOddHeaders else { return false }
+        var expected = self
+        expected.body = next.body
+        if edit == .comment { expected.comments = next.comments }
+        guard expected == next else { return false }
         if edit == .comment {
             return allowsComments && protectedBlocks(comments: true) == next.protectedBlocks(comments: true)
         }
-        guard edit == .typing || edit == .table, next.comments == comments else { return false }
+        guard edit == .typing || edit == .table else { return false }
         if protection.mode == .trackedChanges {
-            return edit == .typing && next.trackRevisions && Self.rejectedText(next.body) == Self.rejectedText(body)
+            return edit == .typing && next.trackRevisions && Self.trackedBase(next.body) == Self.trackedBase(body)
         }
         return allowsTyping && protectedBlocks() == next.protectedBlocks()
     }
 
-    private static func rejectedText(_ blocks: [Block]) -> [String] {
-        Revisions.resolve(blocks, accept: false).flatMap(\.paragraphs).map(\.plainText)
+    private static func trackedBase(_ blocks: [Block]) -> [Block] {
+        var result: [Block] = []
+        var joined: [Inline] = []
+        for (index, block) in blocks.enumerated() {
+            switch block {
+            case .paragraph(var paragraph):
+                for var inline in paragraph.inlines {
+                    if inline.revision?.kind == .insertion { continue }
+                    if inline.revision?.kind == .deletion && inline.revision?.attributesXML.isEmpty == true {
+                        inline.revision = nil
+                    }
+                    joined.append(inline)
+                }
+                if paragraph.markRevision?.kind == .insertion, paragraph.section == nil,
+                   paragraph.leadingXML.isEmpty, index + 1 < blocks.count, case .paragraph = blocks[index + 1] { continue }
+                if paragraph.markRevision?.kind == .deletion && paragraph.markRevision?.attributesXML.isEmpty == true {
+                    paragraph.markRevision = nil
+                }
+                paragraph.inlines = InlineNormalizer.normalized(joined)
+                joined.removeAll(keepingCapacity: true)
+                result.append(.paragraph(paragraph))
+            case .table(var table):
+                for row in table.rows.indices {
+                    for cell in table.rows[row].cells.indices {
+                        let content = table.rows[row].cells[cell].blocks
+                        table.rows[row].cells[cell].blocks = trackedBase(content)
+                    }
+                }
+                result.append(.table(table))
+            case .preserved: result.append(block)
+            }
+        }
+        return result
     }
 
     private enum PermissionBoundary { case start, end, restricted }
