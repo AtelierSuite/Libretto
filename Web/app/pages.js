@@ -297,7 +297,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           fitted = document.createElement("span");
           fitted.className = "pages__scaled-run";
           if (look.fitWidth) fitted.dataset.fitWidth = String(look.fitWidth);
-          else fitted.dataset.scaleX = String(look.scaleX);
+          else {
+            fitted.dataset.scaleX = String(look.scaleX);
+            fitted.style.maxWidth = `${100 / look.scaleX}%`;
+          }
           parent.append(fitted);
         }
         fitted.append(this.run(run, s.noCaps));
@@ -1702,6 +1705,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (this.pendingStyle && event.data) {
           event.preventDefault();
           this.insertText(event.data, this.pendingStyle);
+        } else if (event.cancelable && !event.isComposing && this.replaceScaledText(event.data)) {
+          event.preventDefault();
         }
         return;
       default:
@@ -1782,6 +1787,20 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     selection.addRange(caret);
   }
 
+  // Replacing an entire run can make the browser discard its formatting spans.
+  replaceScaledText(text) {
+    const selection = document.getSelection();
+    if (!text || /[\r\n]/.test(text) || !selection?.rangeCount || selection.isCollapsed) return false;
+    const range = selection.getRangeAt(0);
+    const node = range.startContainer;
+    if (node !== range.endContainer || node.nodeType !== Node.TEXT_NODE || !this.flow.contains(node) ||
+        !node.parentElement.closest(".pages__scaled-run") || node.parentElement.closest('[contenteditable="false"]')) return false;
+    const start = range.startOffset;
+    node.replaceData(start, range.endOffset - start, text);
+    selection.collapse(node, start + text.length);
+    return true;
+  }
+
   /** Types text at the caret: plain, or in a look turned on with nothing selected. */
   insertText(text, style = null) {
     const lines = text.replace(/\r\n?/g, "\n").split("\n");
@@ -1796,7 +1815,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       return;
     }
     if (!style) {
-      document.execCommand("insertText", false, text);
+      if (!this.replaceScaledText(text)) document.execCommand("insertText", false, text);
       return;
     }
     this.insertElement(() => {

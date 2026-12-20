@@ -398,6 +398,12 @@ body {
   transform-origin: left center;
 }
 
+.pages__scaled-run[data-scale-x] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-indent: 0;
+}
+
 .pages__scaled-run:dir(rtl) {
   transform-origin: right center;
 }
