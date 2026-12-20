@@ -103,12 +103,21 @@ public sealed partial class MainWindow : Window
         var strings = new JsonObject();
         foreach (var (key, value) in Loc.Table) strings[key] = value;
         await engine.Call("init", new JsonObject { ["strings"] = strings, ["locale"] = CultureInfo.CurrentCulture.Name });
+        var arguments = Environment.GetCommandLineArgs();
+        var pdf = Array.IndexOf(arguments, "--pdf");
+        if (pdf > 0)
+        {
+            if (pdf > 1 && pdf + 1 < arguments.Length && openPath != null && File.Exists(openPath))
+            {
+                await Open(openPath, converting: true);
+                if (documentPath != null && view.HasDocument) await ConvertToPdf(arguments[pdf + 1]);
+            }
+            Environment.Exit(1);
+            return;
+        }
         if (openPath != null && File.Exists(openPath)) await Open(openPath);
         else await NewDocument(false);
         view.FocusEditor();
-        var arguments = Environment.GetCommandLineArgs();
-        var pdf = Array.IndexOf(arguments, "--pdf");
-        if (pdf > 0 && pdf + 1 < arguments.Length && view.HasDocument) await ConvertToPdf(arguments[pdf + 1]);
     }
 
     // MARK: - Building

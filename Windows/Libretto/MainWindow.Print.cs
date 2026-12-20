@@ -107,10 +107,16 @@ public sealed partial class MainWindow
         try
         {
             var count = view.BeginPrint(view.FirstPageSize);
-            Pages.PaperPrinter.Print(
-                Pages.PaperPrinter.PdfPrinter, Path.GetFileNameWithoutExtension(fileName), path, count, view.SheetSize,
-                (session, index) => view.DrawPrintPage(session, index, view.SheetSize(index)));
-            return await Pages.PaperPrinter.Finished(path) ? null : "";
+            if (count == 0 || (documentPath != null &&
+                string.Equals(Path.GetFullPath(documentPath), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))) return "";
+            await DocumentOutput.Replace(path, async temporary =>
+            {
+                Pages.PaperPrinter.Print(
+                    Pages.PaperPrinter.PdfPrinter, Path.GetFileNameWithoutExtension(fileName), temporary, count, view.SheetSize,
+                    (session, index) => view.DrawPrintPage(session, index, view.SheetSize(index)));
+                if (!await Pages.PaperPrinter.Finished(temporary)) throw new InvalidDataException();
+            });
+            return null;
         }
         catch (Exception error)
         {

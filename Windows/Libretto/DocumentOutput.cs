@@ -2,27 +2,32 @@ namespace Libretto;
 
 internal static class DocumentOutput
 {
-    public static async Task Write(string path, byte[] bytes, CancellationToken cancellation = default)
+    public static Task Write(string path, byte[] bytes, CancellationToken cancellation = default) =>
+        Replace(path, async temporary =>
+        {
+            await using var stream = new FileStream(temporary, FileMode.Truncate, FileAccess.Write, FileShare.None,
+                bufferSize: 65536, useAsync: true);
+            await stream.WriteAsync(bytes, cancellation);
+            await stream.FlushAsync(cancellation);
+            stream.Flush(flushToDisk: true);
+            cancellation.ThrowIfCancellationRequested();
+        });
+
+    public static async Task Replace(string path, Func<string, Task> produce)
     {
         var destination = Path.GetFullPath(path);
         var temporary = Path.Combine(Path.GetDirectoryName(destination)!, Path.GetRandomFileName());
-        var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-            bufferSize: 65536, useAsync: true);
+        using (new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
         try
         {
-            await using (stream)
-            {
-                await stream.WriteAsync(bytes, cancellation);
-                await stream.FlushAsync(cancellation);
-                stream.Flush(flushToDisk: true);
-            }
-            cancellation.ThrowIfCancellationRequested();
+            await produce(temporary);
             if (File.Exists(destination)) File.Replace(temporary, destination, null);
             else File.Move(temporary, destination);
         }
-        finally
+        catch
         {
-            File.Delete(temporary);
+            try { File.Delete(temporary); } catch (IOException) { }
+            throw;
         }
     }
 }

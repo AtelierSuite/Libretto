@@ -160,7 +160,7 @@ public sealed partial class MainWindow
         view.FocusEditor();
     }
 
-    async Task Open(string path)
+    async Task Open(string path, bool converting = false)
     {
         byte[] bytes;
         try
@@ -169,17 +169,17 @@ public sealed partial class MainWindow
         }
         catch (Exception error)
         {
-            await ShowMessage(Loc.T("Web.Error.Open", Path.GetFileName(path), error.Message));
+            if (!converting) await ShowMessage(Loc.T("Web.Error.Open", Path.GetFileName(path), error.Message));
             return;
         }
         var result = await engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path) }, bytes);
         if (!result.Ok)
         {
-            await ShowMessage(Loc.T("Web.Error.Open", Path.GetFileName(path), result.Error ?? ""));
+            if (!converting) await ShowMessage(Loc.T("Web.Error.Open", Path.GetFileName(path), result.Error ?? ""));
             return;
         }
         documentPath = path;
-        NoteRecent(path);
+        if (!converting) NoteRecent(path);
         await Loaded();
         var warnings = new List<string>();
         if (Info.ValueKind == JsonValueKind.Object && Info.GetProperty("unsupported").GetArrayLength() > 0)

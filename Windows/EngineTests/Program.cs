@@ -91,6 +91,18 @@ try
     catch (OperationCanceledException) { }
     if (!File.ReadAllBytes(path).SequenceEqual(original) || scratch.GetFiles().Length != 1)
         throw new InvalidDataException("Cancelled save affected destination");
+    try
+    {
+        await Libretto.DocumentOutput.Replace(path, async temporary =>
+        {
+            await File.WriteAllTextAsync(temporary, "partial output");
+            throw new InvalidDataException();
+        });
+        throw new InvalidOperationException("Incomplete export succeeded");
+    }
+    catch (InvalidDataException) { }
+    if (!File.ReadAllBytes(path).SequenceEqual(original) || scratch.GetFiles().Length != 1)
+        throw new InvalidDataException("Incomplete export affected destination");
     var current = Call(new { cmd = "info" }).Result.GetProperty("forms")[0].GetProperty("id").GetString();
     Call(new { cmd = "fillForm", id = current, value = "Second" });
     await Libretto.DocumentOutput.Write(path, snapshot.Payload!);
