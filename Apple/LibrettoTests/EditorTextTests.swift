@@ -26,6 +26,33 @@ struct EditorTextTests {
         #expect(!read.needsRender)
     }
 
+    @Test("Automatic East Asian spacing crosses runs and preserves the original text and tracking")
+    func scriptSpacing() throws {
+        let body = """
+            <w:p><w:pPr><w:autoSpaceDE/><w:autoSpaceDN w:val="0"/></w:pPr>
+            <w:r><w:rPr><w:sz w:val="32"/><w:spacing w:val="20"/></w:rPr><w:t>東</w:t></w:r>
+            <w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t>ABC京1年。A</w:t></w:r></w:p>
+            <w:p><w:pPr><w:autoSpaceDN/></w:pPr><w:r><w:rPr><w:sz w:val="32"/></w:rPr><w:t>𠮷23年A</w:t></w:r></w:p>
+            """
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let rendered = render(document)
+        let text = rendered.string
+        #expect(text.string == "東ABC京1年。A\n𠮷23年A")
+        func spacing(_ index: Int) -> CGFloat {
+            text.attribute(.kern, at: index, effectiveRange: nil) as? CGFloat ?? 0
+        }
+        #expect(spacing(0) == 3)
+        #expect(spacing(3) == 2)
+        #expect(spacing(4) == 0)
+        #expect(spacing(5) == 0)
+        #expect(spacing(7) == 0)
+        #expect(spacing(10) == 2)
+        #expect(spacing(12) == 0)
+        #expect(spacing(13) == 2)
+        #expect(spacing(14) == 0)
+        #expect(read(rendered).blocks == document.body)
+    }
+
     @Test("Typing changes only the paragraph typed in")
     func typing() throws {
         let document = try Fixtures.document()

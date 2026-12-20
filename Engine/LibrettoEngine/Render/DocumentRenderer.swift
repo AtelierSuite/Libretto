@@ -227,7 +227,7 @@ public enum DocumentRenderer: Sendable {
             lastFormat = inline.format
         }
 
-        fitRuns(output, in: NSRange(location: 0, length: output.length))
+        finishSpacing(output, in: NSRange(location: 0, length: output.length), paragraph: paragraph, context: context)
         guard withMark else { return (output, pending) }
         // The mark looks like the text before it, so an empty paragraph is as
         // tall as one with text in it.
@@ -485,7 +485,37 @@ public enum DocumentRenderer: Sendable {
         return storage.attribute(.librettoParagraph, at: range.location, effectiveRange: nil) as? ParagraphBox
     }
 
-    private static func fitRuns(_ text: NSMutableAttributedString, in range: NSRange) {
+    private static func finishSpacing(
+        _ text: NSMutableAttributedString, in range: NSRange, paragraph: Paragraph, context: RenderContext
+    ) {
+        let properties = context.styles.resolvedParagraphProperties(paragraph.properties)
+        if properties.spaceLatin == true || properties.spaceDigits == true {
+            enum Kind { case east, narrow, other }
+            var previous = Kind.other
+            var last = NSRange(location: range.location, length: 0)
+            for character in (text.string as NSString).substring(with: range) {
+                let current = NSRange(location: NSMaxRange(last), length: character.utf16.count)
+                guard let scalar = character.unicodeScalars.first else { continue }
+                let kind: Kind
+                if character.isLetter && FontScripts.isEastAsian(scalar) && !(0xFF01...0xFF60).contains(scalar.value) {
+                    kind = .east
+                } else if (properties.spaceDigits == true && (48...57).contains(scalar.value))
+                    || (properties.spaceLatin == true && character.isLetter && scalar.value < 0x0250) {
+                    kind = .narrow
+                } else {
+                    kind = .other
+                }
+                if (kind == .east && previous == .narrow) || (kind == .narrow && previous == .east) {
+                    let east = kind == .east ? current : last
+                    if let font = text.attribute(.font, at: east.location, effectiveRange: nil) as? PlatformFont {
+                        let kern = text.attribute(.kern, at: last.location, effectiveRange: nil) as? CGFloat ?? 0
+                        text.addAttribute(.kern, value: kern + font.pointSize / 8, range: last)
+                    }
+                }
+                previous = kind
+                last = current
+            }
+        }
         text.enumerateAttribute(.librettoFitText, in: range) { value, group, _ in
             guard let fit = value as? RunStyle.FitText else { return }
             let natural = text.attributedSubstring(from: group).size().width
@@ -536,7 +566,7 @@ public enum DocumentRenderer: Sendable {
                 storage.removeAttribute(key, range: mark)
             }
         }
-        fitRuns(storage, in: range)
+        finishSpacing(storage, in: range, paragraph: paragraph, context: context)
     }
 
     /// Renumbers every list paragraph, after paragraphs came or went or
