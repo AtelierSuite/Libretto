@@ -11,9 +11,9 @@ using Windows.UI.Text;
 
 namespace Libretto.Pages;
 
-sealed class InlineBox(float width, float height) : ICanvasTextInlineObject
+sealed class InlineBox(float width, float height, float? baseline = null) : ICanvasTextInlineObject
 {
-    public float Baseline => height;
+    public float Baseline => baseline ?? height;
     public Size Size => new(width, height);
     public bool SupportsSideways => false;
     public Rect DrawBounds => new(0, 0, width, height);
@@ -33,6 +33,7 @@ sealed class Span
     public float Shift, Size;
     public float? WidthFactor;
     public InlineBox? Box;
+    public EquationBox? Equation;
     /// How far inside its box a picture is drawn, when it is drawn past its frame.
     public float PastLeft, PastTop, PastRight, PastBottom;
 }
@@ -148,6 +149,14 @@ public sealed class ParagraphBox
         Lay();
     }
 
+    (float, float, float) MeasureMath(string value, float size, bool italic)
+    {
+        using var format = TextPainter.MathFormat(size, italic);
+        using var layout = new CanvasTextLayout(device, value, format, 0, 0);
+        var line = layout.LineMetrics[0];
+        return ((float)layout.LayoutBoundsIncludingTrailingWhitespace.Width, line.Baseline, line.Height - line.Baseline);
+    }
+
     void Build()
     {
         var look = Paragraph.Look;
@@ -200,6 +209,15 @@ public sealed class ParagraphBox
                 span.Size *= 0.65f;
             }
             span.Shift -= (float)runLook.Position * PX;
+            if (run.Kind == RunKind.Token && run.Equation is { } math && run.Text == run.TokenText && span.Length > 0)
+            {
+                var equation = EquationBox.Layout(math, span.Size, TextWidth, tallest, MeasureMath);
+                if (equation.Width > 0 && equation.Height > 0)
+                {
+                    span.Equation = equation;
+                    span.Box = new InlineBox(equation.Width, equation.Height, equation.Above);
+                }
+            }
             if (run.Kind == RunKind.Image && run.Picture is { Floats: false } picture)
             {
                 // Never wider than the text, nor taller than most of a page; what a shape draws past its frame takes room too.
@@ -317,7 +335,7 @@ public sealed class ParagraphBox
             if (runLook.Underline != null || span.Run.Revision == "ins" || span.Run.Composing) layout.SetUnderline(start, length, true);
             if (runLook.Strike > 0 || span.Run.Revision == "del") layout.SetStrikethrough(start, length, true);
             if (runLook.Spacing != 0) layout.SetCharacterSpacing(start, length, 0, (float)runLook.Spacing * PX, 0);
-            if (span.Box != null) layout.SetInlineObject(start, 1, span.Box);
+            if (span.Box != null) layout.SetInlineObject(start, length, span.Box);
             layout.SetCustomBrush(start, length, index);
         }
         if (Spans.Any(s => s.Look.ScaleX != 1 || s.Look.FitWidth > 0)) ScaleRuns(layout, from);
@@ -998,9 +1016,42 @@ sealed class TextPainter : ICanvasTextRenderer
         }
     }
 
+    internal static CanvasTextFormat MathFormat(float size, bool italic) => new()
+    {
+        FontFamily = "Cambria Math", FontSize = size, WordWrapping = CanvasWordWrapping.NoWrap,
+        FontStyle = italic ? FontStyle.Italic : FontStyle.Normal,
+    };
+
+    void DrawMath(Vector2 point, EquationBox equation, Color ink)
+    {
+        var transform = session.Transform;
+        try
+        {
+            foreach (var mark in equation.Marks)
+            {
+                float x = point.X + mark.X, y = point.Y + equation.Above + mark.Y;
+                if (mark.Text.Length == 0)
+                {
+                    session.FillRectangle(x, y, mark.Width, mark.Height, ink);
+                    continue;
+                }
+                using var format = MathFormat(mark.Size, mark.Italic);
+                session.Transform = Matrix3x2.CreateScale(mark.ScaleX, mark.ScaleY) * Matrix3x2.CreateTranslation(x, y) * transform;
+                session.DrawText(mark.Text, 0, 0, ink, format);
+                session.Transform = transform;
+            }
+        }
+        finally { session.Transform = transform; }
+    }
+
     public void DrawInlineObject(Vector2 point, ICanvasTextInlineObject inlineObject, bool isSideways, bool isRightToLeft, object brush, CanvasGlyphOrientation glyphOrientation)
     {
         var span = box.Spans.FirstOrDefault(candidate => ReferenceEquals(candidate.Box, inlineObject));
+        if (span?.Equation is { } equation)
+        {
+            DrawMath(point, equation, span.Look.Color?.For(Dark) ?? TextColor);
+            return;
+        }
         if (span?.Run.Picture is not { } picture) return;
         var size = inlineObject.Size;
         DrawPicture(session, picture, new Rect(

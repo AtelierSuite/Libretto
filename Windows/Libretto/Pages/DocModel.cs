@@ -451,6 +451,7 @@ public sealed class Run
     public Picture? Picture;
     /// The token's text as the engine drew it, by which it knows it untouched.
     public string? TokenText, NoteGroup, NoteKey;
+    public JsonElement? Equation;
     /// Typed by the input method and not yet settled.
     public bool Composing;
 
@@ -460,7 +461,7 @@ public sealed class Run
     {
         Reference = Reference, Markers = null, Style = Style, Kind = Kind, Text = Text, Patch = (JsonObject?)Patch?.DeepClone(),
         Link = Link, Revision = Revision, RevisionAuthor = RevisionAuthor, Track = Track, LinkChanged = LinkChanged, Picture = Picture,
-        TokenText = TokenText, NoteGroup = NoteGroup, NoteKey = NoteKey,
+        TokenText = TokenText, Equation = Equation, NoteGroup = NoteGroup, NoteKey = NoteKey,
     };
 
     public JsonObject Json()
@@ -1059,6 +1060,7 @@ public sealed class DocModel
             if (run.Kind == RunKind.Token)
             {
                 run.TokenText = run.Text;
+                if (r.TryGetProperty("math", out var math)) run.Equation = math.Clone();
                 if (r.TryGetProperty("noteKey", out var key)) run.NoteKey = key.GetString();
                 if (r.TryGetProperty("group", out var group)) run.NoteGroup = group.GetString();
             }
