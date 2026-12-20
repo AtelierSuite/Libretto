@@ -38,6 +38,7 @@ public enum DOCXReader: Sendable {
             drawings: DrawingObjectReader.Package(parts: parts, relationships: relationships, documentPath: documentPath)
         )
         context.textBoxChains = DrawingObjectReader.textBoxChains(in: root)
+        context.gutterAtTop = PropertyReader.isOn(settings?.firstChild(named: "gutterAtTop")) == true
         context.linePitch = linePitch
         // Some writers split the body in two. Rather than lose what the
         // later ones hold, Libretto reads them as one, ending with the last
@@ -47,6 +48,7 @@ public enum DOCXReader: Sendable {
         var (blocks, trailing) = context.blocks(from: children)
 
         var pageSetup = finalSection.map(PageSetupReader.pageSetup(from:)) ?? PageSetup()
+        pageSetup.gutterAtTop = context.gutterAtTop
         pageSetup.preservedXML = finalSection.flatMap { context.serialize($0) }
         pageSetup.original = pageSetup.values
 
@@ -158,6 +160,7 @@ private final class ReadContext {
     /// The document's linked text boxes, by the `id` they share.
     var textBoxChains: [String: (content: XMLElement?, areas: [Int: ShapeFrame])] = [:]
     /// The document grid's line pitch, which spacing measured in lines counts in.
+    var gutterAtTop = false
     var linePitch: Int?
     var report = UnsupportedFeatureReport()
 
@@ -243,6 +246,7 @@ private final class ReadContext {
             paragraph.preservedPropertiesXML = serialize(pPr)
             if let sectPr = pPr.firstChild(named: "sectPr") {
                 var section = PageSetupReader.pageSetup(from: sectPr)
+                section.gutterAtTop = gutterAtTop
                 section.preservedXML = serialize(sectPr)
                 section.original = section.values
                 paragraph.section = section
@@ -1274,6 +1278,8 @@ public enum PageSetupReader: Sendable {
         setup.marginBottom = abs(value(margins, "bottom") ?? setup.marginBottom)
         setup.marginLeft = value(margins, "left") ?? value(margins, "start") ?? setup.marginLeft
         setup.marginRight = value(margins, "right") ?? value(margins, "end") ?? setup.marginRight
+        setup.gutter = max(0, value(margins, "gutter") ?? 0)
+        setup.rightGutter = PropertyReader.isOn(sectPr.firstChild(named: "rtlGutter")) == true
         setup.headerDistance = value(margins, "header") ?? setup.headerDistance
         setup.footerDistance = value(margins, "footer") ?? setup.footerDistance
         for reference in sectPr.children where reference.name == "headerReference" || reference.name == "footerReference" {

@@ -24,8 +24,8 @@ public struct PageGeometry: Equatable, Sendable {
         public init(setup: PageSetup) {
             size = setup.size
             margins = PlatformEdgeInsets(
-                top: CGFloat(setup.marginTop) / 20, left: CGFloat(setup.marginLeft) / 20,
-                bottom: CGFloat(setup.marginBottom) / 20, right: CGFloat(setup.marginRight) / 20
+                top: CGFloat(setup.layoutMargins.top) / 20, left: CGFloat(setup.layoutMargins.left) / 20,
+                bottom: CGFloat(setup.marginBottom) / 20, right: CGFloat(setup.layoutMargins.right) / 20
             )
             // Margins so wide there is no page left would leave nowhere for text.
             let minimum: CGFloat = 72

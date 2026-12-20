@@ -1777,6 +1777,17 @@ public struct PageSetup: Equatable, Sendable {
     public var height = 16838
     public var marginTop = 1440
     public var marginBottom = 1440
+    public var gutter = 0
+    public var gutterAtTop = false
+    public var rightGutter = false
+
+    public var layoutMargins: (top: Double, left: Double, right: Double) {
+        let extra = Double(gutter)
+        return (Double(marginTop) + (gutterAtTop ? extra : 0),
+                Double(marginLeft) + (!gutterAtTop && !rightGutter ? extra : 0),
+                Double(marginRight) + (!gutterAtTop && rightGutter ? extra : 0))
+    }
+
     public var marginLeft = 1440
     public var marginRight = 1440
     public var headerDistance = 708

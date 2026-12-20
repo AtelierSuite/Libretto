@@ -568,8 +568,8 @@ struct WebRenderer {
         return zip(setups, layout.sections).map { setup, section in
             var output: [String: Any] = [
                 "w": Double(setup.width) / 20, "h": Double(setup.height) / 20,
-                "mt": Double(setup.marginTop) / 20, "mb": Double(setup.marginBottom) / 20,
-                "ml": Double(setup.marginLeft) / 20, "mr": Double(setup.marginRight) / 20,
+                "mt": Double(setup.layoutMargins.top) / 20, "mb": Double(setup.marginBottom) / 20,
+                "ml": Double(setup.layoutMargins.left) / 20, "mr": Double(setup.layoutMargins.right) / 20,
                 "hd": Double(section.headerDistance), "fd": Double(section.footerDistance),
                 "start": setup.start.rawValue, "cols": setup.columns,
                 "title": section.titlePage,
