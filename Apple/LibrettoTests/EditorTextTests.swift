@@ -26,6 +26,45 @@ struct EditorTextTests {
         #expect(!read.needsRender)
     }
 
+    @Test("Two lines in one group by ID and preserve both run styles through edits")
+    @MainActor func combinedRuns() throws {
+        let body = """
+            <w:p><w:r><w:t>Visit</w:t></w:r>
+            <w:r><w:rPr><w:sz w:val="48"/><w:color w:val="CC0000"/>
+            <w:eastAsianLayout w:id="3" w:combine="1" w:combineBrackets="round"/></w:rPr><w:t>東京</w:t></w:r>
+            <w:r><w:rPr><w:sz w:val="48"/><w:color w:val="0000CC"/>
+            <w:eastAsianLayout w:id="3" w:combine="on" w:combineBrackets="round"/></w:rPr><w:t>大阪</w:t></w:r>
+            <w:r><w:rPr><w:sz w:val="48"/><w:eastAsianLayout w:id="4" w:combine="true"/></w:rPr><w:t>𠮷野家</w:t></w:r>
+            <w:r><w:rPr><w:eastAsianLayout w:id="5" w:combine="0"/></w:rPr><w:t>today</w:t></w:r></w:p>
+            """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let runs = try #require(document.allParagraphs.first?.inlines)
+        try #require(runs.count == 4)
+        #expect(runs[1].combinedBrackets == "()")
+        #expect(runs[1].combinedRows?.map { $0.map(\.text).joined() } == ["東京", "大阪"])
+        #expect(runs[2].combinedRows?.map { $0.map(\.text).joined() } == ["𠮷野", "家"])
+        #expect(runs[3].combinedRows == nil)
+        let rendered = render(document)
+        #expect(read(rendered).blocks == document.body)
+        let image = try #require((rendered.string.attribute(.attachment, at: 5, effectiveRange: nil) as? NSTextAttachment)?.image?.cgImage)
+        let pixels = PageSnapshots.pixels(image)
+        var red = [Int](), blue = [Int]()
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let y = i / 4 / image.width
+            let difference = Int(pixels[i]) - Int(pixels[i + 2])
+            if difference > 80 && y < image.height / 2 { red.append(y) }
+            if difference < -80 { blue.append(y) }
+        }
+        #expect(red.count > 10 && blue.count > 10)
+        #expect((red.max() ?? image.height) < (blue.min() ?? 0))
+        rendered.string.replaceCharacters(in: NSRange(location: 0, length: 5), with: "See")
+        document.body = read(rendered).blocks
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let after = try #require(saved.allParagraphs.first)
+        #expect(after.inlines.map(\.plainText).joined() == "See東京大阪𠮷野家today")
+        #expect(after.inlines[1].combinedRows == runs[1].combinedRows)
+    }
+
     @Test("Emphasis marks print on the intended side of the text without adding characters")
     @MainActor func emphasis() throws {
         for mark in ["dot", "circle", "comma", "underDot", "none"] {
