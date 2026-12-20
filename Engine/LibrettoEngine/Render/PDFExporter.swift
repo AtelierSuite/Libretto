@@ -83,7 +83,7 @@ public final class PrintedPages {
         headers.draw(texts, page: page, of: count, shape: shape)
         if let notes = layoutManager.notesByPage[page], let height = layoutManager.noteHeights[page] {
             PageLayoutManager.drawNotes(notes, in: CGRect(
-                x: shape.margins.left, y: shape.margins.top + shape.contentHeight - height,
+                x: shape.margins.left, y: layoutManager.noteTops[page] ?? (shape.margins.top + shape.contentHeight - height),
                 width: shape.contentWidth, height: height
             ), color: .black)
         }

@@ -291,7 +291,8 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
 
     /// Notes to set at the foot of the page their reference falls on: where
     /// the reference is in the text, and the note as it is drawn.
-    public var footnotes: [(location: Int, text: NSAttributedString)] = []
+    public var footnotes: [(location: Int, text: NSAttributedString, beneath: Bool)] = []
+    public private(set) var noteTops: [Int: CGFloat] = [:]
     /// What each page keeps clear at its foot for its notes, and the notes.
     public private(set) var noteHeights: [Int: CGFloat] = [:]
     public private(set) var notesByPage: [Int: [NSAttributedString]] = [:]
@@ -351,7 +352,28 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 }
             }
         }
+        positionNotes()
         return pages
+    }
+
+    private func positionNotes() {
+        noteTops.removeAll(keepingCapacity: true)
+        guard footnotes.contains(where: { $0.beneath }), let storage = textStorage else { return }
+        var beneath: [Int: Bool] = [:]
+        for note in footnotes where note.location < storage.length {
+            let glyph = glyphIndexForCharacter(at: note.location)
+            guard glyph < numberOfGlyphs else { continue }
+            let page = geometry.page(containing: lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + 0.5)
+            beneath[page] = (beneath[page] ?? true) && note.beneath
+        }
+        enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: numberOfGlyphs)) { rect, used, _, _, _ in
+            let page = self.geometry.page(containing: rect.minY + 0.5)
+            guard beneath[page] == true, let height = self.noteHeights[page] else { return }
+            let shape = self.geometry.shape(page)
+            let bottom = used.maxY - self.geometry.textTop(page)
+            let top = shape.margins.top + min(bottom, shape.contentHeight - height)
+            self.noteTops[page] = max(self.noteTops[page] ?? 0, top)
+        }
     }
 
     private var verticalSpacing: [Int: CGFloat] = [:]
@@ -677,7 +699,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             let glyph = glyphIndexForCharacter(at: note.location)
             guard glyph < numberOfGlyphs else { continue }
             let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            byPage[geometry.page(containing: line.midY), default: []].append(note.text)
+            byPage[geometry.page(containing: line.minY + 0.5), default: []].append(note.text)
         }
         let heights = Dictionary(uniqueKeysWithValues: byPage.map { page, texts in
             let shape = geometry.shape(page)

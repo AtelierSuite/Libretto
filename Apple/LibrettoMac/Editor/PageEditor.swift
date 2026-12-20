@@ -119,7 +119,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
                 document: document, layout: layoutManager, pages: pageCount
             ),
             context: context,
-            notes: PageNotes(byPage: layoutManager.notesByPage, heights: layoutManager.noteHeights),
+            notes: PageNotes(byPage: layoutManager.notesByPage, heights: layoutManager.noteHeights, tops: layoutManager.noteTops),
             floats: layoutManager.floatsByPage, lineNumbers: layoutManager.lineNumberMarks()
         )
     }

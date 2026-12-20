@@ -825,7 +825,8 @@ public enum PropertyReader: Sendable {
         for kind in NoteKind.allCases {
             guard let properties = element?.firstChild(named: kind.rawValue + "Pr") else { continue }
             let start = properties.firstChild(named: "numStart")?.attribute("val").flatMap(UInt16.init)
-            result[kind] = NoteSettings(start: start.map(Int.init),
+            result[kind] = NoteSettings(position: properties.firstChild(named: "pos")?.attribute("val"),
+                                        start: start.map(Int.init),
                                         restart: properties.firstChild(named: "numRestart")?.attribute("val"),
                                         format: properties.firstChild(named: "numFmt")?.attribute("val"))
         }

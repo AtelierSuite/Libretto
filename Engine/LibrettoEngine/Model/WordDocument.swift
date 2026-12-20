@@ -2174,6 +2174,7 @@ public struct HeaderFooterText: Equatable, Sendable {
 // MARK: - Notes
 
 public struct NoteSettings: Equatable, Sendable {
+    public var position: String?
     public var start: Int?
     public var restart: String?
     public var format: String?

@@ -134,6 +134,26 @@ struct NoteTests {
 }
 
 extension NoteTests {
+    @Test func sectionNotePositions() throws {
+        let body = """
+            <w:p><w:r><w:t>First</w:t><w:footnoteReference w:id="1"/><w:endnoteReference w:id="2"/></w:r></w:p>
+            <w:p><w:pPr><w:sectPr><w:endnotePr><w:pos w:val="sectEnd"/></w:endnotePr></w:sectPr></w:pPr><w:r><w:t>Last</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Next</w:t><w:endnoteReference w:id="3"/></w:r></w:p>
+            """
+        let settings = #"<w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr>"#
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body, settings: settings))
+        document.notes = [Note(kind: .footnote, id: "1", text: "Below"), Note(kind: .endnote, id: "2", text: "Section"),
+                          Note(kind: .endnote, id: "3", text: "Document")]
+        let controller = DocumentTextController(document: document, scheme: .light)
+        let layout = controller.layoutManager
+        #expect(layout.notesByPage[0]?.count == 2)
+        #expect(layout.notesByPage[0]?.last?.string.hasSuffix("Section") == true)
+        #expect(layout.notesByPage[1]?.last?.string.hasSuffix("Document") == true)
+        let top = try #require(layout.noteTops[0])
+        #expect(top > layout.geometry.shape(0).margins.top)
+        #expect(top < layout.geometry.shape(0).margins.top + 100)
+    }
+
     @Test func restartOnEachPage() throws {
         let body = """
             <w:p><w:r><w:t>First</w:t><w:footnoteReference w:id="1"/></w:r></w:p>

@@ -15,8 +15,8 @@ public enum NoteLayout: Sendable {
         let series = NoteNumbering.pageSeries(in: document)
         var count = estimate
         for pass in 0...3 {
-            manager.footnotes = notes(in: storage, document: document, context: context)
             manager.sections = SectionLayout.spans(in: storage, final: document.pageSetup)
+            manager.footnotes = notes(in: storage, document: document, context: context, sections: manager.sections)
             count = manager.layOutPages(in: container, startingWith: count)
             guard pass < 3, !series.group.isEmpty else { break }
             var pages: [String: Int] = [:]
@@ -27,11 +27,11 @@ public enum NoteLayout: Sendable {
                 let glyph = manager.glyphIndexForCharacter(at: range.location)
                 guard glyph < manager.numberOfGlyphs else { return }
                 let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-                pages[key] = manager.geometry.page(containing: line.midY)
+                pages[key] = manager.geometry.page(containing: line.minY + 0.5)
                 locations.append((range, box, key))
             }
             let numbers = NoteNumbering.numbers(in: document, pages: pages)
-            guard numbers != context.noteNumbers else { break }
+            guard numbers != context.noteNumbers || locations.contains(where: { numbers[$0.2] != nil && numbers[$0.2] != $0.1.display }) else { break }
             context.noteNumbers = numbers
             storage.beginEditing()
             for (range, box, key) in locations.reversed() {
@@ -46,26 +46,33 @@ public enum NoteLayout: Sendable {
     }
 
     public static func notes(
-        in text: NSAttributedString, document: WordDocument, context: RenderContext
-    ) -> [(location: Int, text: NSAttributedString)] {
+        in text: NSAttributedString, document: WordDocument, context: RenderContext,
+        sections: [PageLayoutManager.SectionSpan]? = nil
+    ) -> [(location: Int, text: NSAttributedString, beneath: Bool)] {
         guard !document.notes.isEmpty else { return [] }
         let notes = Dictionary(document.notes.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        var footnotes: [(location: Int, text: NSAttributedString)] = []
-        var endnotes: [NSAttributedString] = []
+        let spans = sections ?? SectionLayout.spans(in: text, final: document.pageSetup)
+        var section = 0
+        var footnotes: [(location: Int, text: NSAttributedString, beneath: Bool)] = []
+        var endnotes: [(location: Int, text: NSAttributedString, beneath: Bool)] = []
         var seen: Set<String> = []
         text.enumerateAttribute(.librettoToken, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let box = value as? InlineBox, case .note(let reference) = box.inline.content else { return }
             let key = "\(reference.kind.rawValue):\(reference.id)"
             guard seen.insert(key).inserted, let note = notes[key] else { return }
             let drawn = attributed(note, number: context.noteNumbers[key] ?? "", context: context)
+            while section < spans.count && spans[section].end < range.location { section += 1 }
+            let span = section < spans.count ? spans[section] : nil
+            let position = span?.setup.noteSettings[reference.kind]?.position ?? document.noteSettings[reference.kind]?.position
             if reference.kind == .footnote {
-                footnotes.append((range.location, drawn))
+                footnotes.append((range.location, drawn, position == "beneathText"))
             } else {
-                endnotes.append(drawn)
+                let last = max(0, text.length - 1)
+                let end = position == "sectEnd" ? min(span?.end ?? last, last) : last
+                endnotes.append((end, drawn, position == "sectEnd" || position == "docEnd"))
             }
         }
-        // Endnotes end the document, on its last page.
-        return footnotes + endnotes.map { (max(0, text.length - 1), $0) }
+        return footnotes + endnotes
     }
 
     /// A note as drawn: its number raised, then its text, formatted as it is in the document.
