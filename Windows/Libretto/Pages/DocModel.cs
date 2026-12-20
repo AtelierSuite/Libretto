@@ -437,6 +437,50 @@ public sealed class Shape
     }
 }
 
+public sealed record CombinedText(string Brackets, CombinedText.Piece[][] Rows)
+{
+    public readonly record struct Piece(string Text, int Style);
+    public readonly record struct Part(Piece Piece, float X, float Y, float Scale);
+
+    public static CombinedText Parse(JsonElement run) => new(run.GetProperty("brackets").GetString() ?? "",
+        run.GetProperty("rows").EnumerateArray().Select(row => row.EnumerateArray().Select(piece =>
+            new Piece(piece.GetProperty("t").GetString() ?? "", piece.GetProperty("s").GetInt32())).ToArray()).ToArray());
+
+    internal (Part[] Parts, float Width, float Height, float Baseline) Layout(int style, Func<Piece, float, (float Width, float Height, float Baseline)> measure)
+    {
+        var rows = Rows.Select(row => row.Select(piece => (Piece: piece, Size: measure(piece, 0.5f))).ToArray()).ToArray();
+        var width = rows.Max(row => row.Sum(p => p.Size.Width));
+        var height = rows.Sum(row => row.Max(p => p.Size.Height));
+        var left = new Piece(Brackets.Length == 2 ? Brackets[..1] : " ", style);
+        var full = measure(left, 1);
+        var leftWidth = Brackets.Length == 2 ? full.Width : 0;
+        var total = Math.Max(height, full.Height);
+        var parts = new List<Part>();
+        var y = (total - height) / 2;
+        foreach (var row in rows)
+        {
+            var x = leftWidth + (width - row.Sum(p => p.Size.Width)) / 2;
+            var baseline = row.Max(p => p.Size.Baseline);
+            foreach (var part in row)
+            {
+                parts.Add(new(part.Piece, x, y + baseline - part.Size.Baseline, 0.5f));
+                x += part.Size.Width;
+            }
+            y += row.Max(p => p.Size.Height);
+        }
+        var bracketY = (total - full.Height) / 2;
+        width += leftWidth;
+        if (Brackets.Length == 2)
+        {
+            parts.Add(new(left, 0, bracketY, 1));
+            var right = new Piece(Brackets[1..], style);
+            parts.Add(new(right, width, bracketY, 1));
+            width += measure(right, 1).Width;
+        }
+        return (parts.ToArray(), width, total, bracketY + full.Baseline);
+    }
+}
+
 public sealed record Ruby(string Text, int Style, string Alignment, float Raise)
 {
     public (float Width, float BaseX, float BaseY, float GuideX) Position(
@@ -466,6 +510,7 @@ public sealed class Run
     public string? TokenText, NoteGroup, NoteKey;
     public JsonElement? Equation;
     public Ruby? Guide;
+    public CombinedText? Combined;
     /// Typed by the input method and not yet settled.
     public bool Composing;
 
@@ -475,7 +520,7 @@ public sealed class Run
     {
         Reference = Reference, Markers = null, Style = Style, Kind = Kind, Text = Text, Patch = (JsonObject?)Patch?.DeepClone(),
         Link = Link, Revision = Revision, RevisionAuthor = RevisionAuthor, Track = Track, LinkChanged = LinkChanged, Picture = Picture,
-        TokenText = TokenText, Equation = Equation, Guide = Guide, NoteGroup = NoteGroup, NoteKey = NoteKey,
+        TokenText = TokenText, Equation = Equation, Guide = Guide, Combined = Combined, NoteGroup = NoteGroup, NoteKey = NoteKey,
     };
 
     public JsonObject Json()
@@ -1127,6 +1172,7 @@ public sealed class DocModel
             {
                 run.TokenText = run.Text;
                 if (r.TryGetProperty("math", out var math)) run.Equation = math.Clone();
+                if (r.TryGetProperty("rows", out _)) run.Combined = CombinedText.Parse(r);
                 if (r.TryGetProperty("ruby", out var ruby))
                     run.Guide = new Ruby(ruby.GetProperty("t").GetString() ?? "", ruby.GetProperty("s").GetInt32(),
                         ruby.GetProperty("align").GetString() ?? "center", ruby.TryGetProperty("raise", out var raise) ? raise.GetSingle() : 0);

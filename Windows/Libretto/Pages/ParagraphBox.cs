@@ -34,6 +34,7 @@ sealed class Span
     public float? WidthFactor;
     public InlineBox? Box;
     public EquationBox? Equation;
+    public CombinedText.Part[]? Combined;
     public (RunLook Look, float BaseX, float BaseY, float GuideX)? Ruby;
     /// How far inside its box a picture is drawn, when it is drawn past its frame.
     public float PastLeft, PastTop, PastRight, PastBottom;
@@ -128,6 +129,7 @@ public sealed class ParagraphBox
     internal List<Span> Spans = new();
     internal List<Segment> Segments = new();
     readonly DocModel doc;
+    internal RunLook LookAt(int style) => doc.Looks[style];
     readonly ICanvasResourceCreator device;
     Band[] bands = [];
     RunLook first = null!;
@@ -212,11 +214,24 @@ public sealed class ParagraphBox
             span.Shift -= (float)runLook.Position * PX;
             if (runLook.Emphasis == "underDot") emphasisBelow = Math.Max(emphasisBelow, span.Size * 0.34f);
             else if (runLook.Emphasis != null) emphasisAbove = Math.Max(emphasisAbove, span.Size * 0.34f);
+            if (run.Kind == RunKind.Token && run.Combined is { } combined && run.Text == run.TokenText && span.Length > 0)
+            {
+                var block = combined.Layout(run.Style, (piece, scale) =>
+                {
+                    var part = doc.Looks[piece.Style];
+                    using var format = TextPainter.AnnotationFormat(part, (float)part.Size * PX * scale);
+                    using var layout = new CanvasTextLayout(device, piece.Text, format, 0, 0);
+                    var line = layout.LineMetrics[0];
+                    return ((float)layout.LayoutBoundsIncludingTrailingWhitespace.Width, line.Height, line.Baseline);
+                });
+                span.Combined = block.Parts;
+                span.Box = new InlineBox(block.Width, block.Height, block.Baseline);
+            }
             if (run.Kind == RunKind.Token && run.Guide is { } guide && run.Text == run.TokenText && span.Length > 0)
             {
                 var reading = doc.Looks[Math.Clamp(guide.Style, 0, doc.Looks.Count - 1)];
-                using var baseFormat = TextPainter.RubyFormat(runLook, span.Size);
-                using var guideFormat = TextPainter.RubyFormat(reading, (float)reading.Size * PX);
+                using var baseFormat = TextPainter.AnnotationFormat(runLook, span.Size);
+                using var guideFormat = TextPainter.AnnotationFormat(reading, (float)reading.Size * PX);
                 using var body = new CanvasTextLayout(device, run.Text, baseFormat, 0, 0);
                 using var annotation = new CanvasTextLayout(device, guide.Text, guideFormat, 0, 0);
                 var line = body.LineMetrics[0];
@@ -1076,7 +1091,7 @@ sealed class TextPainter : ICanvasTextRenderer
         }
     }
 
-    internal static CanvasTextFormat RubyFormat(RunLook look, float size) => new()
+    internal static CanvasTextFormat AnnotationFormat(RunLook look, float size) => new()
     {
         FontFamily = look.Family ?? "Segoe UI", FontSize = size, WordWrapping = CanvasWordWrapping.NoWrap,
         FontWeight = new FontWeight { Weight = (ushort)(look.Bold ? 700 : 400) },
@@ -1114,10 +1129,20 @@ sealed class TextPainter : ICanvasTextRenderer
     public void DrawInlineObject(Vector2 point, ICanvasTextInlineObject inlineObject, bool isSideways, bool isRightToLeft, object brush, CanvasGlyphOrientation glyphOrientation)
     {
         var span = box.Spans.FirstOrDefault(candidate => ReferenceEquals(candidate.Box, inlineObject));
+        if (span?.Combined is { } parts)
+        {
+            foreach (var part in parts)
+            {
+                var style = box.LookAt(part.Piece.Style);
+                using var format = AnnotationFormat(style, (float)style.Size * ParagraphBox.PX * part.Scale);
+                session.DrawText(part.Piece.Text, point.X + part.X, point.Y + part.Y, style.Color?.For(Dark) ?? TextColor, format);
+            }
+            return;
+        }
         if (span?.Ruby is { } ruby && span.Run.Guide is { } guide)
         {
-            using var body = RubyFormat(span.Look, span.Size);
-            using var annotation = RubyFormat(ruby.Look, (float)ruby.Look.Size * ParagraphBox.PX);
+            using var body = AnnotationFormat(span.Look, span.Size);
+            using var annotation = AnnotationFormat(ruby.Look, (float)ruby.Look.Size * ParagraphBox.PX);
             session.DrawText(span.Run.Text, point.X + ruby.BaseX, point.Y + ruby.BaseY, span.Look.Color?.For(Dark) ?? TextColor, body);
             session.DrawText(guide.Text, point.X + ruby.GuideX, point.Y, ruby.Look.Color?.For(Dark) ?? TextColor, annotation);
             return;
