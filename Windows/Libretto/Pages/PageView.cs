@@ -424,6 +424,28 @@ public sealed partial class PageView : Grid
         DrawPageBorders(session, page, setup, dark);
         var kind = page.FirstOfSection && setup.TitlePage ? "first" : doc.EvenAndOdd && index % 2 == 1 ? "even" : "default";
         var color = dark ? Color.FromArgb(255, 0xA8, 0xA8, 0xA8) : Color.FromArgb(255, 0x52, 0x52, 0x52);
+        if (page.Notes.Count > 0)
+        {
+            using var format = new CanvasTextFormat { FontSize = 10 * PX, WordWrapping = CanvasWordWrapping.Wrap };
+            var x = page.X + (float)page.LeftMargin * PX;
+            var width = (float)(setup.Width - page.LeftMargin - page.RightMargin) * PX;
+            float y = page.Top + page.Height - (float)setup.Bottom * PX - page.NoteHeight;
+            if (page.Beneath)
+            {
+                float bottom = page.Top + (float)setup.Top * PX;
+                foreach (var p in page.Placements) bottom = Math.Max(bottom, (float)(p.CellBounds?.Bottom ?? p.Bottom));
+                foreach (var item in page.Decorations) bottom = Math.Max(bottom, (float)item.Rect.Bottom);
+                y = Math.Min(bottom, y);
+            }
+            y += 6 * PX;
+            if (page.RuleWidth > 0) session.DrawLine(x, y, x + page.RuleWidth, y, color, 0.5f * PX);
+            y += 6 * PX;
+            foreach (var note in page.Notes)
+            {
+                session.DrawText(note.Text, new Rect(x, y, width, note.Height), color, format);
+                y += note.Height;
+            }
+        }
         if (page.LineNumbers.Count > 0)
         {
             using var numbers = new CanvasTextFormat

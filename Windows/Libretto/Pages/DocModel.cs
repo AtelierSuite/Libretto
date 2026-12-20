@@ -332,7 +332,7 @@ public sealed class Run
     public bool LinkChanged;
     public Picture? Picture;
     /// The token's text as the engine drew it, by which it knows it untouched.
-    public string? TokenText, NoteGroup;
+    public string? TokenText, NoteGroup, NoteKey;
     /// Typed by the input method and not yet settled.
     public bool Composing;
 
@@ -342,7 +342,7 @@ public sealed class Run
     {
         Reference = Reference, Markers = null, Style = Style, Kind = Kind, Text = Text, Patch = (JsonObject?)Patch?.DeepClone(),
         Link = Link, Revision = Revision, RevisionAuthor = RevisionAuthor, Track = Track, LinkChanged = LinkChanged, Picture = Picture,
-        TokenText = TokenText, NoteGroup = NoteGroup,
+        TokenText = TokenText, NoteGroup = NoteGroup, NoteKey = NoteKey,
     };
 
     public JsonObject Json()
@@ -661,7 +661,7 @@ public sealed class Section
     public double Width = 612, Height = 792, Top = 72, Bottom = 72, Left = 72, Right = 72, HeaderDistance = 36, FooterDistance = 36;
     public string Start = "nextPage";
     public bool TitlePage, MirrorMargins;
-    public string? VerticalAlignment;
+    public string? VerticalAlignment, FootnotePosition, EndnotePosition;
     public string? NumberFormat;
     public int? NumberStart;
     public sealed record LineNumbers(long Start, long Step, float Distance, string Restart);
@@ -682,6 +682,8 @@ public sealed class Section
             Top = e.GetProperty("mt").GetDouble(), Bottom = e.GetProperty("mb").GetDouble(),
             Left = e.GetProperty("ml").GetDouble(), Right = e.GetProperty("mr").GetDouble(),
             HeaderDistance = e.GetProperty("hd").GetDouble(), FooterDistance = e.GetProperty("fd").GetDouble(),
+            FootnotePosition = e.TryGetProperty("footnotePosition", out var fp) ? fp.GetString() : null,
+            EndnotePosition = e.TryGetProperty("endnotePosition", out var ep) ? ep.GetString() : null,
             Start = e.GetProperty("start").GetString() ?? "nextPage",
             VerticalAlignment = e.TryGetProperty("va", out var alignment) ? alignment.GetString() : null,
             MirrorMargins = e.TryGetProperty("mirror", out var mirror) && mirror.GetBoolean(),
@@ -727,6 +729,8 @@ public sealed class DocModel
 {
     public List<Block> Blocks = new();
     public List<RunLook> Looks = new();
+    public Dictionary<string, string> Notes = new();
+    public Dictionary<string, (bool Rule, string Text)> NoteSeparators = new();
     public Dictionary<string, string[]> NoteSeries = new();
     public List<Section> Sections = new();
     public bool EvenAndOdd;
@@ -739,6 +743,11 @@ public sealed class DocModel
     public static DocModel Parse(JsonElement e)
     {
         var doc = new DocModel();
+        if (e.TryGetProperty("notes", out var notes))
+            foreach (var note in notes.EnumerateObject()) doc.Notes[note.Name] = note.Value.GetString() ?? "";
+        if (e.TryGetProperty("noteSeparators", out var separators))
+            foreach (var item in separators.EnumerateObject())
+                doc.NoteSeparators[item.Name] = (item.Value.GetProperty("rule").GetBoolean(), item.Value.GetProperty("text").GetString() ?? "");
         if (e.TryGetProperty("noteSeries", out var series))
             foreach (var group in series.EnumerateObject())
                 doc.NoteSeries[group.Name] = group.Value.EnumerateArray().Select(label => label.GetString() ?? "").ToArray();
@@ -846,6 +855,7 @@ public sealed class DocModel
             if (run.Kind == RunKind.Token)
             {
                 run.TokenText = run.Text;
+                if (r.TryGetProperty("noteKey", out var key)) run.NoteKey = key.GetString();
                 if (r.TryGetProperty("group", out var group)) run.NoteGroup = group.GetString();
             }
             if (run.Kind == RunKind.Image)

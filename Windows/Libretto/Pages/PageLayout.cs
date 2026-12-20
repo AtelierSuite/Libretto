@@ -1,5 +1,6 @@
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Text;
 using Windows.Foundation;
 
 namespace Libretto.Pages;
@@ -11,6 +12,9 @@ public sealed class PageInfo
     public bool FirstOfSection;
     public double LeftMargin, RightMargin;
     internal readonly List<(long Number, float Y, float Height, float Distance)> LineNumbers = new();
+    internal readonly List<(string Text, float Height)> Notes = new();
+    internal float NoteHeight, RuleWidth;
+    internal bool Beneath = true, HasNoteText;
     internal readonly List<Placement> Placements = new();
     internal readonly List<Decoration> Decorations = new();
     internal readonly List<FloatPlacement> Floats = new();
@@ -75,6 +79,8 @@ sealed class PageLayout
     readonly List<(Rect Rect, bool Across)> exclusions = new();
     int section, numberedSection = -1, numberedPage = -1;
     long nextLine;
+    readonly Dictionary<int, float> noteReserves = new();
+    readonly Dictionary<int, int> sectionEnds = new();
 
     public PageLayout(DocModel doc, ICanvasResourceCreator device, float codeWidth)
     {
@@ -83,9 +89,12 @@ sealed class PageLayout
         if (doc.IsCode) LayoutCode(codeWidth);
         else
         {
-            LayoutPages();
-            for (int pass = 0; pass < 3 && doc.NoteSeries.Count > 0 && RenumberNotes(); pass++)
+            for (int pass = 0; ; pass++)
             {
+                LayoutPages();
+                var changed = doc.NoteSeries.Count > 0 && RenumberNotes();
+                if (doc.Notes.Count > 0) changed |= PlaceNotes();
+                if (!changed || pass >= 4) break;
                 Pages.Clear();
                 Placed.Clear();
                 section = 0;
@@ -127,6 +136,92 @@ sealed class PageLayout
         return changes.Count > 0;
     }
 
+    bool PlaceNotes()
+    {
+        var pending = new List<(int Page, string Kind, string Text, bool Beneath)>();
+        var seen = new HashSet<string>();
+        for (int index = 0; index < Pages.Count; index++)
+        {
+            var sheet = Pages[index];
+            var setup = SectionAt(sheet.Section);
+            foreach (var placement in sheet.Placements)
+            {
+                int offset = 0;
+                foreach (var run in placement.Box.Paragraph.Runs)
+                {
+                    int start = offset;
+                    offset += run.Length;
+                    if (run.Kind != RunKind.Token || run.NoteKey is not string key || !doc.Notes.TryGetValue(key, out var body)) continue;
+                    int line = placement.Box.LineOf(start);
+                    if (line < placement.FirstLine || line >= placement.FirstLine + placement.LineCount || !seen.Add(key)) continue;
+                    bool end = key.StartsWith("endnote:", StringComparison.Ordinal);
+                    int target = !end ? index : setup.EndnotePosition == "sectEnd"
+                        ? sectionEnds.GetValueOrDefault(sheet.Section, Pages.Count - 1) : Pages.Count - 1;
+                    pending.Add((target, end ? "endnote" : "footnote", run.Text + " " + body, end || setup.FootnotePosition == "beneathText"));
+                }
+            }
+        }
+        using var format = new CanvasTextFormat { FontSize = 10 * PX, WordWrapping = CanvasWordWrapping.Wrap };
+        bool changed = false;
+        int current = 0;
+        foreach (var note in pending.OrderBy(n => n.Page).ThenBy(n => n.Kind == "endnote"))
+        {
+            current = Math.Max(current, note.Page);
+            int offset = 0;
+            while (offset < note.Text.Length)
+            {
+                if (current >= Pages.Count)
+                {
+                    NewPage();
+                    page.Number = Pages[^2].Number + 1;
+                    Height = page.Top + page.Height + Gap;
+                }
+                var sheet = Pages[current];
+                var setup = SectionAt(sheet.Section);
+                float width = Math.Max(48, (float)(setup.Width - setup.Left - setup.Right) * PX);
+                float limit = (float)(setup.Height - setup.Top - setup.Bottom) * PX * 0.6f;
+                if (sheet.NoteHeight == 0)
+                {
+                    bool continued = current > note.Page;
+                    string key = note.Kind + (continued ? "Continued" : "");
+                    var separator = doc.NoteSeparators.GetValueOrDefault(key, (Rule: true, Text: ""));
+                    if (separator.Rule) sheet.RuleWidth = continued ? width : width / 3;
+                    sheet.NoteHeight = 12 * PX;
+                    if (separator.Text.Length > 0)
+                    {
+                        using var label = new CanvasTextLayout(device, separator.Text, format, width, 0);
+                        float space = label.LineMetrics.Sum(m => m.Height);
+                        sheet.Notes.Add((separator.Text, space));
+                        sheet.NoteHeight += space;
+                    }
+                }
+                using var layout = new CanvasTextLayout(device, note.Text[offset..], format, width, 0);
+                int length = 0;
+                float height = 0;
+                foreach (var metric in layout.LineMetrics)
+                {
+                    if (height + sheet.NoteHeight + metric.Height > limit && (length > 0 || sheet.HasNoteText)) break;
+                    length += metric.CharacterCount;
+                    height += metric.Height;
+                }
+                if (length == 0 && height == 0 && sheet.HasNoteText) { current++; continue; }
+                if (length == 0) length = note.Text.Length - offset;
+                sheet.Notes.Add((note.Text.Substring(offset, length), height));
+                sheet.HasNoteText = true;
+                sheet.NoteHeight += height;
+                sheet.Beneath &= note.Beneath;
+                if (sheet.NoteHeight > noteReserves.GetValueOrDefault(current))
+                {
+                    noteReserves[current] = sheet.NoteHeight;
+                    changed = true;
+                }
+                offset += length;
+                if (offset < note.Text.Length) current++;
+            }
+        }
+        return changed;
+    }
+
     Section SectionAt(int index) => doc.Sections.Count == 0 ? new Section() : doc.Sections[Math.Min(index, doc.Sections.Count - 1)];
 
     void NewPage()
@@ -144,7 +239,7 @@ sealed class PageLayout
         page.X = (Width - page.Width) / 2;
         Pages.Add(page);
         areaTop = top + (float)setup.Top * PX;
-        areaBottom = top + (float)(setup.Height - setup.Bottom) * PX;
+        areaBottom = top + (float)(setup.Height - setup.Bottom) * PX - noteReserves.GetValueOrDefault(Pages.Count - 1);
         areaX = page.X + (float)page.LeftMargin * PX;
         areaWidth = Math.Max(48, (float)(setup.Width - setup.Left - setup.Right) * PX);
         cursor = areaTop;
@@ -174,6 +269,7 @@ sealed class PageLayout
                     Flow(box);
                     if (paragraph.SectionBreak != null)
                     {
+                        sectionEnds[section] = Pages.Count - 1;
                         section++;
                         if (SectionAt(section).Start != "continuous" && !isLast) NewPage();
                     }
@@ -196,19 +292,19 @@ sealed class PageLayout
         for (var index = 0; index < Pages.Count; index++)
         {
             var setup = SectionAt(Pages[index].Section);
-            if (setup.VerticalAlignment != null) AlignPage(Pages[index], setup);
+            if (setup.VerticalAlignment != null) AlignPage(Pages[index], setup, noteReserves.GetValueOrDefault(index));
             var start = setup.NumberStart;
             counted = Pages[index].FirstOfSection && start != null ? start.Value : counted + 1;
             Pages[index].Number = counted;
         }
     }
 
-    static void AlignPage(PageInfo page, Section setup)
+    static void AlignPage(PageInfo page, Section setup, float reserve)
     {
         if (page.Placements.Count == 0) return;
         var bottom = page.Placements.Max(p => (float)(p.CellBounds?.Bottom ?? p.Bottom));
         foreach (var decoration in page.Decorations) bottom = Math.Max(bottom, (float)decoration.Rect.Bottom);
-        var extra = page.Top + page.Height - (float)setup.Bottom * PX - bottom;
+        var extra = page.Top + page.Height - (float)setup.Bottom * PX - bottom - reserve;
         if (extra <= 0) return;
         var distribute = setup.VerticalAlignment == "both" && page.Decorations.Count == 0
             && page.Placements.All(p => p.Box.Paragraph.Cell == null);
