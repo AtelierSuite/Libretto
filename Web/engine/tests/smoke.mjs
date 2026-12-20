@@ -658,6 +658,22 @@ test("retains both Word picture sources and skips unreadable SVG extensions", ()
   assert.equal(call("media", { id: first.id }).result.mime, "image/png");
 });
 
+test("changes selected row heights and table alignment across a save", () => {
+  const name = "FitCells.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const [first, second, third] = render().blocks[0].rows.map(row => row.c[0].id);
+  call("table", { cell: first, op: "tableRight" });
+  call("table", { cell: second, endCell: third, op: "row24" });
+  call("table", { cell: first, op: "rowMinimum" });
+  call("table", { cell: third, op: "rowAuto" });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const table = render().blocks[0];
+  assert.equal(table.a, "right");
+  assert.equal(table.rows[0].h, 24);
+  assert.equal(table.rows[1].hx, 24);
+  assert.equal(table.rows[2].hx, undefined);
+});
+
 test("formats a reversed range of cells, undoes and saves only the selected rows", () => {
   const name = "FitCells.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

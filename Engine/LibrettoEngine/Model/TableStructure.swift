@@ -232,6 +232,8 @@ extension TableEditing {
         case borderSingle, borderDouble, borderDotted, borderDashed, borderNone
         case margin0, margin3, margin6, margin12
         case wrap, noWrap, fitText
+        case rowAuto, rowMinimum, row24, row36
+        case tableLeft, tableCenter, tableRight
 
         public static var title: String { String(localized: "Cells.Title", bundle: .engine) }
         public static var startLabel: String { String(localized: "Cells.Start", bundle: .engine) }
@@ -249,6 +251,13 @@ extension TableEditing {
             case .borderNone: return String(localized: "Cells.borderNone", bundle: .engine)
             case .wrap: return String(localized: "Cells.wrap", bundle: .engine)
             case .noWrap: return String(localized: "Cells.noWrap", bundle: .engine)
+            case .tableLeft: return String(localized: "Cells.tableLeft", bundle: .engine)
+            case .tableCenter: return String(localized: "Cells.tableCenter", bundle: .engine)
+            case .tableRight: return String(localized: "Cells.tableRight", bundle: .engine)
+            case .rowAuto: return String(localized: "Cells.rowAuto", bundle: .engine)
+            case .rowMinimum: return String(localized: "Cells.rowMinimum", bundle: .engine)
+            case .row24: return String(localized: "Cells.row24", bundle: .engine)
+            case .row36: return String(localized: "Cells.row36", bundle: .engine)
             case .fitText: return String(localized: "Cells.fitText", bundle: .engine)
             case .margin0: return String(localized: "Cells.margin0", bundle: .engine)
             case .margin3: return String(localized: "Cells.margin3", bundle: .engine)
@@ -261,6 +270,40 @@ extension TableEditing {
     public static func format(_ format: CellFormat, in table: inout Table, from start: CellPosition, to end: CellPosition) {
         let columns = min(start.column, end.column)...max(start.column, end.column)
         let rows = min(start.row, end.row)...max(start.row, end.row)
+        switch format {
+        case .tableLeft, .tableCenter, .tableRight:
+            let alignment: ParagraphAlignment = format == .tableLeft ? .leading : format == .tableCenter ? .center : .trailing
+            table.alignment = alignment == .leading ? nil : alignment
+            table.indent = nil
+            table.preservedPropertiesXML = patchTable(table.preservedPropertiesXML) { properties in
+                properties.children(named: "jc").forEach(properties.removeChild)
+                properties.children(named: "tblInd").forEach(properties.removeChild)
+                properties.insertChild(.word("jc", ["val": alignment.rawValue]), at: properties.children.count)
+                if let position = properties.firstChild(named: "tblpPr") {
+                    position.setWordAttribute("tblpX", nil)
+                    position.setWordAttribute("tblpXSpec", alignment.rawValue)
+                }
+            }
+            return
+        case .rowAuto, .rowMinimum, .row24, .row36:
+            for index in table.rows.indices where rows.contains(index) {
+                var row = table.rows[index]
+                row.height = format == .rowAuto ? nil : format == .row36 ? 720 : 480
+                row.isHeightExact = format == .row24 || format == .row36
+                guard let xml = DOCXPatcher.editing(row.preservedPropertiesXML ?? "<w:trPr/>", { properties in
+                    properties.children(named: "trHeight").forEach(properties.removeChild)
+                    if let height = row.height {
+                        let attributes = ["val": String(height), "hRule": row.isHeightExact ? "exact" : "atLeast"]
+                        properties.insertChild(.word("trHeight", attributes), at: properties.children.count)
+                    }
+                    properties.sortChildren(by: rowPropertyOrder)
+                }) else { continue }
+                row.preservedPropertiesXML = xml == "<w:trPr/>" ? nil : xml
+                table.rows[index] = row
+            }
+            return
+        default: break
+        }
         for row in table.rows.indices where rows.contains(row) {
             let starts = gridStarts(of: table.rows[row])
             for i in starts.indices {
@@ -293,6 +336,7 @@ extension TableEditing {
                 properties.insertChild(child, at: properties.children.count)
             }
             switch format {
+            case .tableLeft, .tableCenter, .tableRight, .rowAuto, .rowMinimum, .row24, .row36: return
             case .alignTop, .alignCenter, .alignBottom:
                 let alignment: TableCell.VerticalAlignment = format == .alignTop ? .top : format == .alignCenter ? .center : .bottom
                 replace("vAlign", .word("vAlign", ["val": alignment.rawValue]))

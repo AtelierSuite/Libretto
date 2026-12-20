@@ -541,7 +541,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         const holder = row.hx ? document.createElement("div") : td;
         if (row.hx) {
           holder.className = "pages__cell-exact";
-          holder.style.height = `${row.hx}pt`;
+          const verticalPadding = (cell.pad?.[0] ?? 0) + (cell.pad?.[2] ?? 0);
+          const edges = ((cell.bd?.t?.w ?? 0) + (cell.bd?.b?.w ?? 0)) / 2;
+          holder.style.height = `${Math.max(0, row.hx - verticalPadding - edges)}pt`;
+          if (cell.va === "center") holder.style.justifyContent = "safe center";
+          if (cell.va === "bottom") holder.style.justifyContent = "safe flex-end";
           td.append(holder);
         }
         for (const inner of cell.b) holder.append(this.block(inner));

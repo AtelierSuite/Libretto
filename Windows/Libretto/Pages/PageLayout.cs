@@ -630,7 +630,7 @@ sealed class PageLayout
             }
             if (row.Height is { } minimum) height = Math.Max(height, (float)minimum * PX);
             if (row.ExactHeight is { } exact) height = (float)exact * PX;
-            shape.RowHeights[rowIndex] = Math.Max(height, 14 * PX) + (rowIndex == table.Rows.Count - 1 ? PX : 0);
+            shape.RowHeights[rowIndex] = Math.Max(height, row.ExactHeight == null ? 14 * PX : 1) + (rowIndex == table.Rows.Count - 1 ? PX : 0);
         }
         return shape;
     }
@@ -750,11 +750,12 @@ sealed class PageLayout
                 var lineWidth = shape.LineWidths.GetValueOrDefault(cell, inner);
                 var start = page.Placements.Count;
                 PlaceBlocks(cell.Blocks, origin, y + pad[0] * PX + shift, lineWidth);
-                if (lineWidth > inner)
+                if (lineWidth > inner || row.ExactHeight != null)
                 {
                     var scale = cell.FitText ? inner / lineWidth : 1;
                     for (var i = start; i < page.Placements.Count; i++)
                     {
+                        if (page.Placements[i].CellBounds != null) continue;
                         page.Placements[i].CellBounds = new Rect(origin, y, inner, height);
                         page.Placements[i].Rotation = Matrix3x2.CreateScale(scale, 1, new Vector2(origin, y));
                     }

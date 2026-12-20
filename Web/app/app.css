@@ -412,7 +412,13 @@ body {
 }
 
 .pages__cell-exact {
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
+}
+
+.pages__cell-exact > * {
+  flex-shrink: 0;
 }
 
 .pages__table--bordered td {

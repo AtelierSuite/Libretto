@@ -6,6 +6,30 @@ import Testing
 
 @Suite("Table styles")
 struct TableStyleTests {
+    @Test func rowAndTableFormatting() throws {
+        let row = "<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:p/></w:tc></w:tr>"
+        let body = """
+        <w:tbl><w:tblPr><w:tblpPr w:tblpX="600" w:tblpY="240"/><w:tblInd w:w="120" w:type="dxa"/></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid>\(row)\(row)\(row)</w:tbl>
+        """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        guard case .table(var table)? = document.body.first else { Issue.record("Missing table"); return }
+        let first = CellPosition(row: 0, column: 0), second = CellPosition(row: 1, column: 0)
+        TableEditing.format(.tableCenter, in: &table, from: first, to: first)
+        TableEditing.format(.row36, in: &table, from: second, to: first)
+        TableEditing.format(.rowMinimum, in: &table, from: second, to: second)
+        document.body[0] = .table(table)
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        guard case .table(let saved)? = reopened.body.first else { Issue.record("Missing saved table"); return }
+        #expect(saved.alignment == .center)
+        #expect(saved.indent == nil)
+        #expect(saved.preservedPropertiesXML?.contains("tblpY=\"240\"") == true)
+        #expect(saved.rows[0].isHeightExact && saved.rows[0].height == 720)
+        #expect(saved.rows[0].preservedPropertiesXML?.contains("cantSplit") == true)
+        #expect(!saved.rows[1].isHeightExact && saved.rows[1].height == 480)
+        #expect(saved.rows[2].height == nil)
+    }
+
     @Test func formatVerticalMerge() {
         func cell() -> TableCell { TableCell(blocks: [.paragraph(Paragraph())]) }
         var table = Table(rows: (0..<4).map { _ in TableRow(cells: [cell(), cell()]) }, gridColumns: [1200, 1200], hasBorders: true)
