@@ -348,8 +348,15 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
     public var alignment: ParagraphAlignment?
     public var list: ListReference?
     /// Twentieths of a point, as OOXML measures them.
-    public var spacingBefore: Int?
-    public var spacingAfter: Int?
+    public var spacingBefore: Int? {
+        didSet { if automaticBefore == true { automaticBefore = nil } }
+    }
+    public var spacingAfter: Int? {
+        didSet { if automaticAfter == true { automaticAfter = nil } }
+    }
+    public var automaticBefore: Bool?
+    public var automaticAfter: Bool?
+    public var suppressAutoHyphens: Bool?
     public var lineSpacing: LineSpacing?
     public var indentLeft: Int?
     public var indentRight: Int?
@@ -405,6 +412,9 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
             rightToLeft: other.rightToLeft ?? rightToLeft,
             snapsToGrid: other.snapsToGrid ?? snapsToGrid
         )
+        result.automaticBefore = other.automaticBefore ?? (other.spacingBefore == nil ? automaticBefore : nil)
+        result.automaticAfter = other.automaticAfter ?? (other.spacingAfter == nil ? automaticAfter : nil)
+        result.suppressAutoHyphens = other.suppressAutoHyphens ?? suppressAutoHyphens
         if let added = other.tabStops {
             var stops = tabStops ?? []
             for stop in added {

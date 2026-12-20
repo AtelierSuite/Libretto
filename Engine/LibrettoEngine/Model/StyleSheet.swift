@@ -3,6 +3,11 @@ import Foundation
 /// The document's style definitions, from `word/styles.xml`.
 public struct StyleSheet: Equatable, Sendable {
     public var styles: [String: Style] = [:]
+    public var fixedAutomaticSpacing = false
+    public var autoHyphenation = false
+    public var hyphenationZone: Int?
+    public var consecutiveHyphenLimit: Int?
+    public var doNotHyphenateCaps = false
     public var defaultParagraphProperties = ParagraphProperties()
     public var defaultRunStyle = RunStyle()
     /// The paragraph style a paragraph with no `w:pStyle` uses, usually "Normal".
@@ -109,7 +114,10 @@ public struct StyleSheet: Equatable, Sendable {
         for style in chain(from: direct.styleID ?? defaultParagraphStyleID) {
             result = result.merged(with: style.paragraphProperties)
         }
-        return result.merged(with: direct)
+        result = result.merged(with: direct)
+        if result.automaticBefore == true { result.spacingBefore = fixedAutomaticSpacing ? 100 : 280 }
+        if result.automaticAfter == true { result.spacingAfter = fixedAutomaticSpacing ? 200 : 280 }
+        return result
     }
 
     /// Character formatting a run ends up with, in the same order Word

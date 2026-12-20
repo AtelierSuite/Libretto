@@ -363,6 +363,17 @@ test("edits custom properties in their related part and refreshes DOCPROPERTY fi
   assert.deepEqual(texts(), ["Café & Tea", "-12", "true"]);
 });
 
+test("resolves automatic paragraph spacing and hyphenation overrides", () => {
+  const name = "Spacing.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const [first, second] = render().blocks;
+  assert.deepEqual([first.s.sb, first.s.sa, second.s.sb], [5, 10, 3]);
+  assert.deepEqual([first.s.hyphens, first.s.hz, first.s.hl, first.s.noCaps], [true, 15, 2, true]);
+  assert.equal(second.s.hyphens, undefined);
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.equal(render().blocks[0].s.sa, 10);
+});
+
 test("anchors bookmarks at selections and carets across edits and reopen", () => {
   const name = "Bookmarks.docx";
   call("new", { name });

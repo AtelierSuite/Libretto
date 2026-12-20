@@ -163,17 +163,19 @@ public enum DOCXPatcher: Sendable {
                     numPr.insertChild(.word("numId", ["val": String(list.numberingID)]), at: 1)
                 }
             }
-            if new.spacingBefore != old.spacingBefore || new.spacingAfter != old.spacingAfter
+            let beforeChanged = new.spacingBefore != old.spacingBefore || new.automaticBefore != old.automaticBefore
+            let afterChanged = new.spacingAfter != old.spacingAfter || new.automaticAfter != old.automaticAfter
+            if beforeChanged || afterChanged
                 || new.lineSpacing != old.lineSpacing {
                 let spacing = child("spacing", of: pPr)
-                if new.spacingBefore != old.spacingBefore {
+                if beforeChanged {
                     spacing.setWordAttribute("before", new.spacingBefore.map(String.init))
-                    spacing.setWordAttribute("beforeAutospacing", nil)
+                    spacing.setWordAttribute("beforeAutospacing", new.automaticBefore.map { $0 ? "1" : "0" })
                     spacing.setWordAttribute("beforeLines", nil)
                 }
-                if new.spacingAfter != old.spacingAfter {
+                if afterChanged {
                     spacing.setWordAttribute("after", new.spacingAfter.map(String.init))
-                    spacing.setWordAttribute("afterAutospacing", nil)
+                    spacing.setWordAttribute("afterAutospacing", new.automaticAfter.map { $0 ? "1" : "0" })
                     spacing.setWordAttribute("afterLines", nil)
                 }
                 if new.lineSpacing != old.lineSpacing {

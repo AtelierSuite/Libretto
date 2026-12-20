@@ -457,6 +457,7 @@ public enum Typography: Sendable {
         let resolved = resolvedParagraph(direct, context: context)
         let indents = self.indents(direct: direct, resolved: resolved, context: context)
         let style = NSMutableParagraphStyle()
+        if context.styles.autoHyphenation && resolved.suppressAutoHyphens != true { style.hyphenationFactor = 1 }
         if resolved.kinsoku == true { style.lineBreakStrategy = .standard }
         if let rtl = resolved.rightToLeft { style.baseWritingDirection = rtl ? .rightToLeft : .leftToRight }
         switch resolved.alignment ?? .leading {

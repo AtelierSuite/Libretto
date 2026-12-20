@@ -157,3 +157,45 @@ struct WordSpacingTests {
         #expect(short.used.height > 10)
     }
 }
+
+extension WordSpacingTests {
+    @Test func automaticSpacingAndHyphenation() throws {
+        let settings = """
+            <w:autoHyphenation/><w:hyphenationZone w:val="300"/><w:consecutiveHyphenLimit w:val="2"/>
+            <w:doNotHyphenateCaps/><w:compat><w:doNotUseHTMLParagraphAutoSpacing/></w:compat>
+            """
+        let body = """
+            <w:p><w:pPr><w:spacing w:before="900" w:beforeLines="200" w:beforeAutospacing="on"
+              w:afterAutospacing="1" w:after="100"/></w:pPr><w:r><w:t>Typesetting</w:t></w:r></w:p>
+            <w:p><w:pPr><w:suppressAutoHyphens/></w:pPr><w:r><w:t>Hyphenation</w:t></w:r></w:p>
+            """
+        var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body, settings: settings))
+        let context = RenderContext(document: doc, scheme: .light, images: ImageStore())
+        let properties = doc.allParagraphs.map(\.properties)
+        let styles = properties.map { Typography.paragraphStyle($0, context: context, isListItem: false) }
+        #expect(styles[0].paragraphSpacingBefore == 5)
+        #expect(styles[0].paragraphSpacing == 10)
+        #expect(styles[0].hyphenationFactor == 1)
+        #expect(styles[1].hyphenationFactor == 0)
+        #expect(doc.styles.hyphenationZone == 300)
+        #expect(doc.styles.consecutiveHyphenLimit == 2)
+        #expect(doc.styles.doNotHyphenateCaps)
+        let manager = PageLayoutManager(geometry: PageGeometry(setup: doc.pageSetup, gap: 20))
+        manager.styles = doc.styles
+        let storage = NSTextStorage(string: "LIBRETTO Typesetting")
+        storage.addLayoutManager(manager)
+        #expect(!manager.layoutManager(manager, shouldBreakLineByHyphenatingBeforeCharacterAt: 3))
+        #expect(manager.layoutManager(manager, shouldBreakLineByHyphenatingBeforeCharacterAt: 12))
+        var sheet = StyleSheet()
+        sheet.defaultParagraphProperties = properties[0]
+        #expect(sheet.resolvedParagraphProperties(ParagraphProperties()).spacingAfter == 280)
+        #expect(sheet.resolvedParagraphProperties(ParagraphProperties(spacingAfter: 30)).spacingAfter == 30)
+        guard case .paragraph(var first) = doc.body[0] else { Issue.record("No paragraph"); return }
+        first.properties.spacingBefore = 900
+        doc.body[0] = .paragraph(first)
+        let reopened = try DOCXReader.document(fromParts: Fixtures.written(doc))
+        let spacing = reopened.styles.resolvedParagraphProperties(reopened.allParagraphs[0].properties)
+        #expect(spacing.spacingBefore == 900)
+        #expect(spacing.spacingAfter == 200)
+    }
+}

@@ -873,6 +873,23 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return glyphRange.length
     }
 
+    public func layoutManager(
+        _ layoutManager: NSLayoutManager, shouldBreakLineByHyphenatingBeforeCharacterAt charIndex: Int
+    ) -> Bool {
+        guard styles.doNotHyphenateCaps, let storage = textStorage, charIndex > 0, charIndex < storage.length else { return true }
+        let string = storage.string as NSString
+        var start = charIndex
+        var end = charIndex
+        while start > 0, let scalar = UnicodeScalar(string.character(at: start - 1)), CharacterSet.letters.contains(scalar) {
+            start -= 1
+        }
+        while end < string.length, let scalar = UnicodeScalar(string.character(at: end)), CharacterSet.letters.contains(scalar) {
+            end += 1
+        }
+        let word = string.substring(with: NSRange(location: start, length: end - start))
+        return word != word.uppercased() || word == word.lowercased()
+    }
+
     // MARK: - Page breaks
 
     public func layoutManager(

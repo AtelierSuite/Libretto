@@ -184,6 +184,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (block.sb) p.dataset.sb = block.sb;
     const s = block.s ?? {};
     const style = p.style;
+    if (s.hyphens) {
+      style.hyphens = "auto";
+      if (s.hz !== undefined) style.setProperty("hyphenate-limit-zone", `${s.hz}pt`);
+      if (s.hl) style.setProperty("hyphenate-limit-lines", String(s.hl));
+    }
     if (s.strict !== undefined) style.lineBreak = s.strict ? "strict" : "loose";
     if (s.rtl) p.dir = "rtl";
     if (s.a) style.textAlign = s.a;
@@ -219,14 +224,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       p.dataset.ls = String(block.ls ?? 0);
     }
     if (block.rev) p.classList.add(block.rev.k === "ins" ? "pages__mark-ins" : "pages__mark-del");
-    for (const run of block.r) p.append(this.run(run));
+    for (const run of block.r) p.append(this.run(run, s.noCaps));
     const last = block.r.at(-1);
     // An empty paragraph, or one ending in a line break, needs a break the caret can stand after.
     if (!block.r.length || last?.k === "br") p.append(placeholder());
     return p;
   }
 
-  run(run) {
+  run(run, noCaps = false) {
     let element;
     switch (run.k) {
       case "tab":
@@ -265,7 +270,16 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         break;
       default:
         element = document.createElement("span");
-        element.textContent = run.t ?? "";
+        if (noCaps && run.t) {
+          for (const part of run.t.split(/(\p{L}[\p{L}\p{M}]*)/u)) {
+            if (part === part.toUpperCase() && part !== part.toLowerCase()) {
+              const word = document.createElement("span");
+              word.style.hyphens = "manual";
+              word.textContent = part;
+              element.append(word);
+            } else if (part) element.append(part);
+          }
+        } else element.textContent = run.t ?? "";
     }
     if (run.k) element.setAttribute(KIND, run.k);
     if (run.r !== undefined) element.dataset.r = String(run.r);

@@ -431,6 +431,12 @@ struct WebRenderer {
         if let right = resolved.indentRight, right != 0 { look[rtl ? "il" : "ir"] = Double(max(0, right)) / 20 }
         if firstLine != 0 { look["fi"] = Double(firstLine) / 20 }
         if isListItem { look["li"] = true }
+        if document.styles.autoHyphenation && resolved.suppressAutoHyphens != true {
+            look["hyphens"] = true
+            if let zone = document.styles.hyphenationZone { look["hz"] = Double(zone) / 20 }
+            if let limit = document.styles.consecutiveHyphenLimit, limit > 0 { look["hl"] = limit }
+            if document.styles.doNotHyphenateCaps { look["noCaps"] = true }
+        }
         look["sb"] = points(resolved.spacingBefore) ?? 0
         look["sa"] = points(resolved.spacingAfter) ?? 0
         if let pitch = document.pageSetup.linePitch, pitch > 0, resolved.snapsToGrid != false, resolved.lineSpacing?.rule != .exact {

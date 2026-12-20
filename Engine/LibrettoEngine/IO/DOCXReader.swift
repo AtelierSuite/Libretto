@@ -27,6 +27,11 @@ public enum DOCXReader: Sendable {
         var styles = part(ofType: OOXML.stylesType).flatMap { try? XMLLite.parse($0) }
             .map { StyleReader.styleSheet(from: $0, linePitch: linePitch) } ?? StyleSheet()
         let settings = part(ofType: OOXML.settingsType).flatMap { try? XMLLite.parse($0) }
+        styles.fixedAutomaticSpacing = PropertyReader.isOn(settings?.firstDescendant(atPath: "compat/doNotUseHTMLParagraphAutoSpacing")) == true
+        styles.autoHyphenation = PropertyReader.isOn(settings?.firstChild(named: "autoHyphenation")) == true
+        styles.doNotHyphenateCaps = PropertyReader.isOn(settings?.firstChild(named: "doNotHyphenateCaps")) == true
+        styles.hyphenationZone = settings?.firstChild(named: "hyphenationZone")?.attribute("val").flatMap(UInt16.init).map(Int.init)
+        styles.consecutiveHyphenLimit = settings?.firstChild(named: "consecutiveHyphenLimit")?.attribute("val").flatMap(UInt16.init).map(Int.init)
         if let theme = part(ofType: OOXML.themeType).flatMap({ try? XMLLite.parse($0) }) {
             StyleReader.readThemeFonts(theme, language: settings?.firstChild(named: "themeFontLang"), into: &styles)
         }
@@ -836,6 +841,8 @@ public enum PropertyReader: Sendable {
         if let spacing = pPr.firstChild(named: "spacing") {
             result.spacingBefore = spacing.attribute("before").flatMap { Int($0) }
             result.spacingAfter = spacing.attribute("after").flatMap { Int($0) }
+            result.automaticBefore = spacing.attribute("beforeAutospacing").map { ["1", "true", "on"].contains($0) }
+            result.automaticAfter = spacing.attribute("afterAutospacing").map { ["1", "true", "on"].contains($0) }
             if let line = spacing.attribute("line").flatMap({ Int($0) }) {
                 let rule = spacing.attribute("lineRule").flatMap(LineSpacing.Rule.init(rawValue:)) ?? .auto
                 result.lineSpacing = LineSpacing(line: line, rule: rule)
@@ -850,6 +857,7 @@ public enum PropertyReader: Sendable {
                 result.indentFirstLine = first
             }
         }
+        result.suppressAutoHyphens = isOn(pPr.firstChild(named: "suppressAutoHyphens"))
         result.pageBreakBefore = isOn(pPr.firstChild(named: "pageBreakBefore"))
         result.outlineLevel = pPr.firstChild(named: "outlineLvl")?.attribute("val").flatMap { Int($0) }
         result.keepNext = isOn(pPr.firstChild(named: "keepNext"))
@@ -906,8 +914,8 @@ public enum PropertyReader: Sendable {
         }
         let spacing = pPr.firstChild(named: "spacing")
         func lines(_ value: Int) -> Int { Int((Double(value) * Double(linePitch ?? 240) / 100).rounded()) }
-        if let before = hundredths(spacing, ["beforeLines"]) { properties.spacingBefore = lines(before) }
-        if let after = hundredths(spacing, ["afterLines"]) { properties.spacingAfter = lines(after) }
+        if properties.automaticBefore != true, let before = hundredths(spacing, ["beforeLines"]) { properties.spacingBefore = lines(before) }
+        if properties.automaticAfter != true, let after = hundredths(spacing, ["afterLines"]) { properties.spacingAfter = lines(after) }
     }
 
     /// A border, unless it says there is none.
