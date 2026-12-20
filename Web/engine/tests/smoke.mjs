@@ -583,6 +583,14 @@ test("preserves positioned table anchors, clearances and overlap settings after 
   assert.deepEqual(saved[3].position, blocks[3].position);
 });
 
+test("applies Word matrix alignment and explicit spacing to the actual column count", () => {
+  const name = "Matrix.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const matrix = render().blocks[0].r[0].math.c[0];
+  assert.equal(matrix.p.baseJc, "top");
+  assert.deepEqual(matrix.grid, { align: ["right", "left"], rowEm: 0, rowPt: 12, colEm: 0, colPt: 18, advance: 60 });
+});
+
 test("retains all 33 Office Math trees when editing alongside an equation", () => {
   const name = "Equations.docx";
   const fixture = new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url);

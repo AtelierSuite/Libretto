@@ -250,6 +250,13 @@ struct WebRenderer {
     private static func math(_ node: LibrettoEngine.XMLElement) -> [String: Any] {
         var output: [String: Any] = ["k": node.name]
         if node.name == "t" { output["t"] = node.text }
+        if node.name == "m" || node.name == "eqArr" {
+            let grid = MathGrid(node)
+            output["grid"] = [
+                "align": grid.alignment, "rowEm": grid.rowGapEm, "rowPt": grid.rowGapPoints,
+                "colEm": grid.columnGapEm, "colPt": grid.columnGapPoints, "advance": grid.minimumAdvance,
+            ] as [String: Any]
+        }
         var properties: [String: String] = [:]
         var children: [[String: Any]] = []
         for child in node.children {

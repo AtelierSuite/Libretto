@@ -35,6 +35,14 @@ void CheckText(string expected)
 }
 
 Call(new { cmd = "init", locale = "en-US" });
+Open("Matrix.docx");
+var equation = Call(new { cmd = "render" }).Result.GetProperty("blocks")[0].GetProperty("r")[0].GetProperty("math");
+var matrix = Libretto.Pages.EquationBox.Layout(equation, 16, 500, 500, (text, size, italic) => (text.Length * 8, 12, 4));
+if (matrix.Above != 12 || matrix.Height != 48 || matrix.Width != 104 ||
+    matrix.Marks.First(m => m.Text == "3").X != 16 || matrix.Marks.First(m => m.Text == "2").X != 80)
+    throw new InvalidDataException("Matrix column alignment, baseline or spacing changed");
+Console.WriteLine("Matrix aligned to the first row with a 60-point column advance");
+
 foreach (bool accept in new[] { true, false })
 {
     const string file = "MultiMove.docx";

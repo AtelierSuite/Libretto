@@ -56,7 +56,7 @@ function arrayCells(entry, display) {
     });
   }
   return cells.map((parts, i) => {
-    const cell = math("mtd", parts);
+    const cell = math("mtd", [row(...parts)]);
     cell.style.textAlign = i % 2 ? "left" : "right";
     return cell;
   });
@@ -116,9 +116,30 @@ function expression(node, display, normal = false) {
     }
     case "limLow":
     case "limUpp": return math(k === "limLow" ? "munder" : "mover", [base(), part("lim")]);
-    case "m": return math("mtable", c.filter(r => r.k === "mr").map(r =>
-      math("mtr", (r.c ?? []).filter(e => e.k === "e").map(e => math("mtd", [expression(e, display)])))));
-    case "eqArr": return math("mtable", c.filter(e => e.k === "e").map(e => math("mtr", arrayCells(e, display))));
+    case "m":
+    case "eqArr": {
+      const rows = k === "m" ? c.filter(r => r.k === "mr").map(r =>
+        (r.c ?? []).filter(e => e.k === "e").map(e => math("mtd", [expression(e, display)])))
+        : c.filter(e => e.k === "e").map(e => arrayCells(e, display));
+      const grid = node.grid;
+      const table = math("mtable", rows.map((cells, i) => {
+        if (grid) cells.forEach((cell, j) => {
+          const right = j < cells.length - 1;
+          if (k === "m") cell.style.textAlign = grid.align[j] ?? "center";
+          cell.style.padding = "0";
+          if (i) cell.style.paddingTop = `calc(${grid.rowEm}em + ${grid.rowPt}pt)`;
+          if (right) cell.style.paddingRight = `calc(${grid.colEm}em + ${grid.colPt}pt)`;
+          if (right && grid.advance) {
+            cell.style.boxSizing = "border-box";
+            cell.style.width = `${grid.advance}pt`;
+          }
+        });
+        return math("mtr", cells);
+      }));
+      if (p.baseJc === "top") table.setAttribute("align", "baseline 1");
+      if (["bot", "bottom"].includes(p.baseJc)) table.setAttribute("align", "baseline -1");
+      return table;
+    }
     case "borderBox": {
       const box = base();
       box.style.border = "1px solid currentColor";
@@ -186,6 +207,21 @@ function displayLine(equation) {
 }
 
 export function alignEquations(flow, zoom) {
+  // Chromium lays out MathML cells at the left edge even with text-align set.
+  const contents = [...flow.querySelectorAll("mtable > mtr > mtd > mrow:only-child")];
+  for (const content of contents) content.style.translate = "";
+  const shifts = contents.map(content => {
+    const cell = content.parentElement;
+    const style = getComputedStyle(cell);
+    const bounds = cell.getBoundingClientRect();
+    const run = content.getBoundingClientRect();
+    const room = (bounds.width - run.width) / zoom - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const offset = style.textAlign === "right" ? room : style.textAlign === "center" ? room / 2 : 0;
+    return (bounds.left - run.left) / zoom + parseFloat(style.paddingLeft) + offset;
+  });
+  contents.forEach((content, i) => {
+    if (Math.abs(shifts[i]) > 0.1) content.style.translate = shifts[i] + "px";
+  });
   for (const group of flow.querySelectorAll(".pages__manual-equation")) {
     const available = group.parentElement.getBoundingClientRect().width / zoom;
     for (const line of group.children) line.style.paddingLeft = "";

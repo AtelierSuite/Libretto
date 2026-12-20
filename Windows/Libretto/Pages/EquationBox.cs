@@ -278,22 +278,40 @@ sealed class EquationBox
                     if (rows.Length == 0) return result;
                     var widths = new float[rows.Max(r => r.Length)];
                     foreach (var r in rows) for (int i = 0; i < r.Length; i++) widths[i] = Math.Max(widths[i], r[i].Width);
-                    float y = 0;
+                    var hasGrid = node.TryGetProperty("grid", out var grid);
+                    float Metric(string key, float fallback = 0) =>
+                        hasGrid && grid.TryGetProperty(key, out var number) ? number.GetSingle() : fallback;
+                    const float px = 96f / 72;
+                    float rowGap = Metric("rowEm", 0.2f) * em + Metric("rowPt") * px;
+                    float columnGap = Metric("colEm", kind == "m" ? 0.6f : 0) * em + Metric("colPt") * px;
+                    float advance = Metric("advance") * px;
+                    var align = hasGrid && grid.TryGetProperty("align", out var a)
+                        ? a.EnumerateArray().Select(entry => entry.GetString()).ToArray() : [];
+                    float y = 0, first = 0, last = 0;
                     foreach (var r in rows.Where(r => r.Length > 0))
                     {
                         y += r.Max(cell => cell.Above);
+                        if (first == 0) first = y;
+                        last = y;
                         float x = 0;
                         for (int i = 0; i < r.Length; i++)
                         {
                             float space = widths[i] - r[i].Width;
-                            float offset = kind == "m" || widths.Length == 1 ? space / 2 : i % 2 == 0 ? space : 0;
+                            float offset = kind == "m" ? align.ElementAtOrDefault(i) switch
+                            {
+                                "left" => 0, "right" => space, _ => space / 2,
+                            } : widths.Length == 1 ? space / 2 : i % 2 == 0 ? space : 0;
                             result.Place(r[i], x + offset, y);
-                            x += widths[i] + (kind == "m" ? em * 0.6f : 0);
+                            x += Math.Max(advance, widths[i] + columnGap);
                         }
-                        y += r.Max(cell => cell.Below) + gap * 2;
+                        y += r.Max(cell => cell.Below) + rowGap;
                     }
                     var centered = new EquationBox();
-                    centered.Place(result, 0, -result.Height / 2 - em * 0.25f);
+                    float baseline = Prop("baseJc") switch
+                    {
+                        "top" => first, "bot" or "bottom" => last, _ => result.Height / 2 + em * 0.25f,
+                    };
+                    centered.Place(result, 0, -baseline);
                     return centered;
                 }
                 case "acc": case "bar": case "groupChr": case "limLow": case "limUpp":

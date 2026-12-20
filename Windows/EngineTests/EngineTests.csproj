@@ -9,5 +9,6 @@
   <ItemGroup>
     <Compile Include="../Libretto/DocumentOutput.cs" />
     <Compile Include="../Libretto/Engine/EngineClient.Native.cs" />
+    <Compile Include="../Libretto/Pages/EquationBox.cs" />
   </ItemGroup>
 </Project>
