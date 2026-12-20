@@ -1388,8 +1388,9 @@ export class DocumentWindow {
         return;
       }
       if (!open) return;
-      await this.flushAutosave();
-      location.reload();
+      await this.flushEdits();
+      if (!(await this.flushAutosave())) return close();
+      if (open) location.reload();
     };
     backdrop.querySelector("[data-cancel]").addEventListener("click", close);
     retry.addEventListener("click", attempt);
@@ -1667,11 +1668,11 @@ export class DocumentWindow {
   }
 
   async flushAutosave() {
-    if (this.autosaveTimer) {
-      clearTimeout(this.autosaveTimer);
-      this.autosaveTimer = null;
-      await this.autosave();
-    }
+    clearTimeout(this.autosaveTimer);
+    this.autosaveTimer = null;
+    await this.draftTask;
+    if (this.hasUnkeptChanges) await this.autosave();
+    return !this.hasUnkeptChanges || window.confirm(t("Web.Error.DiscardDraft"));
   }
 
   /** Every edit typed so far, with the engine. */
@@ -1683,7 +1684,7 @@ export class DocumentWindow {
 
   async newDocument({ text = false } = {}) {
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
     const name = text ? t("Web.Document.UntitledText") : t("Web.Document.Untitled");
     this.pages.dispose();
     await this.engine.call("new", { name });
@@ -1700,12 +1701,12 @@ export class DocumentWindow {
   }
 
   /** @param {{ name: string, bytes: Uint8Array, handle?: FileSystemFileHandle }} file */
-  async openFile(file, { id = null, draftOf = null } = {}) {
+  async openFile(file, { id = null, draftOf = null, draft = false } = {}) {
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
     this.pages.dispose();
     try {
-      await this.engine.call("open", { name: file.name }, file.bytes);
+      await this.engine.call("open", { name: file.name, draft }, file.bytes);
     } catch (error) {
       this.showMessage(t("Web.Error.Open", file.name, error.message), "error");
       return;
@@ -1733,12 +1734,9 @@ export class DocumentWindow {
 
   async openRecord(record) {
     if (record.draftAt) {
-      const bytes = await storage.readDraft(record.id);
+      const bytes = await storage.readDraft(record.id, record.draftStore);
       if (bytes) {
-        await this.openFile({ name: record.draftName ?? record.name, bytes, handle: record.handle }, { draftOf: record });
-        // The draft has unsaved changes: show it as edited.
-        this.engine.state.edited = true;
-        this.updateTitle();
+        await this.openFile({ name: record.draftName ?? record.name, bytes, handle: record.handle }, { draftOf: record, draft: true });
         return;
       }
     }
@@ -1756,7 +1754,7 @@ export class DocumentWindow {
 
   async closeDocument() {
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
     this.pages.dispose();
     this.showStart();
   }
@@ -1777,17 +1775,22 @@ export class DocumentWindow {
   }
 
   /** Keeps a copy of the open document on this device, so closing the window loses nothing. */
-  async autosave() {
+  autosave() {
     const record = this.document;
-    if (!this.hasUnkeptChanges) return;
-    const version = this.engine.state.version;
+    this.draftTask = Promise.resolve(this.draftTask).then(() => this.writeDraft(record));
+    return this.draftTask;
+  }
+
+  async writeDraft(record) {
+    if (this.document !== record || !this.hasUnkeptChanges) return;
     try {
       const { result, payload } = await this.engine.call("save", { keep: true });
-      if (await storage.writeDraft(record.id, payload)) {
+      const store = await storage.writeDraft(record.id, payload);
+      if (store) {
+        record.draftStore = store;
         record.draftAt = Date.now();
         record.draftName = result.fileName;
-        this.keptVersion = version;
-        await storage.saveRecord(record);
+        if (await storage.saveRecord(record) && this.document === record) this.keptVersion = result.version;
       }
     } catch {
       // A failed autosave leaves the last one in place; saving will report errors.
@@ -1805,13 +1808,17 @@ export class DocumentWindow {
     await this.flushEdits();
     const format = this.defaultFormat();
     const sameKind = record.handle && record.handle.name === format.fileName;
+    if (record !== this.document || this.saving) return;
     if (!sameKind) return this.saveAs();
+    this.saving = true;
     try {
-      const { payload } = await this.engine.call("save", { format: format.key });
+      const { result, payload } = await this.engine.call("save", { format: format.key, keep: true });
       if (!(await files.writeHandle(record.handle, payload))) return;
-      await this.saved(record);
+      await this.saved(record, result);
     } catch (error) {
       this.showMessage(error.message, "error");
+    } finally {
+      this.saving = false;
     }
   }
 
@@ -1819,17 +1826,16 @@ export class DocumentWindow {
     const record = this.document;
     if (!record) return;
     await this.flushEdits();
+    if (record !== this.document || this.saving) return;
+    this.saving = true;
     try {
       const { result, payload } = await this.engine.call("save", { format: format.key, keep: true });
       const saved = await files.saveFileAs(payload, result.fileName, { ...format, description: this.formatLabel(format.key).replace("…", "") });
-      if (!saved) return;
-      await this.engine.call("rename", { name: saved.name });
-      await this.engine.call("save", { format: format.key, keep: false }).catch(() => {});
-      record.name = saved.name;
-      if (saved.handle) record.handle = saved.handle;
-      await this.saved(record);
+      if (saved) await this.saved(record, result, saved);
     } catch (error) {
       this.showMessage(error.message, "error");
+    } finally {
+      this.saving = false;
     }
   }
 
@@ -1845,15 +1851,30 @@ export class DocumentWindow {
     }
   }
 
-  async saved(record) {
+  async saved(record, result, destination) {
+    if (this.document !== record) return;
+    await this.flushEdits();
+    await this.draftTask;
+    if (this.document !== record || !(await this.engine.call("saved", { revision: result.revision }))) return;
+    if (this.document !== record) return;
+    if (destination) {
+      record.name = destination.name;
+      record.handle = destination.handle;
+      await this.engine.call("rename", { name: destination.name });
+    }
+    if (this.document !== record || this.engine.state.version !== result.version) return;
     clearTimeout(this.autosaveTimer);
     this.autosaveTimer = null;
-    await storage.removeDraft(record.id);
-    delete record.draftAt;
-    delete record.draftName;
-    await storage.saveRecord({ ...record, openedAt: Date.now() });
-    if (this.engine.state) this.engine.state.edited = false;
-    this.keptVersion = this.engine.state?.version;
+    this.keptVersion = result.version;
+    this.draftTask = Promise.resolve(this.draftTask).then(async () => {
+      await storage.removeDraft(record.id);
+      delete record.draftAt;
+      delete record.draftName;
+      delete record.draftStore;
+      await storage.saveRecord({ ...record, openedAt: Date.now() });
+    });
+    await this.draftTask;
+    if (this.document !== record) return;
     this.updateTitle();
     this.showMessage(t("Web.Document.SavedAs", record.name), "success");
   }

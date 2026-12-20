@@ -43,6 +43,7 @@ function transaction(store, mode, body) {
  * @property {string} name        the file name shown
  * @property {number} openedAt
  * @property {number} [draftAt]   when an autosaved copy was last written
+ * @property {string} [draftStore]
  * @property {string} [draftName] the file name of the autosaved copy
  * @property {FileSystemFileHandle} [handle]
  */
@@ -60,8 +61,9 @@ export async function recentDocuments() {
 export async function saveRecord(record) {
   try {
     await transaction("documents", "readwrite", (store) => store.put(record));
+    return true;
   } catch {
-    // Storage may be unavailable (private browsing); recents are a convenience.
+    return false;
   }
 }
 
@@ -94,23 +96,23 @@ export async function writeDraft(id, bytes) {
       const writable = await file.createWritable();
       await writable.write(bytes);
       await writable.close();
-      return true;
+      return "file";
     }
   } catch {
     // Fall through to IndexedDB (Safari's private file system has no createWritable before 17.4 in windows).
   }
   try {
-    await transaction("blobs", "readwrite", (store) => store.put(new Blob([bytes]), id));
-    return true;
+    await transaction("blobs", "readwrite", (store) => store.put(bytes, id));
+    return "database";
   } catch {
     return false;
   }
 }
 
 /** @returns {Promise<Uint8Array | null>} */
-export async function readDraft(id) {
+export async function readDraft(id, store) {
   try {
-    const folder = await draftsFolder();
+    const folder = store === "database" ? null : await draftsFolder();
     if (folder) {
       const file = await (await folder.getFileHandle(id)).getFile();
       return new Uint8Array(await file.arrayBuffer());
@@ -118,8 +120,10 @@ export async function readDraft(id) {
   } catch {
     // Try IndexedDB.
   }
+  if (store === "file") return null;
   try {
     const blob = await transaction("blobs", "readonly", (store) => store.get(id));
+    if (blob instanceof Uint8Array) return blob;
     return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
   } catch {
     return null;
