@@ -749,6 +749,13 @@ sealed class PageLayout
         _ => x + (float)table.Indent * PX,
     };
 
+    internal static float RequiredHeight(float[] heights, int index, int count, float capacity)
+    {
+        var height = heights[index];
+        for (var i = 1; i < count && index + i < heights.Length; i++) height += heights[index + i];
+        return height <= capacity ? height : heights[index];
+    }
+
     void FlowTable(Table table)
     {
         var columns = SectionAt(section).Columns;
@@ -757,7 +764,8 @@ sealed class PageLayout
         for (var rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
         {
             var height = shape.RowHeights[rowIndex];
-            if (cursor + height > areaBottom + 0.5f && cursor > areaTop) NextColumn();
+            var required = RequiredHeight(shape.RowHeights, rowIndex, table.Rows[rowIndex].KeepRows, areaBottom - areaTop);
+            if (cursor + required > areaBottom + 0.5f && cursor > areaTop) NextColumn();
             PlaceRow(table, shape, rowIndex, TableX(table, shape, areaX, areaWidth), cursor);
             cursor += height;
         }

@@ -1637,6 +1637,30 @@ public struct Table: Equatable, Sendable, Identifiable {
         return (alignment == .trailing) != rightToLeft ? .trailing : .leading
     }
 
+    public var mergedRowCounts: [Int] {
+        var counts = Array(repeating: 1, count: rows.count)
+        var active: [Int: Int] = [:]
+        var first = 0
+        for (index, row) in rows.enumerated() {
+            var next: [Int: Int] = [:]
+            var column = 0
+            var joined = false
+            for cell in row.cells {
+                let span = max(1, cell.gridSpan)
+                if cell.verticalMerge == .restart {
+                    next[column] = span
+                } else if cell.verticalMerge == .continue, active[column] == span {
+                    next[column] = span
+                    joined = true
+                }
+                column += span
+            }
+            if joined { counts[first] += 1 } else { first = index }
+            active = next
+        }
+        return counts
+    }
+
     public func layoutWidths(available: Double) -> [Double] {
         let count = max(1, columnCount)
         let room = max(1, available)

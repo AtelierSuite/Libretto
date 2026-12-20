@@ -669,6 +669,15 @@ test("distinguishes automatic and fixed tables with a percentage cell width", ()
   assert.deepEqual(automatic.w, fixed.w);
 });
 
+test("groups rows joined by a vertical merge after reopening", () => {
+  const name = "MergedRows.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const { rows } = render().blocks[0];
+  assert.deepEqual(rows.map(row => row.keepRows ?? 1), [1, 1, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual(rows.slice(4, 7).map(row => row.c[0].vm), ["r", "c", "c"]);
+});
+
 test("resolves percentage table widths against the section column", () => {
   const name = "ColumnTable.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

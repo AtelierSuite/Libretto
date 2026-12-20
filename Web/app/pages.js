@@ -511,6 +511,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     block.rows.forEach((row, rowIndex) => {
       const tr = document.createElement("tr");
       tr.dataset.id = row.id;
+      if (row.keepRows) tr.dataset.keepRows = row.keepRows;
       if (row.hd) tr.dataset.header = "1";
       const gap = Math.max(0, Math.min(row.gap ?? 0, row.hx ?? Infinity, ...block.w.map(width => width - 1)));
       if (row.h) tr.style.height = `${row.h}pt`;
@@ -866,7 +867,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         // A table breaks between its rows.
         const rows = [...element.rows];
         const measured = rowHeights.get(element);
-        if (top + (measured[0] ?? 0) > area.bottom && top > area.top) advance();
+        const required = index => {
+          const count = Number(rows[index]?.dataset.keepRows ?? 1);
+          const height = measured[index] ?? 0;
+          if (count < 2) return height;
+          const group = measured.slice(index, index + count).reduce((sum, h) => sum + h, 0);
+          return group <= area.bottom - area.top ? group : height;
+        };
+        if (top + required(0) > area.bottom + 0.5 && top > area.top) advance();
         align();
         const tableWidth = element.offsetWidth;
         const indent = Number(element.dataset.indent ?? 0) * PT;
@@ -884,7 +892,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         let rowY = top;
         let shiftY = 0;
         measured.forEach((rowHeight, rowIndex) => {
-          if (rowY + rowHeight > area.bottom && rowY > area.top && setup.columns?.length > 1) {
+          const overflow = rowY + required(rowIndex) > area.bottom + 0.5 && rowY > area.top;
+          if (overflow && setup.columns?.length > 1) {
             const previous = pages.at(-1);
             previous.split = true;
             previous.textBottom = Math.max(previous.textBottom ?? 0, rowY - previous.top);
@@ -892,7 +901,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
             shiftY += top - rowY;
             rowY = top;
             pages.at(-1).split = true;
-          } else if (rowY + rowHeight > area.bottom && rowY > area.top) {
+          } else if (overflow) {
             area = newPage();
             const spacer = document.createElement("tr");
             spacer.className = "pages__spacer";

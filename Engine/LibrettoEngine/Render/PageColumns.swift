@@ -101,7 +101,10 @@ extension PageLayoutManager {
                 let bottom = columnBottom(section: index, page: page, column: column, of: frames.count)
                 let top = columnTop(section: index, page: page)
                 let full = y + proposed.height > bottom + 0.5 && y > top + 0.5
-                if full || breaksColumn(before: characterIndex) {
+                let group = characterIndex < storage.length
+                    ? (storage.attribute(.attachment, at: characterIndex, effectiveRange: nil) as? BlockAttachment)?.mergedHeight ?? 0 : 0
+                let moveGroup = group > 0 && group <= bottom - top && previous.maxY + group > bottom + 0.5
+                if full || moveGroup || breaksColumn(before: characterIndex) {
                     if column + 1 < frames.count {
                         column += 1
                         y = top

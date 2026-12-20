@@ -120,6 +120,38 @@ struct ColumnTests {
         #expect(laid.pages <= single.pages + 1)
     }
 
+    @Test(arguments: [1, 2])
+    func keepMergedRows(columns: Int) throws {
+        var doc = document([], columns: columns)
+        doc.pageSetup.height = 5400
+        doc.pageSetup.marginTop = 720
+        doc.pageSetup.marginBottom = 720
+        let rows = (0..<12).map { index -> TableRow in
+            var first = TableCell(blocks: [.paragraph(Paragraph())])
+            if index == 4 { first.verticalMerge = .restart }
+            if index == 5 || index == 6 { first.verticalMerge = .continue }
+            var row = TableRow(cells: [first, TableCell(blocks: [.paragraph(Paragraph(text: String(index)))])])
+            row.height = 720
+            row.isHeightExact = true
+            return row
+        }
+        let table = Table(rows: rows, gridColumns: [1000, 1000], hasBorders: true)
+        #expect(table.mergedRowCounts == [1, 1, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1])
+        doc.body = [.table(table)]
+        let laid = layOut(doc)
+        var frames: [CGRect] = []
+        laid.storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: laid.storage.length)) { value, range, _ in
+            guard value is BlockAttachment else { return }
+            let glyph = laid.layout.glyphIndexForCharacter(at: range.location)
+            frames.append(laid.layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: laid.container))
+        }
+        try #require(frames.count == rows.count)
+        #expect(laid.layout.geometry.page(containing: frames[4].midY) == (columns == 1 ? 1 : 0))
+        #expect(abs(frames[4].minX - frames[6].minX) < 1)
+        #expect(abs(frames[6].minY - frames[4].minY - 72) < 2)
+        if columns == 2 { #expect(frames[4].minX > frames[3].minX) }
+    }
+
     @Test func tableColumnBounds() throws {
         let row = """
         <w:tr><w:trPr><w:trHeight w:val="720" w:hRule="exact"/></w:trPr>

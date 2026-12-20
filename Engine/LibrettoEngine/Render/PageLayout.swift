@@ -1072,6 +1072,14 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         var endsPage = isBreak(string.character(at: last))
             || (last > 0 && string.character(at: last) == TextCharacters.paragraphBreakUnit
                 && isBreak(string.character(at: last - 1)))
+        if !endsPage, !inColumns, last + 1 < string.length,
+           let row = storage.attribute(.attachment, at: last + 1, effectiveRange: nil) as? BlockAttachment,
+           row.mergedHeight > 0 {
+            let rect = lineFragmentRect.pointee
+            let page = geometry.page(containing: rect.minY + 0.5)
+            let bottom = geometry.textBottom(page) - (noteHeights[page] ?? 0)
+            endsPage = rect.maxY + row.mergedHeight > bottom + 0.5 && row.mergedHeight <= bottom - geometry.textTop(page)
+        }
         if !endsPage, string.character(at: last) == TextCharacters.paragraphBreakUnit, last + 1 < string.length,
            storage.attribute(.librettoBlock, at: last + 1, effectiveRange: nil) == nil,
            let box = storage.attribute(.librettoParagraph, at: last + 1, effectiveRange: nil) as? ParagraphBox {
