@@ -549,6 +549,15 @@ sealed class PageLayout
         }
     }
 
+    internal static int LinesToKeep(Paragraph paragraph, int remaining, int fit, bool canMove)
+    {
+        if (fit >= remaining) return fit;
+        if (canMove && paragraph.KeepLines) return 0;
+        if (!paragraph.WidowControl) return fit;
+        if (canMove && (fit < 2 || remaining == 3)) return 0;
+        return remaining - fit == 1 && fit > 2 ? fit - 1 : fit;
+    }
+
     void Flow(ParagraphBox box)
     {
         var floats = new List<(Picture Picture, int Offset)>();
@@ -594,12 +603,7 @@ sealed class PageLayout
             var fit = 0;
             while (line + fit < limit && origin + box.LineTop[line + fit] + box.LineHeight[line + fit] <= areaBottom + 0.5f) fit++;
             while (fit > 0 && line + fit < count && box.LineTop[line + fit] == box.LineTop[line + fit - 1]) fit--;
-            if (fit < limit - line)
-            {
-                // Not one line alone at the foot of a page or the head of the next.
-                if (line == 0 && fit < 2 && !fresh) fit = 0;
-                else if (limit - line - fit == 1 && fit > 2) fit--;
-            }
+            fit = LinesToKeep(box.Paragraph, limit - line, fit, line == 0 && !fresh);
             if (fit == 0)
             {
                 if (fresh) fit = 1;

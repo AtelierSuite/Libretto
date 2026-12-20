@@ -590,7 +590,7 @@ public sealed class Paragraph : Block
     public Picture? Bullet;
     public string? StyleId;
     public int Heading;
-    public bool PageBreakBefore, KeepNext, SuppressLineNumbers, MirrorIndents;
+    public bool PageBreakBefore, KeepNext, KeepLines, WidowControl = true, SuppressLineNumbers, MirrorIndents;
     public string? SectionBreak;
     public List<Run> Runs = new();
     public int[]? Markers;
@@ -1061,6 +1061,8 @@ public sealed class DocModel
         paragraph.SuppressLineNumbers = e.TryGetProperty("sln", out _);
         paragraph.PageBreakBefore = e.TryGetProperty("pb", out _);
         paragraph.KeepNext = e.TryGetProperty("kn", out _);
+        paragraph.KeepLines = e.TryGetProperty("kl", out _);
+        paragraph.WidowControl = !e.TryGetProperty("wc", out var widow) || widow.GetBoolean();
         if (e.TryGetProperty("sb", out var section)) paragraph.SectionBreak = section.GetString();
         if (e.TryGetProperty("rev", out var mark))
         {

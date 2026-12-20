@@ -456,6 +456,7 @@ public sealed partial class PageView
             Id = Guid.NewGuid().ToString().ToUpperInvariant(), Origin = paragraph.Origin ?? paragraph.Id, Container = paragraph.Container,
             Cell = paragraph.Cell, Look = paragraph.Look, Label = paragraph.Label, LabelStyle = paragraph.LabelStyle, Bullet = paragraph.Bullet, StyleId = paragraph.StyleId,
             Heading = paragraph.Heading, PageBreakBefore = paragraph.PageBreakBefore, KeepNext = paragraph.KeepNext,
+            KeepLines = paragraph.KeepLines, WidowControl = paragraph.WidowControl,
         };
         if (Tracking && !doc!.IsCode) MarkParagraph(head, "ins");
         head.Runs.AddRange(paragraph.Runs.Take(at));
