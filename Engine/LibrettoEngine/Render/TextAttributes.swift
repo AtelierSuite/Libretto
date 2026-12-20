@@ -27,6 +27,7 @@ extension NSAttributedString.Key {
     public static let librettoAllCaps = NSAttributedString.Key("libretto.allCaps")
     /// Hidden text: kept in the text, but given no glyphs to draw or room to take.
     public static let librettoHidden = NSAttributedString.Key("libretto.hidden")
+    public static let librettoGradient = NSAttributedString.Key("libretto.gradient")
     public static let librettoGlow = NSAttributedString.Key("libretto.glow")
     public static let librettoFitText = NSAttributedString.Key("libretto.fitText")
     public static let librettoCharacterBorder = NSAttributedString.Key("libretto.characterBorder")

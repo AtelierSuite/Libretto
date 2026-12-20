@@ -148,12 +148,25 @@ export class PageEditor extends EventTarget {
       if (look.caps) css.push("text-transform:uppercase"); // design-lint-allow: a document's own all caps is content
       if (look.sc) css.push("font-variant-caps:small-caps"); // design-lint-allow: content
       if (look.ls) css.push(`letter-spacing:${look.ls}pt`); // design-lint-allow: content
-      if (look.o) css.push("-webkit-text-stroke:0.75px currentColor;color:transparent");
+      const rgba = (hex, alpha) => "#" + hex + Math.round(255 * alpha).toString(16).padStart(2, "0");
+      if (look.o) css.push("-webkit-text-stroke:0.75px currentColor;-webkit-text-fill-color:transparent");
+      if (look.stroke) css.push(`-webkit-text-stroke:${look.stroke.w}pt ${rgba(look.stroke.c, look.stroke.a)}`);
+      if (look.grad) {
+        const stops = look.grad.stops.map(([position, hex, alpha]) => `${rgba(hex, alpha)} ${position * 100}%`);
+        if (stops.length === 1) stops.push(stops[0]);
+        const [l, t, r, b] = look.grad.path ?? [];
+        const direction = look.grad.path
+          ? `radial-gradient(ellipse at ${50 * (1 + l - r)}% ${50 * (1 + t - b)}%`
+          : `linear-gradient(${90 + look.grad.lin[0]}deg`;
+        css.push(`background-image:${direction},${stops.join(",")})`, "background-clip:text", "-webkit-text-fill-color:transparent");
+      } else if (look.inkAlpha != null && !look.o) {
+        css.push(`-webkit-text-fill-color:color-mix(in srgb, currentColor ${look.inkAlpha * 100}%, transparent)`);
+      }
       const shadows = [look.glow, look.shadow].filter(Boolean).map(({ x, y, b, a, c }) =>
-        `${x}pt ${y}pt ${b}pt #${c}${Math.round(255 * a).toString(16).padStart(2, "0")}`);
+        `${x}pt ${y}pt ${b}pt ${rgba(c, a)}`);
       if (look.sh) shadows.push("1px 1px 1px color-mix(in srgb, currentColor 45%, transparent)");
       if (shadows.length) css.push(`text-shadow:${shadows.join(",")}`);
-      if (look.c && !look.o) css.push(`color:${look.c[0]}`);
+      if (look.c) css.push(`color:${look.c[0]}`);
       if (look.hl) css.push(`background-color:${look.hl[0]}`);
       if (look.sd) css.push(`background-color:${look.sd[0]}`);
       if (look.uc) css.push(`text-decoration-color:${look.uc[0]}`);
@@ -161,7 +174,7 @@ export class PageEditor extends EventTarget {
       const marker = css.filter(rule => !rule.startsWith("position:") && !rule.startsWith("top:"));
       light.push(`.pages .rl${index}::before{${marker.join(";")}}`);
       const darkCSS = [];
-      if (look.c && !look.o) darkCSS.push(`color:${look.c[1]}`);
+      if (look.c) darkCSS.push(`color:${look.c[1]}`);
       if (look.hl) darkCSS.push(`background-color:${look.hl[1]}`);
       if (look.sd) darkCSS.push(`background-color:${look.sd[1]}`);
       if (look.uc) darkCSS.push(`text-decoration-color:${look.uc[1]}`);

@@ -1163,18 +1163,26 @@ public enum PropertyReader: Sendable {
         if let glow = rPr.firstChild(named: "glow"), let color = effectColor(glow) {
             result.textGlow = ShapeGlow(radius: points(glow, "rad"), colorHex: color, alpha: DrawingObjectReader.alpha(in: glow))
         }
-        if let outline = rPr.firstChild(named: "textOutline"), outline.firstChild(named: "noFill") == nil {
-            result.outline = true
+        if let outline = rPr.firstChild(named: "textOutline") {
+            result.outline = outline.firstChild(named: "noFill") == nil
+            if let fill = outline.firstChild(named: "solidFill"), let hex = effectColor(fill) {
+                let width = outline.attribute("w") == nil ? 0.75 : points(outline, "w")
+                result.textStroke = .init(width: width, colorHex: hex, alpha: DrawingObjectReader.alpha(in: fill))
+            }
         }
         result.emboss = isOn(rPr.firstChild(named: "emboss"))
         result.imprint = isOn(rPr.firstChild(named: "imprint"))
         result.isStruckThrough = isOn(rPr.firstChild(named: "strike"))
         result.colorHex = WordColors.read(rPr.firstChild(named: "color"), "val", in: colors)
-        if let fill = rPr.firstDescendant(atPath: "textFill/solidFill"),
-           let node = fill.children.first,
-           let color = node.name == "schemeClr" ? node.attribute("val").flatMap({ colors[$0] }) : node.name == "srgbClr" ? node.attribute("val") : nil,
-           color.utf8.count == 6, UInt32(color, radix: 16) != nil {
-            result.colorHex = DrawingObjectReader.adjusted(color.uppercased(), by: node)
+        if let fill = rPr.firstChild(named: "textFill") {
+            if let solid = fill.firstChild(named: "solidFill"), let hex = effectColor(solid) {
+                result.colorHex = hex
+                result.fillAlpha = DrawingObjectReader.alpha(in: solid)
+            } else if let gradient = fill.firstChild(named: "gradFill") {
+                result.textGradient = DrawingObjectReader.gradient(gradient, resolve: effectColor)
+            } else if fill.firstChild(named: "noFill") != nil {
+                result.fillAlpha = 0
+            }
         }
         if let highlight = rPr.firstChild(named: "highlight")?.attribute("val"), highlight != "none" {
             result.highlight = highlight

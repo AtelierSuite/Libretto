@@ -340,6 +340,18 @@ struct WebRenderer {
         return output
     }
 
+    private static func describe(_ gradient: ShapeGradient) -> [String: Any] {
+        var described: [String: Any] = [
+            "stops": gradient.stops.map { [$0.position, $0.colorHex, $0.alpha] as [Any] },
+            "turns": gradient.turnsWithShape,
+        ]
+        switch gradient.kind {
+        case .linear(let angle, let scaled): described["lin"] = [angle, scaled ? 1 : 0]
+        case .path(let focus, _): described["path"] = [focus.left, focus.top, focus.right, focus.bottom]
+        }
+        return described
+    }
+
     /// A shape as the host needs it to draw it as the Mac does.
     private static func describe(_ shape: ShapeSpec) -> [String: Any] {
         var output: [String: Any] = ["g": shape.geometry, "lw": shape.lineWidth, "text": shape.text]
@@ -364,17 +376,7 @@ struct WebRenderer {
         if shape.textDirection != .horizontal { output["td"] = shape.textDirection.rawValue }
         if let anchor = shape.textAnchor { output["ta"] = anchor.rawValue }
         if let insets = shape.textInsets { output["ti"] = [insets.left, insets.top, insets.right, insets.bottom] }
-        if let gradient = shape.gradient {
-            var described: [String: Any] = [
-                "stops": gradient.stops.map { [$0.position, $0.colorHex, $0.alpha] as [Any] },
-                "turns": gradient.turnsWithShape,
-            ]
-            switch gradient.kind {
-            case .linear(let angle, let scaled): described["lin"] = [angle, scaled ? 1 : 0]
-            case .path(let focus, _): described["path"] = [focus.left, focus.top, focus.right, focus.bottom]
-            }
-            output["grad"] = described
-        }
+        if let gradient = shape.gradient { output["grad"] = describe(gradient) }
         if let pattern = shape.pattern {
             var cells = ""
             for y in 0..<8 {
@@ -631,7 +633,11 @@ struct WebRenderer {
         if let threshold = style.kerningThreshold { look["kern"] = (style.fontSize ?? 22) >= threshold }
         if let emphasis = style.emphasis { look["em"] = emphasis }
         if let spacing = style.characterSpacing, spacing != 0 { look["ls"] = Double(spacing) / 20 }
-        if style.outline == true { look["o"] = true }
+        if let stroke = style.textStroke {
+            look["stroke"] = ["c": stroke.colorHex, "a": stroke.alpha, "w": stroke.width] as [String: Any]
+        } else if style.outline == true { look["o"] = true }
+        if let alpha = style.fillAlpha, alpha < 1 { look["inkAlpha"] = alpha }
+        if let gradient = style.textGradient { look["grad"] = Self.describe(gradient) }
         if let shadow = style.textShadow {
             look["shadow"] = ["x": shadow.offset.x, "y": shadow.offset.y, "b": shadow.blur / 2,
                               "c": shadow.colorHex, "a": shadow.alpha] as [String: Any]

@@ -7,6 +7,44 @@ import UIKit
 @MainActor
 @Suite("Character and paragraph formatting")
 struct FormattingTests {
+    @Test func wordTextFills() throws {
+        let body = """
+        <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">
+        <w:r><w:rPr><w:sz w:val="64"/><w:b/>
+        <w14:textFill><w14:gradFill><w14:gsLst>
+        <w14:gs w14:pos="0"><w14:srgbClr w14:val="FF0000"/></w14:gs>
+        <w14:gs w14:pos="100000"><w14:srgbClr w14:val="0000FF"/></w14:gs>
+        </w14:gsLst><w14:lin w14:ang="0"/></w14:gradFill></w14:textFill>
+        </w:rPr><w:t>Gradient</w:t></w:r></w:p>
+        <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">
+        <w:r><w:rPr><w:sz w:val="64"/><w:b/>
+        <w14:textFill><w14:solidFill><w14:srgbClr w14:val="00FF00"><w14:alpha w14:val="50000"/></w14:srgbClr></w14:solidFill></w14:textFill>
+        <w14:textOutline w14:w="12700"><w14:solidFill><w14:srgbClr w14:val="FF00FF"/></w14:solidFill></w14:textOutline>
+        </w:rPr><w:t>Outlined</w:t></w:r></w:p>
+        """
+        let original = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let doc = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        let styles = doc.allParagraphs.compactMap { $0.inlines.first?.format.style }
+        try #require(styles.count == 2)
+        #expect(styles[0].textGradient?.stops.map(\.colorHex) == ["FF0000", "0000FF"])
+        #expect(styles[1].fillAlpha == 0.5)
+        #expect(styles[1].textStroke?.width == 1)
+        let page = try #require(PrintedPages(document: doc).image(0, scale: 2))
+        let pixels = PageSnapshots.pixels(page)
+        var red = 0, blue = 0, green = 0, purple = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let r = pixels[i], g = pixels[i + 1], b = pixels[i + 2]
+            if r > 160 && b < 95 && g < 80 { red += 1 }
+            if b > 160 && r < 95 && g < 80 { blue += 1 }
+            if g > 230 && (110...145).contains(r) && (110...145).contains(b) { green += 1 }
+            if r > 220 && b > 220 && g < 60 { purple += 1 }
+        }
+        #expect(red > 100)
+        #expect(blue > 100)
+        #expect(green > 100)
+        #expect(purple > 100)
+    }
+
     @Test func wordTextEffects() throws {
         let body = """
         <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">

@@ -789,7 +789,9 @@ sealed class TextPainter : ICanvasTextRenderer
         if (span == null) return TextColor;
         if (span.Run.Revision != null) return RevisionColor;
         if (box.Paragraph.Tints != null) return TextColor;
-        return span.Look.Color?.For(Dark) ?? TextColor;
+        var ink = span.Look.Color?.For(Dark) ?? TextColor;
+        ink.A = (byte)Math.Round(ink.A * span.Look.InkAlpha);
+        return ink;
     }
 
     public void DrawGlyphRun(
@@ -826,6 +828,19 @@ sealed class TextPainter : ICanvasTextRenderer
                 if (look.Shadow is { } offset) Cast(offset);
                 else if (look.LegacyShadow) Cast(new TextEffect(1, 1, 1, Color.FromArgb(115, color.R, color.G, color.B)));
                 if (look.Glow is { } halo) Cast(halo);
+            }
+            if (span?.Look is { } style && (style.Outline || style.Stroke != null || style.Gradient != null))
+            {
+                using var path = CanvasGeometry.CreateGlyphRun(target, point, fontFace, fontSize, letters, isSideways, bidiLevel, measuringMode, glyphOrientation);
+                if (style.Gradient?.Stops is { Count: > 1 } stops)
+                {
+                    using var fill = ShapePainter.GradientBrush(target, style.Gradient, path.ComputeBounds(), stops, Matrix3x2.Identity);
+                    target.FillGeometry(path, fill);
+                }
+                else if (!style.Outline) target.FillGeometry(path, color);
+                if (style.Stroke is { } stroke && style.StrokeWidth > 0) target.DrawGeometry(path, stroke, style.StrokeWidth * ParagraphBox.PX);
+                else if (style.Outline) target.DrawGeometry(path, color, fontSize * 0.03f);
+                return;
             }
             target.DrawGlyphRun(point, fontFace, fontSize, letters, isSideways, bidiLevel, Brush(color));
         }

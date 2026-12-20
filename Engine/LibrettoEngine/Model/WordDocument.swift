@@ -1469,7 +1469,22 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     public var underline: Bool?
     public var isStruckThrough: Bool?
     /// Six-digit RGB.
-    public var colorHex: String?
+    public var colorHex: String? {
+        didSet {
+            if colorHex != oldValue {
+                fillAlpha = nil
+                textGradient = nil
+            }
+        }
+    }
+    public struct TextStroke: Hashable, Sendable {
+        public var width: Double
+        public var colorHex: String
+        public var alpha: Double
+    }
+    public var textStroke: TextStroke?
+    public var fillAlpha: Double?
+    public var textGradient: ShapeGradient?
     /// A `w:highlight` colour name.
     public var highlight: String?
     public var verticalAlignment: VerticalPosition?
@@ -1554,6 +1569,9 @@ public struct RunStyle: Equatable, Hashable, Sendable {
             shadow: other.shadow ?? shadow,
             textShadow: other.textShadow ?? (other.shadow == false ? nil : textShadow),
             textGlow: other.textGlow ?? textGlow,
+            textStroke: other.textStroke ?? (other.outline == nil ? textStroke : nil),
+            fillAlpha: other.fillAlpha ?? (other.colorHex == nil && other.textGradient == nil ? fillAlpha : nil),
+            textGradient: other.textGradient ?? (other.colorHex == nil && other.fillAlpha == nil ? textGradient : nil),
             emboss: other.emboss ?? emboss,
             imprint: other.imprint ?? imprint,
             isHidden: other.isHidden ?? isHidden,
@@ -1591,6 +1609,9 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         shadow: Bool? = nil,
         textShadow: ShapeShadow? = nil,
         textGlow: ShapeGlow? = nil,
+        textStroke: TextStroke? = nil,
+        fillAlpha: Double? = nil,
+        textGradient: ShapeGradient? = nil,
         emboss: Bool? = nil,
         imprint: Bool? = nil,
         isHidden: Bool? = nil,
@@ -1625,6 +1646,9 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         self.shadow = shadow
         self.textShadow = textShadow
         self.textGlow = textGlow
+        self.textStroke = textStroke
+        self.fillAlpha = fillAlpha
+        self.textGradient = textGradient
         self.emboss = emboss
         self.imprint = imprint
         self.isHidden = isHidden

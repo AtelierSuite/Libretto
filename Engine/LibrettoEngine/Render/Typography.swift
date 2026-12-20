@@ -336,7 +336,12 @@ public enum Typography: Sendable {
             attributes[.kern] = CGFloat(spacing) / 20 * fontScale
         }
         let ink = attributes[.foregroundColor] as? PlatformColor ?? context.defaultTextColor
-        if style.outline == true {
+        if let alpha = style.fillAlpha { attributes[.foregroundColor] = ink.withAlphaComponent(alpha) }
+        if let gradient = style.textGradient { attributes[.librettoGradient] = gradient }
+        if let stroke = style.textStroke {
+            attributes[.strokeWidth] = -100 * stroke.width * fontScale / max(1, font.pointSize)
+            attributes[.strokeColor] = ObjectRenderer.color(stroke.colorHex).withAlphaComponent(stroke.alpha)
+        } else if style.outline == true {
             // Hollow letters: a positive stroke width draws the outline alone.
             attributes[.strokeWidth] = 3.0
             attributes[.strokeColor] = ink

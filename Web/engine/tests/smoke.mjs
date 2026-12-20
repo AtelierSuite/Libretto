@@ -354,6 +354,25 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("retains Word gradient stops, translucent ink and an independent stroke", () => {
+  const name = "TextFills.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  for (let pass = 0; pass < 2; pass++) {
+    const { blocks, runStyles } = render();
+    const [gradient, outlined] = blocks.map(block => runStyles[block.r[0].s]);
+    assert.deepEqual(gradient.grad.stops, [[0, "FF0000", 1], [1, "0000FF", 1]]);
+    assert.deepEqual(gradient.grad.lin, [0, 0]);
+    assert.equal(outlined.inkAlpha, 0.5);
+    assert.deepEqual(outlined.stroke, { w: 1, c: "FF00FF", a: 1 });
+    if (pass) assert.equal(blocks[0].r[0].t, "Edited");
+    else {
+      blocks[0].r[0].t = "Edited";
+      call("edit", { blocks });
+      call("open", { name }, call("save", { keep: true }).payload);
+    }
+  }
+});
+
 test("keeps Word glow and shadow separate from the legacy shadow toggle", () => {
   const name = "TextEffects.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

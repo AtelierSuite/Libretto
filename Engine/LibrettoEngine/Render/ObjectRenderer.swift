@@ -357,7 +357,7 @@ public enum ObjectRenderer: Sendable {
     }
 
     /// A gradient across a shape's frame, in whatever it is clipped to.
-    private static func fill(_ gradient: ShapeGradient, of shape: ShapeSpec, in rect: CGRect, context: CGContext) {
+    static func fill(_ gradient: ShapeGradient, of shape: ShapeSpec, in rect: CGRect, context: CGContext) {
         let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let colors = gradient.stops.map { stop -> CGColor in
             let value = Int(stop.colorHex, radix: 16) ?? 0

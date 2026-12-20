@@ -238,6 +238,7 @@ public enum DocumentRenderer: Sendable {
         attributes[.backgroundColor] = nil
         attributes[.librettoCharacterBorder] = nil
         attributes[.librettoFitText] = nil
+        attributes[.librettoGradient] = nil
         if !pending.isEmpty { attributes[.librettoMarkers] = MarkersBox(pending) }
         output.append(NSAttributedString(string: "\n", attributes: attributes))
         return (output, [])
@@ -486,7 +487,7 @@ public enum DocumentRenderer: Sendable {
     private static let displayKeys: [NSAttributedString.Key] = [
         .font, .foregroundColor, .backgroundColor, .underlineStyle, .strikethroughStyle, .baselineOffset,
         .underlineColor, .strikethroughColor, .kern, .expansion, .strokeWidth, .strokeColor, .shadow, .librettoAllCaps, .librettoHidden,
-        .librettoWavyUnderline, .librettoCharacterBorder, .librettoFitText, .librettoGlow,
+        .librettoWavyUnderline, .librettoCharacterBorder, .librettoFitText, .librettoGlow, .librettoGradient,
     ]
 
     private static func restyleParagraph(
@@ -520,7 +521,7 @@ public enum DocumentRenderer: Sendable {
         let last = NSMaxRange(range) - 1
         if (storage.string as NSString).character(at: last) == TextCharacters.paragraphBreakUnit {
             let mark = NSRange(location: last, length: 1)
-            for key in [NSAttributedString.Key.backgroundColor, .librettoCharacterBorder, .librettoFitText] {
+            for key in [NSAttributedString.Key.backgroundColor, .librettoCharacterBorder, .librettoFitText, .librettoGradient] {
                 storage.removeAttribute(key, range: mark)
             }
         }

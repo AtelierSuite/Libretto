@@ -378,7 +378,7 @@ static class ShapePainter
         }
     }
 
-    static ICanvasBrush GradientBrush(CanvasDrawingSession session, Shape shape, Rect rect, List<(double Position, Color Color)> stops, Matrix3x2 turn)
+    internal static ICanvasBrush GradientBrush(CanvasDrawingSession session, Shape shape, Rect rect, List<(double Position, Color Color)> stops, Matrix3x2 turn)
     {
         var colors = stops.Select(stop => new CanvasGradientStop { Position = (float)stop.Position, Color = stop.Color }).ToArray();
         var unturned = Matrix3x2.Identity;

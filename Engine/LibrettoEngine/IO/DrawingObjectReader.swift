@@ -364,9 +364,9 @@ public enum DrawingObjectReader: Sendable {
     }
 
     /// An `a:gradFill`'s stops, in order, and which way it runs.
-    static func gradient(_ fill: XMLElement) -> ShapeGradient? {
+    static func gradient(_ fill: XMLElement, resolve: (XMLElement) -> String? = { color(in: $0) }) -> ShapeGradient? {
         let stops = fill.firstChild(named: "gsLst")?.children(named: "gs").compactMap { stop -> ShapeGradient.Stop? in
-            guard let hex = color(in: stop) else { return nil }
+            guard let hex = resolve(stop) else { return nil }
             let position = (Double(stop.attribute("pos") ?? "") ?? 0) / 100_000
             return ShapeGradient.Stop(position: min(1, max(0, position)), colorHex: hex, alpha: alpha(in: stop))
         }.sorted { $0.position < $1.position } ?? []

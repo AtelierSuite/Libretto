@@ -1655,6 +1655,27 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         context.restoreGState()
     }
 
+    private func drawFills(_ glyphs: NSRange, at origin: CGPoint, graphics: CGContext) {
+        guard let storage = textStorage, let container = textContainers.first else { return }
+        let shown = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        storage.enumerateAttribute(.librettoGradient, in: shown) { value, range, _ in
+            let part = NSIntersectionRange(glyphs, self.glyphRange(forCharacterRange: range, actualCharacterRange: nil))
+            guard part.length > 0 else { return }
+            guard let gradient = value as? ShapeGradient else {
+                super.drawGlyphs(forGlyphRange: part, at: origin)
+                return
+            }
+            let box = self.boundingRect(forGlyphRange: part, in: container).offsetBy(dx: origin.x, dy: origin.y)
+            graphics.saveGState()
+            graphics.beginTransparencyLayer(auxiliaryInfo: nil)
+            super.drawGlyphs(forGlyphRange: part, at: origin)
+            graphics.setBlendMode(.sourceIn)
+            ObjectRenderer.fill(gradient, of: ShapeSpec(), in: box, context: graphics)
+            graphics.endTransparencyLayer()
+            graphics.restoreGState()
+        }
+    }
+
     private func drawText(_ glyphs: NSRange, at origin: CGPoint) {
         guard let storage = textStorage, let graphics = PlatformGraphics.currentContext else {
             super.drawGlyphs(forGlyphRange: glyphs, at: origin)
@@ -1668,11 +1689,11 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 graphics.saveGState()
                 graphics.setShadow(offset: .zero, blur: glow.shadowBlurRadius, color: color.cgColor)
                 graphics.beginTransparencyLayer(auxiliaryInfo: nil)
-                super.drawGlyphs(forGlyphRange: part, at: origin)
+                self.drawFills(part, at: origin, graphics: graphics)
                 graphics.endTransparencyLayer()
                 graphics.restoreGState()
             } else {
-                super.drawGlyphs(forGlyphRange: part, at: origin)
+                self.drawFills(part, at: origin, graphics: graphics)
             }
         }
     }

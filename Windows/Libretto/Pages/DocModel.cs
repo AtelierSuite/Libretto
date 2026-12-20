@@ -64,6 +64,10 @@ public sealed class RunLook
     public double Size = 11;
     public bool Bold, Italic, Caps, SmallCaps, Outline, LegacyShadow;
     public TextEffect? Shadow, Glow;
+    public Shape? Gradient;
+    public string? GradientKey;
+    public Color? Stroke;
+    public float StrokeWidth, InkAlpha = 1;
     public string? Underline;
     public Tone? UnderlineColor, Highlight, Shade, Color;
     public BorderLine? Border;
@@ -87,6 +91,20 @@ public sealed class RunLook
         look.Caps = On(e, "caps");
         look.SmallCaps = On(e, "sc");
         look.Outline = On(e, "o");
+        if (e.TryGetProperty("grad", out var gradient))
+        {
+            look.GradientKey = gradient.GetRawText();
+            look.Gradient = new Shape();
+            look.Gradient.ReadGradient(gradient);
+        }
+        if (e.TryGetProperty("inkAlpha", out var alpha)) look.InkAlpha = alpha.GetSingle();
+        if (e.TryGetProperty("stroke", out var stroke))
+        {
+            var ink = Tone.Hex(stroke.GetProperty("c").GetString());
+            ink.A = (byte)Math.Round(stroke.GetProperty("a").GetDouble() * 255);
+            look.Stroke = ink;
+            look.StrokeWidth = stroke.GetProperty("w").GetSingle();
+        }
         look.LegacyShadow = On(e, "sh");
         look.Shadow = TextEffect.Parse(e, "shadow");
         look.Glow = TextEffect.Parse(e, "glow");
@@ -114,7 +132,7 @@ public sealed class RunLook
 
     public RunLook Clone() => (RunLook)MemberwiseClone();
 
-    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{LegacyShadow}|{Shadow}|{Glow}|{Underline}|{UnderlineColor}|{Border}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{ScaleX}|{FitWidth}|{FitId}|{Kerning}|{string.Join(",", Features)}";
+    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Stroke}|{StrokeWidth}|{GradientKey}|{InkAlpha}|{LegacyShadow}|{Shadow}|{Glow}|{Underline}|{UnderlineColor}|{Border}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{ScaleX}|{FitWidth}|{FitId}|{Kerning}|{string.Join(",", Features)}";
 }
 
 public enum RunKind { Text, Tab, Break, Page, Column, Image, Token }
@@ -299,6 +317,22 @@ public sealed class Shape
     static (string, double, double)? Head(JsonElement e, string key) =>
         e.TryGetProperty(key, out var head) ? (head.GetProperty("k").GetString() ?? "arrow", Number(head, "w", 3), Number(head, "l", 3)) : null;
 
+    internal void ReadGradient(JsonElement gradient)
+    {
+        Stops = gradient.GetProperty("stops").EnumerateArray().Select(stop =>
+        {
+            var color = Tone.Hex(stop[1].GetString());
+            return (stop[0].GetDouble(), Windows.UI.Color.FromArgb((byte)Math.Round(Math.Clamp(stop[2].GetDouble(), 0, 1) * 255), color.R, color.G, color.B));
+        }).ToList();
+        GradientTurns = Flag(gradient, "turns");
+        if (Numbers(gradient, "lin") is { Length: 2 } linear)
+        {
+            GradientAngle = linear[0];
+            GradientScaled = linear[1] != 0;
+        }
+        GradientFocus = Numbers(gradient, "path");
+    }
+
     public static Shape Parse(JsonElement e)
     {
         var shape = new Shape
@@ -316,21 +350,7 @@ public sealed class Shape
         shape.Fill = Hex(e, "fill", shape.FillAlpha);
         shape.Line = Hex(e, "line", shape.LineAlpha);
         shape.TextColor = Hex(e, "tc");
-        if (e.TryGetProperty("grad", out var gradient))
-        {
-            shape.Stops = gradient.GetProperty("stops").EnumerateArray().Select(stop =>
-            {
-                var color = Tone.Hex(stop[1].GetString());
-                return (stop[0].GetDouble(), Windows.UI.Color.FromArgb((byte)Math.Round(Math.Clamp(stop[2].GetDouble(), 0, 1) * 255), color.R, color.G, color.B));
-            }).ToList();
-            shape.GradientTurns = Flag(gradient, "turns");
-            if (Numbers(gradient, "lin") is { Length: 2 } linear)
-            {
-                shape.GradientAngle = linear[0];
-                shape.GradientScaled = linear[1] != 0;
-            }
-            shape.GradientFocus = Numbers(gradient, "path");
-        }
+        if (e.TryGetProperty("grad", out var gradient)) shape.ReadGradient(gradient);
         if (e.TryGetProperty("pat", out var pattern))
         {
             shape.PatternCells = pattern.GetProperty("cells").GetString();
