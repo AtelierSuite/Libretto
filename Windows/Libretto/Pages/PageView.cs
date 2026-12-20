@@ -292,7 +292,7 @@ public sealed partial class PageView : Grid
         }
         if (collapsed && focused && caretOn && CaretRect(focus) is { } caret)
         {
-            session.FillRectangle((float)caret.X, (float)caret.Y, Math.Max(1.5f / zoom, 1.5f), (float)caret.Height, painter.TextColor);
+            session.FillRectangle((float)caret.X, (float)caret.Y, Math.Max(1.5f / zoom, (float)caret.Width), Math.Max(1.5f / zoom, (float)caret.Height), painter.TextColor);
         }
     }
 
@@ -312,7 +312,10 @@ public sealed partial class PageView : Grid
         foreach (var set in page.Floats) if (set.Behind) with.DrawPicture(session, set.Picture, set.Rect);
         foreach (var placement in page.Placements)
         {
-            if (placement.Bottom < top || placement.Top > bottom) continue;
+            if ((placement.CellBounds?.Bottom ?? placement.Bottom) < top || (placement.CellBounds?.Top ?? placement.Top) > bottom) continue;
+            using var clip = placement.CellBounds is { } cell ? session.CreateLayer(1, cell) : null;
+            var transform = session.Transform;
+            if (clip != null) session.Transform = placement.Rotation * transform;
             (int, int)? selection = null;
             var paragraph = placement.Box.Paragraph;
             if (!collapsed && flatIndex.TryGetValue(paragraph, out var index) && index >= startIndex && index <= endIndex)
@@ -322,6 +325,7 @@ public sealed partial class PageView : Grid
             if (onScreen && commentRanges.Count > 0) DrawComments(session, placement);
             if (onScreen && matches.Count > 0) DrawMatches(session, placement);
             placement.Box.Draw(session, with, placement.X, placement.Top, placement.FirstLine, placement.LineCount, selection);
+            if (clip != null) session.Transform = transform;
             if (doc.IsCode && placement.FirstLine == 0 && flatIndex.TryGetValue(paragraph, out var line)) DrawLineNumber(session, placement, line + 1, isDark);
         }
         foreach (var set in page.Floats)
@@ -504,7 +508,11 @@ public sealed partial class PageView : Grid
         if (PlacementOf(position) is not { } placement) return null;
         var box = placement.Box;
         var caret = box.Caret(position.Offset);
-        return new Rect(placement.X + box.TextX + caret.X, placement.Top + caret.Top - box.LineTop[placement.FirstLine], 1, caret.Height);
+        var start = new Vector2(placement.X + box.TextX + caret.X, placement.Top + caret.Top - box.LineTop[placement.FirstLine]);
+        if (placement.CellBounds == null) return new Rect(start.X, start.Y, 1, caret.Height);
+        var a = Vector2.Transform(start, placement.Rotation);
+        var b = Vector2.Transform(start + new Vector2(0, caret.Height), placement.Rotation);
+        return new Rect(Math.Min(a.X, b.X), a.Y, caret.Height, 1);
     }
 
     Position? PositionAt(Vector2 point)
@@ -527,9 +535,16 @@ public sealed partial class PageView : Grid
         foreach (var placement in page.Placements)
         {
             if (!flatIndex.ContainsKey(placement.Box.Paragraph)) continue;
-            var vertical = point.Y < placement.Top ? placement.Top - point.Y : point.Y > placement.Bottom ? point.Y - placement.Bottom : 0;
+            if (placement.CellBounds is { } bounds)
+            {
+                if (!bounds.Contains(new Point(point.X, point.Y))) continue;
+                if (best?.CellBounds == null) bestScore = float.MaxValue;
+            }
+            else if (best?.CellBounds != null) continue;
+            var local = placement.Local(point);
+            var vertical = local.Y < placement.Top ? placement.Top - local.Y : local.Y > placement.Bottom ? local.Y - placement.Bottom : 0;
             var right = placement.X + placement.Box.Width;
-            var sideways = point.X < placement.X ? placement.X - point.X : point.X > right ? point.X - right : 0;
+            var sideways = local.X < placement.X ? placement.X - local.X : local.X > right ? local.X - right : 0;
             var score = vertical * 1000 + sideways;
             if (score < bestScore)
             {
@@ -538,6 +553,7 @@ public sealed partial class PageView : Grid
             }
         }
         if (best == null) return null;
+        point = best.Local(point);
         var box = best.Box;
         var last = best.FirstLine + best.LineCount - 1;
         var y = point.Y - best.Top + box.LineTop[best.FirstLine];

@@ -1,3 +1,4 @@
+using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Windows.Foundation;
 
@@ -29,6 +30,12 @@ sealed class Placement
     public ParagraphBox Box = null!;
     public int Page, FirstLine, LineCount;
     public float X, Top;
+
+    public Rect? CellBounds;
+    public Matrix3x2 Rotation = Matrix3x2.Identity;
+
+    public Vector2 Local(Vector2 point) =>
+        CellBounds != null && Matrix3x2.Invert(Rotation, out var inverse) ? Vector2.Transform(point, inverse) : point;
 
     public float Bottom
     {
@@ -332,6 +339,9 @@ sealed class PageLayout
         public float Width;
     }
 
+    static bool Rotated(TableCell cell) => cell.Direction is "up" or "down"
+        && cell.Blocks.Count > 0 && cell.Blocks.All(block => block is Paragraph p && p.Runs.All(run => run.Picture == null));
+
     TableShape Measure(Table table, float available)
     {
         var shape = new TableShape();
@@ -358,7 +368,18 @@ sealed class PageLayout
                 if (cell.Merge == "c") continue;
                 var pad = cell.Padding;
                 var inner = Math.Max(24, width - (pad[1] + pad[3]) * PX);
-                var measured = MathF.Ceiling(MeasureBlocks(cell.Blocks, inner, true));
+                float measured;
+                if (Rotated(cell))
+                {
+                    var limit = Math.Max(24, areaBottom - areaTop - (pad[0] + pad[2]) * PX);
+                    measured = cell.Blocks.Cast<Paragraph>().Max(p =>
+                    {
+                        var box = Ensure(p, limit);
+                        return box.TextX + (float)box.Segments.Max(s => s.Layout.LayoutBounds.Width) + 1;
+                    });
+                    measured = Math.Clamp(MathF.Ceiling(measured), 24, limit);
+                }
+                else measured = MathF.Ceiling(MeasureBlocks(cell.Blocks, inner, true));
                 shape.ContentHeights[cell] = measured;
                 height = Math.Max(height, measured + (pad[0] + pad[2]) * PX);
             }
@@ -455,6 +476,28 @@ sealed class PageLayout
             if (shape.ContentHeights.TryGetValue(cell, out var measured))
             {
                 var pad = cell.Padding;
+                if (Rotated(cell))
+                {
+                    var extent = Math.Max(24, height - (pad[0] + pad[2]) * PX);
+                    var breadth = width - (pad[1] + pad[3]) * PX;
+                    var extra = Math.Max(0, breadth - MeasureBlocks(cell.Blocks, extent, true));
+                    var inset = cell.Vertical switch { "center" => extra / 2, "bottom" => extra, _ => 0 };
+                    var left = cellX + pad[3] * PX;
+                    var top = y + pad[0] * PX;
+                    var rotation = cell.Direction == "down"
+                        ? new Matrix3x2(0, 1, -1, 0, left + breadth - inset, top)
+                        : new Matrix3x2(0, -1, 1, 0, left + inset, top + extent);
+                    var first = page.Placements.Count;
+                    PlaceBlocks(cell.Blocks, 0, 0, extent);
+                    for (var i = first; i < page.Placements.Count; i++)
+                    {
+                        page.Placements[i].Rotation = rotation;
+                        page.Placements[i].CellBounds = new Rect(cellX, y, width, height);
+                    }
+                    cellX += width;
+                    column += cell.Span;
+                    continue;
+                }
                 var spare = Math.Max(0, height - measured - (pad[0] + pad[2]) * PX);
                 var shift = cell.Vertical switch { "center" => spare / 2, "bottom" => spare, _ => 0 };
                 PlaceBlocks(cell.Blocks, cellX + pad[3] * PX, y + pad[0] * PX + shift, Math.Max(24, width - (pad[1] + pad[3]) * PX));

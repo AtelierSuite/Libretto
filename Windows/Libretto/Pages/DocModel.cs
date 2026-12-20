@@ -602,7 +602,7 @@ public sealed class TableCell
     public Table Table = null!;
     public List<Block> Blocks = new();
     public float[] Padding = [1.5f, 5.4f, 1.5f, 5.4f];
-    public string? Vertical;
+    public string? Vertical, Direction;
     public Dictionary<char, (float Width, Tone Color)>? Edges;
     public int Span = 1;
     public string? Merge;
@@ -746,6 +746,7 @@ public sealed class DocModel
                         tableCell.Background = Tone.Parse(cellJson, "bg");
                         if (cellJson.TryGetProperty("pad", out var padding))
                             tableCell.Padding = padding.EnumerateArray().Select(value => value.GetSingle()).ToArray();
+                        if (cellJson.TryGetProperty("dir", out var direction)) tableCell.Direction = direction.GetString();
                         if (cellJson.TryGetProperty("va", out var vertical)) tableCell.Vertical = vertical.GetString();
                         if (cellJson.TryGetProperty("bd", out var edges))
                         {

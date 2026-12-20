@@ -279,7 +279,9 @@ public sealed partial class PageView
     void Vertical(int lines, bool extend)
     {
         if (CaretRect(focus) is not { } caret || layout == null) return;
-        goalX ??= (float)caret.X;
+        goalX ??= PlacementOf(focus) is { CellBounds: not null } rotated
+            ? rotated.Local(new((float)caret.X, (float)caret.Y)).X
+            : (float)caret.X;
         var position = focus;
         var direction = Math.Sign(lines);
         for (var step = 0; step < Math.Abs(lines); step++)
