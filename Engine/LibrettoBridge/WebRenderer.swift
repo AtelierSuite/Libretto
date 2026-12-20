@@ -206,6 +206,15 @@ struct WebRenderer {
                     ]
                     if let raise = ruby.raise { guide["raise"] = Double(raise) / 2 }
                     run["ruby"] = guide
+                } else if let rows = inline.combinedRows {
+                    run["brackets"] = inline.combinedBrackets
+                    run["rows"] = rows.map { row in
+                        row.map { piece -> [String: Any] in
+                            let style = runStyle(piece.format.style, paragraphStyleID: direct.styleID, styles: styles,
+                                                 hyperlink: inline.hyperlink, background: background)
+                            return ["t": piece.text, "s": style]
+                        }
+                    }
                 } else if inline.displayRuns != nil {
                     // Its runs, each in its own formatting; the token is still one.
                     var pieces: [[String: Any]] = []

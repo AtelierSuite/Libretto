@@ -354,6 +354,27 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("groups Word two-in-one text across styles without counting the brackets", () => {
+  const name = "Combined.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks } = render();
+  const runs = blocks[0].r;
+  const lines = run => run.rows.map(row => row.map(part => part.t).join(""));
+  assert.equal(runs.length, 4);
+  assert.deepEqual(lines(runs[1]), ["東京", "大阪"]);
+  assert.equal(runs[1].brackets, "()");
+  assert.notEqual(runs[1].rows[0][0].s, runs[1].rows[1][0].s);
+  assert.deepEqual(lines(runs[2]), ["𠮷野", "家"]);
+  assert.equal(runs[3].rows, undefined);
+  runs[0].t = "See";
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const saved = render().blocks[0].r;
+  assert.equal(saved.map(r => r.t).join(""), "See東京大阪𠮷野家today");
+  assert.deepEqual(lines(saved[1]), lines(runs[1]));
+  assert.deepEqual(lines(saved[2]), lines(runs[2]));
+});
+
 test("keeps all four emphasis styles and explicit cancellation after editing", () => {
   const name = "Emphasis.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

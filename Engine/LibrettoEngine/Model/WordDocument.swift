@@ -686,6 +686,27 @@ public struct Inline: Equatable, Sendable {
         }
     }
     public var ruby: Ruby?
+    public var combinedBrackets: String?
+
+    public var combinedRows: [[DisplayRun]]? {
+        guard combinedBrackets != nil, let pieces = displayRuns else { return nil }
+        let text = pieces.map(\.text).joined()
+        guard text.count > 1 else { return nil }
+        var remaining = text.prefix((text.count + 1) / 2).utf16.count
+        var rows = [[DisplayRun](), [DisplayRun]()]
+        for piece in pieces {
+            let length = piece.text.utf16.count
+            if remaining == 0 { rows[1].append(piece) }
+            else if remaining >= length { rows[0].append(piece) }
+            else {
+                let split = String.Index(utf16Offset: remaining, in: piece.text)
+                rows[0].append(DisplayRun(text: String(piece.text[..<split]), format: piece.format))
+                rows[1].append(DisplayRun(text: String(piece.text[split...]), format: piece.format))
+            }
+            remaining = max(0, remaining - length)
+        }
+        return rows
+    }
 
     public init(
         _ content: InlineContent, format: RunFormat = RunFormat(), hyperlink: Hyperlink? = nil,

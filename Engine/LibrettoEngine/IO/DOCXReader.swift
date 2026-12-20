@@ -316,10 +316,7 @@ private final class ReadContext {
             }
         }
 
-        var inlines: [Inline] = []
-        for child in element.children {
-            inlines += self.inlines(from: child, hyperlink: nil, revision: nil)
-        }
+        var inlines = inlineChildren(of: element, hyperlink: nil, revision: nil)
         if inlines.contains(where: { if case .runChild(let xml, _) = $0.content { return xml.contains("ffData") }; return false }) {
             for field in Fields.fields(in: inlines) {
                 guard case .runChild(let xml, _) = inlines[field.begin].content,
@@ -354,6 +351,48 @@ private final class ReadContext {
         return paragraph
     }
 
+    private func inlineChildren(of element: XMLElement, hyperlink: Hyperlink?, revision: Revision?) -> [Inline] {
+        func combined(_ child: XMLElement) -> XMLElement? {
+            guard child.name == "r", let layout = child.firstDescendant(atPath: "rPr/eastAsianLayout"),
+                  ["1", "on", "true"].contains(layout.attribute("combine") ?? ""),
+                  child.children.allSatisfy({ $0.name == "rPr" || $0.name == "t" }) else { return nil }
+            return layout
+        }
+        var result: [Inline] = []
+        var index = 0
+        let children = element.children
+        while index < children.count {
+            let first = children[index]
+            if let layout = combined(first) {
+                var end = index
+                var pieces: [DisplayRun] = []
+                var xml = ""
+                repeat {
+                    let child = children[end]
+                    guard let source = serialize(child) else { break }
+                    let style = child.firstChild(named: "rPr").map(runFormat) ?? RunFormat()
+                    let text = HeaderFooterReader.plainText(of: child)
+                    if !text.isEmpty { pieces.append(DisplayRun(text: text, format: style)) }
+                    xml += source
+                    end += 1
+                } while end < children.count && layout.attribute("id") != nil && combined(children[end])?.attribute("id") == layout.attribute("id")
+                let display = pieces.map(\.text).joined()
+                if let format = pieces.first?.format, display.count > 1 {
+                    var inline = Inline(.paragraphChild(xml: xml, display: display), format: format,
+                                        hyperlink: hyperlink, revision: revision, displayRuns: pieces)
+                    let brackets = ["round": "()", "square": "[]", "angle": "〈〉", "curly": "{}"]
+                    inline.combinedBrackets = brackets[layout.attribute("combineBrackets") ?? ""] ?? ""
+                    result.append(inline)
+                    index = end
+                    continue
+                }
+            }
+            result += inlines(from: first, hyperlink: hyperlink, revision: revision)
+            index += 1
+        }
+        return result
+    }
+
     private func inlines(from child: XMLElement, hyperlink: Hyperlink?, revision: Revision?) -> [Inline] {
         switch child.name {
         case "pPr":
@@ -362,7 +401,7 @@ private final class ReadContext {
             return run(from: child, hyperlink: hyperlink, revision: revision)
         case "hyperlink" where hyperlink == nil:
             let link = self.hyperlink(from: child)
-            return child.children.flatMap { inlines(from: $0, hyperlink: link, revision: revision) }
+            return inlineChildren(of: child, hyperlink: link, revision: revision)
         case "bookmarkStart", "bookmarkEnd", "proofErr", "permStart", "permEnd",
              "moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd",
              "commentRangeStart", "commentRangeEnd":
@@ -370,7 +409,7 @@ private final class ReadContext {
         case "ins", "moveTo", "del", "moveFrom" where revision == nil:
             // A tracked change's runs are content like any other, marked as the change.
             let change = self.revision(from: child)
-            return child.children.flatMap { inlines(from: $0, hyperlink: hyperlink, revision: change) }
+            return inlineChildren(of: child, hyperlink: hyperlink, revision: change)
         case "oMath", "oMathPara":
             // Kept whole, and drawn; its text is what the reader and plain text show.
             return token(child, display: HeaderFooterReader.plainText(of: child), hyperlink: hyperlink, revision: revision)
