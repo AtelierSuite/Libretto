@@ -848,6 +848,7 @@ public enum PropertyReader: Sendable {
         result.keepLines = isOn(pPr.firstChild(named: "keepLines"))
         result.widowControl = isOn(pPr.firstChild(named: "widowControl"))
         result.contextualSpacing = isOn(pPr.firstChild(named: "contextualSpacing"))
+        result.mirrorsIndents = isOn(pPr.firstChild(named: "mirrorIndents"))
         result.suppressesLineNumbers = isOn(pPr.firstChild(named: "suppressLineNumbers"))
         result.kinsoku = isOn(pPr.firstChild(named: "kinsoku"))
         result.rightToLeft = isOn(pPr.firstChild(named: "bidi"))

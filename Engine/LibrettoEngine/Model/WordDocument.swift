@@ -363,6 +363,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
     public var contextualSpacing: Bool?
     /// `w:suppressLineNumbers`: whether the paragraph's lines go unnumbered.
     public var suppressesLineNumbers: Bool?
+    public var mirrorsIndents: Bool?
     /// Six-digit RGB behind the paragraph.
     public var shadingHex: String?
     public var borders: ParagraphBorders?
@@ -394,6 +395,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
             widowControl: other.widowControl ?? widowControl,
             contextualSpacing: other.contextualSpacing ?? contextualSpacing,
             suppressesLineNumbers: other.suppressesLineNumbers ?? suppressesLineNumbers,
+            mirrorsIndents: other.mirrorsIndents ?? mirrorsIndents,
             shadingHex: other.shadingHex ?? shadingHex,
             borders: other.borders ?? borders,
             tabStops: tabStops,
@@ -430,6 +432,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         widowControl: Bool? = nil,
         contextualSpacing: Bool? = nil,
         suppressesLineNumbers: Bool? = nil,
+        mirrorsIndents: Bool? = nil,
         shadingHex: String? = nil,
         borders: ParagraphBorders? = nil,
         tabStops: [TabStop]? = nil,
@@ -454,6 +457,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         self.widowControl = widowControl
         self.contextualSpacing = contextualSpacing
         self.suppressesLineNumbers = suppressesLineNumbers
+        self.mirrorsIndents = mirrorsIndents
         self.shadingHex = shadingHex
         self.borders = borders
         self.tabStops = tabStops

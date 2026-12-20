@@ -111,6 +111,7 @@ public enum DOCXPatcher: Sendable {
             if new.keepLines != old.keepLines { set("keepLines", flag(new.keepLines)) }
             if new.widowControl != old.widowControl { set("widowControl", flag(new.widowControl)) }
             if new.contextualSpacing != old.contextualSpacing { set("contextualSpacing", flag(new.contextualSpacing)) }
+            if new.mirrorsIndents != old.mirrorsIndents { set("mirrorIndents", flag(new.mirrorsIndents)) }
             if new.suppressesLineNumbers != old.suppressesLineNumbers {
                 set("suppressLineNumbers", flag(new.suppressesLineNumbers))
             }

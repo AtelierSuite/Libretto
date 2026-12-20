@@ -889,6 +889,15 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         ) {
             spaced = true
         }
+        if geometry.page(containing: lineFragmentRect.pointee.minY + 0.5) % 2 == 1,
+           let box = storage.attribute(.librettoParagraph, at: characters.location, effectiveRange: nil) as? ParagraphBox,
+           styles.resolvedParagraphProperties(box.paragraph.properties).mirrorsIndents == true,
+           let style = storage.attribute(.paragraphStyle, at: characters.location, effectiveRange: nil) as? NSParagraphStyle {
+            let shift = (style.headIndent + style.tailIndent) * (style.baseWritingDirection == .rightToLeft ? 1 : -1)
+            lineFragmentRect.pointee.origin.x += shift
+            lineFragmentUsedRect.pointee.origin.x += shift
+            spaced = true
+        }
         var endsPage = isBreak(string.character(at: last))
             || (last > 0 && string.character(at: last) == TextCharacters.paragraphBreakUnit
                 && isBreak(string.character(at: last - 1)))

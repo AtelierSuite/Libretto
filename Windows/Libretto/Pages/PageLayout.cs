@@ -344,7 +344,9 @@ sealed class PageLayout
                     continue;
                 }
             }
-            Place(box, line, fit, areaX, origin + box.LineTop[line]);
+            var look = box.Paragraph.Look;
+            var shift = box.Paragraph.MirrorIndents && Pages.Count % 2 == 0 ? (float)(look.Right - look.Left) * PX : 0;
+            Place(box, line, fit, areaX + shift, origin + box.LineTop[line]);
             line += fit;
             if (line < count)
             {

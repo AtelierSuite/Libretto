@@ -37,6 +37,24 @@ struct FileSupportTests {
         }
     }
 
+    @Test("Paragraph indents mirror without mirrored page margins")
+    func mirroredIndents() throws {
+        let paragraph = """
+            <w:p><w:pPr><w:ind w:left="720" w:right="240"/><w:mirrorIndents/></w:pPr>
+            <w:r><w:t>Indented</w:t></w:r></w:p>
+            """
+        let body = paragraph + "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>" + paragraph
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let pdf = try #require(PDFDocument(data: PDFExporter.data(from: document)))
+        try #require(pdf.pageCount == 2)
+        for (index, expected) in [90.0, 66.0].enumerated() {
+            let page = try #require(pdf.page(at: index))
+            let range = try #require((page.string as NSString?)?.range(of: "Indented"))
+            try #require(range.location != NSNotFound)
+            #expect(abs(page.characterBounds(at: range.location).minX - expected) < 2)
+        }
+    }
+
     @Test("Binding gutters survive page setup edits without accumulating")
     func gutters() throws {
         var parts = Fixtures.parts(body: "<w:p/>", settings: "<w:gutterAtTop/>")

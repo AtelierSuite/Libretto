@@ -431,7 +431,7 @@ public sealed class Paragraph : Block
     public int LabelStyle;
     public string? StyleId;
     public int Heading;
-    public bool PageBreakBefore, KeepNext, SuppressLineNumbers;
+    public bool PageBreakBefore, KeepNext, SuppressLineNumbers, MirrorIndents;
     public string? SectionBreak;
     public List<Run> Runs = new();
     public int[]? Markers;
@@ -802,6 +802,7 @@ public sealed class DocModel
         if (e.TryGetProperty("ls", out var labelStyle)) paragraph.LabelStyle = labelStyle.GetInt32();
         if (e.TryGetProperty("st", out var style)) paragraph.StyleId = style.GetString();
         if (e.TryGetProperty("h", out var heading)) paragraph.Heading = heading.GetInt32();
+        paragraph.MirrorIndents = e.TryGetProperty("mi", out _);
         paragraph.SuppressLineNumbers = e.TryGetProperty("sln", out _);
         paragraph.PageBreakBefore = e.TryGetProperty("pb", out _);
         paragraph.KeepNext = e.TryGetProperty("kn", out _);

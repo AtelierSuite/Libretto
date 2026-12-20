@@ -187,6 +187,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (s.strict !== undefined) style.lineBreak = s.strict ? "strict" : "loose";
     if (s.rtl) p.dir = "rtl";
     if (s.a) style.textAlign = s.a;
+    if (block.mi) {
+      p.dataset.inside = s.il ?? 0;
+      p.dataset.outside = s.ir ?? 0;
+    }
     if (s.il) style.paddingLeft = `${s.il}pt`;
     if (s.ir) style.paddingRight = `${s.ir}pt`;
     if (s.fi && !s.li) style.textIndent = `${s.fi}pt`;
@@ -542,6 +546,12 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (top + height > area.bottom && top > area.top) startPage();
         element.style.marginTop = top > cursor ? `${top - cursor}px` : "";
         align();
+        if (element.dataset.inside !== undefined) {
+          const { inside, outside } = element.dataset;
+          const even = pages.length % 2 === 0;
+          element.style.paddingLeft = `${even ? outside : inside}pt`;
+          element.style.paddingRight = `${even ? inside : outside}pt`;
+        }
         cursor = top + height;
       }
       element.dataset.pageIndex = String(pages.length - 1);

@@ -85,6 +85,7 @@ struct WebRenderer {
         }
         if let styleID = direct.styleID ?? document.styles.defaultParagraphStyleID { output["st"] = styleID }
         if let level = document.styles.headingLevel(ofStyle: direct.styleID) { output["h"] = level }
+        if resolved.mirrorsIndents == true { output["mi"] = true }
         if resolved.suppressesLineNumbers == true { output["sln"] = true }
         if resolved.pageBreakBefore == true { output["pb"] = true }
         if resolved.keepNext == true { output["kn"] = true }
