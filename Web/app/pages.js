@@ -18,6 +18,8 @@
 // counting a tab, break or picture as one, a field as what it shows, and the
 // list label not at all, as the engine counts them.
 
+import { chartImage } from "./chart.js";
+
 const PT = 96 / 72;
 const PAGE_GAP = 24;
 const SYNC_DELAY = 350;
@@ -412,7 +414,9 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         box.style.setProperty("--pages-object-fill", run.fill[0]);
         box.style.setProperty("--pages-object-fill-dark", run.fill[1]);
       }
-      box.textContent = run.text ?? "";
+      const chart = run.chart && chartImage(run);
+      if (chart) box.append(chart);
+      else box.textContent = run.text ?? "";
       return box;
     }
     const image = document.createElement("img");
