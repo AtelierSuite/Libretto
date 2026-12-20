@@ -57,6 +57,11 @@ public enum DOCXReader: Sendable {
         if case .paragraph = blocks.last {} else { blocks.append(.paragraph(Paragraph())) }
 
         var report = context.report
+        if let protection = settings?.firstChild(named: "documentProtection"),
+           ["1", "true", "on"].contains(protection.attribute("enforcement") ?? ""),
+           protection.attribute("edit") != "none" {
+            report.insert(.editingRestrictions)
+        }
         if parts.keys.contains(where: { $0.lowercased().hasSuffix("vbaproject.bin") }) { report.insert(.macros) }
 
 
@@ -277,6 +282,27 @@ private final class ReadContext {
         for child in element.children {
             inlines += self.inlines(from: child, hyperlink: nil, revision: nil)
         }
+        if inlines.contains(where: { if case .runChild(let xml, _) = $0.content { return xml.contains("ffData") }; return false }) {
+            for field in Fields.fields(in: inlines) {
+                guard case .runChild(let xml, _) = inlines[field.begin].content,
+                      let form = XMLLite.fragment(xml, namespaces: DOCXPatcher.namespaceBindings(for: xml))?.firstChild(named: "ffData")
+                else { continue }
+                report.insert(.legacyForms)
+                let start = (field.separator ?? field.end - 1) + 1
+                guard inlines[start..<field.end].allSatisfy({ $0.plainText.isEmpty }) else { continue }
+                let value: String?
+                if let box = form.firstChild(named: "checkBox") {
+                    value = PropertyReader.isOn(box.firstChild(named: "checked") ?? box.firstChild(named: "default")) == true ? "☒" : "☐"
+                } else if let list = form.firstChild(named: "ddList") {
+                    let index = (list.firstChild(named: "result") ?? list.firstChild(named: "default"))?.attribute("val").flatMap(Int.init) ?? 0
+                    let entries = list.children(named: "listEntry")
+                    value = entries.indices.contains(index) ? entries[index].attribute("val") : nil
+                } else {
+                    value = form.firstDescendant(atPath: "textInput/default")?.attribute("val")
+                }
+                if let value { inlines[field.begin].content = .runChild(xml: xml, display: value) }
+            }
+        }
         paragraph.inlines = InlineNormalizer.normalized(inlines)
         paragraph.originalInlines = paragraph.inlines
         paragraph.originalXML = serialize(element)
@@ -304,10 +330,14 @@ private final class ReadContext {
             return token(child, display: HeaderFooterReader.plainText(of: child), hyperlink: hyperlink, revision: revision)
         case "sdt":
             report.insert(.contentControls)
-            return token(
-                child, display: HeaderFooterReader.plainText(of: child), hyperlink: hyperlink, revision: revision,
-                drawsRuns: true
-            )
+            var display = HeaderFooterReader.plainText(of: child)
+            if display.isEmpty, let box = child.firstDescendant(atPath: "sdtPr/checkbox") {
+                let checked = PropertyReader.isOn(box.firstChild(named: "checked")) == true
+                let state = box.firstChild(named: checked ? "checkedState" : "uncheckedState")
+                let symbol = state?.attribute("val").flatMap { UInt32($0, radix: 16) }.flatMap(UnicodeScalar.init)
+                display = symbol.map(String.init) ?? (checked ? "☒" : "☐")
+            }
+            return token(child, display: display, hyperlink: hyperlink, revision: revision, drawsRuns: true)
         default:
             // fldSimple, smartTag, customXml and the like: kept whole, shown as their text, each run in its formatting.
             return token(

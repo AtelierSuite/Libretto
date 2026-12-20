@@ -603,6 +603,8 @@ public struct UnsupportedFeatureReport: Equatable, Sendable {
         case macros
         case shapes
         case contentControls
+        case legacyForms
+        case editingRestrictions
         case embeddedObjects
         /// A shape, chart or SmartArt diagram drawn more simply than Word draws it,
         /// with no picture of its own to draw instead (see `DrawingObject`).
@@ -613,6 +615,8 @@ public struct UnsupportedFeatureReport: Equatable, Sendable {
             case .macros: return String(localized: "Unsupported.Macros", bundle: .engine)
             case .shapes: return String(localized: "Unsupported.Shapes", bundle: .engine)
             case .contentControls: return String(localized: "Unsupported.ContentControls", bundle: .engine)
+            case .legacyForms: return String(localized: "Unsupported.LegacyForms", bundle: .engine)
+            case .editingRestrictions: return String(localized: "Unsupported.EditingRestrictions", bundle: .engine)
             case .embeddedObjects: return String(localized: "Unsupported.EmbeddedObjects", bundle: .engine)
             case .simplifiedObjects: return String(localized: "Unsupported.SimplifiedObjects", bundle: .engine)
             }
@@ -624,7 +628,7 @@ public struct UnsupportedFeatureReport: Equatable, Sendable {
         public var isDrawnDifferently: Bool {
             switch self {
             case .simplifiedObjects: return true
-            case .macros, .shapes, .contentControls, .embeddedObjects: return false
+            case .macros, .shapes, .contentControls, .legacyForms, .editingRestrictions, .embeddedObjects: return false
             }
         }
     }

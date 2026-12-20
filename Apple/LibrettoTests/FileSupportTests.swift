@@ -72,3 +72,21 @@ struct FileSupportTests {
         #expect(table.layoutWidths(available: 480) == [100, 150])
     }
 }
+
+extension FileSupportTests {
+    @Test("Empty checkbox results display their stored state and keep the form XML")
+    func forms() throws {
+        let body = """
+            <w:p><w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:checkBox><w:checked/></w:checkBox></w:ffData></w:fldChar></w:r>
+            <w:r><w:instrText>FORMCHECKBOX</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>
+            <w:r><w:fldChar w:fldCharType="end"/></w:r><w:sdt><w:sdtPr><w:checkbox><w:checked w:val="0"/></w:checkbox></w:sdtPr>
+            <w:sdtContent><w:r><w:t/></w:r></w:sdtContent></w:sdt></w:p>
+            """
+        let settings = "<w:documentProtection w:edit=\"forms\" w:enforcement=\"1\"/>"
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body, settings: settings))
+        #expect(document.allParagraphs.first?.plainText == "☒☐")
+        #expect(document.unsupportedFeatures.readOnlyFeatures.contains(.editingRestrictions))
+        let xml = DOCXWriter.documentXML(document)
+        #expect(xml.contains("ffData") && xml.contains("w:sdtContent") && !xml.contains("☒"))
+    }
+}
