@@ -290,7 +290,21 @@ public struct BodyWriter: Sendable {
 /// wrapped and placed, around the graphic it held — the picture, or a shape.
 public enum DrawingWriter: Sendable {
     nonisolated(unsafe) private static let graphicPattern = #/<(?<prefix>[\w.\-]+):graphic\b.*</\k<prefix>:graphic>/#.dotMatchesNewlines()
-    nonisolated(unsafe) private static let documentProperties = #/<(?:[\w.\-]+:)?docPr\b[^>]*?\sid="(\d+)"[^>]*?\sname="([^"]*)"/#
+    private static func properties(for image: InlineImage, id: Int) -> String {
+        if let xml = image.xml {
+            let namespaces = DOCXPatcher.namespaceBindings(for: xml)
+            if let drawing = XMLLite.fragment(xml, namespaces: namespaces),
+               let container = drawing.children.first(where: { $0.name == "anchor" || $0.name == "inline" }),
+               let properties = container.firstChild(named: "docPr") {
+                if let alt = image.altText, alt != (properties.attribute("descr") ?? properties.attribute("title")) {
+                    properties.setAttribute("descr", alt)
+                }
+                if let kept = XMLLite.serialize(properties, inheritedNamespaces: namespaces) { return kept }
+            }
+        }
+        let description = image.altText.map { " descr=\"\(XMLLite.escape($0))\"" } ?? ""
+        return "<wp:docPr id=\"\(id)\" name=\"Picture \(id)\"\(description)/>"
+    }
 
     public static func xml(for image: InlineImage, id fallbackID: Int) -> String {
         let cx = Int(image.width * 12_700)
@@ -306,14 +320,11 @@ public enum DrawingWriter: Sendable {
         if case .shape(let shape) = image.object, image.xml != nil, shape.text != shape.originalText {
             graphic = retexted(graphic, shape)
         }
-        let properties = image.xml.flatMap { $0.firstMatch(of: documentProperties) }
-        let id = properties.map { String($0.output.1) } ?? String(fallbackID)
-        let name = properties.map { String($0.output.2) } ?? "Picture \(fallbackID)"
         let common = """
             <wp:extent cx="\(cx)" cy="\(cy)"/><wp:effectExtent l="0" t="0" r="0" b="0"/>
             """
         let tail = """
-            <wp:docPr id="\(id)" name="\(XMLLite.escape(name))"/>\
+            \(properties(for: image, id: fallbackID))\
             <wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>\(graphic)
             """
         guard image.wrap != .inline else {

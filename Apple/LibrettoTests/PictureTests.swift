@@ -396,3 +396,27 @@ struct PictureTests {
         #expect(right.allSatisfy { $0.width >= PageLayoutManager.narrowestWrap - 0.5 }, "\(right)")
     }
 }
+
+extension PictureTests {
+    @Test("Resizing a linked picture keeps its description and click link")
+    func linkedPicture() throws {
+        let body = """
+            <w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><wp:extent cx="127000" cy="254000"/>
+            <wp:docPr name="Graph" id="7" descr="A &amp; B"><a:hlinkClick r:id="click"/></wp:docPr>
+            <a:graphic><a:graphicData><a:blip r:link="link"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
+            """
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        guard case .image(var image) = document.allParagraphs.first?.inlines.first?.content else {
+            Issue.record("Missing picture")
+            return
+        }
+        #expect(image.relationshipID == "link")
+        #expect(image.altText == "A & B")
+        image.width = 25
+        let xml = DrawingWriter.xml(for: image, id: 1)
+        #expect(xml.contains("descr=\"A &amp; B\""))
+        #expect(xml.contains("r:id=\"click\""))
+        #expect(xml.contains("r:link=\"link\""))
+    }
+}

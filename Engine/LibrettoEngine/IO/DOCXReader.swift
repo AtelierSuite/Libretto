@@ -492,11 +492,12 @@ private final class ReadContext {
         guard let container = drawing.children.first(where: { $0.name == "inline" || $0.name == "anchor" }),
               firstDescendant(named: "txbx", in: container) == nil,
               let blip = firstDescendant(named: "blip", in: container),
-              let id = blip.attribute("embed") else { return nil }
+              let id = blip.attribute("embed") ?? blip.attribute("link")
+                ?? firstDescendant(named: "svgBlip", in: blip)?.attribute("embed") else { return nil }
         let extent = container.firstChild(named: "extent")
         let width = Double(extent?.attribute("cx") ?? "") ?? 0
         let height = Double(extent?.attribute("cy") ?? "") ?? 0
-        guard width > 0, height > 0 else { return nil }
+        guard width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
         var image = InlineImage(
             relationshipID: id, width: width / 12_700, height: height / 12_700,
             xml: serialize(drawing), isFloating: container.name == "anchor"
