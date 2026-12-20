@@ -162,6 +162,19 @@ final class Bridge {
         case "unlink":
             let (start, end) = try selection(r)
             session.removeLink(from: start, to: end)
+        case "bookmark":
+            let name = r["name"] as? String ?? ""
+            let ok: Bool
+            switch r["op"] as? String {
+            case "add":
+                let (start, end) = try selection(r)
+                ok = session.addBookmark(name, from: start, to: end)
+            case "reference": ok = session.insertReference(name, at: try position(r["a"]))
+            case "rename": ok = session.updateBookmark(name, replacement: r["value"] as? String ?? "")
+            case "delete": ok = session.updateBookmark(name, replacement: nil)
+            default: ok = false
+            }
+            if !ok { throw Failure(message: BookmarkAnchors.invalid) }
         case "comment":
             let id = r["id"] as? String ?? ""
             let text = r["text"] as? String ?? ""
@@ -402,6 +415,7 @@ final class Bridge {
             "isMarkdown": file.format == .markdown,
             "hasMacros": document.hasMacros,
             "properties": document.fieldProperties,
+            "bookmarks": session.bookmarks(),
             "protection": document.protection?.label ?? "",
             "protectionAction": document.protection?.requiresPassword == false ? document.protection?.action ?? "" : "",
             "allowsTyping": document.allowsTyping,

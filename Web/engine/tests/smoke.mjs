@@ -347,6 +347,28 @@ test("edits Word metadata and preserves it when saving with a reviewer name", ()
   assert.equal(properties.LASTSAVEDBY, "Ada");
 });
 
+test("anchors bookmarks at selections and carets across edits and reopen", () => {
+  const name = "Bookmarks.docx";
+  call("new", { name });
+  const id = render().blocks[0].id;
+  call("edit", { blocks: [{ k: "p", id, r: [{ t: "ABCDEF" }] }] });
+  const at = (o) => ({ p: id, o });
+  call("bookmark", { op: "add", name: "Place", a: at(4), f: at(1) });
+  call("bookmark", { op: "add", name: "Point", a: at(6), f: at(6) });
+  call("bookmark", { op: "rename", name: "Place", value: "Here" });
+  assert.equal(engine.call({ cmd: "bookmark", op: "rename", name: "Here", value: "Point" }).response.ok, false);
+  const info = call("open", { name }, call("save", { keep: true }).payload).result;
+  assert.deepEqual(info.bookmarks.map(({ name, o }) => [name, o]), [["Here", 1], ["Point", 6]]);
+  call("bookmark", { op: "delete", name: "Here" });
+  assert.equal(call("info").result.bookmarks.length, 1);
+  call("undo");
+  assert.equal(call("info").result.bookmarks.length, 2);
+  assert.deepEqual(texts(), ["ABCDEF"]);
+  call("bookmark", { op: "reference", name: "Here", a: { p: render().blocks[0].id, o: 6 } });
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(texts(), ["ABCDEFBCD"]);
+});
+
 test("reports a malformed request rather than trapping", () => {
   const { response } = engine.call({ cmd: "nonsense" });
   assert.equal(response.ok, false);

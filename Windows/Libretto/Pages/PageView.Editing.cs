@@ -702,6 +702,15 @@ public sealed partial class PageView
     public Task ToggleList(string kind) => Command("list", new JsonObject { ["kind"] = kind });
     public Task Indent(int step) => Command("indent", new JsonObject { ["step"] = step });
     public Task AcceptRevisions(bool accept) => Command("revisions", new JsonObject { ["accept"] = accept }, selection: false);
+    public Task Bookmark(string operation, string name, string? value = null) =>
+        Command("bookmark", new JsonObject { ["op"] = operation, ["name"] = name, ["value"] = value }, selection: operation is "add" or "reference");
+
+    public void GoToBookmark(string id, int offset)
+    {
+        var paragraph = flat.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (paragraph != null) MoveTo(new Position(paragraph, Math.Clamp(offset, 0, paragraph.Length)), false);
+    }
+
     public Task StopProtection() => Command("stopProtection", new JsonObject(), selection: false);
 
     public Task FillForm(string id, string value) => Command("fillForm", new JsonObject { ["id"] = id, ["value"] = value }, selection: false);

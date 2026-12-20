@@ -897,6 +897,70 @@ final class WebSession {
         changed()
     }
 
+    func bookmarks() -> [[String: Any]] {
+        var results: [[String: Any]] = []
+        Self.forEachParagraph(in: document.body) { paragraph in
+            var offset = 0
+            for inline in paragraph.inlines {
+                if let name = BookmarkAnchors.marker(inline)?.name, !BookmarkAnchors.isHidden(name) {
+                    results.append(["name": name, "p": paragraph.id.uuidString, "o": offset])
+                }
+                offset += length(of: inline)
+            }
+        }
+        return results
+    }
+
+    func updateBookmark(_ name: String, replacement: String?) -> Bool {
+        var next = document
+        guard next.changeBookmark(name, to: replacement) else { return false }
+        recordUndo()
+        document = next
+        changed()
+        return true
+    }
+
+    func insertReference(_ name: String, at position: TextPosition) -> Bool {
+        guard let text = Fields.bookmarkTexts(in: document.body)[name],
+              let target = document.allParagraphs.first(where: { $0.id == position.paragraph }),
+              (0...length(of: target)).contains(position.offset) else { return false }
+        let shown = text.isEmpty ? name : text.replacingOccurrences(of: "\n", with: " ")
+        recordUndo()
+        Self.mapParagraphs(in: &document.body) { paragraph in
+            guard paragraph.id == position.paragraph else { return }
+            let at = cut(&paragraph.inlines, at: position.offset, afterMarkers: true)
+            let format = paragraph.inlines.prefix(at).last?.format ?? paragraph.inlines.first?.format ?? RunFormat()
+            paragraph.inlines.insert(contentsOf: Fields.inlines(code: "REF " + name + " \\h", result: shown, format: format), at: at)
+        }
+        changed()
+        return true
+    }
+
+    func addBookmark(_ name: String, from first: TextPosition, to second: TextPosition) -> Bool {
+        guard !name.isEmpty, BookmarkAnchors.validName(name) == name,
+              !BookmarkAnchors.names(in: document.body).contains(where: { $0.lowercased() == name.lowercased() }) else { return false }
+        let (start, end) = ordered(first, second)
+        let id = document.nextBookmarkID
+        let paragraphs = document.allParagraphs
+        for position in [start, end] {
+            guard let paragraph = paragraphs.first(where: { $0.id == position.paragraph }),
+                  (0...length(of: paragraph)).contains(position.offset) else { return false }
+        }
+        recordUndo()
+        Self.mapParagraphs(in: &document.body) { paragraph in
+            if paragraph.id == start.paragraph {
+                let index = cut(&paragraph.inlines, at: start.offset, afterMarkers: true)
+                paragraph.inlines.insert(BookmarkAnchors.start(id: id, name: name), at: index)
+            }
+            if paragraph.id == end.paragraph {
+                let index = cut(&paragraph.inlines, at: end.offset, afterMarkers: start == end)
+                paragraph.inlines.insert(BookmarkAnchors.end(id: id), at: index)
+            }
+        }
+        changed()
+        return true
+    }
+
     // MARK: - Comments
 
     /// Where each comment's text starts and ends, by comment ID.

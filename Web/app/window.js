@@ -849,7 +849,14 @@ export class DocumentWindow {
         + row(t("PageSetup.Orientation"), popup("orientation", t("PageSetup.Orientation"),
           `<option value="portrait"${portrait ? " selected" : ""}>${escapeHTML(t("PageSetup.Portrait"))}</option><option value="landscape"${portrait ? "" : " selected"}>${escapeHTML(t("PageSetup.Landscape"))}</option>`)))
         + section(t("PageSetup.Section.Margins"), margin("top", t("Mac.Page.Top")) + margin("bottom", t("Mac.Page.Bottom")) + margin("left", t("Mac.Page.Left")) + margin("right", t("Mac.Page.Right")))
-        + (info.protection ? section(escapeHTML(info.protection), info.protectionAction
+        + section(t("Bookmarks.Title"), (info.protection ? "" :
+          `<button class="ds-button" data-bookmark="add">${escapeHTML(t("Bookmarks.Add"))}</button>`)
+          + (info.bookmarks ?? []).map(({ name }, index) =>
+            `<div><button class="ds-button" data-bookmark="go" data-index="${index}">${escapeHTML(name)}</button>`
+            + (info.protection ? "" : ["Rename", "Link", "Reference", "Delete"].map((label) =>
+              `<button class="ds-button" data-bookmark="${label.toLowerCase()}" data-index="${index}">${escapeHTML(t("Bookmarks." + label))}</button>`
+            ).join("")) + "</div>").join(""), false)
+        + (info.protection ? section(info.protection, info.protectionAction
           ? `<button type="button" data-stop-protection>${escapeHTML(info.protectionAction)}</button>` : "") : "")
         + [false, true].map((properties) => {
           const entries = (info.forms ?? []).map((field, index) => ({ field, index }))
@@ -906,6 +913,42 @@ export class DocumentWindow {
         const input = arrow.closest(".ds-stepper").querySelector("input");
         input.value = String(Math.max(0, Number(input.value || 0) + Number(arrow.dataset.step)));
         input.dispatchEvent(new Event("change"));
+      });
+    }
+    for (const button of inspector.querySelectorAll("[data-bookmark]")) {
+      button.addEventListener("click", async () => {
+        const op = button.dataset.bookmark;
+        const entry = this.engine.info.bookmarks[Number(button.dataset.index)];
+        try {
+          await this.pages.sync();
+          if (op === "go") {
+            const { bookmarks } = await this.engine.call("info");
+            const point = bookmarks.find((item) => item.name === entry.name);
+            if (!point) return;
+            this.pages.focus();
+            this.pages.select(point);
+            this.pages.point(point)?.node.parentElement?.scrollIntoView({ block: "center" });
+          } else if (op === "reference") {
+            await this.withSelection(({ a }) => this.engine.call("bookmark", { op, name: entry.name, a }));
+          } else if (op === "link") {
+            await this.withSelection(({ a, f }) => this.engine.call("link", { a, f, address: "#" + entry.name,
+              text: a.p === f.p && a.o === f.o ? entry.name : undefined }));
+          } else if (op === "delete") {
+            await this.engine.call("bookmark", { op, name: entry.name });
+          } else {
+            const title = t(op === "add" ? "Bookmarks.Add" : "Bookmarks.Rename");
+            const selection = this.pages.selection();
+            const value = await this.askText(title, entry?.name ?? "", title);
+            if (!value?.trim()) return;
+            if (op === "add" && selection) {
+              await this.engine.call("bookmark", { op, name: value.trim(), a: selection.anchor, f: selection.focus });
+            } else if (op === "rename") {
+              await this.engine.call("bookmark", { op, name: entry.name, value: value.trim() });
+            }
+          }
+        } catch (error) {
+          this.showMessage(error.message, "error");
+        }
       });
     }
     inspector.querySelector("[data-stop-protection]")?.addEventListener("click", async () => {

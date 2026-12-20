@@ -679,6 +679,14 @@ private final class PageInspector: InspectorPane {
 private final class ReviewInspector: InspectorPane {
     private let restriction = NSTextField(wrappingLabelWithString: "")
     private let stopButton = NSButton()
+    private let marks = NSPopUpButton()
+    private let markName = NSTextField()
+    private lazy var addMark = NSButton(title: BookmarkAnchors.add, target: self, action: #selector(addBookmark))
+    private lazy var renameMark = NSButton(title: BookmarkAnchors.renameTitle, target: self, action: #selector(renameBookmark))
+    private lazy var deleteMark = NSButton(title: BookmarkAnchors.deleteTitle, target: self, action: #selector(deleteBookmark))
+    private lazy var goMark = NSButton(title: BookmarkAnchors.go, target: self, action: #selector(goToBookmark))
+    private lazy var refMark = NSButton(title: BookmarkAnchors.reference, target: self, action: #selector(referenceBookmark))
+    private lazy var linkMark = NSButton(title: BookmarkAnchors.linkTitle, target: self, action: #selector(linkBookmark))
     private let formFields = NSStackView()
     private var shownFields: [WordFormField] = []
     private let tracking = NSButton(checkboxWithTitle: String(localized: "Review.TrackChanges"), target: nil, action: nil)
@@ -692,6 +700,10 @@ private final class ReviewInspector: InspectorPane {
         stopButton.action = #selector(stopProtection)
         addArrangedSubview(restriction)
         addArrangedSubview(stopButton)
+        marks.target = self
+        marks.action = #selector(chooseBookmark)
+        markName.placeholderString = BookmarkAnchors.title
+        addSection(BookmarkAnchors.title, [marks, goMark, markName, addMark, NSStackView(views: [renameMark, deleteMark]), linkMark, refMark])
         formFields.orientation = .vertical
         formFields.alignment = .leading
         formFields.spacing = 8
@@ -758,6 +770,17 @@ private final class ReviewInspector: InspectorPane {
         restriction.stringValue = protection?.label ?? ""
         stopButton.isHidden = protection?.requiresPassword != false
         stopButton.title = protection?.action ?? ""
+        let names = BookmarkAnchors.names(in: editor.document.body).filter { !BookmarkAnchors.isHidden($0) }
+        if names != marks.itemTitles {
+            let selected = marks.titleOfSelectedItem
+            marks.removeAllItems()
+            marks.addItems(withTitles: names)
+            if let selected, names.contains(selected) { marks.selectItem(withTitle: selected) }
+        }
+        marks.isEnabled = !names.isEmpty
+        goMark.isEnabled = marks.isEnabled
+        addMark.isEnabled = protection == nil
+        for button in [renameMark, deleteMark, linkMark, refMark] { button.isEnabled = protection == nil && !names.isEmpty }
         showForms(editor.document.formFields + editor.document.propertyFields)
         tracking.state = editor.document.trackRevisions ? .on : .off
         let selected = Set(state.selectedCommentIDs)
@@ -787,6 +810,69 @@ private final class ReviewInspector: InspectorPane {
             card.widthAnchor.constraint(equalTo: comments.widthAnchor).isActive = true
         }
         comments.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+    }
+
+    @objc private func chooseBookmark() { markName.stringValue = marks.titleOfSelectedItem ?? "" }
+
+    @objc private func referenceBookmark() {
+        guard let editor, let name = marks.titleOfSelectedItem else { return }
+        editor.flush()
+        guard let text = Fields.bookmarkTexts(in: editor.document.body)[name] else { return }
+        let position = editor.selection.location
+        let shown = text.isEmpty ? name : text.replacingOccurrences(of: "\n", with: " ")
+        let field = Fields.inlines(code: "REF " + name + " \\h", result: shown, format: editor.runBox(forTypingAt: position).format)
+        let result = NSMutableAttributedString(string: shown, attributes: editor.typingAttributes(at: position))
+        let first = (shown as NSString).rangeOfComposedCharacterSequence(at: 0)
+        result.addAttribute(.librettoMarkers, value: MarkersBox(Array(field.prefix(3))), range: first)
+        editor.storage.beginEditing()
+        editor.storage.insert(result, at: position)
+        editor.attach([field[4]], at: position + result.length, nearText: false)
+        editor.storage.endEditing()
+        editor.selection = NSRange(location: position + result.length, length: 0)
+        editor.sync(scope: .other)
+    }
+
+    @objc private func goToBookmark() {
+        guard let editor, let name = marks.titleOfSelectedItem,
+              let range = BookmarkAnchors.ranges(in: editor.storage, trailing: editor.trailingMarkers)[name] else { return }
+        editor.selection = range
+        editor.selectionDidChange()
+        editor.textView.scrollRangeToVisible(range)
+        markName.stringValue = name
+    }
+
+    @objc private func addBookmark() {
+        guard let editor else { return }
+        editor.flush()
+        let name = markName.stringValue.trimmed
+        guard !name.isEmpty, name == BookmarkAnchors.validName(name),
+              !marks.itemTitles.contains(where: { $0.lowercased() == name.lowercased() }) else { NSSound.beep(); return }
+        let id = editor.document.nextBookmarkID
+        let range = editor.selection
+        editor.storage.beginEditing()
+        editor.attach([BookmarkAnchors.start(id: id, name: name)], at: range.location, nearText: true)
+        editor.attach([BookmarkAnchors.end(id: id)], at: NSMaxRange(range), nearText: range.length == 0)
+        editor.storage.endEditing()
+        editor.sync(scope: .other)
+        marks.selectItem(withTitle: name)
+    }
+
+    @objc private func renameBookmark() { changeBookmark(to: markName.stringValue.trimmed) }
+    @objc private func deleteBookmark() { changeBookmark(to: nil) }
+
+    private func changeBookmark(to replacement: String?) {
+        guard let editor, let name = marks.titleOfSelectedItem else { return }
+        editor.flush()
+        guard editor.document.changeBookmark(name, to: replacement) else { NSSound.beep(); return }
+        editor.commitDocument(scope: .other)
+        markName.stringValue = replacement ?? ""
+    }
+
+    @objc private func linkBookmark() {
+        guard let editor, let name = marks.titleOfSelectedItem else { return }
+        let range = editor.selectedLink?.range ?? editor.selection
+        let text = (editor.storage.string as NSString).substring(with: range)
+        editor.makeLink(address: "#" + name, text: text.isEmpty ? name : text)
     }
 
     @objc private func stopProtection() {

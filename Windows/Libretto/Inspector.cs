@@ -288,6 +288,58 @@ public sealed class Inspector : Grid
                 formFields.Children.Add(stop);
             }
         }
+        if (info.TryGetProperty("bookmarks", out var bookmarks))
+        {
+            var editable = string.IsNullOrEmpty(protection.GetString());
+            var names = Combo();
+            var input = new TextBox { PlaceholderText = Loc.T("Bookmarks.Title") };
+            var panel = Section(Loc.T("Bookmarks.Title"));
+            foreach (var mark in bookmarks.EnumerateArray()) names.Items.Add(mark.GetProperty("name").GetString() ?? "");
+            var go = new Button { Content = Loc.T("Bookmarks.Go"), IsEnabled = false };
+            var reference = new Button { Content = Loc.T("Bookmarks.Reference"), IsEnabled = false };
+            if (names.Items.Count > 0)
+            {
+                panel.Children.Add(names);
+                panel.Children.Add(go);
+            }
+            var add = new Button { Content = Loc.T("Bookmarks.Add") };
+            var rename = new Button { Content = Loc.T("Bookmarks.Rename"), IsEnabled = false };
+            var delete = new Button { Content = Loc.T("Bookmarks.Delete"), IsEnabled = false };
+            var link = new Button { Content = Loc.T("Bookmarks.Link"), IsEnabled = false };
+            if (editable)
+            {
+                panel.Children.Add(input);
+                panel.Children.Add(add);
+                if (names.Items.Count > 0)
+                {
+                    panel.Children.Add(Line(rename, delete));
+                    panel.Children.Add(link);
+                    panel.Children.Add(reference);
+                }
+            }
+            names.SelectionChanged += (_, _) =>
+            {
+                if (names.SelectedIndex < 0) return;
+                input.Text = names.SelectedItem as string ?? "";
+                go.IsEnabled = reference.IsEnabled = rename.IsEnabled = delete.IsEnabled = link.IsEnabled = true;
+            };
+            go.Click += (_, _) =>
+            {
+                if (names.SelectedIndex < 0) return;
+                var mark = bookmarks[names.SelectedIndex];
+                view.GoToBookmark(mark.GetProperty("p").GetString() ?? "", mark.GetProperty("o").GetInt32());
+            };
+            reference.Click += async (_, _) => await view.Bookmark("reference", names.SelectedItem as string ?? "");
+            add.Click += async (_, _) => await view.Bookmark("add", input.Text.Trim());
+            rename.Click += async (_, _) => await view.Bookmark("rename", names.SelectedItem as string ?? "", input.Text.Trim());
+            delete.Click += async (_, _) => await view.Bookmark("delete", names.SelectedItem as string ?? "");
+            link.Click += async (_, _) =>
+            {
+                var selected = view.LinkContext().Text;
+                if (names.SelectedItem is string name) await view.SetLink("#" + name, selected.Length == 0 ? name : selected);
+            };
+            if (panel.Children.Count > 1) formFields.Children.Add(panel);
+        }
         if (!info.TryGetProperty("forms", out var forms) || forms.GetArrayLength() == 0) return;
         var controls = new StackPanel { Spacing = 8 };
         string heading = "";
