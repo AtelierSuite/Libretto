@@ -856,10 +856,17 @@ public enum PropertyReader: Sendable {
         result.position = rPr.firstChild(named: "position")?.attribute("val").flatMap { Int($0) }
         result.outline = isOn(rPr.firstChild(named: "outline"))
         result.shadow = isOn(rPr.firstChild(named: "shadow"))
+        if let outline = rPr.firstChild(named: "textOutline"), outline.firstChild(named: "noFill") == nil {
+            result.outline = true
+        }
         result.emboss = isOn(rPr.firstChild(named: "emboss"))
         result.imprint = isOn(rPr.firstChild(named: "imprint"))
         result.isStruckThrough = isOn(rPr.firstChild(named: "strike"))
         if let color = rPr.firstChild(named: "color")?.attribute("val"), color != "auto" {
+            result.colorHex = color.uppercased()
+        }
+        if let color = rPr.firstDescendant(atPath: "textFill/solidFill/srgbClr")?.attribute("val"),
+           color.count == 6, UInt32(color, radix: 16) != nil {
             result.colorHex = color.uppercased()
         }
         if let highlight = rPr.firstChild(named: "highlight")?.attribute("val"), highlight != "none" {
@@ -916,8 +923,18 @@ public enum PropertyReader: Sendable {
 
     /// A shading's fill, unless it is automatic.
     public static func fill(_ shading: XMLElement) -> String? {
-        guard let fill = shading.attribute("fill"), fill != "auto" else { return nil }
-        return fill.uppercased()
+        let background = shading.attribute("fill").flatMap { $0 == "auto" ? nil : $0.uppercased() }
+        let pattern = shading.attribute("val") ?? "clear"
+        if pattern == "nil" { return nil }
+        let foreground = shading.attribute("color").flatMap { $0 == "auto" ? nil : $0.uppercased() } ?? "000000"
+        if pattern == "solid" { return foreground }
+        guard pattern.hasPrefix("pct"), let percent = Int(pattern.dropFirst(3)), (0...100).contains(percent),
+              let ink = UInt32(foreground, radix: 16), let paper = UInt32(background ?? "FFFFFF", radix: 16)
+        else { return background }
+        return [16, 8, 0].map { shift in
+            let a = Int((ink >> shift) & 255), b = Int((paper >> shift) & 255)
+            return String(format: "%02X", (a * percent + b * (100 - percent) + 50) / 100)
+        }.joined()
     }
 
     /// `w:tblLook`, spelled either as flags in a hex value or as attributes.
