@@ -76,8 +76,10 @@ struct WebRenderer {
         output["s"] = paragraphLook(direct: direct, resolved: resolved, isListItem: label != nil)
         if let label {
             output["l"] = label
+            let level = ListCounter.listReference(resolved).flatMap { document.numbering.level($0.level, of: $0.numberingID) }
+            let first = paragraph.inlines.first(where: { !$0.content.isMarker })?.format.style ?? RunStyle()
             output["ls"] = runStyle(
-                paragraph.inlines.first(where: { !$0.content.isMarker })?.format.style ?? RunStyle(),
+                first.merged(with: level?.markerStyle ?? RunStyle()),
                 paragraphStyleID: direct.styleID, styles: styles, background: cell?.fillHex
             )
         }
@@ -414,7 +416,17 @@ struct WebRenderer {
         if isListItem { look["li"] = true }
         look["sb"] = points(resolved.spacingBefore) ?? 0
         look["sa"] = points(resolved.spacingAfter) ?? 0
-        if let spacing = resolved.lineSpacing {
+        if let pitch = document.pageSetup.linePitch, pitch > 0, resolved.snapsToGrid != false, resolved.lineSpacing?.rule != .exact {
+            let style = document.styles.resolvedRunStyle(RunStyle(), paragraphStyleID: direct.styleID ?? document.styles.defaultParagraphStyleID)
+            let step = Double(pitch) / 20
+            let natural = Double(style.fontSize ?? 22) * 0.575
+            let height = max(1, ceil((natural - 0.5) / step)) * step
+            if let spacing = resolved.lineSpacing {
+                look["le"] = spacing.rule == .auto ? height * max(1, Double(spacing.line) / 240) : max(height, Double(spacing.line) / 20)
+            } else {
+                look["le"] = height
+            }
+        } else if let spacing = resolved.lineSpacing {
             switch spacing.rule {
             case .auto: look["lm"] = Double(spacing.line) / 240
             case .exact: look["le"] = Double(spacing.line) / 20
