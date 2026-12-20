@@ -482,6 +482,7 @@ public struct PagesConverter {
     private var readingBody = false
     /// The body's paragraphs that end a section, by their index among the
     /// blocks, with the index of the section break in the text.
+    private var activeDrawables: Set<UInt64> = []
     private var sectionBreaks: [(block: Int, character: Int)] = []
     /// The document's language and region, which numbers and dates in tables are written for.
     private let locale: Locale
@@ -518,7 +519,10 @@ public struct PagesConverter {
                 // Objects placed on a page of a word-processing document stay on their page, so the
                 // body's first paragraph holds them, each fixed to its page.
                 let objects = floating.flatMap { page in
-                    page.messages(4).flatMap { floatingObjects($0.reference(1), page: Int(clamping: page.uint(1))) }
+                    page.messages(4).flatMap { entry -> [InlineImage] in
+                        if archive[entry.reference(1)]?.type == PagesReader.Types.tableInfo { return [] }
+                        return floatingObjects(entry.reference(1), page: Int(clamping: page.uint(1)))
+                    }
                 }
                 if !objects.isEmpty {
                     let first = blocks.firstIndex { if case .paragraph = $0 { true } else { false } }
@@ -542,7 +546,34 @@ public struct PagesConverter {
         document.body = blocks
         adoptStyles()
         if let storage { readSections(storage) }
+        if !isPageLayout { insertPlacedTables(floating) }
         return document
+    }
+
+    private mutating func insertPlacedTables(_ pages: [ProtoMessage]) {
+        var starts = [0]
+        for (index, block) in document.body.enumerated() {
+            guard case .paragraph(let paragraph) = block else { continue }
+            if paragraph.properties.pageBreakBefore == true && starts.last != index { starts.append(index) }
+            for inline in paragraph.inlines where inline.content == .pageBreak { starts.append(index + 1) }
+        }
+        for page in pages.sorted(by: { $0.uint(1) > $1.uint(1) }) {
+            let index = min(Int(clamping: page.uint(1)), starts.count - 1)
+            for entry in page.messages(4).reversed() {
+                guard let object = archive[entry.reference(1)], object.type == PagesReader.Types.tableInfo else { continue }
+                guard var placed = table(object.message) else { document.unsupportedFeatures.insert(.shapes); continue }
+                let origin = Self.drawable(of: object)?.message(1)?.message(1)
+                let x = Int(rounding: (origin?.float(1) ?? 0) * 20)
+                let y = Int(rounding: (origin?.float(2) ?? 0) * 20)
+                let position = "<w:tblpPr w:horzAnchor=\"page\" w:vertAnchor=\"page\" w:tblpX=\"\(x)\" w:tblpY=\"\(y)\"/>"
+                placed.preservedPropertiesXML = BodyWriter.defaultTableProperties.replacingOccurrences(
+                    of: "<w:tblW w:w=\"5000\" w:type=\"pct\"/>", with: position + "<w:tblW w:w=\"0\" w:type=\"auto\"/>"
+                )
+                if x > document.pageSetup.marginLeft { placed.indent = x - document.pageSetup.marginLeft }
+                let target = min(starts[index], max(0, document.body.count - 1))
+                document.body.insert(.table(placed), at: target)
+            }
+        }
     }
 
     /// What is placed on the pages, page by page: a paragraph for each page
@@ -603,7 +634,12 @@ public struct PagesConverter {
     /// shape or text box drawn with its text. What Libretto cannot draw,
     /// such as tables, charts and groups, is noted as left out.
     private mutating func floatingObjects(_ identifier: UInt64?, page: Int) -> [InlineImage] {
-        guard let object = archive[identifier] else { return [] }
+        guard let identifier, let object = archive[identifier] else { return [] }
+        guard activeDrawables.count < 64, activeDrawables.insert(identifier).inserted else {
+            document.unsupportedFeatures.insert(.shapes)
+            return []
+        }
+        defer { activeDrawables.remove(identifier) }
         var placed: InlineImage
         switch object.type {
         case PagesReader.Types.shapeInfo:

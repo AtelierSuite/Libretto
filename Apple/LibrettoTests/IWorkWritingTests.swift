@@ -88,3 +88,29 @@ struct IWorkWritingTests {
         #expect(written.references(99_999_999) == [5])
     }
 }
+
+extension IWorkWritingTests {
+    @Test("Tables placed on a word processing page survive Word export")
+    func placedTable() throws {
+        let archive = try IWorkArchive(files: Self.files)
+        let table = try #require(archive.objects(ofType: PagesReader.Types.tableInfo).first)
+        var root = try #require(archive.objects(ofType: PagesReader.Types.document).first?.object.message)
+        var entry = ProtoMessage()
+        entry.append(1, message: .reference(table.identifier))
+        var page = ProtoMessage()
+        page.append(4, message: entry)
+        var pages = ProtoMessage()
+        pages.append(1, message: page)
+        let path = "Index/Document.iwa"
+        var file = try IWorkArchiveFile(Self.files[path]!, name: path)
+        file.append(99_999_998, type: 10001, version: [1], message: pages, references: [table.identifier])
+        root.set(3, message: .reference(99_999_998))
+        var files = Self.files
+        files[path] = file.data
+        var converter = PagesConverter(archive: try IWorkArchive(files: files))
+        let document = converter.convert(root)
+        guard case .table(let placed) = document.body.first else { Issue.record("Missing placed table"); return }
+        #expect(!placed.rows.isEmpty)
+        #expect(DOCXWriter.documentXML(document).contains("w:tblpPr"))
+    }
+}
