@@ -77,6 +77,7 @@ static class ChartPainter
             if (chart.Legend is { } position && names.Count > 0) area = DrawLegend(names, position, area, round);
             if (round) DrawPie(area);
             else if (chart.Kind == "radar") DrawRadar(area);
+            else if (chart.Kind is "scatter" or "bubble") DrawMarkers(area);
             else DrawAxes(area);
         }
 
@@ -132,6 +133,34 @@ static class ChartPainter
             for (var index = 1; index < points.Count; index++) builder.AddLine(points[index]);
             builder.EndFigure(closed ? CanvasFigureLoop.Closed : CanvasFigureLoop.Open);
             return CanvasGeometry.CreatePath(builder);
+        }
+
+        void DrawMarkers(Rect area)
+        {
+            if (chart.XTicks.Length != 5 || chart.YTicks.Length != 5) return;
+            var unit = Math.Min(area.Width, area.Height) / 12;
+            var padding = Math.Max(3, unit * chart.AllSeries.SelectMany(s => s.Markers).Select(m => m.Size).DefaultIfEmpty().Max());
+            if (area.Width <= 42 + 2 * padding || area.Height <= 16 + 2 * padding) return;
+            var plot = new Rect(area.X + 30 + padding, area.Y + padding, area.Width - 42 - 2 * padding, area.Height - 16 - 2 * padding);
+            for (int i = 0; i <= 4; i++)
+            {
+                double x = plot.X + plot.Width * i / 4, y = plot.Bottom - plot.Height * i / 4;
+                Line(x, plot.Y, x, plot.Bottom, Grid, 0.5f);
+                Line(plot.X, y, plot.Right, y, Grid, 0.5f);
+                Label(Number(chart.XTicks[i]), x, area.Bottom - 12, CanvasHorizontalAlignment.Center, plot.Width / 4);
+                Label(Number(chart.YTicks[i]), area.X + 26, y - 5, CanvasHorizontalAlignment.Right, 26);
+            }
+            for (int i = 0; i < chart.AllSeries.Count; i++)
+            {
+                var series = chart.AllSeries[i];
+                foreach (var m in series.Markers)
+                {
+                    var color = series.PointColors.TryGetValue(m.Index, out var pointColor) ? pointColor : SeriesColor(i);
+                    color.A = 204;
+                    var center = new Vector2((float)(plot.X + plot.Width * m.X), (float)(plot.Bottom - plot.Height * m.Y));
+                    session.FillCircle(center, chart.Kind == "scatter" ? 2.5f : (float)(unit * m.Size), color);
+                }
+            }
         }
 
         void DrawRadar(Rect area)

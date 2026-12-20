@@ -237,8 +237,12 @@ public sealed class Picture
 /// A chart, from the values the document keeps of it.
 public sealed class Chart
 {
+    public readonly record struct Marker(int Index, double X, double Y, double Size);
+    public double[] XTicks = [], YTicks = [];
+
     public sealed class Series
     {
+        public List<Marker> Markers = new();
         public string Name = "";
         public double[] Values = [];
         public Color? Color;
@@ -262,6 +266,11 @@ public sealed class Chart
             Stacked = e.TryGetProperty("stacked", out var stacked) && stacked.ValueKind == JsonValueKind.True,
             Categories = e.GetProperty("cats").EnumerateArray().Select(name => name.GetString() ?? "").ToList(),
         };
+        if (e.TryGetProperty("xTicks", out var xs) && e.TryGetProperty("yTicks", out var ys))
+        {
+            chart.XTicks = xs.EnumerateArray().Select(x => x.GetDouble()).ToArray();
+            chart.YTicks = ys.EnumerateArray().Select(y => y.GetDouble()).ToArray();
+        }
         foreach (var item in e.GetProperty("series").EnumerateArray())
         {
             var series = new Series
@@ -274,6 +283,10 @@ public sealed class Chart
             if (item.TryGetProperty("pc", out var points))
             {
                 foreach (var point in points.EnumerateObject()) if (int.TryParse(point.Name, out var index)) series.PointColors[index] = Tone.Hex(point.Value.GetString());
+            }
+            if (item.TryGetProperty("markers", out var markers))
+            {
+                foreach (var m in markers.EnumerateArray()) series.Markers.Add(new((int)m[0].GetDouble(), m[1].GetDouble(), m[2].GetDouble(), m[3].GetDouble()));
             }
             chart.AllSeries.Add(series);
         }

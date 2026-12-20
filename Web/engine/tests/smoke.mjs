@@ -354,6 +354,25 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("preserves sparse bubble positions and relative areas through a text edit", () => {
+  const name = "Bubble.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  for (let pass = 0; pass < 2; pass++) {
+    const { blocks } = render();
+    const chart = blocks[1].r[0].chart;
+    assert.equal(chart.kind, "bubble");
+    assert.deepEqual(chart.xTicks, [-2, 0, 2, 4, 6]);
+    assert.deepEqual(chart.yTicks, [0, 2, 4, 6, 8]);
+    assert.deepEqual(chart.series[0].markers, [[0, 0, 1, 1 / 3], [2, 0.25, 0.25, 1], [3, 1, 0.5, 2 / 3]]);
+    if (pass) assert.equal(blocks[0].r[0].t, "After");
+    else {
+      blocks[0].r[0].t = "After";
+      call("edit", { blocks });
+      call("open", { name }, call("save", { keep: true }).payload);
+    }
+  }
+});
+
 test("retains vertical writing across a section break and text edit", () => {
   const name = "VerticalSections.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

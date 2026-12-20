@@ -461,7 +461,7 @@ public enum DrawingObjectReader: Sendable {
         ("barChart", .column), ("bar3DChart", .column), ("lineChart", .line), ("line3DChart", .line),
         ("areaChart", .area), ("area3DChart", .area), ("pieChart", .pie), ("pie3DChart", .pie),
         ("doughnutChart", .doughnut), ("scatterChart", .scatter), ("radarChart", .radar),
-        ("bubbleChart", .scatter), ("stockChart", .line), ("ofPieChart", .pie),
+        ("bubbleChart", .bubble), ("stockChart", .line), ("ofPieChart", .pie),
     ]
 
     /// The groups drawn only roughly: in 3-D, or as the nearest kind Libretto draws.
@@ -498,8 +498,8 @@ public enum DrawingObjectReader: Sendable {
             }
             for series in group.children(named: "ser") {
                 let name = series.firstChild(named: "tx").map { descendants("v", in: $0).map(\.text).joined() } ?? ""
-                let values = points(in: series.firstChild(named: "val") ?? series.firstChild(named: "yVal"))
-                    .map { Double($0) ?? 0 }
+                let raw = points(in: series.firstChild(named: "val") ?? series.firstChild(named: "yVal"))
+                let values = raw.map { Double($0).flatMap { $0.isFinite ? $0 : nil } ?? 0 }
                 let properties = series.firstChild(named: "spPr")
                 // A line's colour is its line's; a column's or area's, its fill's.
                 let seriesColor = groupKind == .line || groupKind == .radar || groupKind == .scatter
@@ -509,6 +509,26 @@ public enum DrawingObjectReader: Sendable {
                 var read = ChartSpec.Series(
                     name: name, values: values, colorHex: seriesColor, kind: index > 0 && groupKind != chart.kind ? groupKind : nil
                 )
+                if groupKind == .bubble || groupKind == .scatter {
+                    let xs = points(in: series.firstChild(named: "xVal"))
+                    let sizes = points(in: series.firstChild(named: "bubbleSize"))
+                    let negatives = ["1", "true", "on"].contains(group.firstChild(named: "showNegBubbles")?.attribute("val") ?? "0")
+                    for i in raw.indices {
+                        guard let y = Double(raw[i]), y.isFinite else { continue }
+                        var x = Double(i + 1)
+                        if !xs.isEmpty {
+                            guard xs.indices.contains(i), let value = Double(xs[i]), value.isFinite else { continue }
+                            x = value
+                        }
+                        var size = 1.0
+                        if groupKind == .bubble {
+                            guard sizes.indices.contains(i), let value = Double(sizes[i]), value.isFinite,
+                                  value > 0 || (value < 0 && negatives) else { continue }
+                            size = abs(value)
+                        }
+                        read.markers.append(.init(index: i, x: x, y: y, size: size))
+                    }
+                }
                 for point in series.children(named: "dPt") {
                     guard let index = point.firstChild(named: "idx")?.attribute("val").flatMap({ Int($0) }),
                           let fill = point.firstChild(named: "spPr").flatMap({ Self.color(in: $0.firstChild(named: "solidFill")) })
@@ -521,7 +541,39 @@ public enum DrawingObjectReader: Sendable {
                 }
             }
         }
+        if kind == .scatter || kind == .bubble {
+            normalizeMarkers(&chart, group: element)
+        }
         return chart.series.isEmpty ? nil : chart
+    }
+
+    private static func normalizeMarkers(_ chart: inout ChartSpec, group: XMLElement) {
+        let markers = chart.series.flatMap(\.markers)
+        guard let largest = markers.map(\.size).max() else { return }
+        func ticks(_ values: [Double]) -> [Double] {
+            let low = min(0, values.min() ?? 0)
+            let high = max(0, values.max() ?? 0)
+            if low == high { return [0, 0.25, 0.5, 0.75, 1] }
+            return (0...4).map { i in
+                let fraction = Double(i) / 4
+                return low * (1 - fraction) + high * fraction
+            }
+        }
+        chart.xTicks = ticks(markers.map(\.x))
+        chart.yTicks = ticks(markers.map(\.y))
+        func position(_ value: Double, _ axis: [Double]) -> Double {
+            let scale = max(abs(axis[0]), abs(axis[4]))
+            return (value / scale - axis[0] / scale) / (axis[4] / scale - axis[0] / scale)
+        }
+        let width = group.firstChild(named: "sizeRepresents")?.attribute("val") == "w"
+        let scale = min(300, max(0, Double(group.firstChild(named: "bubbleScale")?.attribute("val") ?? "") ?? 100)) / 100
+        for i in chart.series.indices {
+            chart.series[i].markers = chart.series[i].markers.map { marker in
+                let ratio = marker.size / largest
+                return .init(index: marker.index, x: position(marker.x, chart.xTicks), y: position(marker.y, chart.yTicks),
+                             size: chart.kind == .scatter ? 0 : scale * (width ? ratio : ratio.squareRoot()))
+            }
+        }
     }
 
     // MARK: - What is drawn more simply
@@ -659,13 +711,14 @@ public enum DrawingObjectReader: Sendable {
 
     /// A cache's points, in their order, gaps left empty.
     private static func points(in element: XMLElement?) -> [String] {
-        guard let element, let cache = descendant("numCache", in: element) ?? descendant("strCache", in: element) else { return [] }
-        let count = cache.firstChild(named: "ptCount")?.attribute("val").flatMap { Int($0) } ?? 0
-        var result = Array(repeating: "", count: count)
+        guard let element, let cache = descendant("numCache", in: element) ?? descendant("strCache", in: element)
+                ?? element.firstChild(named: "numLit") ?? element.firstChild(named: "strLit") else { return [] }
+        let count = cache.firstChild(named: "ptCount")?.attribute("val").flatMap(Int.init) ?? 0
+        var result = Array(repeating: "", count: (0...1_048_576).contains(count) ? count : 0)
         for point in cache.children(named: "pt") {
-            guard let index = point.attribute("idx").flatMap({ Int($0) }) else { continue }
-            let value = point.firstChild(named: "v")?.text ?? ""
-            if index < result.count { result[index] = value } else { result.append(value) }
+            guard let index = point.attribute("idx").flatMap({ Int($0) }), (0..<1_048_576).contains(index) else { continue }
+            if index >= result.count { result.append(contentsOf: repeatElement("", count: index + 1 - result.count)) }
+            result[index] = point.firstChild(named: "v")?.text ?? ""
         }
         return result
     }

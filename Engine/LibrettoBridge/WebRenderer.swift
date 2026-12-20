@@ -280,6 +280,9 @@ struct WebRenderer {
                     "kind": chart.kind.rawValue, "cats": chart.categories, "stacked": chart.isStacked,
                     "series": chart.series.map { series -> [String: Any] in
                         var described: [String: Any] = ["n": series.name, "v": series.values]
+                        if !series.markers.isEmpty {
+                            described["markers"] = series.markers.map { [Double($0.index), $0.x, $0.y, $0.size] }
+                        }
                         if let color = series.colorHex { described["c"] = color }
                         if let kind = series.kind { described["k"] = kind.rawValue }
                         if !series.pointColorsHex.isEmpty {
@@ -288,6 +291,10 @@ struct WebRenderer {
                         return described
                     },
                 ]
+                if !chart.xTicks.isEmpty {
+                    described["xTicks"] = chart.xTicks
+                    described["yTicks"] = chart.yTicks
+                }
                 if let title = chart.title { described["title"] = title }
                 if let legend = chart.legend { described["legend"] = legend.rawValue }
                 output["chart"] = described

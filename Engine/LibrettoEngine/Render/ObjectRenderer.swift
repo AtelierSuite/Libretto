@@ -700,6 +700,7 @@ private struct ChartDrawing {
         switch chart.kind {
         case .pie, .doughnut: drawPie(in: area)
         case .radar: drawRadar(in: area)
+        case .bubble, .scatter: drawMarkers(in: area)
         default: drawAxes(in: area)
         }
     }
@@ -795,6 +796,39 @@ private struct ChartDrawing {
             seriesColor(seriesIndex).setStroke()
             path.lineWidth = 2
             path.stroke()
+        }
+    }
+
+    private func drawMarkers(in area: CGRect) {
+        guard chart.xTicks.count == 5, chart.yTicks.count == 5 else { return }
+        let unit = min(area.width, area.height) / 12
+        let padding = max(3, unit * (chart.series.flatMap(\.markers).map(\.size).max() ?? 0))
+        let plot = CGRect(x: area.minX + 30 + padding, y: area.minY + padding,
+                          width: area.width - 42 - 2 * padding, height: area.height - 16 - 2 * padding)
+        guard plot.size.width > 0, plot.size.height > 0 else { return }
+        let grid = PlatformBezierPath()
+        for i in 0...4 {
+            let x = plot.minX + plot.width * CGFloat(i) / 4
+            let y = plot.maxY - plot.height * CGFloat(i) / 4
+            grid.move(to: CGPoint(x: x, y: plot.minY))
+            grid.addLine(to: CGPoint(x: x, y: plot.maxY))
+            grid.move(to: CGPoint(x: plot.minX, y: y))
+            grid.addLine(to: CGPoint(x: plot.maxX, y: y))
+            label(Self.format(chart.xTicks[i]), at: CGPoint(x: x, y: area.maxY - 12), width: plot.width / 4)
+            label(Self.format(chart.yTicks[i]), at: CGPoint(x: area.minX + 26, y: y - 5), alignment: .right, width: 26)
+        }
+        PlatformColor(white: 0.85, alpha: 1).setStroke()
+        grid.lineWidth = 0.5
+        grid.stroke()
+        for (i, series) in chart.series.enumerated() {
+            for marker in series.markers {
+                let radius = chart.kind == .scatter ? 2.5 : unit * marker.size
+                let color = series.pointColorsHex[marker.index].map { ObjectRenderer.color($0) } ?? seriesColor(i)
+                color.withAlphaComponent(0.8).setFill()
+                let x = plot.minX + plot.width * marker.x
+                let y = plot.maxY - plot.height * marker.y
+                PlatformBezierPath(ovalIn: CGRect(x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius)).fill()
+            }
         }
     }
 

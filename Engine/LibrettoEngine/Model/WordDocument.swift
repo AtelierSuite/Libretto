@@ -873,12 +873,12 @@ public struct InlineImage: Equatable, Sendable {
 ///   mixed), picture fills, stretched or skewed shadows, inner shadows and
 ///   other effects, 3-D, stacked text and free-form outlines are drawn more
 ///   simply.
-/// - Charts: column, bar, line, area, pie, doughnut, scatter and radar charts,
+/// - Charts: column, bar, line, area, pie, doughnut, scatter, bubble and radar charts,
 ///   and column, line and area charts combined, from their cached values, with
 ///   their title, categories, solid series and slice colours, stacking and a
 ///   legend at a side. 3-D, data labels, gradient fills, trend lines, error bars,
-///   secondary axes, legends in a corner or over the plot, and bubble, stock and
-///   bar-of-pie charts (drawn as scatter, line and pie charts) are drawn more simply.
+///   secondary axes, legends in a corner or over the plot, bubble styling, stock and
+///   bar-of-pie charts (drawn as line and pie charts) are drawn more simply.
 /// - Groups: their shapes, groups within them too, as shapes are drawn, each
 ///   where the group sets it. A group turned or flipped as a whole is drawn
 ///   unturned, and pictures, charts and ink in a group are left out.
@@ -1290,10 +1290,18 @@ public struct ShapeFrame: Equatable, Hashable, Sendable {
 /// A chart, from the values its chart part caches.
 public struct ChartSpec: Equatable, Hashable, Sendable {
     public enum Kind: String, Sendable {
-        case column, bar, line, area, pie, doughnut, scatter, radar
+        case column, bar, line, area, pie, doughnut, scatter, bubble, radar
+    }
+
+    public struct Marker: Equatable, Hashable, Sendable {
+        public let index: Int
+        public let x: Double
+        public let y: Double
+        public let size: Double
     }
 
     public struct Series: Equatable, Hashable, Sendable {
+        public var markers: [Marker] = []
         public var name: String
         public var values: [Double]
         public var colorHex: String?
@@ -1317,6 +1325,8 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
         case bottom = "b", top = "t", left = "l", right = "r"
     }
 
+    public var xTicks: [Double] = []
+    public var yTicks: [Double] = []
     public var kind: Kind = .column
     public var title: String?
     public var categories: [String] = []

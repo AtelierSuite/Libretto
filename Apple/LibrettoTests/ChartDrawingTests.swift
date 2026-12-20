@@ -67,6 +67,41 @@ struct ChartDrawingTests {
         return nil
     }
 
+    @Test func bubbleCoordinates() throws {
+        let plot = """
+        <c:bubbleChart><c:ser>
+        <c:xVal><c:numLit><c:pt idx="0"><c:v>-2</c:v></c:pt><c:pt idx="2"><c:v>0</c:v></c:pt>
+        <c:pt idx="3"><c:v>6</c:v></c:pt></c:numLit></c:xVal>
+        <c:yVal><c:numRef><c:numCache><c:pt idx="0"><c:v>8</c:v></c:pt><c:pt idx="1"><c:v>100</c:v></c:pt>
+        <c:pt idx="2"><c:v>2</c:v></c:pt><c:pt idx="3"><c:v>4</c:v></c:pt></c:numCache></c:numRef></c:yVal>
+        <c:bubbleSize><c:numLit><c:pt idx="3"><c:v>4</c:v></c:pt><c:pt idx="0"><c:v>1</c:v></c:pt>
+        <c:pt idx="2"><c:v>9</c:v></c:pt></c:numLit></c:bubbleSize></c:ser></c:bubbleChart>
+        """
+        let document = try chartDocument(plot)
+        let (image, spec) = try #require(chart(document))
+        #expect(spec.kind == .bubble)
+        #expect(spec.xTicks == [-2, 0, 2, 4, 6])
+        #expect(spec.yTicks == [0, 2, 4, 6, 8])
+        let markers = spec.series[0].markers
+        #expect(markers.map(\.index) == [0, 2, 3])
+        #expect(markers.map(\.x) == [0, 0.25, 1])
+        #expect(markers.map(\.y) == [1, 0.25, 0.5])
+        #expect(markers.map(\.size) == [1.0 / 3, 1, 2.0 / 3])
+        let drawn = try #require(ImageStore().image(for: image, in: document.package)?.cgImage)
+        let pixels = PageSnapshots.pixels(drawn)
+        func blue(_ x: Double, _ y: Double) -> Bool {
+            let i = 4 * (Int(y * Double(drawn.height) / 200) * drawn.width + Int(x * Double(drawn.width) / 300))
+            return Int(pixels[i + 2]) > Int(pixels[i]) + 60
+        }
+        #expect(blue(53, 23))
+        #expect(blue(106, 126))
+        #expect(blue(116, 126))
+        #expect(!blue(63, 23))
+        #expect(blue(265, 92))
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(chart(saved)?.1 == spec)
+    }
+
     @Test("A radar chart is read and drawn, its legend where the document puts it")
     func radar() throws {
         let document = try chartDocument(
