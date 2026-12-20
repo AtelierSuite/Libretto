@@ -414,7 +414,17 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         element.className = run.note ? "pages__field pages__note" : run.eq ? "pages__field pages__equation" : "pages__field";
         element.contentEditable = "false";
         if (run.math) drawEquation(element, run);
-        else if (run.pc) {
+        else if (run.ruby) {
+          const ruby = document.createElement("ruby");
+          const rt = document.createElement("rt");
+          rt.className = `r${run.ruby.s}`;
+          rt.textContent = run.ruby.t;
+          ruby.style.rubyAlign = ({ left: "start", distributeLetter: "space-between", distributeSpace: "space-around" })[run.ruby.align] ?? "center";
+          if (run.ruby.align === "right") rt.style.textAlign = "right";
+          ruby.append(run.t, rt);
+          element.dataset.linear = run.t;
+          element.append(ruby);
+        } else if (run.pc) {
           // Its runs, each in its own formatting; read back whole, by its text.
           for (const piece of run.pc) {
             const part = document.createElement("span");
