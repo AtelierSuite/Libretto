@@ -2294,7 +2294,8 @@ public enum NoteNumbering: Sendable {
 
     public static func pageSeries(in document: WordDocument) -> PageSeries {
         var series = PageSeries()
-        guard document.noteSettings.values.contains(where: { $0.restart == "eachPage" }) || document.body.contains(where: {
+        guard document.pageSetup.noteSettings.values.contains(where: { $0.restart == "eachPage" })
+            || document.noteSettings.values.contains(where: { $0.restart == "eachPage" }) || document.body.contains(where: {
             if case .paragraph(let p) = $0 { return p.section?.noteSettings.values.contains { $0.restart == "eachPage" } == true }
             return false
         }) else { return series }
