@@ -37,6 +37,7 @@ struct FieldFormula {
             guard let op = input.first else { return value }
             let precedence: Int
             switch op {
+            case "=", "<", ">": precedence = 0
             case "+", "-": precedence = 1
             case "*", "/": precedence = 2
             case "^": precedence = 3
@@ -44,8 +45,18 @@ struct FieldFormula {
             }
             if precedence < minimum { return value }
             input.removeFirst()
+            var operation = String(op)
+            if (op == "<" || op == ">") && (input.first == "=" || (op == "<" && input.first == ">")) {
+                operation.append(input.removeFirst())
+            }
             guard let rhs = expression(depth: depth + 1, minimum: op == "^" ? precedence : precedence + 1) else { return nil }
-            switch op {
+            switch operation {
+            case "=": value = value == rhs ? 1 : 0
+            case "<>": value = value != rhs ? 1 : 0
+            case "<": value = value < rhs ? 1 : 0
+            case ">": value = value > rhs ? 1 : 0
+            case "<=": value = value <= rhs ? 1 : 0
+            case ">=": value = value >= rhs ? 1 : 0
             case "+": value += rhs
             case "-": value -= rhs
             case "*": value *= rhs
@@ -68,6 +79,15 @@ struct FieldFormula {
             let name = String(input.prefix { $0.isLetter || $0.isNumber || $0 == "_" })
             input.removeFirst(name.count)
             if take("(") {
+                if name.uppercased() == "DEFINED" {
+                    spaces()
+                    let key = input.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+                    guard !key.isEmpty else { return nil }
+                    input = input.dropFirst(key.count)
+                    guard take(")") else { return nil }
+                    let defined = bookmarks[String(key)] != nil
+                    return (defined ? (negative ? -1.0 : 1.0) : 0) / (take("%") ? 100 : 1)
+                }
                 var values: [Double] = []
                 repeat {
                     guard let argument = expression(depth: depth + 1) else { return nil }
@@ -75,6 +95,13 @@ struct FieldFormula {
                 } while take(",")
                 guard take(")") else { return nil }
                 switch name.uppercased() {
+                case "IF" where values.count == 3: value = values[0] != 0 ? values[1] : values[2]
+                case "AND" where values.count == 2: value = values.allSatisfy { $0 != 0 } ? 1 : 0
+                case "OR" where values.count == 2: value = values.contains { $0 != 0 } ? 1 : 0
+                case "NOT" where values.count == 1: value = values[0] == 0 ? 1 : 0
+                case "MOD" where values.count == 2 && values[1] != 0:
+                    value = values[0] - floor(values[0] / values[1]) * values[1]
+                case "SIGN" where values.count == 1: value = values[0] == 0 ? 0 : values[0] > 0 ? 1 : -1
                 case "SUM": value = values.reduce(0, +)
                 case "AVERAGE": value = values.reduce(0, +) / Double(values.count)
                 case "PRODUCT": value = values.reduce(1, *)
@@ -128,12 +155,29 @@ extension Fields {
     }
 
     static func numericPicture(_ value: String, picture: String) -> String? {
-        guard let number = Double(value), number.isFinite, !picture.isEmpty, picture.count < 64,
-              picture.contains(where: { $0 == "0" || $0 == "#" }),
-              picture.allSatisfy({ "0#.,%".contains($0) }), picture.filter({ $0 == "." }).count <= 1 else { return nil }
+        guard let number = Double(value), number.isFinite, !picture.isEmpty, picture.count < 128 else { return nil }
+        var sections = [""]
+        var quoted = false
+        for character in picture {
+            if character == "'" { quoted.toggle() }
+            if character == ";", !quoted { sections.append("") }
+            else { sections[sections.count - 1].append(character) }
+        }
+        guard !quoted, sections.count <= 3 else { return nil }
+        let index = number == 0 && sections.count == 3 ? 2 : number < 0 && sections.count > 1 ? 1 : 0
+        let pattern = sections[index]
+        if pattern.isEmpty { return "" }
+        var digits = ""
+        for character in pattern {
+            if character == "'" { quoted.toggle() }
+            else if !quoted { digits.append(character) }
+        }
+        if digits.isEmpty { return pattern.replacingOccurrences(of: "'", with: "") }
+        guard digits.contains(where: { $0 == "0" || $0 == "#" }),
+              digits.allSatisfy({ "0#.,%()+- $€£¥".contains($0) }), digits.filter({ $0 == "." }).count <= 1 else { return nil }
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.positiveFormat = picture
-        return formatter.string(from: NSNumber(value: number))
+        formatter.positiveFormat = pattern
+        return formatter.string(from: NSNumber(value: index == 1 ? abs(number) : number))
     }
 }

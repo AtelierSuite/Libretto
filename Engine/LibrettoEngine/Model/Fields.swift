@@ -333,7 +333,12 @@ public enum Fields: Sendable {
             output = formatted
         }
         for index in switches.indices where switches[index] == "\\*" && index + 1 < switches.endIndex {
-            output = text(output, switches[index + 1])
+            let format = switches[index + 1]
+            if ["ordinal", "ordtext", "cardtext", "roman", "alphabetic"].contains(format.lowercased()),
+               let value = Int(output), (1...999_999).contains(value) {
+                output = number(value, format)
+            }
+            output = text(output, format)
         }
         return output
     }
