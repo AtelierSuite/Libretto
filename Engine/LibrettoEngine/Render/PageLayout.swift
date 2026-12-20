@@ -1720,7 +1720,10 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 guard index < string.length else { continue }
                 let unit = string.character(at: index)
                 if unit == 0x30FC || (0x3008...0x3011).contains(unit) || unit == 0xFF08 || unit == 0xFF09 { continue }
-                guard direction == .verticalRight || direction == .verticalLeft ||
+                let rotated = unit == TextCharacters.attachmentUnit &&
+                    (storage.attribute(.librettoToken, at: index, effectiveRange: nil) as? InlineBox)?.inline.rotatedCompression != nil
+                if rotated && direction != .up { continue }
+                guard rotated || direction == .verticalRight || direction == .verticalLeft ||
                         (0x2E80...0xA4CF).contains(unit) || (0xAC00...0xDBFF).contains(unit) ||
                         (0xF900...0xFAFF).contains(unit) || (0xFF01...0xFFEF).contains(unit) else { continue }
                 if start < glyph { self.drawText(NSRange(location: start, length: glyph - start), at: origin) }
@@ -1729,7 +1732,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 let center = CGPoint(x: origin.x + (x + next) / 2, y: origin.y + used.midY)
                 graphics.saveGState()
                 graphics.translateBy(x: center.x, y: center.y)
-                graphics.rotate(by: direction == .up ? .pi / 2 : -.pi / 2)
+                graphics.rotate(by: rotated ? .pi : direction == .up ? .pi / 2 : -.pi / 2)
                 if unit == 0x3001 || unit == 0x3002 || unit == 0xFF0C || unit == 0xFF0E {
                     let shift = (next - x) * 0.55
                     graphics.translateBy(x: shift, y: -shift)

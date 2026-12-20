@@ -26,6 +26,48 @@ struct EditorTextTests {
         #expect(!read.needsRender)
     }
 
+    @Test("Horizontal numbers stay upright in vertical text and compress only when requested")
+    @MainActor func upright() throws {
+        let body = """
+            <w:p><w:r><w:t>年</w:t></w:r><w:r><w:rPr><w:sz w:val="48"/><w:color w:val="CC0000"/><w:eastAsianLayout w:id="1" w:vert="1"/></w:rPr><w:t>20</w:t></w:r><w:r><w:rPr><w:sz w:val="48"/><w:color w:val="0000CC"/><w:eastAsianLayout w:id="1" w:vert="1"/></w:rPr><w:t>26</w:t></w:r><w:r><w:t>月</w:t></w:r></w:p>
+            <w:p><w:r><w:t>年</w:t></w:r><w:r><w:rPr><w:sz w:val="48"/><w:color w:val="CC0000"/><w:eastAsianLayout w:id="2" w:vert="1" w:vertCompress="on"/></w:rPr><w:t>20</w:t></w:r><w:r><w:rPr><w:sz w:val="48"/><w:color w:val="0000CC"/><w:eastAsianLayout w:id="2" w:vert="1" w:vertCompress="on"/></w:rPr><w:t>26</w:t></w:r><w:r><w:t>月</w:t></w:r></w:p>
+            """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        document.pageSetup.textDirection = .verticalRight
+        let paragraphs = document.allParagraphs
+        #expect(paragraphs.map { $0.inlines[1].rotatedCompression } == [false, true])
+        let rendered = render(document)
+        #expect(read(rendered).blocks == document.body)
+        let page = try #require(PageSnapshots.pages(of: document).first)
+        let pixels = PageSnapshots.pixels(page)
+        var red = [CGPoint](), blue = [CGPoint]()
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let delta = Int(pixels[i]) - Int(pixels[i + 2])
+            let point = CGPoint(x: i / 4 % page.width, y: i / 4 / page.width)
+            if delta > 80 { red.append(point) }
+            if delta < -80 { blue.append(point) }
+        }
+        let columns = Array(Set((red + blue).map(\.x))).sorted()
+        let split = try #require(zip(columns, columns.dropFirst()).max { $0.1 - $0.0 < $1.1 - $1.0 })
+        func bounds(_ points: [CGPoint], left: Bool) -> CGRect {
+            points.filter { ($0.x <= split.0) == left }.reduce(CGRect.null) {
+                $0.union(CGRect(origin: $1, size: CGSize(width: 1, height: 1)))
+            }
+        }
+        for left in [true, false] {
+            let first = bounds(red, left: left), last = bounds(blue, left: left)
+            #expect(!first.isEmpty && !last.isEmpty)
+            #expect(first.maxX <= last.minX)
+            #expect(abs(first.midY - last.midY) < 2)
+        }
+        #expect(bounds(red, left: true).width < bounds(red, left: false).width * 0.8)
+        rendered.string.replaceCharacters(in: NSRange(location: 0, length: 1), with: "令和")
+        document.body = read(rendered).blocks
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(saved.allParagraphs.first?.inlines.map(\.plainText).joined() == "令和2026月")
+        #expect(saved.allParagraphs.map { $0.inlines[1].rotatedCompression } == [false, true])
+    }
+
     @Test("Two lines in one group by ID and preserve both run styles through edits")
     @MainActor func combinedRuns() throws {
         let body = """

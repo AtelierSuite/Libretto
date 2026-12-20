@@ -194,8 +194,8 @@ public enum DocumentRenderer: Sendable {
                 attributes[.attachment] = equationAttachment(xml, attributes: attributes, context: context)
                 attributes[.librettoToken] = InlineBox(inline, display: TextCharacters.attachment)
                 string = TextCharacters.attachment
-            case .paragraphChild(_, let display) where inline.combinedBrackets != nil:
-                if let image = combinedAttachment(inline, paragraph: paragraph, context: context) {
+            case .paragraphChild(_, let display) where inline.combinedBrackets != nil || inline.rotatedCompression != nil:
+                if let image = groupedAttachment(inline, paragraph: paragraph, context: context) {
                     attributes[.attachment] = image
                     string = TextCharacters.attachment
                 } else {
@@ -323,13 +323,33 @@ public enum DocumentRenderer: Sendable {
         return attachment
     }
 
-    private static func combinedAttachment(_ inline: Inline, paragraph: Paragraph, context: RenderContext) -> NSTextAttachment? {
-        guard let rows = inline.combinedRows, let brackets = inline.combinedBrackets else { return nil }
+    private static func groupedAttachment(_ inline: Inline, paragraph: Paragraph, context: RenderContext) -> NSTextAttachment? {
         func attributes(_ format: RunFormat, scale: CGFloat) -> [NSAttributedString.Key: Any] {
             Typography.runAttributes(format.style, paragraph: paragraph.properties, hyperlink: inline.hyperlink,
                                      revision: inline.revision, context: context, fontScale: scale)
         }
         let full = attributes(inline.format, scale: 1)
+        let font = full[.font] as? PlatformFont
+        if let compress = inline.rotatedCompression {
+            let text = NSMutableAttributedString()
+            for piece in inline.displayPieces(inline.plainText) {
+                text.append(NSAttributedString(string: piece.text, attributes: attributes(piece.format, scale: 1)))
+            }
+            let natural = text.size()
+            let width = compress ? min(natural.width, natural.height) : natural.width
+            let size = CGSize(width: ceil(natural.height), height: ceil(width))
+            let inset = max(0, size.height - natural.height) / 2
+            return textAttachment(size: size, font: font, label: inline.plainText, context: context, inset: inset) {
+                guard let graphics = PlatformGraphics.currentContext else { return }
+                graphics.saveGState()
+                defer { graphics.restoreGState() }
+                graphics.translateBy(x: 0, y: size.height)
+                graphics.rotate(by: -.pi / 2)
+                graphics.scaleBy(x: width / natural.width, y: 1)
+                text.draw(at: .zero)
+            }
+        }
+        guard let rows = inline.combinedRows, let brackets = inline.combinedBrackets else { return nil }
         let left = NSAttributedString(string: String(brackets.prefix(1)), attributes: full)
         let right = NSAttributedString(string: String(brackets.suffix(1)), attributes: full)
         let lines = rows.map { row in
@@ -342,7 +362,6 @@ public enum DocumentRenderer: Sendable {
         let width = max(lines[0].size().width, lines[1].size().width)
         let height = lines[0].size().height + lines[1].size().height
         let size = CGSize(width: ceil(left.size().width + width + right.size().width), height: ceil(max(height, left.size().height)))
-        let font = full[.font] as? PlatformFont
         return textAttachment(size: size, font: font, label: inline.plainText, context: context) {
             left.draw(at: CGPoint(x: 0, y: (size.height - left.size().height) / 2))
             var y = (size.height - height) / 2
@@ -383,7 +402,7 @@ public enum DocumentRenderer: Sendable {
     }
 
     private static func textAttachment(
-        size: CGSize, font: PlatformFont?, label: String, context: RenderContext, draw: () -> Void
+        size: CGSize, font: PlatformFont?, label: String, context: RenderContext, inset: CGFloat = 0, draw: () -> Void
     ) -> NSTextAttachment? {
         guard size.width > 0, size.width <= 4096, size.height > 0, size.height <= 1024 else { return nil }
         let attachment = NSTextAttachment()
@@ -394,7 +413,7 @@ public enum DocumentRenderer: Sendable {
         attachment.image?.accessibilityDescription = label
         #endif
         let scale = min(1, max(1, context.contentWidth) / size.width)
-        attachment.bounds = CGRect(x: 0, y: (font?.descender ?? 0) * scale, width: size.width * scale, height: size.height * scale)
+        attachment.bounds = CGRect(x: 0, y: ((font?.descender ?? 0) - inset) * scale, width: size.width * scale, height: size.height * scale)
         return attachment
     }
 
