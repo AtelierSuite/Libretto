@@ -13,6 +13,22 @@ struct ReviewPanel: View {
 
     var body: some View {
         Form {
+            let fields = document.formFields
+            if !fields.isEmpty {
+                Section(WordFormField.heading) {
+                    ForEach(fields) { field in
+                        FormAnswer(field: field) { answer in
+                            guard let controller else { return false }
+                            controller.flush()
+                            guard controller.document.fillForm(field.id, value: answer) else { return false }
+                            state.pendingScope = .review
+                            controller.render()
+                            controller.onChange?(controller.document)
+                            return true
+                        }.disabled(field.locked)
+                    }
+                }
+            }
             Section {
                 Toggle("Review.TrackChanges", isOn: Binding(
                     get: { document.trackRevisions },
@@ -66,5 +82,58 @@ struct ReviewPanel: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct FormAnswer: View {
+    let field: WordFormField
+    let apply: (String) -> Bool
+    @State private var draft = ""
+    @State private var invalid = false
+
+    var body: some View {
+        Group {
+            switch field.kind {
+            case .checkbox:
+                Toggle(field.title, isOn: Binding(get: { field.value == "1" }, set: { invalid = !apply($0 ? "1" : "0") }))
+            case .list:
+                Picker(field.title, selection: Binding(get: { field.value }, set: { invalid = !apply($0) })) {
+                    if !field.options.contains(field.value) { Text(field.value).tag(field.value) }
+                    ForEach(field.options, id: \.self) { Text($0).tag($0) }
+                }
+            default:
+                VStack(alignment: .leading) {
+                    Text(field.title).font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        if field.kind == .date {
+                            DatePicker(field.title, selection: Binding(
+                                get: { formatter.date(from: draft) ?? Date() },
+                                set: { draft = formatter.string(from: $0) }
+                            ), displayedComponents: .date).labelsHidden()
+                        } else {
+                            TextField(field.title, text: $draft).onSubmit { invalid = !apply(draft) }
+                            if field.kind == .combo {
+                                Menu {
+                                    ForEach(field.options, id: \.self) { option in Button(option) { draft = option } }
+                                } label: { Image(systemName: "chevron.down.circle") }
+                            }
+                        }
+                        Spacer()
+                        Button("Common.OK") { invalid = !apply(draft) }
+                            .buttonStyle(.borderless)
+                            .disabled(draft == field.value)
+                    }
+                }
+            }
+        }
+        .onChange(of: field.value, initial: true) { _, value in draft = value }
+        if invalid { Text(WordFormField.invalid).font(.caption).foregroundStyle(.red) }
+    }
+
+    private var formatter: DateFormatter {
+        let result = DateFormatter()
+        result.locale = Locale(identifier: "en_US_POSIX")
+        result.dateFormat = "yyyy-MM-dd"
+        return result
     }
 }

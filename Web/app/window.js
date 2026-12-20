@@ -849,6 +849,19 @@ export class DocumentWindow {
         + row(t("PageSetup.Orientation"), popup("orientation", t("PageSetup.Orientation"),
           `<option value="portrait"${portrait ? " selected" : ""}>${escapeHTML(t("PageSetup.Portrait"))}</option><option value="landscape"${portrait ? "" : " selected"}>${escapeHTML(t("PageSetup.Landscape"))}</option>`)))
         + section(t("PageSetup.Section.Margins"), margin("top", t("Mac.Page.Top")) + margin("bottom", t("Mac.Page.Bottom")) + margin("left", t("Mac.Page.Left")) + margin("right", t("Mac.Page.Right")))
+        + (info.forms?.length ? section(t("Forms.Title"), info.forms.map((field, index) => {
+          const attrs = `data-answer="${index}" aria-label="${escapeHTML(field.title)}"${field.locked ? " disabled" : ""}`;
+          if (field.kind === "checkbox") return row(field.title, `<input type="checkbox" ${attrs}${field.value === "1" ? " checked" : ""}>`);
+          const options = field.options.map((option) => `<option${option === field.value ? " selected" : ""}>${escapeHTML(option)}</option>`).join("");
+          if (field.kind === "list") {
+            const empty = field.options.includes(field.value) ? "" : `<option disabled selected>${escapeHTML(field.value)}</option>`;
+            return row(field.title, `<select class="ds-popup__select" ${attrs}>${empty}${options}</select>`);
+          }
+          const choices = field.kind === "combo" ? ` list="options-${index}"` : "";
+          const limit = field.limit ? ` maxlength="${field.limit}"` : "";
+          return row(field.title, `<input class="ds-input" type="${field.kind === "date" ? "date" : "text"}" ${attrs}${choices}${limit} value="${escapeHTML(field.value)}">`
+            + (choices ? `<datalist id="options-${index}">${options}</datalist>` : ""));
+        }).join("")) : "")
         + section(t("Review.Section.Changes"),
           `<span class="ds-form__label"></span><span class="ds-form__control">${check("track", t("Review.TrackChanges"), info.trackRevisions)}</span>`
           + `<span class="ds-form__label"></span><span class="ds-form__control app__inspector-buttons">${["acceptAll", "rejectAll"].map(button).join("")}</span>`)
@@ -886,6 +899,19 @@ export class DocumentWindow {
         const input = arrow.closest(".ds-stepper").querySelector("input");
         input.value = String(Math.max(0, Number(input.value || 0) + Number(arrow.dataset.step)));
         input.dispatchEvent(new Event("change"));
+      });
+    }
+    for (const input of inspector.querySelectorAll("[data-answer]")) {
+      const field = this.engine.info.forms[Number(input.dataset.answer)];
+      input.addEventListener("change", async () => {
+        const value = input.type === "checkbox" ? (input.checked ? "1" : "0") : input.value;
+        try {
+          await this.pages.sync();
+          await this.engine.call("fillForm", { id: field.id, value });
+        } catch (error) {
+          this.showMessage(error.message, "error");
+          this.renderInspector();
+        }
       });
     }
     for (const field of inspector.querySelectorAll("[data-field]")) {

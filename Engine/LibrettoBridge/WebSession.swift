@@ -1053,6 +1053,15 @@ final class WebSession {
         blocks = result
     }
 
+    func fillForm(_ id: String, value: String) -> Bool {
+        var updated = document
+        guard updated.fillForm(id, value: value) else { return false }
+        recordUndo()
+        document = updated
+        changed()
+        return true
+    }
+
     func acceptAllRevisions(_ accept: Bool) {
         recordUndo()
         document.body = Revisions.resolve(document.body, accept: accept)

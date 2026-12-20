@@ -677,6 +677,8 @@ private final class PageInspector: InspectorPane {
 // MARK: - Review
 
 private final class ReviewInspector: InspectorPane {
+    private let formFields = NSStackView()
+    private var shownFields: [WordFormField] = []
     private let tracking = NSButton(checkboxWithTitle: String(localized: "Review.TrackChanges"), target: nil, action: nil)
     private let author = NSTextField()
     private let comments = NSStackView()
@@ -684,6 +686,12 @@ private final class ReviewInspector: InspectorPane {
 
     override init() {
         super.init()
+        formFields.orientation = .vertical
+        formFields.alignment = .leading
+        formFields.spacing = 8
+        formFields.isHidden = true
+        addArrangedSubview(formFields)
+        formFields.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         tracking.target = self
         tracking.action = #selector(trackingToggled)
         author.placeholderString = String(localized: "Comment.DefaultAuthor")
@@ -738,6 +746,7 @@ private final class ReviewInspector: InspectorPane {
     override func refresh(editor: PageEditor?, state: EditorState) {
         tracking.isEnabled = editor != nil
         guard let editor else { return }
+        showForms(editor.document.formFields)
         tracking.state = editor.document.trackRevisions ? .on : .off
         let selected = Set(state.selectedCommentIDs)
         let all = editor.document.comments
@@ -766,6 +775,79 @@ private final class ReviewInspector: InspectorPane {
             card.widthAnchor.constraint(equalTo: comments.widthAnchor).isActive = true
         }
         comments.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+    }
+
+    private func showForms(_ fields: [WordFormField]) {
+        guard fields != shownFields else { return }
+        shownFields = fields
+        formFields.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        formFields.isHidden = fields.isEmpty
+        guard !fields.isEmpty else { return }
+        formFields.addArrangedSubview(header(WordFormField.heading))
+        for field in fields {
+            let control: NSControl
+            switch field.kind {
+            case .checkbox:
+                let box = NSButton(checkboxWithTitle: field.title, target: nil, action: nil)
+                box.state = field.value == "1" ? .on : .off
+                control = box
+            case .list:
+                let menu = NSPopUpButton()
+                menu.addItems(withTitles: field.options)
+                menu.selectItem(withTitle: field.value)
+                if !field.options.contains(field.value) { menu.select(nil) }
+                control = menu
+            case .combo:
+                let combo = NSComboBox()
+                combo.addItems(withObjectValues: field.options)
+                combo.stringValue = field.value
+                control = combo
+            case .date:
+                let picker = NSDatePicker()
+                picker.datePickerElements = .yearMonthDay
+                picker.datePickerStyle = .textFieldAndStepper
+                picker.dateValue = dateFormat.date(from: field.value) ?? Date()
+                control = picker
+            case .text, .number:
+                control = NSTextField(string: field.value)
+            }
+            control.identifier = NSUserInterfaceItemIdentifier(field.id)
+            control.target = self
+            control.action = #selector(answer(_:))
+            control.isEnabled = !field.locked
+            control.setAccessibilityLabel(field.title)
+            if field.kind != .checkbox { formFields.addArrangedSubview(NSTextField(labelWithString: field.title)) }
+            formFields.addArrangedSubview(control)
+            control.widthAnchor.constraint(equalTo: formFields.widthAnchor).isActive = true
+        }
+    }
+
+    private var dateFormat: DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }
+
+    @objc private func answer(_ sender: NSControl) {
+        guard let editor, let id = sender.identifier?.rawValue else { return }
+        let value: String
+        if let menu = sender as? NSPopUpButton { value = menu.titleOfSelectedItem ?? "" }
+        else if let box = sender as? NSButton { value = box.state == .on ? "1" : "0" }
+        else if let picker = sender as? NSDatePicker { value = dateFormat.string(from: picker.dateValue) }
+        else { value = sender.stringValue }
+        editor.flush()
+        guard editor.document.fillForm(id, value: value) else {
+            shownFields = []
+            showForms(editor.document.formFields)
+            if let window {
+                let alert = NSAlert()
+                alert.messageText = WordFormField.invalid
+                alert.beginSheetModal(for: window)
+            }
+            return
+        }
+        editor.commitDocument(scope: .review)
     }
 
     @objc private func trackingToggled() {

@@ -164,6 +164,9 @@ final class Bridge {
             return info()
 
         // The document
+        case "fillForm":
+            guard let id = r["id"] as? String, let value = r["value"] as? String,
+                  session.fillForm(id, value: value) else { throw Failure(message: WordFormField.invalid) }
         case "revisions":
             session.acceptAllRevisions(r["accept"] as? Bool ?? true)
         case "revision":
@@ -383,6 +386,10 @@ final class Bridge {
             "isMarkdown": file.format == .markdown,
             "hasMacros": document.hasMacros,
             "properties": document.fieldProperties,
+            "forms": document.formFields.map { field -> [String: Any] in
+                ["id": field.id, "title": field.title, "kind": field.kind.rawValue, "value": field.value,
+                 "options": field.options, "limit": field.limit, "locked": field.locked]
+            },
             "trackRevisions": document.trackRevisions,
             "hasRevisions": Revisions.contains(document.body),
             "wordCount": document.wordCount,

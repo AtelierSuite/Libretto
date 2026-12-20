@@ -1641,3 +1641,14 @@ public enum InlineNormalizer: Sendable {
         return result
     }
 }
+
+extension DOCXReader {
+    static func formContent(_ xml: String, package: DocumentPackage, styles: StyleSheet) -> PreservedBlock? {
+        let bindings = DOCXPatcher.namespaceBindings(for: xml).merging(package.namespaces) { _, actual in actual }
+        guard let element = XMLLite.fragment(xml, namespaces: bindings) else { return nil }
+        let context = ReadContext(namespaces: bindings, relationships: package.relationships, styles: styles,
+                                  drawings: .init(parts: package.parts, relationships: package.relationships, documentPath: package.documentPath))
+        guard case .preserved(let block) = context.blocks(from: [element]).blocks.first else { return nil }
+        return block
+    }
+}

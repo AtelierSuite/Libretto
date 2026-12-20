@@ -273,6 +273,65 @@ public sealed class Inspector : Grid
             Row(Loc.T("Mac.Page.Top"), topBox), Row(Loc.T("Mac.Page.Bottom"), bottomBox), Row(Loc.T("Mac.Page.Left"), leftBox), Row(Loc.T("Mac.Page.Right"), rightBox)));
     }
 
+    readonly StackPanel formFields = new() { Spacing = 8 };
+
+    void ShowFormFields(JsonElement info)
+    {
+        formFields.Children.Clear();
+        if (!info.TryGetProperty("forms", out var forms) || forms.GetArrayLength() == 0) return;
+        var controls = new StackPanel { Spacing = 8 };
+        formFields.Children.Add(Section(Loc.T("Forms.Title"), controls));
+        foreach (var field in forms.EnumerateArray())
+        {
+            string Read(string name) => field.GetProperty(name).GetString() ?? "";
+            var id = Read("id");
+            var value = Read("value");
+            var title = Read("title");
+            var kind = Read("kind");
+            Control input;
+            if (kind == "checkbox")
+            {
+                var check = new CheckBox { Content = title, IsChecked = value == "1" };
+                check.Click += async (_, _) => await view.FillForm(id, check.IsChecked == true ? "1" : "0");
+                input = check;
+            }
+            else if (kind is "list" or "combo")
+            {
+                var combo = new ComboBox { Header = title, IsEditable = kind == "combo", HorizontalAlignment = HorizontalAlignment.Stretch };
+                foreach (var entry in field.GetProperty("options").EnumerateArray()) combo.Items.Add(entry.GetString() ?? "");
+                combo.SelectedItem = value;
+                if (combo.IsEditable) combo.Text = value;
+                combo.SelectionChanged += async (_, _) =>
+                {
+                    if (!syncing && combo.SelectedItem is string choice && choice != value) await view.FillForm(id, choice);
+                };
+                combo.TextSubmitted += async (_, e) => { e.Handled = true; await view.FillForm(id, e.Text); };
+                input = combo;
+            }
+            else if (kind == "date")
+            {
+                var date = new CalendarDatePicker { Header = title, HorizontalAlignment = HorizontalAlignment.Stretch };
+                if (DateTimeOffset.TryParse(value, out var current)) date.Date = current;
+                date.DateChanged += async (_, e) =>
+                {
+                    if (!syncing && e.NewDate is { } selected) await view.FillForm(id, selected.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+                };
+                input = date;
+            }
+            else
+            {
+                var text = new TextBox { Header = title, Text = value, MaxLength = field.GetProperty("limit").GetInt32() };
+                text.LostFocus += async (_, _) =>
+                {
+                    if (!syncing && text.Text != value) await view.FillForm(id, text.Text);
+                };
+                input = text;
+            }
+            input.IsEnabled = !field.GetProperty("locked").GetBoolean();
+            controls.Children.Add(input);
+        }
+    }
+
     void BuildReview()
     {
         track.Toggled += (_, _) =>
@@ -282,6 +341,7 @@ public sealed class Inspector : Grid
         author.PlaceholderText = Loc.T("Comment.DefaultAuthor");
         author.Text = window.AuthorName;
         author.LostFocus += (_, _) => window.AuthorName = author.Text;
+        review.Children.Add(formFields);
         review.Children.Add(Section(Loc.T("Review.Section.Changes"),
             Row(Loc.T("Review.TrackChanges"), track),
             Pair(Wide("Review.Accept", "acceptChange"), Wide("Review.Reject", "rejectChange")),
@@ -357,6 +417,7 @@ public sealed class Inspector : Grid
             box.Value = Math.Round(setup.GetProperty(key).GetDouble() / 72 * 25.4 * 10) / 10;
         }
 
+        ShowFormFields(info);
         track.IsOn = info.GetProperty("trackRevisions").GetBoolean();
         comments.Children.Clear();
         commentCards.Clear();

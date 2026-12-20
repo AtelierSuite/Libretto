@@ -18,7 +18,7 @@ export class EngineError extends Error {
 const PAGE_EDITS = new Set(["edit", "setText"]);
 /** Commands after which the document's details may have changed. */
 const DOCUMENT_COMMANDS = new Set([
-  "new", "open", "rename", "save", "undo", "redo", "style", "revisions", "trackChanges", "setLanguage", "pageSetup", "markdownMode",
+  "new", "open", "rename", "save", "undo", "redo", "style", "revisions", "fillForm", "trackChanges", "setLanguage", "pageSetup", "markdownMode",
 ]);
 
 export class EngineClient extends EventTarget {
