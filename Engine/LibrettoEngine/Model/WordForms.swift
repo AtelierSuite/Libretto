@@ -67,13 +67,12 @@ extension WordDocument {
                         let result = answer.display.isEmpty ? [] : [Inline(.text(answer.display), format: format)]
                         paragraph.inlines.replaceSubrange(range, with: result)
                     } else {
-                        guard let xml = target.controlXML(answer, field: field) else { return false }
-                        paragraph.inlines[index].content = .paragraphChild(xml: xml, display: answer.display)
-                        paragraph.inlines[index].displayRuns = nil
-                        if field.kind == .picture {
-                            guard let image = DOCXReader.formPicture(xml, package: package, styles: styles) else { return false }
-                            paragraph.inlines[index].displayImage = image
-                        }
+                        guard let xml = target.controlXML(answer, field: field),
+                              let refreshed = DOCXReader.formInline(xml, package: package, styles: styles),
+                              field.kind != .picture || refreshed.displayImage != nil else { return false }
+                        paragraph.inlines[index].content = refreshed.content
+                        paragraph.inlines[index].displayRuns = refreshed.displayRuns
+                        paragraph.inlines[index].displayImage = refreshed.displayImage
                     }
                     paragraph.originalXML = nil
                     blocks[i] = .paragraph(paragraph)
@@ -161,9 +160,10 @@ private struct FormScan {
             }
             let nested = controls(in: content)
             if nested.isEmpty {
+                let nestedPicture = !blockControl && root !== outer && properties.firstChild(named: "picture") != nil
                 register(root, outer: outer, properties: properties, bindings: bindings, id: id, index: index,
                          key: key, display: root === outer ? display : HeaderFooterReader.plainText(of: content),
-                         legacy: nil, locked: restricted, prefix: prefix)
+                         legacy: nil, locked: restricted || nestedPicture, prefix: prefix)
             } else {
                 for (offset, child) in nested.enumerated() {
                     let number = properties.firstChild(named: "repeatingSection") == nil ? "" : "\(offset + 1) · "
@@ -171,7 +171,7 @@ private struct FormScan {
                 }
             }
         }
-        if blockControl {
+        if blockControl || outer.name == "sdt" {
             if outer.name == "tbl" {
                 for (offset, control) in controls(in: outer).enumerated() {
                     visit(control, base + "/\(offset)", "", locked)

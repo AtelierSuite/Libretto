@@ -409,7 +409,7 @@ private final class ReadContext {
         return result
     }
 
-    private func inlines(from child: XMLElement, hyperlink: Hyperlink?, revision: Revision?) -> [Inline] {
+    fileprivate func inlines(from child: XMLElement, hyperlink: Hyperlink?, revision: Revision?) -> [Inline] {
         switch child.name {
         case "pPr":
             return []
@@ -2334,9 +2334,9 @@ extension DOCXReader {
         return (context, element)
     }
 
-    static func formPicture(_ xml: String, package: DocumentPackage, styles: StyleSheet) -> InlineImage? {
-        guard let (context, element) = formElement(xml, package: package, styles: styles) else { return nil }
-        return context.formPicture(element)
+    static func formInline(_ xml: String, package: DocumentPackage, styles: StyleSheet) -> Inline? {
+        guard let (context, element) = formElement(xml, package: package, styles: styles), element.name == "sdt" else { return nil }
+        return context.inlines(from: element, hyperlink: nil, revision: nil).first
     }
 
     static func formContent(_ xml: String, package: DocumentPackage, styles: StyleSheet) -> PreservedBlock? {

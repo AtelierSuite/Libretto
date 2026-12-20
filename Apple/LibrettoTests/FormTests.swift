@@ -20,6 +20,31 @@ struct FormTests {
         """
     }
 
+    @Test func nestedInlineControls() throws {
+        let body = """
+        <w:p><w:sdt><w:sdtPr><w:richText/></w:sdtPr><w:sdtContent>
+        <w:r><w:t>By </w:t></w:r>
+        <w:sdt><w:sdtPr><w:alias w:val="Name"/><w:text/></w:sdtPr>
+        <w:sdtContent><w:r><w:rPr><w:b/></w:rPr><w:t>Guest</w:t></w:r></w:sdtContent></w:sdt>
+        <w:sdt><w:sdtPr><w:lock w:val="contentLocked"/><w:text/></w:sdtPr>
+        <w:sdtContent><w:r><w:t>!</w:t></w:r></w:sdtContent></w:sdt>
+        </w:sdtContent></w:sdt></w:p>
+        """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let fields = document.formFields
+        try #require(fields.map(\.locked) == [false, true])
+        #expect(document.fillForm(fields[1].id, value: "?") == false)
+        #expect(document.fillForm(fields[0].id, value: "Ana") == true)
+        #expect(document.allParagraphs.first?.plainText == "By Ana!")
+        #expect(document.allParagraphs.first?.inlines.first?.displayRuns?[1].format.style.isBold == true)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(saved.formFields.map(\.value) == ["Ana", "!"])
+        #expect(saved.allParagraphs.first?.plainText == "By Ana!")
+        let locked = body.replacingOccurrences(of: "<w:richText/>", with: #"<w:lock w:val="sdtContentLocked"/>"#)
+        let restricted = try DOCXReader.document(fromParts: Fixtures.parts(body: locked))
+        #expect(restricted.formFields.map(\.locked) == [true, true])
+    }
+
     @Test func controls() throws {
         let body = control("<w:text/><w:showingPlcHdr/>") + control("<w:richText/>", block: true)
             + control("<w:dropDownList><w:listItem w:displayText=\"Blue\" w:value=\"B\"/></w:dropDownList>")

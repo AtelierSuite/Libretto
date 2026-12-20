@@ -317,6 +317,21 @@ test("tracks browser text replacements across a save and rejects them without lo
   assert.deepEqual(texts(), ["A😄B"]);
 });
 
+test("fills an inline child without replacing its parent or locked sibling", () => {
+  const name = "NestedInline.docx";
+  const { result } = call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const [field, locked] = result.forms;
+  assert.equal(engine.call({ cmd: "fillForm", id: locked.id, value: "?" }).response.ok, false);
+  call("fillForm", { id: field.id, value: "Ana" });
+  assert.deepEqual(texts(), ["By Ana!"]);
+  call("undo");
+  assert.deepEqual(texts(), ["By Guest!"]);
+  call("redo");
+  const saved = call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(saved.result.forms.map(f => f.value), ["Ana", "!"]);
+  assert.deepEqual(texts(), ["By Ana!"]);
+});
+
 test("refreshes local, full and relative list references", () => {
   const name = "ListRefs.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
