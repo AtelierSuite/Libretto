@@ -182,7 +182,7 @@ public enum TableRenderer: Sendable {
                     var sides: [(TableBorders.Side, CGPoint, CGPoint)] = [
                         (.left, CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.minX, y: frame.maxY)),
                     ]
-                    if gap > 0 || cellIndex == cells.count - 1 {
+                    if gap > 0 || cellIndex == (table.rightToLeft ? 0 : cells.count - 1) {
                         sides.append((.right, CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.maxY)))
                     }
                     if !cell.continues { sides.append((.top, CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.minY))) }

@@ -28,6 +28,14 @@ struct TableStyleTests {
         #expect(table.visualAlignment == .trailing)
         let appearance = TableStyling.resolvedAppearances(of: table, styles: document.styles)[0][0]
         #expect(appearance.borders[.right]?.size == 16)
+        let context = RenderContext(document: document, scheme: .light, images: ImageStore())
+        let image = try #require(TableRenderer.rowImages(table, context: context).first?.image.cgImage)
+        let pixels = PageSnapshots.pixels(image)
+        let rightEdge = (image.width - 4..<image.width).contains { x in
+            let offset = (image.height / 2 * image.width + x) * 4
+            return pixels[offset] > 200 && pixels[offset + 1] < 100 && pixels[offset + 2] < 100
+        }
+        #expect(rightEdge)
         #expect(appearance.margins.right == 18 && appearance.margins.left == 6)
         let position = CellPosition(row: 0, column: 0)
         TableEditing.format(.tableLeft, in: &table, from: position, to: position)
