@@ -34,6 +34,8 @@ public sealed class Inspector : Grid
 
     readonly ComboBox styleBox = Combo(), fontBox = Combo(), highlightBox = Combo(), lineBox = Combo(), paperBox = Combo(), orientationBox = Combo();
     readonly NumberBox sizeBox = Number(1, 1, 400), beforeBox = Number(2, 0, 400), afterBox = Number(2, 0, 400);
+    readonly TextBlock mirrored = Caption();
+    readonly NumberBox gutterBox = Number(1, 0, 200);
     readonly NumberBox topBox = Number(1, 0, 200), bottomBox = Number(1, 0, 200), leftBox = Number(1, 0, 200), rightBox = Number(1, 0, 200);
     readonly ToggleButton bold, italic, underline, strike, alignLeft, alignCenter, alignRight, alignJustified;
     readonly Border colorSwatch = new() { Width = 22, Height = 14, CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1) };
@@ -261,7 +263,7 @@ public sealed class Inspector : Grid
             if (landscape == width > height) return;
             Apply(() => view.PageSetup(new JsonObject { ["width"] = height, ["height"] = width }));
         };
-        foreach (var (box, key) in new[] { (topBox, "top"), (bottomBox, "bottom"), (leftBox, "left"), (rightBox, "right") })
+        foreach (var (box, key) in new[] { (topBox, "top"), (bottomBox, "bottom"), (leftBox, "left"), (rightBox, "right"), (gutterBox, "gutter") })
         {
             box.ValueChanged += (_, e) =>
             {
@@ -270,7 +272,8 @@ public sealed class Inspector : Grid
         }
         page.Children.Add(Section(Loc.T("PageSetup.Section.Paper"), Row(Loc.T("PageSetup.Paper"), paperBox), Row(Loc.T("PageSetup.Orientation"), orientationBox)));
         page.Children.Add(Section(Loc.T("PageSetup.Section.Margins") + " (mm)",
-            Row(Loc.T("Mac.Page.Top"), topBox), Row(Loc.T("Mac.Page.Bottom"), bottomBox), Row(Loc.T("Mac.Page.Left"), leftBox), Row(Loc.T("Mac.Page.Right"), rightBox)));
+            Row(Loc.T("Mac.Page.Top"), topBox), Row(Loc.T("Mac.Page.Bottom"), bottomBox), Row(Loc.T("Mac.Page.Left"), leftBox), Row(Loc.T("Mac.Page.Right"), rightBox),
+            Row(Loc.T("PageSetup.Gutter"), gutterBox), mirrored));
     }
 
     readonly StackPanel formFields = new() { Spacing = 8 };
@@ -482,6 +485,8 @@ public sealed class Inspector : Grid
         }
 
         var setup = info.GetProperty("pageSetup");
+        mirrored.Text = Loc.T("PageSetup.Mirrored");
+        mirrored.Visibility = setup.GetProperty("mirror").GetBoolean() ? Visibility.Visible : Visibility.Collapsed;
         var width = setup.GetProperty("width").GetDouble();
         var height = setup.GetProperty("height").GetDouble();
         var shorter = Math.Min(width, height);
@@ -496,7 +501,7 @@ public sealed class Inspector : Grid
         }
         paperBox.SelectedIndex = known;
         orientationBox.SelectedIndex = width > height ? 1 : 0;
-        foreach (var (box, key) in new[] { (topBox, "top"), (bottomBox, "bottom"), (leftBox, "left"), (rightBox, "right") })
+        foreach (var (box, key) in new[] { (topBox, "top"), (bottomBox, "bottom"), (leftBox, "left"), (rightBox, "right"), (gutterBox, "gutter") })
         {
             box.Value = Math.Round(setup.GetProperty(key).GetDouble() / 72 * 25.4 * 10) / 10;
         }

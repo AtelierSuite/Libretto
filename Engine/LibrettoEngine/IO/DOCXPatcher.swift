@@ -344,7 +344,8 @@ public enum DOCXPatcher: Sendable {
             margins.setWordAttribute("end", nil)
             margins.setWordAttribute("left", String(setup.marginLeft))
             margins.setWordAttribute("right", String(setup.marginRight))
-            for (name, value) in [("header", setup.headerDistance), ("footer", setup.footerDistance), ("gutter", 0)]
+            margins.setWordAttribute("gutter", String(setup.gutter))
+            for (name, value) in [("header", setup.headerDistance), ("footer", setup.footerDistance)]
             where margins.attribute(name) == nil {
                 margins.setWordAttribute(name, String(value))
             }

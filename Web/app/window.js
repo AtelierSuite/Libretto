@@ -848,7 +848,8 @@ export class DocumentWindow {
         row(t("PageSetup.Paper"), popup("paper", t("PageSetup.Paper"), paperOptions))
         + row(t("PageSetup.Orientation"), popup("orientation", t("PageSetup.Orientation"),
           `<option value="portrait"${portrait ? " selected" : ""}>${escapeHTML(t("PageSetup.Portrait"))}</option><option value="landscape"${portrait ? "" : " selected"}>${escapeHTML(t("PageSetup.Landscape"))}</option>`)))
-        + section(t("PageSetup.Section.Margins"), margin("top", t("Mac.Page.Top")) + margin("bottom", t("Mac.Page.Bottom")) + margin("left", t("Mac.Page.Left")) + margin("right", t("Mac.Page.Right")))
+        + section(t("PageSetup.Section.Margins"), margin("top", t("Mac.Page.Top")) + margin("bottom", t("Mac.Page.Bottom")) + margin("left", t("Mac.Page.Left")) + margin("right", t("Mac.Page.Right"))
+          + margin("gutter", t("PageSetup.Gutter")) + (setup.mirror ? `<div class="ds-caption">${escapeHTML(t("PageSetup.Mirrored"))}</div>` : ""))
         + section(t("Bookmarks.Title"), (info.protection ? "" :
           `<button class="ds-button" data-bookmark="add">${escapeHTML(t("Bookmarks.Add"))}</button>`)
           + (info.bookmarks ?? []).map(({ name }, index) =>

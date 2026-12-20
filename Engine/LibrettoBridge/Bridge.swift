@@ -216,6 +216,9 @@ final class Bridge {
                 if let margin = r["top"] as? Double { setup.marginTop = Int(margin * 20) }
                 if let margin = r["bottom"] as? Double { setup.marginBottom = Int(margin * 20) }
                 if let margin = r["left"] as? Double { setup.marginLeft = Int(margin * 20) }
+                if let gutter = r["gutter"] as? Double, gutter.isFinite {
+                    setup.gutter = Int((min(720, max(0, gutter)) * 20).rounded())
+                }
                 if let margin = r["right"] as? Double { setup.marginRight = Int(margin * 20) }
             }
 
@@ -457,6 +460,7 @@ final class Bridge {
             "pageSetup": [
                 "width": Double(document.pageSetup.width) / 20, "height": Double(document.pageSetup.height) / 20,
                 "top": Double(document.pageSetup.marginTop) / 20, "bottom": Double(document.pageSetup.marginBottom) / 20,
+                "gutter": Double(document.pageSetup.gutter) / 20, "mirror": document.pageSetup.mirrorMargins,
                 "left": Double(document.pageSetup.marginLeft) / 20, "right": Double(document.pageSetup.marginRight) / 20,
             ],
         ]

@@ -1816,6 +1816,8 @@ public struct PageSetup: Equatable, Sendable {
     public var marginTop = 1440
     public var marginBottom = 1440
     public var formProtected: Bool?
+    public static var gutterTitle: String { String(localized: "PageSetup.Gutter", bundle: .engine) }
+    public static var mirroredTitle: String { String(localized: "PageSetup.Mirrored", bundle: .engine) }
     public var gutter = 0
     public var gutterAtTop = false
     public var mirrorMargins = false
@@ -1888,7 +1890,7 @@ public struct PageSetup: Equatable, Sendable {
     }
 
     public struct PageSetupValues: Equatable, Sendable {
-        public var width, height, marginTop, marginBottom, marginLeft, marginRight: Int
+        public var width, height, marginTop, marginBottom, marginLeft, marginRight, gutter: Int
         public var start: SectionStart = .nextPage
         public var columns = 1
         public var columnSpacing = 708
@@ -1897,7 +1899,7 @@ public struct PageSetup: Equatable, Sendable {
 
         public init(
             width: Int, height: Int, marginTop: Int, marginBottom: Int, marginLeft: Int, marginRight: Int,
-            start: SectionStart = .nextPage,
+            gutter: Int = 0, start: SectionStart = .nextPage,
             columns: Int = 1,
             columnSpacing: Int = 708,
             pageNumberFormat: String? = nil,
@@ -1909,6 +1911,7 @@ public struct PageSetup: Equatable, Sendable {
             self.marginBottom = marginBottom
             self.marginLeft = marginLeft
             self.marginRight = marginRight
+            self.gutter = gutter
             self.start = start
             self.columns = columns
             self.columnSpacing = columnSpacing
@@ -1920,7 +1923,7 @@ public struct PageSetup: Equatable, Sendable {
     public var values: PageSetupValues {
         PageSetupValues(
             width: width, height: height, marginTop: marginTop, marginBottom: marginBottom,
-            marginLeft: marginLeft, marginRight: marginRight, start: start, columns: columns, columnSpacing: columnSpacing,
+            marginLeft: marginLeft, marginRight: marginRight, gutter: gutter, start: start, columns: columns, columnSpacing: columnSpacing,
             pageNumberFormat: pageNumberFormat, pageNumberStart: pageNumberStart
         )
     }

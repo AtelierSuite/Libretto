@@ -66,6 +66,11 @@ struct FileSupportTests {
         #expect(reopened.pageSetup.layoutMargins.top == 1080)
         #expect(reopened.pageSetup.marginTop == 720)
         #expect(reopened.pageSetup.contentHeight == 666)
+        document = reopened
+        document.pageSetup.gutter = 540
+        let edited = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(edited.pageSetup.layoutMargins.top == 1260)
+        #expect(edited.pageSetup.marginTop == 720)
     }
 
     @Test("Complex script runs and percentage shading")

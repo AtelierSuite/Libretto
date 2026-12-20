@@ -428,6 +428,11 @@ test("retains rotated headings and first-page borders across a save", () => {
   check();
   call("open", { name }, call("save", { keep: true }).payload);
   check();
+  call("pageSetup", { gutter: 24 });
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.equal(call("info").result.pageSetup.gutter, 24);
+  assert.equal(render().sections[0].ml, 96);
+  assert.equal(render().sections[0].mr, 54);
 });
 
 test("reports a malformed request rather than trapping", () => {
