@@ -1012,7 +1012,7 @@ private final class ReviewInspector: InspectorPane {
             }
             return
         }
-        editor.commitDocument(scope: .form)
+        editor.commitDocument(scope: .form(id, value))
     }
 
     @objc private func trackingToggled() {

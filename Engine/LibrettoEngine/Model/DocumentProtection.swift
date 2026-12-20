@@ -37,7 +37,7 @@ public struct DocumentProtection: Equatable, Sendable {
 }
 
 extension WordDocument {
-    public enum ProtectedEdit { case typing, comment, form, stop, other }
+    public enum ProtectedEdit: Equatable { case typing, table, comment, form(String, String), stop, other }
 
     public var allowsForms: Bool { protection == nil || protection?.mode == .forms }
     public var allowsComments: Bool {
@@ -60,7 +60,9 @@ extension WordDocument {
             for inline in paragraph.inlines {
                 guard case .paragraphChild(let xml, _) = inline.content, xml.contains("perm"),
                       let marker = Self.permission(xml) else { continue }
-                if marker.start {
+                if marker.boundary == .restricted {
+                    invalid.insert(marker.id)
+                } else if marker.boundary == .start {
                     if !starts.insert(marker.id).inserted { invalid.insert(marker.id) }
                 } else if !starts.contains(marker.id) || !ends.insert(marker.id).inserted {
                     invalid.insert(marker.id)
@@ -87,17 +89,23 @@ extension WordDocument {
 
     public func permits(_ next: WordDocument, edit: ProtectedEdit) -> Bool {
         guard let protection else { return true }
-        if edit == .stop { return !protection.requiresPassword && next.protection == nil }
+        if edit == .stop {
+            var expected = self
+            return expected.stopProtection() && expected == next
+        }
+        if case .form(let id, let value) = edit {
+            var expected = self
+            return expected.fillForm(id, value: value) && expected == next
+        }
         guard next.protection == protection, next.pageSetup == pageSetup, next.headerFooters == headerFooters,
               next.styles == styles, next.numbering == numbering, next.trackRevisions == trackRevisions,
               next.notes == notes, next.package == package, next.evenAndOddHeaders == evenAndOddHeaders else { return false }
         if edit == .comment {
             return allowsComments && protectedBlocks(comments: true) == next.protectedBlocks(comments: true)
         }
-        if edit == .form { return allowsForms && next.comments == comments }
-        guard edit == .typing, next.comments == comments else { return false }
+        guard edit == .typing || edit == .table, next.comments == comments else { return false }
         if protection.mode == .trackedChanges {
-            return next.trackRevisions && Self.rejectedText(next.body) == Self.rejectedText(body)
+            return edit == .typing && next.trackRevisions && Self.rejectedText(next.body) == Self.rejectedText(body)
         }
         return allowsTyping && protectedBlocks() == next.protectedBlocks()
     }
@@ -106,13 +114,16 @@ extension WordDocument {
         Revisions.resolve(blocks, accept: false).flatMap(\.paragraphs).map(\.plainText)
     }
 
-    private static func permission(_ xml: String) -> (id: String, start: Bool)? {
+    private enum PermissionBoundary { case start, end, restricted }
+
+    private static func permission(_ xml: String) -> (id: String, boundary: PermissionBoundary)? {
         guard let marker = XMLLite.fragment(xml, namespaces: DOCXPatcher.namespaceBindings(for: xml)),
-              let id = marker.attribute("id") else { return nil }
-        if marker.name == "permEnd" { return (id, false) }
-        guard marker.name == "permStart", marker.attribute("edGrp") == "everyone",
-              marker.attribute("colFirst") == nil, marker.attribute("colLast") == nil else { return nil }
-        return (id, true)
+              let id = marker.attribute("id"), !id.isEmpty else { return nil }
+        if marker.name == "permEnd" { return (id, .end) }
+        guard marker.name == "permStart" else { return nil }
+        let everyone = marker.attribute("edGrp") == "everyone" && marker.attribute("ed") == nil
+            && marker.attribute("colFirst") == nil && marker.attribute("colLast") == nil
+        return (id, everyone ? .start : .restricted)
     }
 
     private func protectedBlocks(comments: Bool = false) -> [Block] {
@@ -123,7 +134,7 @@ extension WordDocument {
         if protection?.mode == .forms {
             for block in body.reversed() {
                 if case .paragraph(let paragraph) = block, let setup = paragraph.section { free = setup.formProtected == false }
-                sections[block.id] = free
+                for paragraph in block.paragraphs { sections[paragraph.id] = free }
             }
         }
         func filter(_ blocks: [Block]) -> [Block] {
@@ -139,7 +150,7 @@ extension WordDocument {
                     paragraph.inlines = paragraph.inlines.filter { inline in
                         if case .paragraphChild(let xml, _) = inline.content, xml.contains("perm") {
                             if let marker = Self.permission(xml), ranges.contains(marker.id) {
-                                if marker.start { open.insert(marker.id) } else { open.remove(marker.id) }
+                                if marker.boundary == .start { open.insert(marker.id) } else { open.remove(marker.id) }
                             }
                             return true
                         }

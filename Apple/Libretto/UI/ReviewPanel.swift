@@ -25,7 +25,7 @@ struct ReviewPanel: View {
             guard let controller else { return false }
             controller.flush()
             guard controller.document.editInspectorField(field.id, value: value) else { return false }
-            state.pendingScope = field.id.hasPrefix("property/") ? .review : .form
+            state.pendingScope = field.id.hasPrefix("property/") ? .review : .form(field.id, value)
             controller.render()
             controller.onChange?(controller.document)
             return true

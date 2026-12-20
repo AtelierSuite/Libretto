@@ -12,7 +12,7 @@ enum EditScope: Equatable {
     case table
     case pageSetup
     case comment
-    case form, stopProtection
+    case form(String, String), stopProtection
     case review
     case other
 
@@ -23,7 +23,8 @@ enum EditScope: Equatable {
     var protectedEdit: WordDocument.ProtectedEdit {
         switch self {
         case .typing: return .typing
-        case .form: return .form
+        case .table: return .table
+        case .form(let id, let value): return .form(id, value)
         case .stopProtection: return .stop
         case .comment: return .comment
         default: return .other

@@ -67,3 +67,53 @@ struct ProtectionTests {
         }
     }
 }
+
+extension ProtectionTests {
+    @Test func protectedActionsCannotCarryUnrelatedEdits() throws {
+        let original = try read("forms", body: """
+            <w:p><w:sdt><w:sdtPr><w:text/></w:sdtPr><w:sdtContent><w:r><w:t>Guest</w:t></w:r></w:sdtContent></w:sdt></w:p>
+            <w:p><w:r><w:t>Fixed</w:t></w:r></w:p>
+            """)
+        let id = try #require(original.formFields.first?.id)
+        var filled = original
+        try #require(filled.fillForm(id, value: "Ada") == true)
+        #expect(original.permits(filled, edit: .form(id, "Ada")))
+        #expect(!original.permits(filled, edit: .form(id, "Other")))
+        filled.body.removeLast()
+        #expect(!original.permits(filled, edit: .form(id, "Ada")))
+        var unlocked = original
+        try #require(unlocked.stopProtection() == true)
+        #expect(original.permits(unlocked, edit: .stop))
+        unlocked.body.removeLast()
+        #expect(!original.permits(unlocked, edit: .stop))
+    }
+
+    @Test func conflictingOrNamedPermissionsStayRestricted() throws {
+        for attrs in ["w:ed=\"Ada\"", "w:edGrp=\"everyone\" w:ed=\"Ada\"", "w:edGrp=\"everyone\" w:colFirst=\"1\""] {
+            let named = "<w:permStart w:id=\"1\" \(attrs)/>"
+            let end = "<w:r><w:t>Restricted</w:t></w:r><w:permEnd w:id=\"1\"/></w:p>"
+            let single = try read("readOnly", body: "<w:p>" + named + end)
+            let duplicate = try read("readOnly", body: "<w:p><w:permStart w:id=\"1\" w:edGrp=\"everyone\"/>" + named + end)
+            #expect(!single.allowsTyping)
+            #expect(!duplicate.allowsTyping)
+        }
+    }
+
+    @Test func editableSectionIncludesTableCells() throws {
+        let original = try read("forms", body: """
+            <w:tbl><w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            <w:p><w:pPr><w:sectPr><w:formProt w:val="0"/></w:sectPr></w:pPr></w:p>
+            <w:p><w:r><w:t>Locked</w:t></w:r></w:p>
+            """)
+        var edited = original
+        guard case .table(var table) = original.body[0] else { Issue.record("No table"); return }
+        var cell = original.allParagraphs[0]
+        cell.inlines = [Inline(.text("Updated"))]
+        table.rows[0].cells[0].blocks = [.paragraph(cell)]
+        edited.body[0] = .table(table)
+        #expect(original.permits(edited, edit: .table))
+        #expect(original.permits(edited, edit: .typing))
+        edited.body.removeLast()
+        #expect(!original.permits(edited, edit: .table))
+    }
+}

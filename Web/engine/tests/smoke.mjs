@@ -335,6 +335,24 @@ test("fills a protected form, rejects body edits and reopens with the answer", (
   assert.equal(call("open", { name }, call("save", { keep: true }).payload).result.allowsTyping, true);
 });
 
+test("allows table typing in a free section and keeps the next section protected", () => {
+  const name = "ProtectedSections.docx";
+  const { result } = call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  assert.equal(result.allowsTyping, true);
+  const [table, boundary, locked] = render().blocks;
+  const row = table.rows[0], cell = row.c[0];
+  const paragraph = { k: "p", id: cell.b[0].id, r: [{ t: "Updated" }] };
+  const rows = [{ id: row.id, c: [{ id: cell.id, b: [paragraph] }] }];
+  const blocks = [{ k: "t", id: table.id, rows }, { id: boundary.id }, { id: locked.id }];
+  call("edit", { blocks });
+  const invalid = [ ...blocks.slice(0, 2), { k: "p", id: locked.id, r: [{ t: "Overwrite" }] } ];
+  assert.equal(engine.call({ cmd: "edit", blocks: invalid }).response.ok, false);
+  call("open", { name }, call("save", { keep: true }).payload);
+  const saved = render().blocks;
+  assert.equal(saved[0].rows[0].c[0].b[0].r[0].t, "Updated");
+  assert.equal(saved[2].r[0].t, "Locked");
+});
+
 test("edits Word metadata and preserves it when saving with a reviewer name", () => {
   const name = "Metadata.docx";
   call("new", { name });
