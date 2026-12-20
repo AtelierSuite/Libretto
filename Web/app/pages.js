@@ -1248,6 +1248,23 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
             rows[rowIndex].before(spacer);
             rowY = area.top;
           }
+          const row = rows[rowIndex];
+          if (rowHeight > area.bottom - area.top && !(setup.columns?.length > 1) && !setup.mirror
+            && [...row.cells].every(cell => cell.rowSpan === 1 && !cell.style.writingMode
+              && getComputedStyle(cell).verticalAlign === "top" && [...cell.children].every(child => child.tagName === "P"))) {
+            const areas = [area];
+            const nextArea = index => {
+              if (!areas[index]) {
+                pages.at(-1).split = true;
+                area = newPage();
+                pages.at(-1).split = true;
+                areas.push(area);
+              }
+              return areas[index];
+            };
+            for (const cell of row.cells) this.paginateCell(cell, rowY, nextArea);
+            rowHeight = heightOf(row);
+          }
           const shiftX = rowLeft() - firstLeft;
           rows[rowIndex].style.transform = shiftX || shiftY ? `translate(${shiftX}px, ${shiftY}px)` : "";
           rowY += rowHeight;
@@ -1346,15 +1363,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
               shifts.push({ y, dx: columnX() + pages.at(-1).left - initialX, dy: shift });
             } else {
               // Exclude the page gap without splitting text nodes or changing selection offsets.
-              const spacer = document.createElement("span");
-              spacer.className = "pages__spacer pages__placeholder";
-              spacer.contentEditable = "false";
-              spacer.setAttribute("aria-hidden", "true");
-              spacer.style.cssFloat = "left";
-              spacer.style.width = "100%";
-              spacer.style.height = (top - start) + "px";
-              spacer.style.shapeOutside = "inset(" + Math.min(room, boundary + 1) + "px 0 0)";
-              spacers.append(spacer);
+              spacers.append(this.lineSpacer(top - start, Math.min(room, boundary + 1)));
             }
             start = top;
             from = end;
@@ -1495,6 +1504,61 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       part.style.left = `${dx}px`;
       part.style.top = `${dy}px`;
     }
+  }
+
+  paginateCell(cell, rowY, areaAt) {
+    const origin = cell.getBoundingClientRect().top;
+    const bottom = parseFloat(getComputedStyle(cell).paddingBottom);
+    const blocks = [...cell.children].map(p => {
+      const rect = p.getBoundingClientRect();
+      return { p, y: rowY + (rect.top - origin) / this.zoom, height: rect.height / this.zoom };
+    });
+    let shift = 0, index = 0;
+    for (const { p, y, height } of blocks) {
+      let area = areaAt(index);
+      let start = y + shift;
+      if (start + height + bottom <= area.bottom + 0.5) continue;
+      if (start > area.top + 0.5 && height <= area.bottom - area.top) {
+        area = areaAt(++index);
+        const gap = area.top - start;
+        const spacer = document.createElement("div");
+        spacer.className = "pages__spacer";
+        spacer.contentEditable = "false";
+        spacer.setAttribute("aria-hidden", "true");
+        spacer.style.height = gap + "px";
+        p.before(spacer);
+        shift += gap;
+        continue;
+      }
+      const layout = this.paragraphLines(p);
+      if (!layout) continue;
+      start += layout.padding;
+      const spacers = document.createDocumentFragment();
+      for (let from = 0; from < layout.count;) {
+        const end = layout.breakAt(from, area.bottom - start - bottom);
+        if (end === layout.count) break;
+        const boundary = layout.edges[end] - layout.edges[from];
+        if (end === from && start <= area.top + layout.padding + 0.5) break;
+        area = areaAt(++index);
+        spacers.append(this.lineSpacer(area.top - start, boundary ? boundary + 1 : 0));
+        shift += area.top - start - boundary;
+        start = area.top;
+        from = end;
+      }
+      p.prepend(spacers);
+    }
+  }
+
+  lineSpacer(height, inset) {
+    const spacer = document.createElement("span");
+    spacer.className = "pages__spacer pages__placeholder";
+    spacer.contentEditable = "false";
+    spacer.setAttribute("aria-hidden", "true");
+    spacer.style.cssFloat = "left";
+    spacer.style.width = "100%";
+    spacer.style.height = height + "px";
+    spacer.style.shapeOutside = "inset(" + inset + "px 0 0)";
+    return spacer;
   }
 
   paragraphLines(element) {
@@ -2096,7 +2160,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         k: "t", id: element.dataset.id,
         rows: [...element.rows].filter((row) => !row.classList.contains("pages__spacer")).map((row) => ({
           id: row.dataset.id,
-          c: [...row.cells].map((cell) => ({ id: cell.dataset.id, b: [...cell.children].flatMap((child) => this.read(child)) })),
+          c: [...row.cells].map((cell) => ({ id: cell.dataset.id, b: [...cell.children].flatMap(child => child.classList.contains("pages__spacer") ? [] : this.read(child)) })),
         })),
       }];
     }
