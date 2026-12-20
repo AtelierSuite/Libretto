@@ -11,6 +11,8 @@ on:
     branches: [main]
     paths:
       - "Windows/**"
+      - "Web/engine/tests/*.docx"
+      - "Apple/LibrettoTests/Resources/TwoPages.pages"
       - "Engine/**"
       - "Web/strings/Localizable.xcstrings"
       - "Apple/LibrettoMac/Support/Localizable.xcstrings"
@@ -20,6 +22,8 @@ on:
   pull_request:
     paths:
       - "Windows/**"
+      - "Web/engine/tests/*.docx"
+      - "Apple/LibrettoTests/Resources/TwoPages.pages"
       - "Engine/**"
       - "Web/strings/Localizable.xcstrings"
       - "Apple/LibrettoMac/Support/Localizable.xcstrings"
@@ -176,6 +180,13 @@ jobs:
           if ("${{ steps.engine-cache.outputs.cache-hit }}" -eq "true") { $buildArgs.SkipEngine = $true }
           if ("${{ steps.strings-cache.outputs.cache-hit }}" -eq "true") { $buildArgs.SkipStrings = $true }
           & Windows/build.ps1 @buildArgs
+
+      - name: Test packaged document engine
+        shell: pwsh
+        run: |
+          $app = (Resolve-Path "Windows/build/Libretto-${{ matrix.arch }}").Path
+          $env:PATH = "$app;$env:PATH"
+          dotnet run --project Windows/EngineTests --configuration Release -- "$app/LibrettoCore.dll" Web/engine/tests
 
       - uses: actions/upload-artifact@v4
         with:
