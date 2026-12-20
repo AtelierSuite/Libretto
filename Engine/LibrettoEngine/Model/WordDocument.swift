@@ -687,6 +687,7 @@ public struct Inline: Equatable, Sendable {
     }
     public var ruby: Ruby?
     public var combinedBrackets: String?
+    public var rotatedCompression: Bool?
 
     public var combinedRows: [[DisplayRun]]? {
         guard combinedBrackets != nil, let pieces = displayRuns else { return nil }

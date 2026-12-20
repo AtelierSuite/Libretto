@@ -354,6 +354,21 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("keeps horizontal-in-vertical runs grouped with optional compression", () => {
+  const name = "Upright.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks } = render();
+  assert.deepEqual(blocks.map(b => b.r[1].rotatedCompression), [false, true]);
+  assert.deepEqual(blocks[0].r[1].pc.map(part => part.t), ["20", "26"]);
+  blocks[0].r[0].t = "令和";
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const saved = render();
+  assert.equal(saved.sections[0].td, "tbRlV");
+  assert.equal(saved.blocks[0].r.map(r => r.t).join(""), "令和2026月");
+  assert.deepEqual(saved.blocks.map(b => b.r[1].rotatedCompression), [false, true]);
+});
+
 test("groups Word two-in-one text across styles without counting the brackets", () => {
   const name = "Combined.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

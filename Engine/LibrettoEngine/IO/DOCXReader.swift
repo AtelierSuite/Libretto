@@ -352,9 +352,12 @@ private final class ReadContext {
     }
 
     private func inlineChildren(of element: XMLElement, hyperlink: Hyperlink?, revision: Revision?) -> [Inline] {
-        func combined(_ child: XMLElement) -> XMLElement? {
-            guard child.name == "r", let layout = child.firstDescendant(atPath: "rPr/eastAsianLayout"),
-                  ["1", "on", "true"].contains(layout.attribute("combine") ?? ""),
+        func enabled(_ layout: XMLElement, _ name: String) -> Bool {
+            ["1", "on", "true"].contains(layout.attribute(name) ?? "")
+        }
+        func typography(_ child: XMLElement) -> XMLElement? {
+            guard child.name == "r", let layout = child.firstChild(named: "rPr")?.firstChild(named: "eastAsianLayout"),
+                  enabled(layout, "combine") || enabled(layout, "vert"),
                   child.children.allSatisfy({ $0.name == "rPr" || $0.name == "t" }) else { return nil }
             return layout
         }
@@ -363,7 +366,9 @@ private final class ReadContext {
         let children = element.children
         while index < children.count {
             let first = children[index]
-            if let layout = combined(first) {
+            if let layout = typography(first) {
+                let combined = enabled(layout, "combine")
+                let id = layout.attribute("id")
                 var end = index
                 var pieces: [DisplayRun] = []
                 var xml = ""
@@ -375,14 +380,25 @@ private final class ReadContext {
                     if !text.isEmpty { pieces.append(DisplayRun(text: text, format: style)) }
                     xml += source
                     end += 1
-                } while end < children.count && layout.attribute("id") != nil && combined(children[end])?.attribute("id") == layout.attribute("id")
+                    guard let id, end < children.count, let next = typography(children[end]),
+                          next.attribute("id") == id, enabled(next, "combine") == combined else { break }
+                } while true
                 let display = pieces.map(\.text).joined()
-                if let format = pieces.first?.format, display.count > 1 {
+                if let format = pieces.first?.format, !combined || display.count > 1 {
                     var inline = Inline(.paragraphChild(xml: xml, display: display), format: format,
                                         hyperlink: hyperlink, revision: revision, displayRuns: pieces)
-                    let brackets = ["round": "()", "square": "[]", "angle": "〈〉", "curly": "{}"]
-                    inline.combinedBrackets = brackets[layout.attribute("combineBrackets") ?? ""] ?? ""
+                    if combined {
+                        let brackets = ["round": "()", "square": "[]", "angle": "〈〉", "curly": "{}"]
+                        inline.combinedBrackets = brackets[layout.attribute("combineBrackets") ?? ""] ?? ""
+                    } else {
+                        inline.rotatedCompression = enabled(layout, "vertCompress")
+                    }
                     result.append(inline)
+                    index = end
+                    continue
+                }
+                if end > index {
+                    for child in children[index..<end] { result += run(from: child, hyperlink: hyperlink, revision: revision) }
                     index = end
                     continue
                 }

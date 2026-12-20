@@ -224,6 +224,7 @@ struct WebRenderer {
                         pieces.append(["t": piece.text, "s": style])
                     }
                     run["pc"] = pieces
+                    if let compress = inline.rotatedCompression { run["rotatedCompression"] = compress }
                 }
             }
             if let hyperlink = inline.hyperlink {
