@@ -829,6 +829,37 @@ sealed class TextPainter : ICanvasTextRenderer
                 else if (look.LegacyShadow) Cast(new TextEffect(1, 1, 1, Color.FromArgb(115, color.R, color.G, color.B)));
                 if (look.Glow is { } halo) Cast(halo);
             }
+            if (span?.Look.Reflection is { } mirror && mirror.ScaleX != 0 && mirror.ScaleY != 0)
+            {
+                using var layer = new CanvasCommandList(target);
+                using (var drawing = layer.CreateDrawingSession()) DrawInk(drawing, letters);
+                var bounds = layer.GetBounds(target);
+                if (bounds.Width > 0 && bounds.Height > 0)
+                {
+                    var anchor = new Vector2((float)(bounds.X + bounds.Width * mirror.AnchorX), (float)(bounds.Y + bounds.Height * mirror.AnchorY));
+                    var transform = Matrix3x2.CreateTranslation(-anchor)
+                        * new Matrix3x2(mirror.ScaleX, mirror.SkewY, mirror.SkewX, mirror.ScaleY, 0, 0)
+                        * Matrix3x2.CreateTranslation(anchor + new Vector2(mirror.X, mirror.Y) * ParagraphBox.PX);
+                    using var reflected = new Transform2DEffect { Source = layer, TransformMatrix = transform };
+                    var frame = reflected.GetBounds(target);
+                    using var mask = new CanvasCommandList(target);
+                    using (var drawing = mask.CreateDrawingSession())
+                    {
+                        Color Alpha(float value) => Color.FromArgb((byte)Math.Round(value * 255), 255, 255, 255);
+                        var fade = new Shape { GradientAngle = mirror.FadeAngle };
+                        using var brush = ShapePainter.GradientBrush(drawing, fade, frame,
+                            [(mirror.Start, Alpha(mirror.StartAlpha)), (mirror.End, Alpha(mirror.EndAlpha))], Matrix3x2.Identity);
+                        drawing.FillRectangle(frame, brush);
+                    }
+                    using var blurred = new GaussianBlurEffect { Source = reflected, BlurAmount = mirror.Blur * ParagraphBox.PX / 2 };
+                    using var faded = new AlphaMaskEffect { Source = blurred, AlphaMask = mask };
+                    target.DrawImage(faded);
+                }
+            }
+            DrawInk(target, letters);
+        }
+        void DrawInk(CanvasDrawingSession target, CanvasGlyph[] letters)
+        {
             if (span?.Look is { } style && (style.Outline || style.Stroke != null || style.Gradient != null))
             {
                 using var path = CanvasGeometry.CreateGlyphRun(target, point, fontFace, fontSize, letters, isSideways, bidiLevel, measuringMode, glyphOrientation);

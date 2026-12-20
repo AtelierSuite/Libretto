@@ -1661,7 +1661,8 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     ) {
         let fill = attributes[.librettoGradient] as? ShapeGradient
         let stroke = attributes[.librettoStrokeGradient] as? ShapeGradient
-        guard fill != nil || stroke != nil else {
+        let reflection = attributes[.librettoReflection] as? RunStyle.Reflection
+        guard fill != nil || stroke != nil || reflection != nil else {
             super.showCGGlyphs(glyphs, positions: positions, count: count, font: font, textMatrix: textMatrix, attributes: attributes, in: context)
             return
         }
@@ -1678,34 +1679,72 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             return
         }
         let box = path.boundingBoxOfPath
-        func paint(_ gradient: ShapeGradient, over mask: CGPath) {
+        func paint(_ gradient: ShapeGradient, over mask: CGPath, in context: CGContext) {
             context.saveGState()
             context.addPath(mask)
             context.clip()
             ObjectRenderer.fill(gradient, of: ShapeSpec(), in: box, context: context)
             context.restoreGState()
         }
-        let percent = (attributes[.strokeWidth] as? NSNumber)?.doubleValue ?? 0
-        if percent <= 0 {
-            if let fill { paint(fill, over: path) }
-            else {
-                context.addPath(path)
-                context.fillPath()
+        func drawInk(in context: CGContext) {
+            let percent = (attributes[.strokeWidth] as? NSNumber)?.doubleValue ?? 0
+            if percent <= 0 {
+                if let fill { paint(fill, over: path, in: context) }
+                else {
+                    context.addPath(path)
+                    context.fillPath()
+                }
+            }
+            if percent != 0 {
+                let width = abs(percent) * font.pointSize / 100
+                if let stroke {
+                    let outline = path.copy(strokingWithWidth: width, lineCap: .butt, lineJoin: .round, miterLimit: 10)
+                    paint(stroke, over: outline, in: context)
+                } else {
+                    context.saveGState()
+                    context.setLineWidth(width)
+                    context.addPath(path)
+                    context.strokePath()
+                    context.restoreGState()
+                }
             }
         }
-        if percent != 0 {
-            let width = abs(percent) * font.pointSize / 100
-            if let stroke {
-                let outline = path.copy(strokingWithWidth: width, lineCap: .butt, lineJoin: .round, miterLimit: 10)
-                paint(stroke, over: outline)
+        if let mirror = reflection, mirror.scaleX != 0, mirror.scaleY != 0 {
+            let x = box.minX + box.width * mirror.anchorX, y = box.minY + box.height * mirror.anchorY
+            let transform = CGAffineTransform(a: mirror.scaleX, b: mirror.skewY, c: mirror.skewX, d: mirror.scaleY,
+                                             tx: x + mirror.x, ty: y + mirror.y).translatedBy(x: -x, y: -y)
+            let fade = ShapeGradient(stops: [
+                .init(position: mirror.start, colorHex: "FFFFFF", alpha: mirror.startAlpha),
+                .init(position: mirror.end, colorHex: "FFFFFF", alpha: mirror.endAlpha),
+            ], kind: .linear(angle: mirror.fadeAngle, scaled: false))
+            context.saveGState()
+            context.setShadow(offset: .zero, blur: 0, color: nil)
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            context.saveGState()
+            let frame = box.applying(transform).insetBy(dx: -2 * mirror.blur, dy: -2 * mirror.blur)
+            if mirror.blur > 0, frame.width > 0, frame.height > 0, frame.width <= 2048, frame.height <= 2048,
+               frame.width * frame.height <= 1_000_000,
+               let image = ImageStore.blurred(size: frame.size, radius: mirror.blur / 2, draw: { bitmap in
+                   bitmap.translateBy(x: -frame.minX, y: -frame.minY)
+                   bitmap.concatenate(transform)
+                   if let ink = attributes[.foregroundColor] as? PlatformColor { bitmap.setFillColor(ink.cgColor) }
+                   if let edge = attributes[.strokeColor] as? PlatformColor { bitmap.setStrokeColor(edge.cgColor) }
+                   drawInk(in: bitmap)
+               }) {
+                context.translateBy(x: frame.minX, y: frame.maxY)
+                context.scaleBy(x: 1, y: -1)
+                context.draw(image, in: CGRect(origin: .zero, size: frame.size))
             } else {
-                context.saveGState()
-                context.setLineWidth(width)
-                context.addPath(path)
-                context.strokePath()
-                context.restoreGState()
+                context.concatenate(transform)
+                drawInk(in: context)
             }
+            context.restoreGState()
+            context.setBlendMode(.destinationIn)
+            ObjectRenderer.fill(fade, of: ShapeSpec(), in: box.applying(transform), context: context)
+            context.endTransparencyLayer()
+            context.restoreGState()
         }
+        drawInk(in: context)
     }
 
     private func drawText(_ glyphs: NSRange, at origin: CGPoint) {

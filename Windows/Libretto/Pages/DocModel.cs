@@ -58,12 +58,24 @@ public readonly record struct TextEffect(float X, float Y, float Blur, Color Ink
     }
 }
 
+public sealed record TextReflection(float Start, float End, float StartAlpha, float EndAlpha, float FadeAngle,
+    float X, float Y, float Blur, float ScaleX, float ScaleY, float SkewX, float SkewY, float AnchorX, float AnchorY)
+{
+    public static TextReflection Parse(JsonElement mirror)
+    {
+        float Read(string key) => mirror.GetProperty(key).GetSingle();
+        return new(Read("start"), Read("end"), Read("a"), Read("b"), Read("angle"), Read("x"), Read("y"), Read("blur"),
+            Read("sx"), Read("sy"), Read("kx"), Read("ky"), Read("ax"), Read("ay"));
+    }
+}
+
 public sealed class RunLook
 {
     public string? Family;
     public double Size = 11;
     public bool Bold, Italic, Caps, SmallCaps, Outline, LegacyShadow;
     public TextEffect? Shadow, Glow;
+    public TextReflection? Reflection;
     public Shape? Gradient, StrokeGradient;
     public string? GradientKey, StrokeGradientKey;
     public Color? Stroke;
@@ -111,6 +123,7 @@ public sealed class RunLook
                 look.StrokeGradient.ReadGradient(edge);
             }
         }
+        if (e.TryGetProperty("reflection", out var mirror)) look.Reflection = TextReflection.Parse(mirror);
         look.LegacyShadow = On(e, "sh");
         look.Shadow = TextEffect.Parse(e, "shadow");
         look.Glow = TextEffect.Parse(e, "glow");
@@ -138,7 +151,7 @@ public sealed class RunLook
 
     public RunLook Clone() => (RunLook)MemberwiseClone();
 
-    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Stroke}|{StrokeWidth}|{GradientKey}|{StrokeGradientKey}|{InkAlpha}|{LegacyShadow}|{Shadow}|{Glow}|{Underline}|{UnderlineColor}|{Border}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{ScaleX}|{FitWidth}|{FitId}|{Kerning}|{string.Join(",", Features)}";
+    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Stroke}|{StrokeWidth}|{GradientKey}|{StrokeGradientKey}|{InkAlpha}|{LegacyShadow}|{Reflection}|{Shadow}|{Glow}|{Underline}|{UnderlineColor}|{Border}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{ScaleX}|{FitWidth}|{FitId}|{Kerning}|{string.Join(",", Features)}";
 }
 
 public enum RunKind { Text, Tab, Break, Page, Column, Image, Token }

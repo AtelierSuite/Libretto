@@ -29,6 +29,7 @@ extension NSAttributedString.Key {
     public static let librettoHidden = NSAttributedString.Key("libretto.hidden")
     public static let librettoStrokeGradient = NSAttributedString.Key("libretto.strokeGradient")
     public static let librettoGradient = NSAttributedString.Key("libretto.gradient")
+    public static let librettoReflection = NSAttributedString.Key("libretto.reflection")
     public static let librettoGlow = NSAttributedString.Key("libretto.glow")
     public static let librettoFitText = NSAttributedString.Key("libretto.fitText")
     public static let librettoCharacterBorder = NSAttributedString.Key("libretto.characterBorder")

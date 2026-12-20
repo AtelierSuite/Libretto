@@ -1503,6 +1503,11 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     public var shadow: Bool?
     public var textShadow: ShapeShadow?
     public var textGlow: ShapeGlow?
+    public struct Reflection: Hashable, Sendable {
+        public var start, end, startAlpha, endAlpha, fadeAngle: Double
+        public var x, y, blur, scaleX, scaleY, skewX, skewY, anchorX, anchorY: Double
+    }
+    public var reflection: Reflection?
     public var emboss: Bool?
     /// Engraved, as Word calls it.
     public var imprint: Bool?
@@ -1570,6 +1575,7 @@ public struct RunStyle: Equatable, Hashable, Sendable {
             shadow: other.shadow ?? shadow,
             textShadow: other.textShadow ?? (other.shadow == false ? nil : textShadow),
             textGlow: other.textGlow ?? textGlow,
+            reflection: other.reflection ?? reflection,
             textStroke: other.textStroke ?? (other.outline == nil ? textStroke : nil),
             fillAlpha: other.fillAlpha ?? (other.colorHex == nil && other.textGradient == nil ? fillAlpha : nil),
             textGradient: other.textGradient ?? (other.colorHex == nil && other.fillAlpha == nil ? textGradient : nil),
@@ -1610,6 +1616,7 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         shadow: Bool? = nil,
         textShadow: ShapeShadow? = nil,
         textGlow: ShapeGlow? = nil,
+        reflection: Reflection? = nil,
         textStroke: TextStroke? = nil,
         fillAlpha: Double? = nil,
         textGradient: ShapeGradient? = nil,
@@ -1647,6 +1654,7 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         self.shadow = shadow
         self.textShadow = textShadow
         self.textGlow = textGlow
+        self.reflection = reflection
         self.textStroke = textStroke
         self.fillAlpha = fillAlpha
         self.textGradient = textGradient

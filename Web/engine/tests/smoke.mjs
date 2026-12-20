@@ -354,6 +354,22 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("keeps Word reflection geometry and fading through text edits", () => {
+  const name = "Reflection.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  for (let pass = 0; pass < 2; pass++) {
+    const { blocks, runStyles } = render();
+    const { start, end, a, b, y, angle, sy, ax, ay } = runStyles[blocks[0].r[0].s].reflection;
+    assert.deepEqual([start, end, a, b, y, angle, sy, ax, ay], [0, 1, 0.75, 0, 4, 90, -1, 0, 1]);
+    if (pass) assert.equal(blocks[0].r[0].t, "Edited");
+    else {
+      blocks[0].r[0].t = "Edited";
+      call("edit", { blocks });
+      call("open", { name }, call("save", { keep: true }).payload);
+    }
+  }
+});
+
 test("keeps independent stroke and fill gradients after text edits", () => {
   const name = "TextStrokes.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

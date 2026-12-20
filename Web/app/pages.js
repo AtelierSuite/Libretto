@@ -386,7 +386,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (run.r !== undefined) element.dataset.r = String(run.r);
     if (run.m) element.dataset.m = run.m.join(",");
     if (run.s !== undefined && run.k !== "br") element.classList.add(`r${run.s}`);
-    if (this.doc.runStyles[run.s]?.stroke?.grad && !run.k) element.dataset.stroke = String(run.s);
+    const effects = this.doc.runStyles[run.s];
+    if ((effects?.stroke?.grad || effects?.reflection) && !run.k) element.dataset.effects = String(run.s);
     if (run.href) {
       element.classList.add("pages__link");
       element.dataset.href = run.href;
@@ -1334,12 +1335,12 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.sheets.replaceChildren(...sheets);
     this.fitCells(this.sheets);
     this.loadPictures(this.sheets);
-    this.drawTextOutlines();
+    this.drawTextEffects();
   }
 
-  drawTextOutlines() {
+  drawTextEffects() {
     this.column.querySelector(".pages__outlines")?.remove();
-    const runs = this.column.querySelectorAll("[data-stroke]");
+    const runs = this.column.querySelectorAll("[data-effects]");
     if (!runs.length) return;
     const svg = (name, attributes = {}) => {
       const node = document.createElementNS("http://www.w3.org/2000/svg", name);
@@ -1348,9 +1349,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     };
     const layer = svg("svg", { class: "pages__outlines", "aria-hidden": "true" });
     const origin = this.column.getBoundingClientRect();
-    for (const run of runs) {
-      const { grad, w } = this.doc.runStyles[run.dataset.stroke].stroke;
-      const id = "stroke-" + crypto.randomUUID();
+    const paint = grad => {
+      const id = "ink-" + crypto.randomUUID();
       const angle = (grad.lin?.[0] ?? 0) * Math.PI / 180;
       const dx = Math.cos(angle) / 2, dy = Math.sin(angle) / 2;
       const [l, t, r, b] = grad.path ?? [];
@@ -1361,6 +1361,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         gradient.append(svg("stop", { offset, "stop-color": "#" + color, "stop-opacity": alpha }));
       }
       layer.append(gradient);
+      return `url(#${id})`;
+    };
+    const measure = document.createElement("canvas").getContext("2d");
+    for (const run of runs) {
+      const look = this.doc.runStyles[run.dataset.effects];
+      const { stroke, reflection } = look;
+      const edge = stroke?.grad ? paint(stroke.grad) : stroke ? "#" + stroke.c : "none";
+      const fill = reflection && look.grad ? paint(look.grad) : null;
       const style = getComputedStyle(run);
       const walker = document.createTreeWalker(run, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
@@ -1389,15 +1397,42 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           const rect = range.getBoundingClientRect();
           const text = svg("text", {
             x: (rect.left - origin.left) / this.zoom, y: (rect.top + rect.height / 2 - origin.top) / this.zoom,
-            "dominant-baseline": "central", fill: "none", stroke: `url(#${id})`, "stroke-width": w * PT,
+            "dominant-baseline": "central", fill: "none", stroke: edge, "stroke-width": (stroke?.w ?? 0) * PT,
             "stroke-linejoin": "round", textLength: rect.width / this.zoom, lengthAdjust: "spacingAndGlyphs",
           });
           for (const key of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontFeatureSettings", "letterSpacing", "textTransform"]) {
             text.style[key] = style[key];
           }
           text.textContent = node.data.slice(start, end);
-          if (rect.width && text.textContent.trim()) layer.append(text);
           start = end;
+          if (!rect.width || !text.textContent.trim()) continue;
+          if (stroke?.grad) layer.append(text);
+          if (!reflection) continue;
+          const copy = text.cloneNode(true);
+          const m = reflection;
+          measure.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          measure.textBaseline = "alphabetic";
+          const metrics = measure.measureText(text.textContent);
+          const baseline = (rect.top + rect.height / 2 - origin.top) / this.zoom
+            + (metrics.fontBoundingBoxAscent - metrics.fontBoundingBoxDescent) / 2;
+          const top = baseline - metrics.actualBoundingBoxAscent;
+          const height = metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent;
+          const x = (rect.left - origin.left + rect.width * m.ax) / this.zoom;
+          const y = top + height * m.ay;
+          const dx = x * (1 - m.sx) - y * m.kx + m.x * PT;
+          const dy = y * (1 - m.sy) - x * m.ky + m.y * PT;
+          copy.setAttribute("transform", `matrix(${m.sx} ${m.ky} ${m.kx} ${m.sy} ${dx} ${dy})`);
+          copy.setAttribute("fill", fill ?? style.color);
+          copy.setAttribute("fill-opacity", look.inkAlpha ?? 1);
+          copy.setAttribute("stroke-opacity", stroke?.grad ? 1 : stroke?.a ?? 1);
+          if (m.blur) copy.style.filter = `blur(${m.blur / 2}pt)`;
+          const fade = paint({ lin: [m.angle], stops: [[m.start, "ffffff", m.a], [m.end, "ffffff", m.b]] });
+          const id = "fade-" + crypto.randomUUID();
+          const mask = svg("mask", { id, maskContentUnits: "objectBoundingBox" });
+          mask.append(svg("rect", { width: 1, height: 1, fill: fade }));
+          const group = svg("g", { mask: `url(#${id})` });
+          group.append(copy);
+          layer.append(mask, group);
         }
       }
     }

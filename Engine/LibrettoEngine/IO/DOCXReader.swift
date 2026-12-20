@@ -1160,6 +1160,32 @@ public enum PropertyReader: Sendable {
                                                 colorHex: effectColor(shadow) ?? "000000", alpha: DrawingObjectReader.alpha(in: shadow))
             }
         }
+        if let mirror = rPr.firstChild(named: "reflection") {
+            func fraction(_ name: String, _ fallback: Double = 0, limit: Double = 1) -> Double {
+                guard let raw = mirror.attribute(name) else { return fallback }
+                let value = raw.hasSuffix("%") ? Double(raw.dropLast()).map { $0 / 100 } : Double(raw).map { $0 / 100_000 }
+                guard let value, value.isFinite else { return fallback }
+                return min(limit, max(limit == 1 ? 0 : -limit, value))
+            }
+            func angle(_ name: String) -> Double {
+                Double((mirror.attribute(name).flatMap(Int.init) ?? 0) % 21_600_000) / 60_000
+            }
+            func skew(_ name: String) -> Double {
+                tan(min(85, max(-85, angle(name))) * .pi / 180)
+            }
+            let alignment = mirror.attribute("algn") ?? "bl"
+            let distance = points(mirror, "dist")
+            let direction = angle("dir") * .pi / 180
+            let start = fraction("stPos")
+            result.reflection = .init(
+                start: start, end: max(start, fraction("endPos")), startAlpha: fraction("stA"), endAlpha: fraction("endA"),
+                fadeAngle: angle("fadeDir"), x: distance * cos(direction), y: distance * sin(direction),
+                blur: points(mirror, "blurRad"), scaleX: fraction("sx", 1, limit: 10), scaleY: fraction("sy", -1, limit: 10),
+                skewX: skew("kx"), skewY: skew("ky"),
+                anchorX: alignment.hasSuffix("l") ? 0 : alignment.hasSuffix("r") && alignment != "ctr" ? 1 : 0.5,
+                anchorY: alignment.hasPrefix("t") ? 0 : alignment.hasPrefix("b") ? 1 : 0.5
+            )
+        }
         if let glow = rPr.firstChild(named: "glow"), let color = effectColor(glow) {
             result.textGlow = ShapeGlow(radius: points(glow, "rad"), colorHex: color, alpha: DrawingObjectReader.alpha(in: glow))
         }

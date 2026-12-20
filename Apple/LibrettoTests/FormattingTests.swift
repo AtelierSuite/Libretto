@@ -7,6 +7,43 @@ import UIKit
 @MainActor
 @Suite("Character and paragraph formatting")
 struct FormattingTests {
+    @Test func wordReflection() throws {
+        let body = """
+        <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">
+        <w:r><w:rPr><w:sz w:val="64"/><w:b/><w:color w:val="FF0000"/>
+        <w14:reflection w14:blurRad="0" w14:stA="75000" w14:stPos="0" w14:endA="0" w14:endPos="100000"
+         w14:dist="50800" w14:dir="5400000" w14:fadeDir="5400000" w14:sx="100000" w14:sy="-100000" w14:algn="bl"/>
+        </w:rPr><w:t>Mirror</w:t></w:r></w:p>
+        """
+        let original = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let doc = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        let mirror = try #require(doc.allParagraphs.first?.inlines.first?.format.style.reflection)
+        #expect(mirror.startAlpha == 0.75 && mirror.endAlpha == 0)
+        #expect(mirror.y == 4 && mirror.scaleY == -1 && mirror.fadeAngle == 90)
+        let page = try #require(PrintedPages(document: doc).image(0, scale: 2))
+        let pixels = PageSnapshots.pixels(page)
+        var rows = [Int](repeating: 0, count: page.height)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let row = (i / 4) / page.width
+            rows[row] = max(rows[row], Int(pixels[i]) - Int(pixels[i + 1]))
+        }
+        let solid = try #require(rows.lastIndex(where: { $0 > 230 }))
+        let gap = try #require(rows.indices.first(where: { $0 > solid && rows[$0] == 0 }))
+        let reflected = try #require(rows.indices.first(where: { $0 > gap && rows[$0] > 100 }))
+        try #require(reflected + 25 < rows.count)
+        #expect((7...10).contains(reflected - solid))
+        #expect(rows[reflected + 3] > rows[reflected + 25])
+        let soft = body.replacingOccurrences(of: "blurRad=\"0\"", with: "blurRad=\"50800\"")
+        let blurred = try DOCXReader.document(fromParts: Fixtures.parts(body: soft))
+        let result = try #require(PrintedPages(document: blurred).image(0, scale: 2))
+        let softened = PageSnapshots.pixels(result)
+        let offset = (reflected + 4) * page.width * 4
+        let ink = stride(from: offset, to: offset + page.width * 4, by: 4).map {
+            Int(softened[$0]) - Int(softened[$0 + 1])
+        }.max() ?? 0
+        #expect(ink > 20 && ink < rows[reflected + 4])
+    }
+
     @Test func wordTextStrokes() throws {
         let body = """
         <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">

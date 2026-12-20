@@ -640,6 +640,14 @@ struct WebRenderer {
         } else if style.outline == true { look["o"] = true }
         if let alpha = style.fillAlpha, alpha < 1 { look["inkAlpha"] = alpha }
         if let gradient = style.textGradient { look["grad"] = Self.describe(gradient) }
+        if let mirror = style.reflection, mirror.startAlpha > 0 || mirror.endAlpha > 0 {
+            look["reflection"] = [
+                "start": mirror.start, "end": mirror.end, "a": mirror.startAlpha, "b": mirror.endAlpha,
+                "angle": mirror.fadeAngle, "x": mirror.x, "y": mirror.y, "blur": mirror.blur,
+                "sx": mirror.scaleX, "sy": mirror.scaleY, "kx": mirror.skewX, "ky": mirror.skewY,
+                "ax": mirror.anchorX, "ay": mirror.anchorY,
+            ]
+        }
         if let shadow = style.textShadow {
             look["shadow"] = ["x": shadow.offset.x, "y": shadow.offset.y, "b": shadow.blur / 2,
                               "c": shadow.colorHex, "a": shadow.alpha] as [String: Any]

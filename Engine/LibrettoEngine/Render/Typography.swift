@@ -206,6 +206,13 @@ public final class ImageStore: @unchecked Sendable {
 
     private static let filterContext = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
 
+    static func blurred(size: CGSize, radius: CGFloat, draw: (CGContext) -> Void) -> CGImage? {
+        guard let image = PlatformImage.drawn(size: size, draw).cgImage else { return nil }
+        let input = CIImage(cgImage: image)
+        let result = input.applyingGaussianBlur(sigma: radius * CGFloat(image.width) / size.width)
+        return filterContext.createCGImage(result, from: input.extent)
+    }
+
     private static func adjusted(_ source: PlatformImage, matrix: [Double]) -> PlatformImage? {
         guard let image = source.cgImage, matrix.count == 20 else { return nil }
         func row(_ i: Int) -> CIVector {
@@ -346,6 +353,9 @@ public enum Typography: Sendable {
             // Hollow letters: a positive stroke width draws the outline alone.
             attributes[.strokeWidth] = 3.0
             attributes[.strokeColor] = ink
+        }
+        if let mirror = style.reflection, mirror.startAlpha > 0 || mirror.endAlpha > 0 {
+            attributes[.librettoReflection] = mirror
         }
         if let effect = style.textShadow {
             let shadow = NSShadow()
