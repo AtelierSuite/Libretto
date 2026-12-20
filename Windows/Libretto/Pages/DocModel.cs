@@ -699,6 +699,7 @@ public sealed class Table : Block
 public sealed class Preserved : Block
 {
     public Paragraph Shown = new();
+    public Table? ShownTable;
 
     public override JsonObject Json() => new() { ["k"] = "x", ["id"] = Id };
 }
@@ -893,6 +894,11 @@ public sealed class DocModel
                 return table;
             case "x":
                 var preserved = new Preserved { Id = id, Container = container, Cell = cell };
+                if (e.TryGetProperty("table", out var grid))
+                {
+                    preserved.ShownTable = (Table)ParseBlock(grid, container, cell);
+                    return preserved;
+                }
                 preserved.Shown.Runs.Add(e.TryGetProperty("picture", out var image)
                     ? new Run { Kind = RunKind.Image, Picture = Picture.Parse(image), Style = DefaultRun }
                     : new Run { Text = e.GetProperty("t").GetString() ?? "", Style = DefaultRun });

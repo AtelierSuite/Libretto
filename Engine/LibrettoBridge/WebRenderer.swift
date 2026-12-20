@@ -85,6 +85,13 @@ struct WebRenderer {
         case .table(let table):
             return self.table(table)
         case .preserved(let preserved):
+            if preserved.content.count == 1, case .table(let table) = preserved.content[0] {
+                let count = references.count
+                let width = pictureSetup.hasColumns ? pictureSetup.columnFrames(width: pictureSetup.contentWidth).map(\.width).min() : nil
+                let rendered = self.table(table, available: width)
+                references.removeLast(references.count - count)
+                return ["k": "x", "id": preserved.id.uuidString, "t": preserved.displayText, "table": rendered]
+            }
             if preserved.kind == .contentControl, preserved.content.count == 1,
                case .paragraph(let paragraph) = preserved.content[0], paragraph.inlines.count == 1,
                case .image(let image) = paragraph.inlines[0].content {

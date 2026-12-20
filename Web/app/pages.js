@@ -167,13 +167,13 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   block(block) {
     if (block.k === "t") return this.table(block);
     if (block.k === "x") {
-      const kept = document.createElement("div");
-      kept.className = "pages__kept";
+      const kept = block.table ? this.table(block.table) : document.createElement("div");
+      if (!block.table) kept.className = "pages__kept";
       kept.dataset.id = block.id;
       kept.setAttribute(KIND, "x");
       kept.contentEditable = "false";
       if (block.picture) kept.append(this.picture(block.picture));
-      else kept.textContent = block.t;
+      else if (!block.table) kept.textContent = block.t;
       return kept;
     }
     return this.paragraph(block);
@@ -1230,7 +1230,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   paragraphOf(node) {
     const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
     const paragraph = element?.closest("p, div:not(.pages__flow):not(.pages__kept)");
-    return paragraph && this.flow.contains(paragraph) ? paragraph : null;
+    return paragraph && this.flow.contains(paragraph) && !paragraph.closest('[data-k="x"]') ? paragraph : null;
   }
 
   /** How long a run element is, as the engine counts it. */
@@ -1252,7 +1252,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (!paragraph) {
       // Between blocks: the start of the next paragraph, or the end of the last.
       const child = node === this.flow ? this.flow.children[Math.min(offset, this.flow.children.length - 1)] : null;
-      paragraph = child?.matches?.("p") ? child : child?.querySelector?.("p") ?? this.flow.querySelector("p");
+      const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+      if (element?.closest('[data-k="x"]')) return null;
+      const selector = 'p:not([data-k="x"] p)';
+      paragraph = child?.matches?.("p") ? child : child?.querySelector?.(selector) ?? this.flow.querySelector(selector);
       if (!paragraph) return null;
       return { p: paragraph.dataset.id, o: 0 };
     }

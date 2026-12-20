@@ -269,6 +269,8 @@ sealed class PageLayout
         exclusions.Clear();
     }
 
+    static Block DisplayBlock(Block block) => block is Preserved { ShownTable: { } table } ? table : block;
+
     void LayoutPages()
     {
         Width = doc.Sections.Count == 0 ? 612 * PX : (float)doc.Sections.Max(setup => setup.Width) * PX;
@@ -277,7 +279,7 @@ sealed class PageLayout
         {
             var block = doc.Blocks[index];
             var isLast = index == doc.Blocks.Count - 1;
-            switch (block)
+            switch (DisplayBlock(block))
             {
                 case Paragraph paragraph:
                     if (paragraph.PageBreakBefore && (cursor > areaTop || columnIndex > 0)) NewPage();
@@ -723,7 +725,7 @@ sealed class PageLayout
         float height = 0, floor = 0;
         foreach (var block in blocks)
         {
-            switch (block)
+            switch (DisplayBlock(block))
             {
                 case Paragraph paragraph:
                     var box = Ensure(paragraph, width);
@@ -869,7 +871,7 @@ sealed class PageLayout
     {
         foreach (var block in blocks)
         {
-            switch (block)
+            switch (DisplayBlock(block))
             {
                 case Paragraph paragraph:
                     var box = Ensure(paragraph, width);

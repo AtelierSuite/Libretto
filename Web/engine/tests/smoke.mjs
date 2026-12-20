@@ -398,7 +398,9 @@ test("resets answers in new table rows and preserves the original protected form
   assert.deepEqual(values(), ["1", ...original]);
   fill(0, "2");
   assert.deepEqual(values(), ["2", ...original, "", "0", "", ""]);
-  assert.ok(render().blocks[0].t.includes("□"));
+  const grid = () => render().blocks[0].table.rows;
+  assert.deepEqual(grid().map(row => row.c.length), [4, 4]);
+  assert.equal(grid()[1].c[1].b[0].r[0].t, "□");
   call("undo");
   assert.deepEqual(values(), ["1", ...original]);
   call("redo");
@@ -407,6 +409,7 @@ test("resets answers in new table rows and preserves the original protected form
   fill(8, "Reader");
   assert.equal(reopen().result.allowsTyping, false);
   assert.deepEqual(values(), ["2", ...original, "Jo", "0", "2028-02-29", "Reader"]);
+  assert.equal(grid()[1].c[0].b[0].r[0].t, "Jo");
   fill(0, "1");
   reopen();
   assert.deepEqual(values(), ["1", ...original]);
