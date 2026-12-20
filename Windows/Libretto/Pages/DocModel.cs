@@ -653,6 +653,7 @@ public sealed class Section
     public double Width = 612, Height = 792, Top = 72, Bottom = 72, Left = 72, Right = 72, HeaderDistance = 36, FooterDistance = 36;
     public string Start = "nextPage";
     public bool TitlePage, MirrorMargins;
+    public string? VerticalAlignment;
     public string? NumberFormat;
     public int? NumberStart;
     public sealed record LineNumbers(long Start, long Step, float Distance, string Restart);
@@ -674,6 +675,7 @@ public sealed class Section
             Left = e.GetProperty("ml").GetDouble(), Right = e.GetProperty("mr").GetDouble(),
             HeaderDistance = e.GetProperty("hd").GetDouble(), FooterDistance = e.GetProperty("fd").GetDouble(),
             Start = e.GetProperty("start").GetString() ?? "nextPage",
+            VerticalAlignment = e.TryGetProperty("va", out var alignment) ? alignment.GetString() : null,
             MirrorMargins = e.TryGetProperty("mirror", out var mirror) && mirror.GetBoolean(),
             TitlePage = e.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.True,
         };

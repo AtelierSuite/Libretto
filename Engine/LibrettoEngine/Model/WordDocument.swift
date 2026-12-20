@@ -1821,6 +1821,8 @@ public struct PageSetup: Equatable, Sendable {
     public var gutter = 0
     public var gutterAtTop = false
     public var mirrorMargins = false
+    public enum VerticalAlignment: String, Sendable { case top, center, bottom, both }
+    public var verticalAlignment: VerticalAlignment = .top
     public var rightGutter = false
 
     public var layoutMargins: (top: Double, left: Double, right: Double) {

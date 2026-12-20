@@ -459,6 +459,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     for (const element of blocks) {
       const section = sections[Math.min(sectionIndex, sections.length - 1)];
       element.style.marginTop = "";
+      element.style.translate = "";
       const start = (widest - section.width) / 2 + section.left;
       const width = section.width - section.left - section.right;
       if (element.tagName === "TABLE") {
@@ -520,6 +521,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (top + (measured[0] ?? 0) > area.bottom && top > area.top) startPage();
         element.style.marginTop = top > cursor ? `${top - cursor}px` : "";
         align();
+        const firstPage = pages.at(-1);
         const firstLeft = pages.at(-1).left;
         const frame = height - measured.reduce((sum, rowHeight) => sum + rowHeight, 0);
         let rowY = top;
@@ -542,6 +544,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           rowY += rowHeight;
         });
         cursor = rowY + Math.max(0, frame);
+        if (firstPage !== pages.at(-1)) {
+          firstPage.split = true;
+          pages.at(-1).split = true;
+        }
       } else {
         if (top + height > area.bottom && top > area.top) startPage();
         element.style.marginTop = top > cursor ? `${top - cursor}px` : "";
@@ -553,6 +559,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           element.style.paddingRight = `${even ? inside : outside}pt`;
         }
         cursor = top + height;
+      }
+      const current = pages.at(-1);
+      if (sections[current.section].va) {
+        (current.blocks ??= []).push(element);
+        current.free = area.bottom - cursor;
       }
       element.dataset.pageIndex = String(pages.length - 1);
       if (element.dataset.h && element.dataset.l) {
@@ -569,6 +580,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         area = newPage();
       }
     });
+    for (const page of pages) {
+      if (page.split || !page.blocks || page.free <= 0) continue;
+      const mode = sections[page.section].va;
+      page.blocks.forEach((block, index) => {
+        const ratio = mode === "both" ? index / Math.max(1, page.blocks.length - 1) : mode === "center" ? 0.5 : 1;
+        block.style.translate = `0 ${ratio * page.free}px`;
+      });
+    }
     this.flow.style.top = `${flowTop}px`;
     this.flow.style.minHeight = `${Math.max(0, pages.at(-1).top + pages.at(-1).height - (sections[pages.at(-1).section].bottom) - flowTop)}px`;
 

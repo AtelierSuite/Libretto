@@ -152,9 +152,52 @@ sealed class PageLayout
         var counted = 0;
         for (var index = 0; index < Pages.Count; index++)
         {
-            var start = SectionAt(Pages[index].Section).NumberStart;
+            var setup = SectionAt(Pages[index].Section);
+            if (setup.VerticalAlignment != null) AlignPage(Pages[index], setup);
+            var start = setup.NumberStart;
             counted = Pages[index].FirstOfSection && start != null ? start.Value : counted + 1;
             Pages[index].Number = counted;
+        }
+    }
+
+    static void AlignPage(PageInfo page, Section setup)
+    {
+        if (page.Placements.Count == 0) return;
+        var bottom = page.Placements.Max(p => (float)(p.CellBounds?.Bottom ?? p.Bottom));
+        foreach (var decoration in page.Decorations) bottom = Math.Max(bottom, (float)decoration.Rect.Bottom);
+        var extra = page.Top + page.Height - (float)setup.Bottom * PX - bottom;
+        if (extra <= 0) return;
+        var distribute = setup.VerticalAlignment == "both" && page.Decorations.Count == 0
+            && page.Placements.All(p => p.Box.Paragraph.Cell == null);
+        var tops = distribute ? page.Placements.Select(p => p.Top).Distinct().Order().ToArray() : [];
+        float Shift(float y) => setup.VerticalAlignment switch
+        {
+            "center" => extra / 2,
+            "bottom" => extra,
+            "both" when tops.Length > 1 => extra * Math.Max(0, Array.BinarySearch(tops, y)) / (tops.Length - 1),
+            _ => 0,
+        };
+        foreach (var item in page.Floats)
+        {
+            if (item.Picture.VerticalAnchor is not (null or "paragraph")) continue;
+            var anchor = page.Placements.FirstOrDefault(p => p.Box.Paragraph == item.Paragraph);
+            if (anchor != null) item.Rect.Y += Shift(anchor.Top);
+        }
+        foreach (var placement in page.Placements)
+        {
+            if (placement.CellBounds is { } cell)
+            {
+                cell.Y += Shift(0);
+                placement.CellBounds = cell;
+                placement.Rotation *= Matrix3x2.CreateTranslation(0, Shift(0));
+            }
+            else placement.Top += Shift(placement.Top);
+        }
+        foreach (var decoration in page.Decorations) decoration.Rect.Y += Shift(0);
+        for (var i = 0; i < page.LineNumbers.Count; i++)
+        {
+            var mark = page.LineNumbers[i];
+            page.LineNumbers[i] = (mark.Number, mark.Y + Shift(mark.Y), mark.Height, mark.Distance);
         }
     }
 
@@ -346,7 +389,11 @@ sealed class PageLayout
             }
             var look = box.Paragraph.Look;
             var shift = box.Paragraph.MirrorIndents && Pages.Count % 2 == 0 ? (float)(look.Right - look.Left) * PX : 0;
-            Place(box, line, fit, areaX + shift, origin + box.LineTop[line]);
+            if (SectionAt(section).VerticalAlignment == "both")
+            {
+                for (int i = line; i < line + fit; i++) Place(box, i, 1, areaX + shift, origin + box.LineTop[i]);
+            }
+            else Place(box, line, fit, areaX + shift, origin + box.LineTop[line]);
             line += fit;
             if (line < count)
             {

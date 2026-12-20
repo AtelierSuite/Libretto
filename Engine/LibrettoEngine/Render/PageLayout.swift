@@ -307,6 +307,10 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// notes are placed again until they settle, a few times at most.
     @discardableResult
     public func layOutPages(in container: NSTextContainer, startingWith estimate: Int) -> Int {
+        if !verticalSpacing.isEmpty {
+            verticalSpacing.removeAll()
+            invalidateLayout(forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0), actualCharacterRange: nil)
+        }
         var pages = layOutText(in: container, startingWith: estimate)
         // Drop caps are placed the same way: where the paragraph they start falls decides where they go.
         // So are the pages' sizes, where sections differ: a page is shaped as the section it starts in.
@@ -334,7 +338,47 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             configure(container, pages: pages)
             pages = layOutText(in: container, startingWith: pages)
         }
+        if sections.contains(where: { $0.setup.verticalAlignment != .top }), let storage = textStorage, numberOfGlyphs > 0 {
+            alignPages()
+            if !verticalSpacing.isEmpty {
+                let range = NSRange(location: 0, length: storage.length)
+                invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+                let alignedPages = layOutText(in: container, startingWith: pages)
+                if alignedPages != pages {
+                    verticalSpacing.removeAll()
+                    invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+                    pages = layOutText(in: container, startingWith: pages)
+                }
+            }
+        }
         return pages
+    }
+
+    private var verticalSpacing: [Int: CGFloat] = [:]
+
+    private func alignPages() {
+        var lines: [Int: [(location: Int, bottom: CGFloat)]] = [:]
+        enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: numberOfGlyphs)) { rect, used, _, glyphs, _ in
+            let page = self.geometry.page(containing: rect.minY + 0.5)
+            guard self.pageSections.indices.contains(page) else { return }
+            let setup = self.sections[self.pageSections[page]].setup
+            guard setup.verticalAlignment != .top, !setup.hasColumns else { return }
+            let location = self.characterIndexForGlyph(at: glyphs.location)
+            lines[page, default: []].append((location, used.maxY))
+        }
+        for (page, entries) in lines {
+            guard let first = entries.first, let last = entries.last else { continue }
+            let extra = geometry.textBottom(page) - (noteHeights[page] ?? 0) - last.bottom - 1
+            guard extra > 0 else { continue }
+            switch sections[pageSections[page]].setup.verticalAlignment {
+            case .center: verticalSpacing[first.location] = extra / 2
+            case .bottom: verticalSpacing[first.location] = extra
+            case .both where entries.count > 1:
+                let gap = extra / CGFloat(entries.count - 1)
+                for line in entries.dropFirst() { verticalSpacing[line.location] = gap }
+            default: break
+            }
+        }
     }
 
     // MARK: - Floating pictures
@@ -887,6 +931,12 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         if reserveFloats(
             lineFragmentRect, used: lineFragmentUsedRect, baseline: baselineOffset, characters: characters
         ) {
+            spaced = true
+        }
+        if let extra = verticalSpacing[characters.location] {
+            lineFragmentRect.pointee.size.height += extra
+            lineFragmentUsedRect.pointee.origin.y += extra
+            baselineOffset.pointee += extra
             spaced = true
         }
         if geometry.page(containing: lineFragmentRect.pointee.minY + 0.5) % 2 == 1,

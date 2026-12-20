@@ -1392,6 +1392,8 @@ public enum PageSetupReader: Sendable {
         setup.marginRight = value(margins, "right") ?? value(margins, "end") ?? setup.marginRight
         setup.formProtected = PropertyReader.isOn(sectPr.firstChild(named: "formProt"))
         setup.noteSettings = PropertyReader.noteSettings(sectPr)
+        setup.verticalAlignment = sectPr.firstChild(named: "vAlign")?.attribute("val")
+            .flatMap(PageSetup.VerticalAlignment.init(rawValue:)) ?? .top
         setup.gutter = max(0, value(margins, "gutter") ?? 0)
         setup.rightGutter = PropertyReader.isOn(sectPr.firstChild(named: "rtlGutter")) == true
         setup.headerDistance = value(margins, "header") ?? setup.headerDistance

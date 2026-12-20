@@ -55,6 +55,54 @@ struct FileSupportTests {
         }
     }
 
+    @Test("Word page alignment positions printed lines within the margins")
+    func verticalAlignment() throws {
+        let body = "<w:p><w:r><w:t>First</w:t></w:r></w:p><w:p><w:r><w:t>Last</w:t></w:r></w:p>"
+        for (mode, expected) in [("top", 710.0), ("center", 404.0), ("bottom", 99.0), ("both", 710.0)] {
+            var parts = Fixtures.parts(body: body)
+            let xml = Fixtures.text(parts, "word/document.xml").replacingOccurrences(
+                of: "</w:sectPr>", with: "<w:vAlign w:val=\"\(mode)\"/></w:sectPr>"
+            )
+            parts["word/document.xml"] = Data(xml.utf8)
+            let document = try DOCXReader.document(fromParts: parts)
+            let pdf = try #require(PDFDocument(data: PDFExporter.data(from: document)))
+            try #require(pdf.pageCount == 1)
+            let page = try #require(pdf.page(at: 0))
+            func y(_ word: String) throws -> CGFloat {
+                let range = try #require((page.string as NSString?)?.range(of: word))
+                try #require(range.location != NSNotFound)
+                return page.characterBounds(at: range.location).midY
+            }
+            let top = try y("First")
+            #expect(abs(top - expected) < 20, "\(mode) first line at \(top)")
+            if mode == "both" || mode == "bottom" {
+                let bottom = try y("Last")
+                #expect(abs(bottom - 80) < 12, "\(mode) last line at \(bottom)")
+            }
+        }
+    }
+
+    @Test("Vertical alignment changes at each section boundary")
+    func verticalSections() throws {
+        func section(_ mode: String) -> String {
+            Fixtures.finalSection.replacingOccurrences(of: "</w:sectPr>", with: "<w:vAlign w:val=\"\(mode)\"/></w:sectPr>")
+        }
+        func paragraph(_ text: String, _ mode: String) -> String {
+            "<w:p><w:pPr>\(section(mode))</w:pPr><w:r><w:t>\(text)</w:t></w:r></w:p>"
+        }
+        let body = paragraph("Centered", "center") + paragraph("Bottom", "bottom") + "<w:p><w:r><w:t>Top</w:t></w:r></w:p>"
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let pdf = try #require(PDFDocument(data: PDFExporter.data(from: document)))
+        try #require(pdf.pageCount == 3)
+        for (index, item) in [("Centered", 396.0), ("Bottom", 80.0), ("Top", 710.0)].enumerated() {
+            let page = try #require(pdf.page(at: index))
+            let range = try #require((page.string as NSString?)?.range(of: item.0))
+            try #require(range.location != NSNotFound)
+            let position = page.characterBounds(at: range.location).midY
+            #expect(abs(position - item.1) < 15, "Page \(index + 1) at \(position)")
+        }
+    }
+
     @Test("Binding gutters survive page setup edits without accumulating")
     func gutters() throws {
         var parts = Fixtures.parts(body: "<w:p/>", settings: "<w:gutterAtTop/>")

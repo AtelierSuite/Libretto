@@ -608,6 +608,7 @@ struct WebRenderer {
             if let format = section.pageNumberFormat { output["nf"] = format }
             if let start = section.pageNumberStart { output["ns"] = start }
             if let chapters = section.chapterNumbering { output["nc"] = ["l": chapters.headingLevel, "s": chapters.separator] }
+            if setup.verticalAlignment != .top { output["va"] = setup.verticalAlignment.rawValue }
             if setup.mirrorMargins { output["mirror"] = true }
             if let lines = setup.lineNumbering {
                 output["ln"] = ["by": lines.countBy, "start": lines.start, "restart": lines.restart.rawValue, "distance": lines.distance]

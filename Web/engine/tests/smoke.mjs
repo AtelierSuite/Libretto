@@ -435,6 +435,15 @@ test("retains rotated headings and first-page borders across a save", () => {
   assert.equal(render().sections[0].mr, 54);
 });
 
+test("keeps the vertical alignment of each section", () => {
+  const name = "Alignment.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const modes = () => render().sections.map(section => section.va ?? "top");
+  assert.deepEqual(modes(), ["center", "bottom", "top", "both"]);
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(modes(), ["center", "bottom", "top", "both"]);
+});
+
 test("reports a malformed request rather than trapping", () => {
   const { response } = engine.call({ cmd: "nonsense" });
   assert.equal(response.ok, false);
