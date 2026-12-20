@@ -311,6 +311,10 @@ public enum Typography: Sendable {
                 attributes[.underlineColor] = AdaptiveColor.platformTextColor(hex: color, on: backgroundHex, for: context.scheme)
             }
         }
+        if let mark = style.emphasis, ["dot", "circle", "comma", "underDot"].contains(mark),
+           style.isHidden != true || context.showsHiddenText {
+            attributes[.librettoEmphasis] = mark
+        }
         if let line = style.characterBorder, line.style != "none", style.isHidden != true || context.showsHiddenText {
             attributes[.librettoCharacterBorder] = line
         }

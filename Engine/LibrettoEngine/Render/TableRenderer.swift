@@ -113,7 +113,8 @@ public enum TableRenderer: Sendable {
                         with: CGSize(width: lineWidth ?? measure, height: .greatestFiniteMagnitude),
                         options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
                     )
-                    textHeight = ceil(bounds.height)
+                    let padding = text.emphasisPadding(in: NSRange(location: 0, length: text.length))
+                    textHeight = ceil(bounds.height) + padding.above + padding.below
                     height = max(height, (vertical ? ceil(bounds.width) : textHeight) + margins.top + margins.bottom)
                 }
                 let fill = appearance.fillHex.flatMap { AdaptiveColor.platformColor(hex: $0, for: context.scheme, isText: false) }
@@ -192,11 +193,13 @@ public enum TableRenderer: Sendable {
                             textFrame.origin.x = 0
                             textFrame.size.width = width
                         }
+                        let padding = text.emphasisPadding(in: NSRange(location: 0, length: text.length))
+                        textFrame.origin.y += padding.above
                         var bordered = false
                         text.enumerateAttribute(.librettoCharacterBorder, in: NSRange(location: 0, length: text.length)) { value, _, stop in
                             if value != nil { bordered = true; stop.pointee = true }
                         }
-                        if bordered {
+                        if bordered || padding.above + padding.below > 0 {
                             let storage = NSTextStorage(attributedString: text)
                             let manager = NSLayoutManager()
                             let container = NSTextContainer(size: textFrame.size)
@@ -207,6 +210,7 @@ public enum TableRenderer: Sendable {
                             manager.drawBackground(forGlyphRange: glyphs, at: textFrame.origin)
                             manager.drawCharacterBorders(for: glyphs, at: textFrame.origin, scheme: context.scheme)
                             manager.drawGlyphs(forGlyphRange: glyphs, at: textFrame.origin)
+                            manager.drawEmphasis(for: glyphs, at: textFrame.origin)
                         } else {
                             text.draw(with: textFrame, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
                         }
@@ -291,6 +295,15 @@ public enum TableRenderer: Sendable {
                     )
                     prefixed.append(text)
                     text = prefixed
+                }
+                let range = NSRange(location: 0, length: text.length)
+                let padding = text.emphasisPadding(in: range)
+                if padding.above + padding.below > 0, let style = (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
+                    as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
+                    style.lineSpacing += padding.above + padding.below
+                    let spaced = NSMutableAttributedString(attributedString: text)
+                    spaced.addAttribute(.paragraphStyle, value: style, range: range)
+                    text = spaced
                 }
                 output.append(text)
             case .table(let nested):

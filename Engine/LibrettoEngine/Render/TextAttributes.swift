@@ -34,6 +34,7 @@ extension NSAttributedString.Key {
     public static let librettoFitText = NSAttributedString.Key("libretto.fitText")
     public static let librettoCharacterBorder = NSAttributedString.Key("libretto.characterBorder")
     /// On text underlined with a wave, which the layout manager draws in place of TextKit's straight line.
+    public static let librettoEmphasis = NSAttributedString.Key("libretto.emphasis")
     public static let librettoWavyUnderline = NSAttributedString.Key("libretto.wavyUnderline")
     /// A `DropCapBox` on a drop cap's paragraph, whose letter is drawn large
     /// beside the start of the next paragraph rather than on a line of its own.

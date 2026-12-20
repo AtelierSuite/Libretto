@@ -26,6 +26,47 @@ struct EditorTextTests {
         #expect(!read.needsRender)
     }
 
+    @Test("Emphasis marks print on the intended side of the text without adding characters")
+    @MainActor func emphasis() throws {
+        for mark in ["dot", "circle", "comma", "underDot", "none"] {
+            let body = """
+                <w:p><w:r><w:rPr><w:sz w:val="60"/><w:color w:val="CC0000"/><w:em w:val="\(mark)"/></w:rPr>
+                <w:t>東 京。</w:t></w:r></w:p>
+                """
+            let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+            let rendered = render(document)
+            #expect(rendered.string.string == "東 京。")
+            #expect(read(rendered).blocks == document.body)
+            let page = try #require(PageSnapshots.pages(of: document).first)
+            let pixels = PageSnapshots.pixels(page)
+            var bands: [ClosedRange<Int>] = []
+            func ink(_ x: Int, _ y: Int) -> Bool {
+                let i = 4 * (y * page.width + x)
+                return Int(pixels[i]) - Int(pixels[i + 2]) > 80
+            }
+            for y in 0..<min(180, page.height) {
+                if (0..<page.width).contains(where: { ink($0, y) }) {
+                    if let last = bands.last, last.upperBound + 1 == y { bands[bands.count - 1] = last.lowerBound...y }
+                    else { bands.append(y...y) }
+                }
+            }
+            if mark == "none" {
+                #expect(bands.count == 1)
+                continue
+            }
+            try #require(bands.count == 2)
+            let marks = bands[mark == "underDot" ? 1 : 0]
+            #expect(marks.count < 12)
+            let columns = (0..<page.width).filter { x in marks.contains { ink(x, $0) } }
+            let starts = columns.filter { !columns.contains($0 - 1) }
+            #expect(starts.count == 2)
+            let center = try #require(starts.first) + columns.count / 4
+            let middle = (marks.lowerBound + marks.upperBound) / 2
+            if mark == "circle" { #expect(!ink(center, middle)) }
+            if mark == "dot" || mark == "underDot" { #expect(ink(center, middle)) }
+        }
+    }
+
     @Test("Word phonetic guides print above their base text and survive nearby edits")
     @MainActor func phoneticGuide() throws {
         let body = """

@@ -1130,6 +1130,13 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             lineFragmentRect, used: lineFragmentUsedRect, baseline: baselineOffset,
             characters: characters, glyphs: glyphRange, in: textContainer
         )
+        let padding = storage.emphasisPadding(in: characters)
+        if padding.above + padding.below > 0 {
+            lineFragmentRect.pointee.size.height += padding.above + padding.below
+            lineFragmentUsedRect.pointee.origin.y += padding.above
+            baselineOffset.pointee += padding.above
+            spaced = true
+        }
         if reserveFloats(
             lineFragmentRect, used: lineFragmentUsedRect, baseline: baselineOffset, characters: characters
         ) {
@@ -1733,6 +1740,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 start = glyph + 1
             }
             if start < end { self.drawText(NSRange(location: start, length: end - start), at: origin) }
+            self.drawEmphasis(for: part, at: origin)
         }
         drawHorizontal(until: NSMaxRange(glyphs))
     }
@@ -1992,6 +2000,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         guard let storage = textStorage else { return }
         let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
         let string = storage.string as NSString
+        drawEmphasis(for: glyphsToShow, at: origin)
         drawTabLeaders(in: characters, at: origin)
         drawRepeatedHeaders(forGlyphRange: glyphsToShow, at: origin)
         drawFloats(behindText: false, forGlyphRange: glyphsToShow, at: origin)
@@ -2119,7 +2128,71 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     }
 }
 
+extension NSAttributedString {
+    func emphasisPadding(in range: NSRange) -> (above: CGFloat, below: CGFloat) {
+        var above: CGFloat = 0, below: CGFloat = 0
+        enumerateAttribute(.librettoEmphasis, in: range) { value, part, _ in
+            guard let mark = value as? String else { return }
+            self.enumerateAttributes(in: part) { attributes, _, _ in
+                guard let font = attributes[.font] as? PlatformFont, attributes[.attachment] == nil,
+                      (attributes[.paragraphStyle] as? NSParagraphStyle)?.maximumLineHeight == 0 else { return }
+                let extra = ceil(font.pointSize * 0.34)
+                if mark == "underDot" { below = max(below, extra) }
+                else { above = max(above, extra) }
+            }
+        }
+        return (above, below)
+    }
+}
+
 extension NSLayoutManager {
+    func drawEmphasis(for glyphs: NSRange, at origin: CGPoint) {
+        guard glyphs.length > 0, let storage = textStorage, let container = textContainers.first,
+              let graphics = PlatformGraphics.currentContext else { return }
+        let shown = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let text = storage.string as NSString
+        storage.enumerateAttribute(.librettoEmphasis, in: shown) { value, range, _ in
+            guard let mark = value as? String else { return }
+            graphics.saveGState()
+            defer { graphics.restoreGState() }
+            var index = range.location
+            while index < NSMaxRange(range) {
+                let cluster = text.rangeOfComposedCharacterSequence(at: index)
+                defer { index = NSMaxRange(cluster) }
+                guard cluster.location == index, let character = text.substring(with: cluster).first,
+                      !character.isWhitespace, !character.isPunctuation, character != "\u{fffc}",
+                      let font = storage.attribute(.font, at: index, effectiveRange: nil) as? PlatformFont else { continue }
+                let run = self.glyphRange(forCharacterRange: cluster, actualCharacterRange: nil)
+                guard run.length > 0, self.characterIndexForGlyph(at: run.location) == index else { continue }
+                let rect = self.boundingRect(forGlyphRange: run, in: container)
+                let line = self.lineFragmentRect(forGlyphAt: run.location, effectiveRange: nil)
+                let baseline = line.minY + self.location(forGlyphAt: run.location).y
+                let size = font.pointSize
+                let y = mark == "underDot" ? baseline - font.descender + size * 0.15 : baseline - font.ascender - size * 0.15
+                let center = CGPoint(x: origin.x + rect.midX, y: origin.y + y)
+                let color = storage.attribute(.foregroundColor, at: index, effectiveRange: nil) as? PlatformColor ?? .black
+                color.setFill()
+                color.setStroke()
+                let radius = size * (mark == "circle" ? 0.125 : 0.1)
+                let dot = CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
+                switch mark {
+                case "circle":
+                    graphics.setLineWidth(size * 0.045)
+                    graphics.strokeEllipse(in: dot)
+                case "comma":
+                    graphics.setLineCap(.round)
+                    graphics.setLineWidth(size * 0.11)
+                    graphics.beginPath()
+                    graphics.move(to: CGPoint(x: center.x + radius * 0.6, y: center.y - radius))
+                    graphics.addQuadCurve(to: CGPoint(x: center.x - radius * 0.6, y: center.y + radius),
+                                          control: CGPoint(x: center.x + radius * 0.6, y: center.y))
+                    graphics.strokePath()
+                default: graphics.fillEllipse(in: dot)
+                }
+            }
+        }
+    }
+
     func drawCharacterBorders(for glyphs: NSRange, at origin: CGPoint, scheme: ColorScheme) {
         guard glyphs.length > 0, let storage = textStorage, let container = textContainers.first else { return }
         let shown = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)

@@ -245,6 +245,7 @@ public enum DocumentRenderer: Sendable {
         ) { _, run in run }
         // A highlight or shading stops at the text; on the mark it would run on to the margin.
         attributes[.backgroundColor] = nil
+        attributes[.librettoEmphasis] = nil
         attributes[.librettoCharacterBorder] = nil
         attributes[.librettoFitText] = nil
         attributes[.librettoReflection] = nil
@@ -575,7 +576,7 @@ public enum DocumentRenderer: Sendable {
     private static let displayKeys: [NSAttributedString.Key] = [
         .font, .foregroundColor, .backgroundColor, .underlineStyle, .strikethroughStyle, .baselineOffset,
         .underlineColor, .strikethroughColor, .kern, .expansion, .strokeWidth, .strokeColor, .shadow, .librettoAllCaps, .librettoHidden,
-        .librettoWavyUnderline, .librettoCharacterBorder, .librettoFitText, .librettoGlow, .librettoReflection, .librettoGradient, .librettoStrokeGradient,
+        .librettoWavyUnderline, .librettoEmphasis, .librettoCharacterBorder, .librettoFitText, .librettoGlow, .librettoReflection, .librettoGradient, .librettoStrokeGradient,
     ]
 
     private static func restyleParagraph(
@@ -609,7 +610,7 @@ public enum DocumentRenderer: Sendable {
         let last = NSMaxRange(range) - 1
         if (storage.string as NSString).character(at: last) == TextCharacters.paragraphBreakUnit {
             let mark = NSRange(location: last, length: 1)
-            for key in [NSAttributedString.Key.backgroundColor, .librettoCharacterBorder, .librettoFitText, .librettoReflection, .librettoGradient, .librettoStrokeGradient] {
+            for key in [NSAttributedString.Key.backgroundColor, .librettoEmphasis, .librettoCharacterBorder, .librettoFitText, .librettoReflection, .librettoGradient, .librettoStrokeGradient] {
                 storage.removeAttribute(key, range: mark)
             }
         }
