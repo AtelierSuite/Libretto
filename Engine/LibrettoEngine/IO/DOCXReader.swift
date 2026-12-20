@@ -456,7 +456,7 @@ private final class ReadContext {
             case "delText": return
             case "tab": add("\t", format)
             case "br", "cr": add("\n", format)
-            case "instrText", "rPr", "pPr": return
+            case "instrText", "rPr", "pPr", "rt": return
             case "r":
                 let own = node.firstChild(named: "rPr").map(runFormat) ?? RunFormat()
                 node.children.forEach { visit($0, own) }
@@ -519,6 +519,30 @@ private final class ReadContext {
                 add(.text("\u{2011}"))
             case "softHyphen":
                 add(.text("\u{00AD}"))
+            case "ruby":
+                guard let xml = serialize(child) else { continue }
+                let base = child.firstChild(named: "rubyBase")
+                let guide = child.firstChild(named: "rt")
+                let text = base.map(HeaderFooterReader.plainText) ?? ""
+                let reading = guide?.children.map(HeaderFooterReader.plainText).joined() ?? ""
+                add(.runChild(xml: xml, display: text.isEmpty ? nil : text))
+                if !text.isEmpty && !reading.isEmpty {
+                    let properties = child.firstChild(named: "rubyPr")
+                    func size(_ name: String) -> Int? {
+                        guard let raw = properties?.firstChild(named: name)?.attribute("val"),
+                              let value = Int(raw), (1...1638).contains(value) else { return nil }
+                        return value
+                    }
+                    var style = format.style.merged(with: base?.firstDescendant(atPath: "r/rPr").map(runFormat)?.style ?? RunStyle())
+                    style.fontSize = size("hpsBaseText") ?? style.fontSize
+                    var annotation = guide?.firstDescendant(atPath: "r/rPr").map(runFormat)?.style ?? RunStyle()
+                    annotation.fontSize = size("hps") ?? annotation.fontSize ?? max(1, (style.fontSize ?? 22) / 2)
+                    result[result.count - 1].ruby = Inline.Ruby(
+                        reading: reading, baseStyle: style, readingStyle: annotation,
+                        alignment: properties?.firstChild(named: "rubyAlign")?.attribute("val") ?? "center",
+                        raise: size("hpsRaise")
+                    )
+                }
             case "sym":
                 let code = child.attribute("char").flatMap { UInt32($0, radix: 16) } ?? 0x25A1
                 let scalar = UnicodeScalar(code >= 0xF000 ? code - 0xF000 : code) ?? "\u{25A1}"
@@ -2161,6 +2185,7 @@ public enum HeaderFooterReader: Sendable {
         var state: (inCode: Bool, skippingResult: Bool) = (false, false)
         func visit(_ node: XMLElement) {
             switch node.name {
+            case "rt": return
             case "fldChar":
                 switch node.attribute("fldCharType") {
                 case "begin":
@@ -2208,7 +2233,7 @@ public enum HeaderFooterReader: Sendable {
             case "t", "delText": if node.name == "t" { output += node.text }
             case "tab": output += "\t"
             case "br", "cr": output += "\n"
-            case "instrText", "rPr", "pPr": return
+            case "instrText", "rPr", "pPr", "rt": return
             case "p" where !output.isEmpty: output += "\n"; node.children.forEach(visit)
             default: node.children.forEach(visit)
             }

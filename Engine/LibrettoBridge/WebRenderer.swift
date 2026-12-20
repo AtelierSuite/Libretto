@@ -197,7 +197,16 @@ struct WebRenderer {
                 run["k"] = "tok"
                 let display = Self.display(of: inline, noteNumbers: noteNumbers) ?? ""
                 run["t"] = display
-                if inline.displayRuns != nil {
+                if let ruby = inline.ruby {
+                    run["s"] = runStyle(ruby.baseStyle, paragraphStyleID: direct.styleID, styles: styles,
+                                        hyperlink: inline.hyperlink, background: background)
+                    var guide: [String: Any] = [
+                        "t": ruby.reading, "align": ruby.alignment,
+                        "s": runStyle(ruby.readingStyle, paragraphStyleID: direct.styleID, styles: styles, background: background),
+                    ]
+                    if let raise = ruby.raise { guide["raise"] = Double(raise) / 2 }
+                    run["ruby"] = guide
+                } else if inline.displayRuns != nil {
                     // Its runs, each in its own formatting; the token is still one.
                     var pieces: [[String: Any]] = []
                     for piece in inline.displayPieces(display) {

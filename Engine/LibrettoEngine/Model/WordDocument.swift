@@ -665,6 +665,27 @@ public struct Inline: Equatable, Sendable {
     /// as it was. `nil` when it all looks like `format`.
     public var displayRuns: [DisplayRun]?
     public var displayImage: InlineImage?
+    public final class Ruby: Equatable, Sendable {
+        public let reading: String
+        public let baseStyle: RunStyle
+        public let readingStyle: RunStyle
+        public let alignment: String
+        public let raise: Int?
+
+        init(reading: String, baseStyle: RunStyle, readingStyle: RunStyle, alignment: String, raise: Int?) {
+            self.reading = reading
+            self.baseStyle = baseStyle
+            self.readingStyle = readingStyle
+            self.alignment = alignment
+            self.raise = raise
+        }
+
+        public static func == (lhs: Ruby, rhs: Ruby) -> Bool {
+            lhs.reading == rhs.reading && lhs.baseStyle == rhs.baseStyle && lhs.readingStyle == rhs.readingStyle
+                && lhs.alignment == rhs.alignment && lhs.raise == rhs.raise
+        }
+    }
+    public var ruby: Ruby?
 
     public init(
         _ content: InlineContent, format: RunFormat = RunFormat(), hyperlink: Hyperlink? = nil,

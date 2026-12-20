@@ -354,6 +354,26 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("keeps phonetic readings out of the base text across surrounding edits", () => {
+  const name = "Ruby.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks, runStyles } = render();
+  const runs = blocks[0].r;
+  const guide = runs[1];
+  assert.equal(guide.k, "tok");
+  assert.equal(guide.t, "東京");
+  assert.equal(guide.ruby.t, "とうきょう");
+  assert.equal(guide.ruby.raise, 24);
+  assert.equal(runStyles[guide.s].z, 24);
+  assert.equal(runStyles[guide.ruby.s].z, 10);
+  runs[0].t = "See";
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const saved = render().blocks[0].r;
+  assert.equal(saved.map(r => r.t).join(""), "See東京today");
+  assert.equal(saved[1].ruby.t, guide.ruby.t);
+});
+
 test("preserves independent East Asian letter and digit spacing across run edits", () => {
   const name = "AutoSpace.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
