@@ -93,6 +93,6 @@ extension DocumentTextController {
 
     /// The floating picture at a point in the text view, if one is drawn there.
     func floatingImage(at point: CGPoint) -> Int? {
-        layoutManager.placedFloats.last { $0.frame.contains(point) }?.location
+        layoutManager.placedFloats.last { !$0.isTableRow && $0.frame.contains(point) }?.location
     }
 }

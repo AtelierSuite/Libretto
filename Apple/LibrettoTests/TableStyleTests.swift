@@ -119,6 +119,61 @@ struct TableStyleTests {
         #expect(heights[0] - heights[1] == 5)
     }
 
+    @MainActor @Test func floatingTable() throws {
+        let body = """
+        <w:tbl><w:tblPr><w:tblpPr w:horzAnchor="margin" w:vertAnchor="text" w:tblpXSpec="right"
+        w:tblpY="240" w:topFromText="120" w:bottomFromText="180" w:leftFromText="240" w:rightFromText="360"/>
+        <w:tblOverlap w:val="never"/><w:tblW w:type="dxa" w:w="1800"/><w:tblLayout w:type="fixed"/></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid>
+        <w:tr><w:trPr><w:trHeight w:hRule="exact" w:val="1080"/></w:trPr>
+        <w:tc><w:tcPr><w:shd w:fill="CDE7FF"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>
+        <w:p><w:r><w:t>\(String(repeating: "Words beside an anchored table. ", count: 30))</w:t></w:r></w:p>
+        """
+        let doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        guard case .table(let table) = doc.body.first else { Issue.record("Missing table"); return }
+        let controller = DocumentTextController(document: doc, scheme: .light)
+        let layout = controller.layoutManager
+        let frame = try #require(layout.placedFloats.first(where: \.isTableRow)?.frame)
+        #expect(abs(frame.maxX - doc.pageSetup.contentWidth) < 1)
+        #expect(abs(frame.minY - 12) < 1)
+        var beside = false, below = false
+        layout.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: layout.numberOfGlyphs)) { _, used, _, _, _ in
+            if used.width > 0 && used.midY > frame.minY && used.midY < frame.maxY {
+                beside = true
+                #expect(used.maxX <= frame.minX - 11)
+            }
+            if used.minY > frame.maxY + 9 && used.maxX > frame.minX { below = true }
+        }
+        #expect(beside && below)
+        controller.beginCellEditing(table: table, at: CellPosition(row: 0, column: 0))
+        let editor = try #require(controller.cellSession?.editor)
+        #expect(abs(editor.frame.minX - frame.minX) < 1)
+        #expect(abs(editor.frame.minY - frame.minY) < 1)
+        editor.insertText("Edited")
+        controller.endCellEditing()
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: controller.document))
+        guard case .table(let edited) = saved.body.first else { Issue.record("Lost table"); return }
+        #expect(edited.rows[0].cells[0].plainText == "Edited")
+        #expect(edited.position == table.position)
+        let page = try #require(PrintedPages(document: saved).image(0, scale: 1))
+        let pixels = PageSnapshots.pixels(page)
+        let x = Int(frame.midX + Double(doc.pageSetup.marginLeft) / 20)
+        let y = Int(frame.midY + Double(doc.pageSetup.marginTop) / 20)
+        let index = 4 * (y * page.width + x)
+        #expect(Int(pixels[index + 2]) > Int(pixels[index]) + 30)
+        let full = try DOCXReader.document(fromParts: Fixtures.parts(body: body.replacingOccurrences(of: "1800", with: "10080")
+            .replacingOccurrences(of: "tblpY=\"240\"", with: "tblpY=\"0\"")))
+        let wide = DocumentTextController(document: full, scheme: .light)
+        for _ in 0..<2 {
+            wide.relayout()
+            let placed = try #require(wide.layoutManager.placedFloats.first)
+            #expect(abs(placed.frame.minY) < 1)
+            let glyph = wide.layoutManager.glyphIndexForCharacter(at: 2)
+            let line = wide.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            #expect(line.minY >= placed.frame.maxY + 8)
+        }
+    }
+
     @Test func rowAndTableFormatting() throws {
         let row = "<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:p/></w:tc></w:tr>"
         let body = """

@@ -90,6 +90,11 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
     /// The table row picture at a point in the text view, and the point within it.
     private func tableRow(at point: CGPoint) -> (attachment: BlockAttachment, table: Table, rect: CGRect)? {
         guard storage.length > 0 else { return nil }
+        if let row = layoutManager.placedFloats.last(where: { $0.isTableRow && $0.frame.contains(point) }),
+           row.location < storage.length, let attachment = storage.attribute(.attachment, at: row.location, effectiveRange: nil) as? BlockAttachment,
+           case .table(let table) = attachment.block {
+            return (attachment, table, row.frame)
+        }
         let glyph = layoutManager.glyphIndex(for: point, in: container)
         let index = layoutManager.characterIndexForGlyph(at: glyph)
         guard index < storage.length,
@@ -197,7 +202,8 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
             guard let attachment = value as? BlockAttachment, let id = attachment.rowID, rowIDs.contains(id) else { return }
             let glyph = layoutManager.glyphIndexForCharacter(at: range.location)
             widths = attachment.columnWidths
-            let frame = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+            let frame = layoutManager.placedFloats.first { $0.isTableRow && $0.location == range.location }?.frame
+                ?? layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
             if let previous = rowRect, abs(frame.minX - previous.minX) > 1 || abs(frame.minY - previous.maxY) > 2 {
                 stop.pointee = true
                 return

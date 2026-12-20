@@ -959,7 +959,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
             gridColumns: Array(repeating: columnWidth, count: columns), preservedPropertiesXML: nil,
             styleID: nil, hasBorders: true
         )
-        let block = DocumentRenderer.renderBlock(.table(table), context: tableContext)
+        let block = DocumentRenderer.renderBlock(.table(table), context: tableContext, onPage: true)
         let paragraph = paragraphRange(at: textView.selectedRange.location)
         let isEmpty = paragraph.length == (hasMark(paragraph) ? 1 : 0)
         if isEmpty, hasMark(paragraph) {
@@ -1153,7 +1153,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
         guard let range = lineRange(ofBlock: table.id) else { return }
         let selection = textView.selectedRange
         let tableContext = layoutManager.tableContext(at: range.location, from: context)
-        let rendered = DocumentRenderer.renderBlock(.table(table), context: tableContext)
+        let rendered = DocumentRenderer.renderBlock(.table(table), context: tableContext, onPage: true)
         storage.replaceCharacters(in: range, with: rendered)
         textView.selectedRange = NSRange(location: min(selection.location, range.location + rendered.length - 1), length: 0)
         relayout()

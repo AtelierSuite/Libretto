@@ -423,6 +423,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         public var page: Int
         public var image: PlatformImage
         public var behindText: Bool
+        public internal(set) var isTableRow = false
         var stackingOrder: UInt32 = 0
         var allowsOverlap = true
         /// The picture's character in the text, which takes no room of its own.
@@ -529,7 +530,78 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let string = storage.string as NSString
         var floats: [PlacedFloat] = []
         var exclusions: [CGRect] = []
+        var tableEnd = 0
         storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if let row = value as? BlockAttachment, row.floatingRow {
+                guard range.location >= tableEnd, case .table(let table) = row.block, let position = table.position else { return }
+                var images: [(Int, PlatformImage)] = []
+                tableEnd = range.location
+                while tableEnd < storage.length,
+                      let part = storage.attribute(.attachment, at: tableEnd, effectiveRange: nil) as? BlockAttachment,
+                      part.floatingRow, case .table(let same) = part.block, same.id == table.id, let image = part.image {
+                    images.append((tableEnd, image))
+                    tableEnd += 1
+                }
+                let glyph = glyphIndexForCharacter(at: range.location)
+                guard glyph < numberOfGlyphs, let width = images.first?.1.size.width else { return }
+                let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                let page = geometry.page(containing: line.minY + 0.01)
+                let shape = geometry.shape(page)
+                let height = images.reduce(CGFloat.zero) { $0 + $1.1.size.height }
+                let pageTop = geometry.textTop(page) - shape.margins.top
+                let pageX = position.horizontal == "page"
+                let left = (pageX ? 0 : shape.margins.left) - geometry.textLeft
+                let room = (pageX ? shape.size.width : shape.contentWidth) - width
+                let x: CGFloat
+                switch position.xSpec {
+                case "center": x = left + room / 2
+                case "right": x = left + room
+                case "left": x = left
+                case "inside": x = left + (page.isMultiple(of: 2) ? 0 : room)
+                case "outside": x = left + (page.isMultiple(of: 2) ? room : 0)
+                default: x = left + position.x
+                }
+                // A full-width exclusion can push its own anchor below the table.
+                var anchor = geometry.textTop(page)
+                if glyph > 0 {
+                    let previous = lineFragmentRect(forGlyphAt: glyph - 1, effectiveRange: nil)
+                    if geometry.page(containing: previous.minY) == page {
+                        let style = storage.attribute(.paragraphStyle, at: range.location - 1, effectiveRange: nil) as? NSParagraphStyle
+                        anchor = min(line.minY, previous.maxY + (style?.paragraphSpacing ?? 0))
+                    }
+                }
+                let start = position.vertical == "page" ? pageTop : position.vertical == "margin" ? geometry.textTop(page) : anchor
+                let bottom = position.vertical == "page" ? pageTop + shape.size.height : geometry.textBottom(page)
+                var y: CGFloat
+                switch position.ySpec {
+                case "top": y = start
+                case "bottom": y = bottom - height
+                case "center": y = (start + bottom - height) / 2
+                default: y = start + position.y
+                }
+                for prior in floats where prior.page == page && (!position.allowsOverlap || !prior.allowsOverlap) {
+                    if prior.frame.intersects(CGRect(x: x, y: y, width: width, height: height)) { y = prior.frame.maxY }
+                }
+                let origin = max(-geometry.textLeft, min(x, shape.size.width - geometry.textLeft - width))
+                y = max(pageTop, min(y, pageTop + shape.size.height - height))
+                let distance = position.distances
+                let minX = origin - distance.left
+                let maxX = origin + width + distance.right
+                let leading = minX - shape.margins.left + geometry.textLeft < Self.narrowestWrap ? -1 : minX
+                let trailing = shape.size.width - shape.margins.right - geometry.textLeft - maxX < Self.narrowestWrap
+                    ? geometry.contentWidth + 1 : maxX
+                exclusions.append(CGRect(x: leading, y: y - distance.top, width: trailing - leading,
+                                         height: height + distance.top + distance.bottom))
+                for (location, image) in images {
+                    let frame = CGRect(origin: CGPoint(x: origin, y: y), size: image.size)
+                    var placed = PlacedFloat(frame: frame, page: page, image: image, behindText: false, location: location)
+                    placed.isTableRow = true
+                    placed.allowsOverlap = position.allowsOverlap
+                    floats.append(placed)
+                    y += frame.height
+                }
+                return
+            }
             guard let attachment = value as? ImageAttachment, case .image(let picture) = attachment.inline.content,
                   picture.wrap != .inline, let image = attachment.image else { return }
             let paragraph = string.paragraphRange(for: NSRange(location: range.location, length: 0))

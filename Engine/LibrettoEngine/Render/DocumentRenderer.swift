@@ -55,7 +55,7 @@ public enum DocumentRenderer: Sendable {
                     trailing = leftover
                 }
             case .table, .preserved:
-                output.append(renderBlock(block, context: context))
+                output.append(renderBlock(block, context: context, onPage: finalSection != nil))
                 // A block is followed by a paragraph, which Word insists on.
                 if isLast { finalParagraph = Paragraph() }
             }
@@ -345,9 +345,9 @@ public enum DocumentRenderer: Sendable {
 
     public static var blockFont: PlatformFont { .systemFont(ofSize: 1) }
 
-    public static func renderBlock(_ block: Block, context: RenderContext) -> NSAttributedString {
+    public static func renderBlock(_ block: Block, context: RenderContext, onPage: Bool = false) -> NSAttributedString {
         let output = NSMutableAttributedString()
-        let lineAttributes: [NSAttributedString.Key: Any] = [
+        var lineAttributes: [NSAttributedString.Key: Any] = [
             .font: blockFont, .paragraphStyle: blockParagraphStyle(for: block),
         ]
         var counts: [Int] = []
@@ -361,20 +361,29 @@ public enum DocumentRenderer: Sendable {
         case .paragraph:
             pictures = []
         }
+        var floating = false
+        if onPage, case .table(let table) = block, table.position != nil,
+           pictures.reduce(CGFloat.zero, { $0 + $1.image.size.height }) <= context.contentHeight {
+            floating = true
+            let style = NSMutableParagraphStyle()
+            style.maximumLineHeight = 0.1
+            lineAttributes[.paragraphStyle] = style
+        }
         for (index, picture) in pictures.enumerated() {
             let attachment = BlockAttachment()
             attachment.block = block
             attachment.rowID = picture.rowID
             attachment.columnWidths = picture.widths
-            if counts.indices.contains(index), counts[index] > 1 {
+            attachment.floatingRow = floating
+            if !floating, counts.indices.contains(index), counts[index] > 1 {
                 attachment.mergedHeight = pictures[index..<(index + counts[index])].reduce(0) { $0 + $1.image.size.height }
             }
             attachment.image = picture.image
-            attachment.bounds = CGRect(origin: .zero, size: picture.image.size)
+            attachment.bounds = CGRect(origin: .zero, size: floating ? CGSize(width: 0.01, height: 0.01) : picture.image.size)
             var attributes = lineAttributes
             attributes[.attachment] = attachment
             output.append(NSAttributedString(string: TextCharacters.attachment, attributes: attributes))
-            if index < pictures.count - 1 {
+            if !floating && index < pictures.count - 1 {
                 output.append(NSAttributedString(string: TextCharacters.lineBreak, attributes: lineAttributes))
             }
         }
