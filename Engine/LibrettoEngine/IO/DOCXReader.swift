@@ -113,10 +113,14 @@ public enum DOCXReader: Sendable {
             let relationship = packageRelationships.values.first { $0.type.hasSuffix("/" + kind) && !$0.isExternal }
             let path = relationship.map { DOCXPaths.resolve($0.target, relativeTo: "") } ?? "docProps/\(fallback).xml"
             guard let data = parts[path], let root = try? XMLLite.parse(data) else { continue }
-            for node in root.children {
+            for (index, node) in root.children.enumerated() {
                 if kind == "custom-properties" {
-                    guard let name = node.attribute("name"), let value = node.children.first, value.children.isEmpty else { continue }
-                    document.fieldProperties[name.uppercased()] = value.text
+                    guard node.name == "property", let name = node.attribute("name"), node.children.count == 1, let value = node.children.first, value.children.isEmpty else { continue }
+                    let key = name.uppercased()
+                    let suppliesField = document.fieldProperties[key] == nil && !WordDocument.standardPropertyKeys.contains(key)
+                    let property = CustomProperty(name: name, type: value.name, index: index, suppliesField: suppliesField, value: value.text)
+                    document.customProperties.append(property)
+                    if suppliesField { document.fieldProperties[key] = value.text }
                 } else if node.children.isEmpty {
                     document.fieldProperties[aliases[node.name] ?? node.name.uppercased()] = node.text
                 }

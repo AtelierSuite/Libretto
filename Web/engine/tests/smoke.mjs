@@ -347,6 +347,22 @@ test("edits Word metadata and preserves it when saving with a reviewer name", ()
   assert.equal(properties.LASTSAVEDBY, "Ada");
 });
 
+test("edits custom properties in their related part and refreshes DOCPROPERTY fields", () => {
+  const name = "Properties.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const fields = () => call("info").result.forms.filter(f => f.id.startsWith("property/custom/"));
+  assert.deepEqual(fields().map(f => f.title), ["Project Name", "Count", "Reviewed"]);
+  const values = ["Café & Tea", "-12", "1"];
+  fields().forEach((field, i) => call("fillForm", { id: field.id, value: values[i] }));
+  call("undo");
+  assert.equal(fields()[2].value, "0");
+  call("redo");
+  call("updateFields", { count: 1 });
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(fields().map(f => f.value), values);
+  assert.deepEqual(texts(), ["Café & Tea", "-12", "true"]);
+});
+
 test("anchors bookmarks at selections and carets across edits and reopen", () => {
   const name = "Bookmarks.docx";
   call("new", { name });

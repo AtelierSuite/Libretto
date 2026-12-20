@@ -1,5 +1,45 @@
 import Foundation
 
+struct CustomProperty: Equatable, Sendable {
+    let name: String
+    let type: String
+    let index: Int
+    let suppliesField: Bool
+    var value: String
+    var changed = false
+    var key: String { name.uppercased() }
+    var id: String { "property/custom/\(index)" }
+    var kind: WordFormField.Kind? {
+        switch type {
+        case "lpwstr", "lpstr", "bstr": return .text
+        case "bool": return .checkbox
+        case "i4", "int", "r8", "r4": return .number
+        default: return nil
+        }
+    }
+
+    mutating func set(_ input: String) -> Bool {
+        switch type {
+        case "lpwstr", "lpstr", "bstr": value = input
+        case "bool":
+            guard input == "1" || input == "0" else { return false }
+            value = input == "1" ? "true" : "false"
+        case "i4", "int":
+            guard let number = Int32(input) else { return false }
+            value = String(number)
+        case "r8":
+            guard let number = Double(input), number.isFinite else { return false }
+            value = input
+        case "r4":
+            guard let number = Float(input), number.isFinite else { return false }
+            value = input
+        default: return false
+        }
+        changed = true
+        return true
+    }
+}
+
 extension WordDocument {
     public static var propertiesHeading: String { String(localized: "Properties.Title", bundle: .engine) }
 
@@ -8,6 +48,8 @@ extension WordDocument {
         ("KEYWORDS", "cp:keywords"), ("CATEGORY", "cp:category"), ("COMMENTS", "dc:description"),
         ("COMPANY", "Company"), ("MANAGER", "Manager")
     ]
+
+    static let standardPropertyKeys = Set(propertyNames.map { $0.0 } + ["LASTSAVEDBY", "REVNUM", "CREATED", "MODIFIED", "LASTPRINTED"])
 
     public var propertyFields: [WordFormField] {
         let labels = [
@@ -20,9 +62,16 @@ extension WordDocument {
             WordFormField(id: "property/" + entry.0, title: title, kind: .text,
                           value: fieldProperties[entry.0] ?? "", locked: protection != nil)
         }
-        for key in fieldProperties.keys.sorted() where !Self.propertyNames.contains(where: { $0.0 == key }) {
+        let customKeys = Set(customProperties.filter(\.suppliesField).map(\.key))
+        for key in fieldProperties.keys.sorted() where !customKeys.contains(key) && !Self.propertyNames.contains(where: { $0.0 == key }) {
             fields.append(WordFormField(id: "property/" + key, title: key, kind: .text,
                                         value: fieldProperties[key] ?? "", locked: true))
+        }
+        for property in customProperties {
+            let checked = ["true", "1"].contains(property.value.lowercased())
+            fields.append(WordFormField(id: property.id, title: property.name, kind: property.kind ?? .text,
+                                        value: property.kind == .checkbox ? (checked ? "1" : "0") : property.value,
+                                        locked: protection != nil || property.kind == nil))
         }
         return fields
     }
@@ -133,8 +182,17 @@ extension WordDocument {
         if id.hasPrefix("picture/") { return editPicture(id, value: value) }
         guard id.hasPrefix("property/") else { return fillForm(id, value: value) }
         let key = String(id.dropFirst("property/".count))
-        guard protection == nil, Self.propertyNames.contains(where: { $0.0 == key }),
+        guard protection == nil,
               !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 0xFFFE || $0.value == 0xFFFF }) else { return false }
+        if let index = customProperties.firstIndex(where: { $0.id == id }) {
+            guard customProperties[index].set(value) else { return false }
+            let property = customProperties[index]
+            if property.suppliesField {
+                fieldProperties[property.key] = property.value
+            }
+            return true
+        }
+        guard Self.propertyNames.contains(where: { $0.0 == key }) else { return false }
         fieldProperties[key] = value
         editedProperties.insert(key)
         return true
@@ -146,6 +204,19 @@ extension WordDocument {
         let omitDates = PropertyReader.isOn(settings?.firstChild(named: "removeDateAndTime")) == true
         let author = (saveAuthor ?? UserDefaults.standard.string(forKey: Reviewer.nameKey) ?? "").trimmed
         let relationships = DOCXReader.relationships(at: "_rels/.rels", in: parts)
+        if customProperties.contains(where: \.changed) {
+            let rel = relationships.values.first { $0.type.hasSuffix("/custom-properties") && !$0.isExternal }
+            let path = rel.map { DOCXPaths.resolve($0.target, relativeTo: "") } ?? "docProps/custom.xml"
+            if let data = parts[path], let root = try? XMLLite.parse(data) {
+                for property in customProperties where property.changed && root.children.indices.contains(property.index) {
+                    let node = root.children[property.index]
+                    guard node.attribute("name") == property.name, let child = node.children.first,
+                          child.name == property.type else { continue }
+                    child.setText(property.value)
+                }
+                if let xml = XMLLite.serialize(root) { parts[path] = Data(xml.utf8) }
+            }
+        }
         for (kind, name) in [("core-properties", "core"), ("extended-properties", "app")] {
             let rel = relationships.values.first { $0.type.hasSuffix("/" + kind) && !$0.isExternal }
             let fallback = "docProps/\(name).xml"
