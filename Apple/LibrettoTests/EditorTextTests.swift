@@ -125,6 +125,34 @@ struct EditorTextTests {
         #expect(sizes[2] == CGSize(width: 612, height: 792))
     }
 
+    @Test func mobilePictureControls() throws {
+        var doc = WordDocument()
+        let data = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgmMYAAAEwAJd8UM2mAAAAAElFTkSuQmCC"))
+        doc.package.addedMedia["photo"] = .init(path: "word/media/photo.png", data: data, fileExtension: "png", contentType: "image/png")
+        var image = InlineImage(relationshipID: "photo", width: 240, height: 120)
+        image.altText = "Portrait"
+        var control = Inline(.paragraphChild(xml: "<w:sdt/>", display: "\u{FFFC}"))
+        control.displayImage = image
+        var hidden = control
+        hidden.format.style.isHidden = true
+        let paragraph = Paragraph(inlines: [control, hidden, Inline(.text("Name"))])
+        let row = TableRow(cells: [TableCell(blocks: [.paragraph(paragraph)])])
+        doc.body = [.paragraph(paragraph), .table(Table(rows: [row], gridColumns: [3000], hasBorders: false))]
+        let items = MobileLayout(document: doc, scheme: .light).items
+        try #require(items.count == 3)
+        guard case .image(_, let width, let label) = items[0].content,
+              case .paragraph(let text) = items[1].content, case .text(let name) = text.text.pieces.first,
+              case .table(let table) = items[2].content,
+              case .picture(let thumbnail, let description) = table.rows[0][0].pieces.first else {
+            Issue.record("Missing form picture")
+            return
+        }
+        #expect(width == 240 && label == "Portrait")
+        #expect(String(name.characters) == "Name")
+        #expect(table.rows[0][0].pieces.count == 2)
+        #expect(description == "Portrait" && thumbnail.size == CGSize(width: 96, height: 48))
+    }
+
     @Test("The reader lays every block out, and makes one space of many")
     func mobileLayout() throws {
         var document = try Fixtures.document()

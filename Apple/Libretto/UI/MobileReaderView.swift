@@ -55,11 +55,19 @@ struct MobileItem: Identifiable {
     }
 }
 
+private extension Inline {
+    var readerPicture: InlineImage? {
+        if case .image(let picture) = content { return picture }
+        return displayImage
+    }
+}
+
 /// Reader text: runs of formatted text, with inline equations standing in the line as their pictures.
 struct MobileText {
     enum Piece {
         case text(AttributedString)
         case equation(UIImage, descent: CGFloat, label: String)
+        case picture(UIImage, label: String)
     }
 
     var pieces: [Piece] = []
@@ -91,6 +99,8 @@ struct MobileText {
             switch piece {
             case .text(let text):
                 return Text("\(result)\(Text(text))")
+            case .picture(let image, let label):
+                return Text("\(result)\(Text(Image(uiImage: image)).accessibilityLabel(label))")
             case .equation(let image, let descent, let label):
                 return Text("\(result)\(Text(Image(uiImage: image)).baselineOffset(-descent).accessibilityLabel(label))")
             }
@@ -141,7 +151,8 @@ struct MobileLayout {
                     let label = labeler.label(for: paragraph.properties)
                     // Pictures stand on their own, at the width of the screen.
                     for (offset, inline) in paragraph.inlines.enumerated() {
-                        if case .image(let image) = inline.content,
+                        if let image = inline.readerPicture,
+                           context.styles.resolvedRunStyle(inline.format.style, paragraphStyleID: paragraph.properties.styleID).isHidden != true,
                            let picture = context.images.image(for: image, in: document.package, scheme: context.scheme) {
                             // An object's picture reaches past its frame as far as it is turned or has effects.
                             let width = image.object == nil ? image.width : picture.size.width
@@ -261,7 +272,7 @@ struct MobileTextBuilder {
         }
         for (index, paragraph) in cell.blocks.flatMap(shown).enumerated() {
             if index > 0 { result.append(AttributedString("\n")) }
-            result.append(attributed(paragraph, displayEquationsInline: true))
+            result.append(attributed(paragraph, inCell: true))
         }
         return result
     }
@@ -285,11 +296,24 @@ struct MobileTextBuilder {
         return context.images.equation(xml, fontSize: font.pointSize, color: color)
     }
 
-    /// A paragraph's text; its display equations are left to stand on their own unless `displayEquationsInline`.
-    private func attributed(_ paragraph: Paragraph, displayEquationsInline: Bool = false) -> MobileText {
+    /// A paragraph's text; its display equations are left to stand on their own unless `inCell`.
+    private func attributed(_ paragraph: Paragraph, inCell: Bool = false) -> MobileText {
         var result = MobileText()
         for inline in paragraph.inlines {
             if context.styles.resolvedRunStyle(inline.format.style, paragraphStyleID: paragraph.properties.styleID).isHidden == true {
+                continue
+            }
+            if let image = inline.readerPicture {
+                if inCell, image.width > 0, image.height > 0, image.width.isFinite, image.height.isFinite,
+                   let source = context.images.image(for: image, in: context.package, scheme: context.scheme) {
+                    let scale = min(1, 96 / max(image.width, image.height))
+                    let size = CGSize(width: max(1, image.width * scale), height: max(1, image.height * scale))
+                    let thumbnail = UIGraphicsImageRenderer(size: size).image { _ in
+                        source.draw(in: CGRect(origin: .zero, size: size))
+                    }
+                    let label = image.isDecorative ? "" : image.altText ?? String(localized: "Mobile.Picture")
+                    result.pieces.append(.picture(thumbnail, label: label))
+                }
                 continue
             }
             let string: String
@@ -299,7 +323,7 @@ struct MobileTextBuilder {
             case .lineBreak: string = "\n"
             case .pageBreak, .columnBreak, .image: continue
             case .paragraphChild(let xml, _) where MathRenderer.isEquation(xml):
-                if !displayEquationsInline, MathRenderer.displayAlignment(of: [xml]) != nil { continue }
+                if !inCell, MathRenderer.displayAlignment(of: [xml]) != nil { continue }
                 if let drawn = equation(xml, format: inline.format, paragraph: paragraph) {
                     result.pieces.append(.equation(drawn.image, descent: drawn.descent, label: LinearMath.linear(fromXML: xml)))
                 }
