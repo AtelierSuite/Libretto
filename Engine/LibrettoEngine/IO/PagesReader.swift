@@ -569,6 +569,7 @@ public struct PagesConverter {
                 placed.preservedPropertiesXML = BodyWriter.defaultTableProperties.replacingOccurrences(
                     of: "<w:tblW w:w=\"5000\" w:type=\"pct\"/>", with: position + "<w:tblW w:w=\"0\" w:type=\"auto\"/>"
                 )
+                placed.position = Table.Position(horizontal: "page", vertical: "page", x: Double(x) / 20, y: Double(y) / 20)
                 if x > document.pageSetup.marginLeft { placed.indent = x - document.pageSetup.marginLeft }
                 let target = min(starts[index], max(0, document.body.count - 1))
                 document.body.insert(.table(placed), at: target)

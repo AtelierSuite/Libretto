@@ -354,6 +354,22 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("preserves positioned table anchors, clearances and overlap settings after cell edits", () => {
+  const name = "TableWrap.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks } = render();
+  const common = { gaps: [6, 9, 12, 18], overlap: false };
+  assert.deepEqual(blocks[0].position, { ...common, horizontal: "margin", vertical: "text", xSpec: "right", x: 0, y: 12 });
+  assert.deepEqual(blocks[3].position, { ...common, horizontal: "page", vertical: "page", x: 50, y: 240 });
+  blocks[0].rows[0].c[0].b[0].r[0].t = "Edited";
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const saved = render().blocks;
+  assert.equal(saved[0].rows[0].c[0].b[0].r[0].t, "Edited");
+  assert.deepEqual(saved[0].position, blocks[0].position);
+  assert.deepEqual(saved[3].position, blocks[3].position);
+});
+
 test("retains all 33 Office Math trees when editing alongside an equation", () => {
   const name = "Equations.docx";
   const fixture = new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url);

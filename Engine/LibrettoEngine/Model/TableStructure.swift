@@ -278,7 +278,11 @@ extension TableEditing {
             let alignment: ParagraphAlignment = format == .tableLeft ? .leading : format == .tableCenter ? .center : .trailing
             let logical: ParagraphAlignment = alignment == .center ? .center
                 : (alignment == .trailing) != table.rightToLeft ? .trailing : .leading
-            if table.positionedAlignment != nil { table.positionedAlignment = alignment }
+            if table.position != nil {
+                table.positionedAlignment = alignment
+                table.position?.x = 0
+                table.position?.xSpec = alignment.rawValue
+            }
             table.alignment = logical == .leading ? nil : logical
             table.indent = nil
             table.preservedPropertiesXML = patchTable(table.preservedPropertiesXML) { properties in

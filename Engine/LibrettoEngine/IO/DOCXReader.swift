@@ -865,6 +865,14 @@ private final class ReadContext {
             table.indent = width
         }
         if let position = tblPr?.firstChild(named: "tblpPr") {
+            func points(_ name: String) -> Double { Double(position.attribute(name).flatMap(Int32.init) ?? 0) / 20 }
+            table.position = Table.Position(
+                horizontal: position.attribute("horzAnchor") ?? "text", vertical: position.attribute("vertAnchor") ?? "text",
+                x: points("tblpX"), y: points("tblpY"), xSpec: position.attribute("tblpXSpec"), ySpec: position.attribute("tblpYSpec"),
+                distances: WrapDistances(top: max(0, points("topFromText")), bottom: max(0, points("bottomFromText")),
+                                         left: max(0, points("leftFromText")), right: max(0, points("rightFromText"))),
+                allowsOverlap: tblPr?.firstChild(named: "tblOverlap")?.attribute("val") != "never"
+            )
             switch position.attribute("tblpXSpec") {
             case "center": table.positionedAlignment = .center; table.indent = nil
             case "right", "outside": table.positionedAlignment = .trailing; table.indent = nil

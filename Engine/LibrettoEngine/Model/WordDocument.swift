@@ -1698,6 +1698,18 @@ public struct Table: Equatable, Sendable, Identifiable {
     public var styleRightToLeft = false
     public var rightToLeft: Bool { rightToLeftOverride ?? styleRightToLeft }
 
+    public struct Position: Equatable, Sendable {
+        public var horizontal: String
+        public var vertical: String
+        public var x: Double
+        public var y: Double
+        public var xSpec: String?
+        public var ySpec: String?
+        public var distances = WrapDistances(left: 0, right: 0)
+        public var allowsOverlap = true
+    }
+
+    public var position: Position?
     var positionedAlignment: ParagraphAlignment?
     public var visualAlignment: ParagraphAlignment {
         if let positionedAlignment { return positionedAlignment }

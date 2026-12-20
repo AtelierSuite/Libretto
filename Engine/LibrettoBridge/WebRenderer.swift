@@ -475,6 +475,16 @@ struct WebRenderer {
         if let color = table.borderColorHex ?? document.styles.tableBorderColor(styleID: table.styleID) {
             output["bc"] = colors(color, isText: false)
         }
+        if let position = table.position {
+            let gaps = position.distances
+            var anchor: [String: Any] = [
+                "horizontal": position.horizontal, "vertical": position.vertical, "x": position.x, "y": position.y,
+                "gaps": [gaps.top, gaps.bottom, gaps.left, gaps.right], "overlap": position.allowsOverlap,
+            ]
+            if let x = position.xSpec { anchor["xSpec"] = x }
+            if let y = position.ySpec { anchor["ySpec"] = y }
+            output["position"] = anchor
+        }
         if table.rightToLeft { output["rtl"] = true }
         if table.alignment == nil, let indent = points(table.indent), indent > 0 { output["in"] = indent }
         switch table.visualAlignment {
