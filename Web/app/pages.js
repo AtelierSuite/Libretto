@@ -303,17 +303,27 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     image.draggable = false;
     image.alt = run.alt ?? "";
     image.style.width = `${run.w}pt`;
-    const turns = [];
-    if (run.rot) turns.push(`rotate(${run.rot}deg)`);
-    if (run.fh || run.fv) turns.push(`scale(${run.fh ? -1 : 1}, ${run.fv ? -1 : 1})`);
-    if (turns.length) image.style.transform = turns.join(" ");
     image.style.height = `${run.h}pt`;
     image.dataset.picture = run.id;
+    const turns = [];
+    if (run.rot && run.w > 0 && run.h > 0) {
+      const angle = run.rot * Math.PI / 180;
+      const c = Math.abs(Math.cos(angle));
+      const s = Math.abs(Math.sin(angle));
+      const fit = Math.min(run.w / (run.w * c + run.h * s), run.h / (run.w * s + run.h * c));
+      turns.push(`rotate(${run.rot}deg) scale(${fit})`);
+    }
+    if (run.fh || run.fv) turns.push(`scale(${run.fh ? -1 : 1}, ${run.fv ? -1 : 1})`);
     if (run.crop) {
       const [left, top, right, bottom] = run.crop;
-      image.style.objectFit = "cover";
-      image.style.objectPosition = `${(left / Math.max(0.0001, left + right || 1)) * 100}% ${(top / Math.max(0.0001, top + bottom || 1)) * 100}%`;
+      const width = 1 - left - right;
+      const height = 1 - top - bottom;
+      if (width > 0 && height > 0) {
+        image.style.clipPath = `inset(${top * 100}% ${right * 100}% ${bottom * 100}% ${left * 100}%)`;
+        turns.push(`scale(${1 / width}, ${1 / height}) translate(${(right - left) * 50}%, ${(bottom - top) * 50}%)`);
+      }
     }
+    if (turns.length) image.style.transform = turns.join(" ");
     if (run.wrap && ["square", "tight", "through", "topAndBottom"].includes(run.wrap)) {
       image.classList.add(run.align === "right" ? "pages__picture--right" : run.align === "center" ? "pages__picture--centre" : "pages__picture--left");
     }
