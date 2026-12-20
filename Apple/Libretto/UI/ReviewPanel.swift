@@ -9,7 +9,7 @@ struct ReviewPanel: View {
     @AppStorage(Reviewer.nameKey) private var authorName = ""
 
     private var controller: DocumentTextController? { state.controller }
-    private var hasChanges: Bool { Revisions.contains(document.body) }
+    private var hasChanges: Bool { document.hasRevisions }
 
     private func answer(_ field: WordFormField) -> some View {
         FormAnswer(field: field) { value in

@@ -1188,7 +1188,7 @@ final class WebSession {
 
     func acceptAllRevisions(_ accept: Bool) {
         recordUndo()
-        document.body = Revisions.resolve(document.body, accept: accept)
+        document.resolveRevisions(accept: accept)
         changed()
     }
 

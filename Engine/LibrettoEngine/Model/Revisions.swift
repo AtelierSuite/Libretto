@@ -8,7 +8,7 @@ import Foundation
 /// changes, kept in the properties as `w:rPrChange` and `w:pPrChange`, are
 /// accepted by dropping the record and rejected by restoring what it records.
 public enum Revisions: Sendable {
-    public static func resolve(_ blocks: [Block], accept: Bool) -> [Block] {
+    public static func resolve(_ blocks: [Block], accept: Bool, styles: StyleSheet = StyleSheet()) -> [Block] {
         var result: [Block] = []
         var joining: Paragraph?
         func flushJoining() {
@@ -19,8 +19,11 @@ public enum Revisions: Sendable {
             switch block {
             case .paragraph(var paragraph):
                 let before = paragraph
+                paragraph.leadingXML.removeAll(where: isMoveMarker)
+                resolveFieldNumbers(&paragraph.inlines, accept: accept)
                 paragraph.inlines = resolve(paragraph.inlines, accept: accept)
                 resolveFormatting(of: &paragraph, accept: accept)
+                resolveStructure(of: &paragraph, accept: accept)
                 if let previous = joining {
                     paragraph.inlines = previous.inlines + paragraph.inlines
                     joining = nil
@@ -38,6 +41,8 @@ public enum Revisions: Sendable {
                 }
             case .table(var table):
                 flushJoining()
+                table.leadingXML.removeAll(where: isMoveMarker)
+                resolveLayout(of: &table, accept: accept, styles: styles)
                 table.rows = table.rows.compactMap { row in
                     var row = row
                     guard keep(&row.preservedPropertiesXML, insertion: "ins", deletion: "del", accept: accept) else { return nil }
@@ -50,7 +55,7 @@ public enum Revisions: Sendable {
                 guard !table.rows.isEmpty else { continue }
                 for row in table.rows.indices {
                     for cell in table.rows[row].cells.indices {
-                        table.rows[row].cells[cell].blocks = resolve(table.rows[row].cells[cell].blocks, accept: accept)
+                        table.rows[row].cells[cell].blocks = resolve(table.rows[row].cells[cell].blocks, accept: accept, styles: styles)
                         // A cell must still end in a paragraph.
                         if case .paragraph = table.rows[row].cells[cell].blocks.last {} else {
                             table.rows[row].cells[cell].blocks.append(.paragraph(Paragraph()))
@@ -58,9 +63,10 @@ public enum Revisions: Sendable {
                     }
                 }
                 result.append(.table(table))
-            case .preserved:
+            case .preserved(var kept):
                 flushJoining()
-                result.append(block)
+                kept.leadingXML.removeAll(where: isMoveMarker)
+                result.append(.preserved(kept))
             }
         }
         flushJoining()
@@ -71,6 +77,7 @@ public enum Revisions: Sendable {
     public static func resolve(_ inlines: [Inline], accept: Bool) -> [Inline] {
         inlines.compactMap { inline in
             var inline = inline
+            if case .paragraphChild(let xml, _) = inline.content, isMoveMarker(xml) { return nil }
             if let revision = inline.revision {
                 guard accept == revision.kind.adds else { return nil }
                 inline.revision = nil
@@ -86,13 +93,21 @@ public enum Revisions: Sendable {
     /// Whether anything in the blocks is a tracked change.
     public static func contains(_ blocks: [Block]) -> Bool {
         blocks.contains { block in
+            if block.leadingXML.contains(where: isMoveMarker) { return true }
             switch block {
             case .paragraph(let paragraph):
+                if paragraph.section?.preservedXML?.contains("sectPrChange") == true ||
+                    paragraph.preservedPropertiesXML?.contains("numberingChange") == true ||
+                    paragraph.inlines.contains(where: {
+                        if case .runChild(let xml, _) = $0.content { return xml.contains("numberingChange") }
+                        if case .paragraphChild(let xml, _) = $0.content { return isMoveMarker(xml) }
+                        return false
+                    }) { return true }
                 return paragraph.markRevision != nil || paragraph.inlines.contains { $0.revision != nil }
                     || paragraph.preservedPropertiesXML?.contains("pPrChange") == true
                     || paragraph.inlines.contains { $0.format.preservedPropertiesXML?.contains("rPrChange") == true }
             case .table(let table):
-                return table.rows.contains { row in
+                return hasLayoutChange(table) || table.rows.contains { row in
                     hasMark(row.preservedPropertiesXML, "ins", "del") || row.cells.contains {
                         hasMark($0.preservedPropertiesXML, "cellIns", "cellDel") || contains($0.blocks)
                     }
@@ -158,5 +173,198 @@ public enum Revisions: Sendable {
         paragraph.preservedPropertiesXML = edited
         paragraph.properties = properties
         paragraph.originalProperties = properties
+    }
+}
+
+extension WordDocument {
+    public var hasRevisions: Bool {
+        pageSetup.preservedXML?.contains("sectPrChange") == true ||
+            trailingXML.contains(where: Revisions.isMoveMarker) || Revisions.contains(body)
+    }
+
+    public mutating func resolveRevisions(accept: Bool) {
+        guard protection == nil else { return }
+        if !accept { Revisions.restoreNumbering(in: &body, numbering: &numbering) }
+        body = Revisions.resolve(body, accept: accept, styles: styles)
+        trailingXML.removeAll(where: Revisions.isMoveMarker)
+        pageSetup = Revisions.section(pageSetup, accept: accept)
+    }
+}
+
+extension Revisions {
+    fileprivate static func isMoveMarker(_ xml: String) -> Bool {
+        guard xml.contains("moveFromRange") || xml.contains("moveToRange"), let node = element(xml) else { return false }
+        return ["moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd"].contains(node.name)
+    }
+
+    private static func resolved(_ xml: String?, change: String, accept: Bool) -> String? {
+        guard let xml, xml.contains(change) else { return xml }
+        return DOCXPatcher.editing(xml) { properties in
+            guard let revision = properties.firstChild(named: change) else { return }
+            properties.removeChild(revision)
+            guard !accept, let previous = revision.firstChild(named: properties.name) else { return }
+            properties.children.forEach(properties.removeChild)
+            for child in previous.children { properties.insertChild(child, at: properties.children.count) }
+        } ?? xml
+    }
+
+    fileprivate static func section(_ setup: PageSetup, accept: Bool) -> PageSetup {
+        guard setup.preservedXML?.contains("sectPrChange") == true,
+              let xml = resolved(DOCXPatcher.sectionPropertiesXML(for: setup), change: "sectPrChange", accept: accept),
+              let node = element(xml) else { return setup }
+        var result = PageSetupReader.pageSetup(from: node)
+        result.gutterAtTop = setup.gutterAtTop
+        result.preservedXML = xml
+        result.original = result.values
+        return result
+    }
+
+    private static func resolveStructure(of paragraph: inout Paragraph, accept: Bool) {
+        if let setup = paragraph.section, setup.preservedXML?.contains("sectPrChange") == true {
+            let restored = section(setup, accept: accept)
+            if let xml = paragraph.preservedPropertiesXML, let sectionXML = restored.preservedXML, let node = element(sectionXML) {
+                paragraph.preservedPropertiesXML = DOCXPatcher.editing(xml) { properties in
+                    if let current = properties.firstChild(named: "sectPr") { properties.replaceChild(current, with: node) }
+                } ?? xml
+            }
+            paragraph.section = restored
+        }
+        guard let xml = paragraph.preservedPropertiesXML, xml.contains("numberingChange") else { return }
+        paragraph.preservedPropertiesXML = DOCXPatcher.editing(xml) { properties in
+            guard let numbering = properties.firstChild(named: "numPr") else { return }
+            numbering.children(named: "numberingChange").forEach(numbering.removeChild)
+        } ?? xml
+    }
+
+    private static func hasLayoutChange(_ table: Table) -> Bool {
+        table.gridChangeXML != nil || table.preservedPropertiesXML?.contains("tblPrChange") == true ||
+            table.rows.contains { row in
+                row.preservedPropertiesXML?.contains("trPrChange") == true ||
+                    row.exceptionsXML?.contains("tblPrExChange") == true || row.cells.contains { cell in
+                        guard let xml = cell.preservedPropertiesXML else { return false }
+                        return xml.contains("tcPrChange") || xml.contains("cellMerge")
+                    }
+            }
+    }
+
+    private static func resolvedCell(_ source: String?, accept: Bool) -> String {
+        guard let xml = resolved(source, change: "tcPrChange", accept: accept) else { return "" }
+        guard xml.contains("cellMerge") else { return xml }
+        return DOCXPatcher.editing(xml) { properties in
+            guard let merge = properties.firstChild(named: "cellMerge") else { return }
+            properties.removeChild(merge)
+            let value = merge.attribute(accept ? "vMerge" : "vMergeOrig")
+            if accept && value == nil { return }
+            properties.children(named: "vMerge").forEach(properties.removeChild)
+            guard let value, ["rest", "restart", "cont", "continue"].contains(value) else { return }
+            let mark = XMLElement.word("vMerge", ["val": value.hasPrefix("rest") ? "restart" : "continue"])
+            let index = properties.children.prefix { ["cnfStyle", "tcW", "gridSpan", "hMerge"].contains($0.name) }.count
+            properties.insertChild(mark, at: index)
+        } ?? xml
+    }
+
+    private static func resolveLayout(of table: inout Table, accept: Bool, styles: StyleSheet) {
+        guard hasLayoutChange(table) else { return }
+        var xml = "<w:tbl>" + (resolved(table.preservedPropertiesXML, change: "tblPrChange", accept: accept) ?? "")
+        var grid = table.gridColumns
+        if !accept, let change = table.gridChangeXML, let previous = element(change)?.firstChild(named: "tblGrid") {
+            grid = previous.children(named: "gridCol").map { Int($0.attribute("w") ?? "") ?? 0 }
+        }
+        xml += "<w:tblGrid>" + grid.map { "<w:gridCol w:w=\"\($0)\"/>" }.joined() + "</w:tblGrid>"
+        for row in table.rows {
+            xml += "<w:tr>" + (resolved(row.exceptionsXML, change: "tblPrExChange", accept: accept) ?? "")
+            xml += resolved(row.preservedPropertiesXML, change: "trPrChange", accept: accept) ?? ""
+            for cell in row.cells { xml += "<w:tc>" + resolvedCell(cell.preservedPropertiesXML, accept: accept) + "</w:tc>" }
+            xml += "</w:tr>"
+        }
+        guard var layout = DOCXReader.tableLayout(xml + "</w:tbl>", styles: styles), layout.rows.count == table.rows.count else { return }
+        layout.id = table.id
+        layout.leadingXML = table.leadingXML
+        layout.originalXML = nil
+        layout.originalRows = nil
+        for row in table.rows.indices {
+            guard layout.rows[row].cells.count == table.rows[row].cells.count else { return }
+            layout.rows[row].id = table.rows[row].id
+            for cell in table.rows[row].cells.indices {
+                layout.rows[row].cells[cell].id = table.rows[row].cells[cell].id
+                layout.rows[row].cells[cell].blocks = table.rows[row].cells[cell].blocks
+            }
+        }
+        table = layout
+    }
+}
+
+extension Revisions {
+    private static func resolveFieldNumbers(_ inlines: inout [Inline], accept: Bool) {
+        guard inlines.contains(where: {
+            if case .runChild(let xml, _) = $0.content { return xml.contains("numberingChange") }
+            return false
+        }) else { return }
+        for field in Fields.fields(in: inlines).reversed() {
+            guard let separator = field.separator else { continue }
+            for index in [field.begin, separator, field.end] {
+                guard case .runChild(let xml, let display) = inlines[index].content,
+                      let change = element(xml)?.firstChild(named: "numberingChange"),
+                      let edited = DOCXPatcher.editing(xml, { node in
+                          node.children(named: "numberingChange").forEach(node.removeChild)
+                      }) else { continue }
+                inlines[index].content = .runChild(xml: edited, display: display)
+                if !accept, let previous = change.attribute("original") {
+                    let format = inlines[separator + 1].format
+                    inlines.replaceSubrange((separator + 1)..<field.end, with: [Inline(.text(previous), format: format)])
+                }
+                break
+            }
+        }
+    }
+
+    fileprivate static func restoreNumbering(in blocks: inout [Block], numbering: inout NumberingDefinitions) {
+        for index in blocks.indices {
+            switch blocks[index] {
+            case .paragraph(var paragraph):
+                guard let xml = paragraph.preservedPropertiesXML, xml.contains("numberingChange"),
+                      let properties = element(xml), properties.firstChild(named: "pPrChange") == nil,
+                      let change = properties.firstChild(named: "numPr")?.firstChild(named: "numberingChange") else { continue }
+                let original = change.attribute("original") ?? ""
+                if let list = previousList(original, numbering: &numbering) {
+                    paragraph.properties.list = list
+                } else if original.isEmpty {
+                    paragraph.properties.list = ListReference(numberingID: 0, level: 0)
+                }
+                paragraph.originalXML = nil
+                blocks[index] = .paragraph(paragraph)
+            case .table(var table):
+                for row in table.rows.indices {
+                    for cell in table.rows[row].cells.indices {
+                        restoreNumbering(in: &table.rows[row].cells[cell].blocks, numbering: &numbering)
+                    }
+                }
+                blocks[index] = .table(table)
+            case .preserved: break
+            }
+        }
+    }
+
+    private static func previousList(_ original: String, numbering: inout NumberingDefinitions) -> ListReference? {
+        let formats = ["decimal", "upperRoman", "lowerRoman", "upperLetter", "lowerLetter", "ordinal", "cardinalText", "ordinalText", "hex"]
+        var levels: [Int: NumberingDefinitions.ListLevel] = [:]
+        var text = ""
+        var last: Int?
+        var cursor = original.startIndex
+        for match in original.matches(of: #/%%|%([1-9]):([0-9]+):([0-9]+):/#) {
+            text += original[cursor..<match.range.lowerBound]
+            cursor = match.range.upperBound
+            if match.output.0 == "%%" { text += "%"; continue }
+            guard let key = match.output.1.flatMap({ Int($0) }), let start = match.output.2.flatMap({ Int32($0) }),
+                  let format = match.output.3.flatMap({ Int($0) }), formats.indices.contains(format) else { return nil }
+            if let last { levels[last]?.text = text }
+            text += "%\(key)"
+            last = key - 1
+            levels[key - 1] = .init(format: formats[format], text: text, start: Int(start))
+        }
+        guard let last else { return nil }
+        text += original[cursor...]
+        levels[last]?.text = text
+        return ListReference(numberingID: numbering.addList(levels: levels, kind: .numbered), level: last)
     }
 }

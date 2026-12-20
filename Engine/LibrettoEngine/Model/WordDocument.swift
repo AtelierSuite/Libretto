@@ -1586,6 +1586,7 @@ public struct Table: Equatable, Sendable, Identifiable {
     /// columns are as they were.
     public var originalXML: String?
     public var originalRows: [TableRow]?
+    public var gridChangeXML: String?
     public var originalGrid: [Int]?
     public var originalPropertiesXML: String?
 

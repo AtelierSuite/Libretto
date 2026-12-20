@@ -424,7 +424,7 @@ final class Bridge {
                  "options": field.options, "limit": field.limit, "locked": field.locked || !document.allowsForms]
             },
             "trackRevisions": document.trackRevisions,
-            "hasRevisions": Revisions.contains(document.body),
+            "hasRevisions": document.hasRevisions,
             "wordCount": document.wordCount,
             "paragraphStyles": document.styles.offeredParagraphStyles(using: used).map { ["id": $0.id, "name": $0.name] },
             "defaultStyle": document.styles.defaultParagraphStyleID ?? "",

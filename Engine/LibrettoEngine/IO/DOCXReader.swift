@@ -319,6 +319,7 @@ private final class ReadContext {
             let link = self.hyperlink(from: child)
             return child.children.flatMap { inlines(from: $0, hyperlink: link, revision: revision) }
         case "bookmarkStart", "bookmarkEnd", "proofErr", "permStart", "permEnd",
+             "moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd",
              "commentRangeStart", "commentRangeEnd":
             return marker(child, hyperlink: hyperlink, revision: revision)
         case "ins", "moveTo", "del", "moveFrom" where revision == nil:
@@ -758,6 +759,7 @@ private final class ReadContext {
         }
         table.originalXML = serialize(element)
         table.originalRows = rows
+        table.gridChangeXML = element.firstChild(named: "tblGrid")?.firstChild(named: "tblGridChange").flatMap(serialize)
         table.originalGrid = grid
         table.originalPropertiesXML = table.preservedPropertiesXML
         return table
@@ -1642,6 +1644,14 @@ public enum InlineNormalizer: Sendable {
 }
 
 extension DOCXReader {
+    static func tableLayout(_ xml: String, styles: StyleSheet) -> Table? {
+        let bindings = DOCXPatcher.namespaceBindings(for: xml)
+        guard let root = XMLLite.fragment(xml, namespaces: bindings) else { return nil }
+        let context = ReadContext(namespaces: bindings, relationships: [:], styles: styles,
+                                  drawings: .init(parts: [:], relationships: [:], documentPath: "word/document.xml"))
+        return context.table(from: root)
+    }
+
     static func formContent(_ xml: String, package: DocumentPackage, styles: StyleSheet) -> PreservedBlock? {
         let bindings = DOCXPatcher.namespaceBindings(for: xml).merging(package.namespaces) { _, actual in actual }
         guard let element = XMLLite.fragment(xml, namespaces: bindings) else { return nil }

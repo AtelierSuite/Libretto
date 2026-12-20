@@ -243,6 +243,7 @@ public struct BodyWriter: Sendable {
         output += table.preservedPropertiesXML ?? Self.defaultTableProperties
         output += "<w:tblGrid>"
         for width in table.gridColumns { output += "<w:gridCol w:w=\"\(width)\"/>" }
+        output += table.gridChangeXML ?? ""
         output += "</w:tblGrid>"
         for row in table.rows {
             output += "<w:tr>"
