@@ -650,6 +650,15 @@ test("keeps Word drawing effects, group frames and linked text areas through edi
   }
 });
 
+test("resolves reversed and logarithmic axes by ID and clips hidden points", () => {
+  const name = "ChartAxes.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const chart = render().blocks[1].r[0].chart;
+  assert.deepEqual(chart.xTicks, [8, 6, 4, 2, 0]);
+  chart.yTicks.forEach((tick, i) => assert.ok(Math.abs(tick - 2 ** i) < 1e-9));
+  assert.deepEqual(chart.series[0].markers, [[2, 1, 0.25, 1], [3, 0.25, 0.5, 2 / 3]]);
+});
+
 test("preserves sparse bubble positions and relative areas through a text edit", () => {
   const name = "Bubble.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

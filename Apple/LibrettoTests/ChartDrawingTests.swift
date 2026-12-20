@@ -67,6 +67,24 @@ struct ChartDrawingTests {
         return nil
     }
 
+    @Test func customScatterAxes() throws {
+        let document = try chartDocument("""
+        <c:scatterChart><c:ser>
+        <c:xVal><c:numLit><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>8</c:v></c:pt></c:numLit></c:xVal>
+        <c:yVal><c:numLit><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>0</c:v></c:pt></c:numLit></c:yVal>
+        </c:ser><c:axId val="2"/><c:axId val="1"/></c:scatterChart>
+        <c:valAx><c:axId val="1"/><c:scaling><c:logBase val="10"/><c:min val="1"/><c:max val="100"/></c:scaling></c:valAx>
+        <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="maxMin"/><c:min val="2"/><c:max val="6"/></c:scaling></c:valAx>
+        """)
+        let (_, spec) = try #require(chart(document))
+        #expect(spec.xTicks == [6, 5, 4, 3, 2])
+        #expect(abs(spec.yTicks[2] - 10) < 0.0001)
+        let point = try #require(spec.series.first?.markers.first)
+        #expect(spec.series[0].markers.count == 1)
+        #expect(abs(point.x - 0.75) < 0.0001)
+        #expect(abs(point.y - 0.5) < 0.0001)
+    }
+
     @Test func bubbleCoordinates() throws {
         let plot = """
         <c:bubbleChart><c:ser>

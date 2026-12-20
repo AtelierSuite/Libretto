@@ -542,36 +542,86 @@ public enum DrawingObjectReader: Sendable {
             }
         }
         if kind == .scatter || kind == .bubble {
-            normalizeMarkers(&chart, group: element)
+            normalizeMarkers(&chart, group: element, plot: plot)
         }
         return chart.series.isEmpty ? nil : chart
     }
 
-    private static func normalizeMarkers(_ chart: inout ChartSpec, group: XMLElement) {
-        let markers = chart.series.flatMap(\.markers)
-        guard let largest = markers.map(\.size).max() else { return }
-        func ticks(_ values: [Double]) -> [Double] {
-            let low = min(0, values.min() ?? 0)
-            let high = max(0, values.max() ?? 0)
-            if low == high { return [0, 0.25, 0.5, 0.75, 1] }
-            return (0...4).map { i in
-                let fraction = Double(i) / 4
-                return low * (1 - fraction) + high * fraction
+    private struct MarkerAxis {
+        let low, high: Double
+        let logarithmic, reversed: Bool
+
+        init(_ axis: XMLElement?, values: [Double]) {
+            let scaling = axis?.firstChild(named: "scaling")
+            func value(_ key: String) -> Double? {
+                guard let number = scaling?.firstChild(named: key)?.attribute("val").flatMap(Double.init),
+                      number.isFinite else { return nil }
+                return number
+            }
+            reversed = scaling?.firstChild(named: "orientation")?.attribute("val") == "maxMin"
+            let logScale = value("logBase").map { (2...1000).contains($0) } ?? false
+            logarithmic = logScale
+            let valid = logScale ? values.filter { $0 > 0 } : values
+            let floor = logScale ? valid.min() ?? 1 : min(0, valid.min() ?? 0)
+            let ceiling = logScale ? valid.max() ?? 10 : max(0, valid.max() ?? 0)
+            let start = value("min").flatMap { !logScale || $0 > 0 ? $0 : nil } ?? floor
+            let end = value("max").flatMap { !logScale || $0 > 0 ? $0 : nil } ?? ceiling
+            if start < end {
+                low = start
+                high = end
+            } else if floor < ceiling {
+                low = floor
+                high = ceiling
+            } else {
+                low = logScale ? min(1, floor) : 0
+                high = logScale ? max(10, floor) : 1
             }
         }
-        chart.xTicks = ticks(markers.map(\.x))
-        chart.yTicks = ticks(markers.map(\.y))
-        func position(_ value: Double, _ axis: [Double]) -> Double {
-            let scale = max(abs(axis[0]), abs(axis[4]))
-            return (value / scale - axis[0] / scale) / (axis[4] / scale - axis[0] / scale)
+
+        var ticks: [Double] {
+            (0...4).map { index in
+                let t = Double(reversed ? 4 - index : index) / 4
+                if t == 0 { return low }
+                if t == 1 { return high }
+                return logarithmic ? exp(log(low) * (1 - t) + log(high) * t) : low * (1 - t) + high * t
+            }
         }
+
+        func position(_ value: Double) -> Double? {
+            guard value >= low, value <= high else { return nil }
+            if value == low { return reversed ? 1 : 0 }
+            if value == high { return reversed ? 0 : 1 }
+            let scale = max(abs(low), abs(high))
+            let t = logarithmic && log(high) > log(low) ? (log(value) - log(low)) / (log(high) - log(low))
+                : (value / scale - low / scale) / (high / scale - low / scale)
+            guard t.isFinite else { return nil }
+            return reversed ? 1 - t : t
+        }
+    }
+
+    private static func normalizeMarkers(_ chart: inout ChartSpec, group: XMLElement, plot: XMLElement) {
+        let markers = chart.series.flatMap(\.markers)
+        guard let largest = markers.map(\.size).max() else { return }
+        let axes = plot.children(named: "valAx")
+        let ids = group.children(named: "axId").compactMap { $0.attribute("val") }
+        func axis(_ index: Int) -> XMLElement? {
+            if ids.indices.contains(index) {
+                return axes.first { $0.firstChild(named: "axId")?.attribute("val") == ids[index] }
+            }
+            let positions = index == 0 ? ["b", "t"] : ["l", "r"]
+            return axes.first { positions.contains($0.firstChild(named: "axPos")?.attribute("val") ?? "") }
+        }
+        let xAxis = MarkerAxis(axis(0), values: markers.map(\.x))
+        let yAxis = MarkerAxis(axis(1), values: markers.map(\.y))
+        chart.xTicks = xAxis.ticks
+        chart.yTicks = yAxis.ticks
         let width = group.firstChild(named: "sizeRepresents")?.attribute("val") == "w"
         let scale = min(300, max(0, Double(group.firstChild(named: "bubbleScale")?.attribute("val") ?? "") ?? 100)) / 100
         for i in chart.series.indices {
-            chart.series[i].markers = chart.series[i].markers.map { marker in
+            chart.series[i].markers = chart.series[i].markers.compactMap { marker in
+                guard let x = xAxis.position(marker.x), let y = yAxis.position(marker.y) else { return nil }
                 let ratio = marker.size / largest
-                return .init(index: marker.index, x: position(marker.x, chart.xTicks), y: position(marker.y, chart.yTicks),
-                             size: chart.kind == .scatter ? 0 : scale * (width ? ratio : ratio.squareRoot()))
+                return .init(index: marker.index, x: x, y: y, size: chart.kind == .scatter ? 0 : scale * (width ? ratio : ratio.squareRoot()))
             }
         }
     }
