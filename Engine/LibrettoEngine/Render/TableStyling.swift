@@ -172,6 +172,21 @@ public enum TableStyling: Sendable {
                 appearances[rowIndex][cellIndex].borders = drawn
             }
         }
+        for merge in table.verticalMerges {
+            let head = merge[0]
+            let base = appearances[head.row][head.cell]
+            for part in merge.dropLast() { appearances[part.row][part.cell].borders[.bottom] = nil }
+            for part in merge.dropFirst() {
+                var appearance = appearances[part.row][part.cell]
+                appearance.borders[.top] = nil
+                appearance.fillHex = base.fillHex
+                appearance.shadingPattern = base.shadingPattern
+                for side in [TableBorders.Side.left, .right] {
+                    if let line = base.borders[side] { appearance.borders[side] = line }
+                }
+                appearances[part.row][part.cell] = appearance
+            }
+        }
         return appearances
     }
 

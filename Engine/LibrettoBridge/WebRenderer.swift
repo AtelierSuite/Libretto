@@ -426,6 +426,9 @@ struct WebRenderer {
         case .trailing: output["a"] = "right"
         default: break
         }
+        let merges = Dictionary(uniqueKeysWithValues: table.verticalMerges.map { merge in
+            (CellPosition(row: merge[0].row, column: merge[0].cell), merge)
+        })
         let counts = table.mergedRowCounts
         output["rows"] = table.rows.enumerated().map { rowIndex, row -> [String: Any] in
             var rowOutput: [String: Any] = ["id": row.id.uuidString]
@@ -434,7 +437,11 @@ struct WebRenderer {
             if row.spacing(in: table) > 0 { rowOutput["gap"] = row.spacing(in: table) }
             if let height = points(row.height) { rowOutput[row.isHeightExact ? "hx" : "h"] = height }
             rowOutput["c"] = row.cells.enumerated().map { cellIndex, cell -> [String: Any] in
-                let appearance = appearances[rowIndex][cellIndex]
+                var appearance = appearances[rowIndex][cellIndex]
+                let merge = merges[CellPosition(row: rowIndex, column: cellIndex)]
+                if let end = merge?.last {
+                    appearance.borders[.bottom] = appearances[end.row][end.cell].borders[.bottom]
+                }
                 var cellOutput: [String: Any] = [
                     "id": cell.id.uuidString,
                     "b": cell.blocks.map { self.block($0, cell: appearance) },
@@ -457,7 +464,9 @@ struct WebRenderer {
                 cellOutput["bd"] = edges
                 if cell.gridSpan > 1 { cellOutput["span"] = cell.gridSpan }
                 switch cell.verticalMerge {
-                case .restart: cellOutput["vm"] = "r"
+                case .restart:
+                    cellOutput["vm"] = "r"
+                    cellOutput["rowSpan"] = merge?.count
                 case .continue: cellOutput["vm"] = "c"
                 case nil: break
                 }

@@ -1637,26 +1637,39 @@ public struct Table: Equatable, Sendable, Identifiable {
         return (alignment == .trailing) != rightToLeft ? .trailing : .leading
     }
 
-    public var mergedRowCounts: [Int] {
-        var counts = Array(repeating: 1, count: rows.count)
-        var active: [Int: Int] = [:]
-        var first = 0
+    public var verticalMerges: [[(row: Int, cell: Int)]] {
+        var merges: [[(row: Int, cell: Int)]] = []
+        var active: [Int: (span: Int, group: Int)] = [:]
         for (index, row) in rows.enumerated() {
-            var next: [Int: Int] = [:]
+            var next: [Int: (span: Int, group: Int)] = [:]
             var column = 0
-            var joined = false
-            for cell in row.cells {
+            for (cellIndex, cell) in row.cells.enumerated() {
                 let span = max(1, cell.gridSpan)
                 if cell.verticalMerge == .restart {
-                    next[column] = span
-                } else if cell.verticalMerge == .continue, active[column] == span {
-                    next[column] = span
-                    joined = true
+                    next[column] = (span, merges.count)
+                    merges.append([(index, cellIndex)])
+                } else if cell.verticalMerge == .continue, let match = active[column], match.span == span {
+                    next[column] = match
+                    merges[match.group].append((index, cellIndex))
                 }
                 column += span
             }
-            if joined { counts[first] += 1 } else { first = index }
             active = next
+        }
+        return merges.filter { $0.count > 1 }
+    }
+
+    public var mergedRowCounts: [Int] {
+        var counts = Array(repeating: 1, count: rows.count)
+        for merge in verticalMerges {
+            for part in merge.dropFirst() { counts[part.row] = 0 }
+        }
+        var first = 0
+        for index in counts.indices {
+            if counts[index] == 0 {
+                counts[first] += 1
+                counts[index] = 1
+            } else { first = index }
         }
         return counts
     }

@@ -6,6 +6,29 @@ import Testing
 
 @Suite("Table styles")
 struct TableStyleTests {
+    @Test func mergedAlignment() throws {
+        let rows = (0..<3).map { index -> TableRow in
+            var cell = TableCell(blocks: [.paragraph(Paragraph(text: index == 0 ? "Group" : ""))])
+            cell.verticalMerge = index == 0 ? .restart : .continue
+            var row = TableRow(cells: [cell])
+            row.height = 720
+            row.isHeightExact = true
+            return row
+        }
+        var table = Table(rows: rows, gridColumns: [2000], hasBorders: false)
+        let context = RenderContext(document: WordDocument(), scheme: .light, images: ImageStore())
+        let positions: [TableCell.VerticalAlignment] = [.top, .center, .bottom]
+        for (target, alignment) in positions.enumerated() {
+            table.rows[0].cells[0].verticalAlignment = alignment
+            for (index, row) in TableRenderer.rowImages(table, context: context).enumerated() {
+                let image = try #require(row.image.cgImage)
+                let pixels = PageSnapshots.pixels(image)
+                let hasText = stride(from: 0, to: pixels.count, by: 4).contains { pixels[$0] < 120 }
+                #expect(hasText == (target == index))
+            }
+        }
+    }
+
     @Test func visualOrder() throws {
         let xml = """
         <w:tbl><w:tblPr><w:bidiVisual/><w:tblInd w:w="360" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>

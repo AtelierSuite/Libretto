@@ -790,6 +790,9 @@ sealed class PageLayout
             var cellX = x + table.CellOffset(shape.Width, offset, width);
             offset += width + gap;
             column += cell.Span;
+            var cellHeight = cell.RowSpan > 1
+                ? RequiredHeight(shape.RowHeights, rowIndex, cell.RowSpan, areaBottom - areaTop) - gapInset * 2
+                : height;
             if (cell.Background is { } background) page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, width, height), Tone = background, Pattern = cell.Pattern });
             if (cell.Edges is { } edges)
             {
@@ -800,7 +803,7 @@ sealed class PageLayout
                     {
                         'l' => new Rect(cellX, y, thickness, height),
                         'r' => new Rect(cellX + width - thickness, y, thickness, height),
-                        'b' => new Rect(cellX, y + height - thickness, width, thickness),
+                        'b' => new Rect(cellX, y + cellHeight - thickness, width, thickness),
                         _ => new Rect(cellX, y, width, thickness),
                     };
                     page.Decorations.Add(new Decoration { Rect = rect, Border = edge, Vertical = side is 'l' or 'r' });
@@ -816,7 +819,7 @@ sealed class PageLayout
                 var pad = cell.Padding;
                 if (Rotated(cell))
                 {
-                    var extent = Math.Max(24, height - (pad[0] + pad[2]) * PX);
+                    var extent = Math.Max(24, cellHeight - (pad[0] + pad[2]) * PX);
                     var breadth = width - (pad[1] + pad[3]) * PX;
                     var extra = Math.Max(0, breadth - MeasureBlocks(cell.Blocks, extent, true));
                     var inset = cell.Vertical switch { "center" => extra / 2, "bottom" => extra, _ => 0 };
@@ -830,11 +833,11 @@ sealed class PageLayout
                     for (var i = first; i < page.Placements.Count; i++)
                     {
                         page.Placements[i].Rotation = rotation;
-                        page.Placements[i].CellBounds = new Rect(cellX, y, width, height);
+                        page.Placements[i].CellBounds = new Rect(cellX, y, width, cellHeight);
                     }
                     continue;
                 }
-                var spare = Math.Max(0, height - measured - (pad[0] + pad[2]) * PX);
+                var spare = Math.Max(0, cellHeight - measured - (pad[0] + pad[2]) * PX);
                 var shift = cell.Vertical switch { "center" => spare / 2, "bottom" => spare, _ => 0 };
                 var inner = Math.Max(24, width - (pad[1] + pad[3]) * PX);
                 var origin = cellX + pad[3] * PX;
@@ -847,7 +850,7 @@ sealed class PageLayout
                     for (var i = start; i < page.Placements.Count; i++)
                     {
                         if (page.Placements[i].CellBounds != null) continue;
-                        page.Placements[i].CellBounds = new Rect(origin, y, inner, height);
+                        page.Placements[i].CellBounds = new Rect(origin, y, inner, cellHeight);
                         page.Placements[i].Rotation = Matrix3x2.CreateScale(scale, 1, new Vector2(origin, y));
                     }
                 }

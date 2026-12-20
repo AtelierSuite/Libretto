@@ -488,24 +488,12 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     }
     table.append(columns);
     const body = document.createElement("tbody");
-    // A cell merged down takes the rows of the cells that carry it on, which are not drawn.
-    const spans = block.rows.map((row) => row.c.map(() => 1));
     const starts = block.rows.map((row) => {
       let column = 0;
       return row.c.map((cell) => {
         const start = column;
         column += cell.span ?? 1;
         return start;
-      });
-    });
-    block.rows.forEach((row, rowIndex) => {
-      row.c.forEach((cell, cellIndex) => {
-        if (cell.vm !== "r") return;
-        for (let below = rowIndex + 1; below < block.rows.length; below++) {
-          const index = starts[below].indexOf(starts[rowIndex][cellIndex]);
-          if (index < 0 || block.rows[below].c[index].vm !== "c") break;
-          spans[rowIndex][cellIndex]++;
-        }
       });
     });
     block.rows.forEach((row, rowIndex) => {
@@ -520,6 +508,12 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (cell.vm === "c") return;
         const td = document.createElement("td");
         td.dataset.id = cell.id;
+        let exactHeight = row.hx;
+        if (cell.rowSpan > 1) {
+          td.rowSpan = cell.rowSpan;
+          const merged = block.rows.slice(rowIndex, rowIndex + cell.rowSpan);
+          exactHeight = merged.every(r => r.hx) ? merged.reduce((sum, r) => sum + r.hx, 0) : undefined;
+        }
         if (block.rtl) td.dir = "ltr";
         if (block.autoFit && !cell.fit && !cell.dir) {
           td.dataset.column = starts[rowIndex][cellIndex];
@@ -540,7 +534,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           td.style.border = "none";
           box.className = "pages__cell-exact";
           box.style.boxSizing = "border-box";
-          box.style.height = row.hx ? `${row.hx - gap}pt` : "100%";
+          box.style.height = exactHeight ? `${exactHeight - gap}pt` : "100%";
           td.append(box);
         }
         if (cell.pad) box.style.padding = cell.pad.map((n) => `${n}pt`).join(" ");
@@ -552,18 +546,17 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           }
         }
         if (cell.span > 1) td.colSpan = cell.span;
-        if (spans[rowIndex][cellIndex] > 1) td.rowSpan = spans[rowIndex][cellIndex];
         if (cell.bg) {
           this.shading(box.style, cell);
           box.classList.add("pages__cell--shaded");
         }
         // An exact row is that tall whatever its cells hold, as a table row on its own is not.
-        const holder = row.hx && !gap ? document.createElement("div") : box;
-        if (row.hx && !gap) {
+        const holder = exactHeight && !gap ? document.createElement("div") : box;
+        if (exactHeight && !gap) {
           holder.className = "pages__cell-exact";
           const verticalPadding = (cell.pad?.[0] ?? 0) + (cell.pad?.[2] ?? 0);
           const edges = ((cell.bd?.t?.w ?? 0) + (cell.bd?.b?.w ?? 0)) / 2;
-          holder.style.height = `${Math.max(0, row.hx - verticalPadding - edges)}pt`;
+          holder.style.height = `${Math.max(0, exactHeight - verticalPadding - edges)}pt`;
           td.append(holder);
         }
         if (holder !== td) {

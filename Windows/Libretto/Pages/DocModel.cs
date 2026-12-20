@@ -653,7 +653,7 @@ public sealed class TableCell
     public float[] Padding = [1.5f, 5.4f, 1.5f, 5.4f];
     public string? Vertical, Direction;
     public Dictionary<char, BorderLine>? Edges;
-    public int Span = 1;
+    public int Span = 1, RowSpan = 1;
     public string? Merge;
     public Shading? Pattern;
     public Tone? Background;
@@ -865,6 +865,7 @@ public sealed class DocModel
                     foreach (var cellJson in rowJson.GetProperty("c").EnumerateArray())
                     {
                         var tableCell = new TableCell { Id = cellJson.GetProperty("id").GetString() ?? "", Table = table };
+                        if (cellJson.TryGetProperty("rowSpan", out var verticalSpan)) tableCell.RowSpan = verticalSpan.GetInt32();
                         if (cellJson.TryGetProperty("span", out var span)) tableCell.Span = span.GetInt32();
                         if (cellJson.TryGetProperty("vm", out var merge)) tableCell.Merge = merge.GetString();
                         tableCell.Background = Tone.Parse(cellJson, "bg");

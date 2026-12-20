@@ -78,13 +78,13 @@ public enum TableRenderer: Sendable {
         let showsGridlines = !appearances.contains { $0.contains { !$0.borders.isEmpty } }
         let gridline = ink.withAlphaComponent(0.18)
 
-        return table.rows.enumerated().map { rowIndex, row in
-            // Lay the row's cells out first: their text decides its height.
+        typealias Cell = (
+            frame: CGRect, text: NSAttributedString?, textHeight: CGFloat, fill: PlatformColor?, continues: Bool,
+            appearance: CellAppearance, direction: ShapeSpec.TextDirection, lineWidth: CGFloat?, fit: Bool
+        )
+        var measured = table.rows.enumerated().map { rowIndex, row -> (cells: [Cell], height: CGFloat, gap: CGFloat) in
             var column = 0
-            var cells: [(
-                frame: CGRect, text: NSAttributedString?, textHeight: CGFloat, fill: PlatformColor?, continues: Bool,
-                appearance: CellAppearance, direction: ShapeSpec.TextDirection, lineWidth: CGFloat?, fit: Bool
-            )] = []
+            var cells: [Cell] = []
             let gap = min(CGFloat(row.spacing(in: table)), max(0, (widths.min() ?? 1) - 1))
             var height: CGFloat = 14
             for (cellIndex, cell) in row.cells.enumerated() {
@@ -125,13 +125,33 @@ public enum TableRenderer: Sendable {
                 height = row.isHeightExact ? fixed : max(height, fixed)
             }
             height = min(height, context.contentHeight * 0.9)
+            return (cells, height, gap)
+        }
+        for merge in table.verticalMerges {
+            let head = merge[0]
+            let source = measured[head.row].cells[head.cell]
+            let total = merge.reduce(CGFloat.zero) { $0 + ceil(measured[$1.row].height) }
+            var offset: CGFloat = 0
+            for part in merge {
+                var cell = source
+                cell.continues = part.row != head.row
+                cell.appearance.borders = appearances[part.row][part.cell].borders
+                cell.frame.origin.y = -offset
+                cell.frame.size.height = total
+                measured[part.row].cells[part.cell] = cell
+                offset += ceil(measured[part.row].height)
+            }
+        }
+        return table.rows.enumerated().map { rowIndex, row in
+            let (cells, height, gap) = measured[rowIndex]
             let isLastRow = rowIndex == table.rows.count - 1
             let inset = min(gap, max(0, height - 1)) / 2
 
             let size = CGSize(width: ceil(tableWidth) + 1, height: ceil(height) + (isLastRow ? 1 : 0))
             let image = PlatformImage.drawn(size: size) { graphics in
                 for cell in cells {
-                    let frame = CGRect(x: cell.frame.minX + 0.5, y: inset, width: cell.frame.width, height: height - 2 * inset)
+                    let frame = CGRect(x: cell.frame.minX + 0.5, y: cell.frame.minY + inset, width: cell.frame.width,
+                                       height: (cell.frame.height > 0 ? cell.frame.height : height) - 2 * inset)
                     if let pattern = cell.appearance.shadingPattern {
                         pattern.draw(in: frame, context: graphics, scheme: context.scheme)
                     } else if let fill = cell.fill {
@@ -186,7 +206,8 @@ public enum TableRenderer: Sendable {
                         sides.append((.right, CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.maxY)))
                     }
                     if !cell.continues { sides.append((.top, CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.minY))) }
-                    if isLastRow || gap > 0 || table.rows[rowIndex + 1].spacing(in: table) > 0 { sides.append((.bottom, CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.maxY))) }
+                    let endsCell = cell.frame.height == 0 || cell.frame.maxY <= ceil(height)
+                    if endsCell && (isLastRow || gap > 0 || table.rows[rowIndex + 1].spacing(in: table) > 0) { sides.append((.bottom, CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.maxY))) }
                     for (side, start, end) in sides {
                         if let line = cell.appearance.borders[side] {
                             let color = line.colorHex.flatMap { AdaptiveColor.platformColor(hex: $0, for: context.scheme, isText: true) }
