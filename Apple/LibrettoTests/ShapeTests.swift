@@ -236,6 +236,20 @@ struct ShapeTests {
         #expect(!document.unsupportedFeatures.features.contains(.simplifiedObjects))
     }
 
+    @Test func nestedGroupTransforms() throws {
+        let xml = Self.group
+            .replacingOccurrences(of: #"<wpg:grpSpPr><a:xfrm><a:off x="0""#, with: #"<wpg:grpSpPr><a:xfrm flipH="1"><a:off x="0""#)
+            .replacingOccurrences(of: #"<a:xfrm><a:off x="1000""#, with: #"<a:xfrm rot="5400000"><a:off x="1000""#)
+        let document = try Self.document(body: Self.anchored(xml, width: 2_540_000, height: 1_270_000))
+        guard case .group(let group)? = Self.objects(document).first else { Issue.record("no group"); return }
+        #expect(group.shapes[0].frame?.x == 0)
+        let rect = try #require(group.shapes[1].frame)
+        #expect(abs(rect.x - 112.5) < 0.001)
+        #expect(abs(rect.y + 12.5) < 0.001)
+        #expect(group.shapes[1].rotation == -90)
+        #expect(group.shapes.allSatisfy { $0.flipsHorizontally })
+    }
+
     @Test("A group's shapes are drawn where they are in it")
     func drawsGroup() throws {
         let document = try Self.document(body: Self.anchored(Self.group, width: 2_540_000, height: 1_270_000))

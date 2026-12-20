@@ -212,7 +212,8 @@ public enum DrawingObjectReader: Sendable {
         mapping.offsetX -= x
         mapping.offsetY -= y
         var shapes: [ShapeSpec] = []
-        func collect(_ group: XMLElement, _ mapping: GroupMapping) {
+        func collect(_ group: XMLElement, _ mapping: GroupMapping, centerX: Double, centerY: Double) {
+            let start = shapes.count
             for child in group.children {
                 switch child.name {
                 case "wsp":
@@ -225,13 +226,34 @@ public enum DrawingObjectReader: Sendable {
                     )
                     shapes.append(shape)
                 case "grpSp":
-                    collect(child, mapping.child(child.firstChild(named: "grpSpPr")?.firstChild(named: "xfrm")))
+                    let nested = child.firstChild(named: "grpSpPr")?.firstChild(named: "xfrm")
+                    let (x, y, w, h) = nested.map(frame) ?? (0, 0, 0, 0)
+                    let rect = mapping.frame(x: x, y: y, width: w, height: h)
+                    collect(child, mapping.child(nested), centerX: (rect.x + rect.width / 2) / 12_700,
+                            centerY: (rect.y + rect.height / 2) / 12_700)
                 default:
                     continue
                 }
             }
+            guard let transform = group.firstDescendant(atPath: "grpSpPr/xfrm"), isTurned(transform) else { return }
+            let angle = Double(transform.attribute("rot").flatMap(Int32.init) ?? 0) / 60_000
+            let radians = angle * .pi / 180
+            let flipX = ["1", "true"].contains(transform.attribute("flipH") ?? "")
+            let flipY = ["1", "true"].contains(transform.attribute("flipV") ?? "")
+            for index in start..<shapes.count {
+                guard var rect = shapes[index].frame else { continue }
+                let dx = (rect.x + rect.width / 2 - centerX) * (flipX ? -1 : 1)
+                let dy = (rect.y + rect.height / 2 - centerY) * (flipY ? -1 : 1)
+                rect.x = centerX + dx * cos(radians) - dy * sin(radians) - rect.width / 2
+                rect.y = centerY + dx * sin(radians) + dy * cos(radians) - rect.height / 2
+                shapes[index].frame = rect
+                if flipX != flipY { shapes[index].rotation.negate() }
+                shapes[index].rotation += angle
+                if flipX { shapes[index].flipsHorizontally.toggle() }
+                if flipY { shapes[index].flipsVertically.toggle() }
+            }
         }
-        collect(wgp, mapping)
+        collect(wgp, mapping, centerX: width / 25_400, centerY: height / 25_400)
         return shapes.isEmpty ? nil : ShapeGroup(width: width / 12_700, height: height / 12_700, shapes: shapes)
     }
 
@@ -683,7 +705,7 @@ public enum DrawingObjectReader: Sendable {
     }
 
     /// A group's shapes drawn more simply, and what it holds that is not drawn: pictures, charts,
-    /// ink. A group turned or flipped as a whole is drawn unturned.
+    /// ink.
     static func isSimplified(group: XMLElement) -> Bool {
         for child in group.children {
             switch child.name {
