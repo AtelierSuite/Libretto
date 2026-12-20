@@ -59,16 +59,38 @@ struct HeaderFooterPanel: View {
     private func editor(isFooter: Bool) -> some View {
         let text = current(isFooter: isFooter)
         return Section {
-            TextField(
-                isFooter ? "HeaderFooter.Footer.Placeholder" : "HeaderFooter.Header.Placeholder",
-                text: Binding(get: { text?.text ?? "" }, set: { value in edit(isFooter: isFooter) { $0.text = value } }),
-                axis: .vertical
-            )
-            .lineLimit(1...4)
-            .accessibilityIdentifier(isFooter ? "footer.text" : "header.text")
+            if let text, text.hasRichContent, !text.isEdited {
+                let fields = document.marginFields.filter { field in
+                    let id = field.id.split(separator: "/", maxSplits: 2).last.map(String.init) ?? ""
+                    return document.headerFooters[id]?.partPath == text.partPath
+                }
+                ForEach(fields) { field in
+                    TextField(field.title, text: Binding(
+                        get: { field.value },
+                        set: { value in change { _ = $0.editInspectorField(field.id, value: value) } }
+                    ))
+                    .disabled(field.locked)
+                    .accessibilityIdentifier(field.id)
+                }
+                Text("HeaderFooter.RichContent").font(.footnote).foregroundStyle(.secondary)
+            } else {
+                TextField(
+                    isFooter ? "HeaderFooter.Footer.Placeholder" : "HeaderFooter.Header.Placeholder",
+                    text: Binding(get: { text?.text ?? "" }, set: { value in edit(isFooter: isFooter) { $0.text = value } }),
+                    axis: .vertical
+                )
+                .lineLimit(1...4)
+                .accessibilityIdentifier(isFooter ? "footer.text" : "header.text")
+            }
             Picker("Paragraph.Alignment", selection: Binding(
                 get: { text?.alignment ?? .leading },
-                set: { value in edit(isFooter: isFooter) { $0.alignment = value } }
+                set: { value in
+                    if let id = richPart(isFooter: isFooter) {
+                        change { $0.alignMargin(id, to: value) }
+                    } else {
+                        edit(isFooter: isFooter) { $0.alignment = value }
+                    }
+                }
             )) {
                 ForEach([ParagraphAlignment.leading, .center, .trailing], id: \.self) { alignment in
                     Image(systemName: alignment.symbolName).accessibilityLabel(alignment.label).tag(alignment)
@@ -78,21 +100,31 @@ struct HeaderFooterPanel: View {
             .labelsHidden()
             HStack {
                 Button("HeaderFooter.PageNumber", systemImage: "number") {
-                    edit(isFooter: isFooter) { $0.text += HeaderFooterText.pageNumberPlaceholder }
+                    appendNumber(isFooter: isFooter, total: false)
                 }
                 Spacer()
                 Button("HeaderFooter.PageCount", systemImage: "doc.on.doc") {
-                    edit(isFooter: isFooter) { $0.text += HeaderFooterText.pageCountPlaceholder }
+                    appendNumber(isFooter: isFooter, total: true)
                 }
             }
             .buttonStyle(.borderless)
         } header: {
             Text(isFooter ? "HeaderFooter.Footer" : "HeaderFooter.Header")
         } footer: {
-            VStack(alignment: .leading, spacing: 4) {
-                if !isFooter { Text("HeaderFooter.Fields") }
-                if text?.hasRichContent == true, text?.isEdited == false { Text("HeaderFooter.RichContent") }
-            }
+            if !isFooter && (text?.hasRichContent != true || text?.isEdited == true) { Text("HeaderFooter.Fields") }
+        }
+    }
+
+    private func richPart(isFooter: Bool) -> String? {
+        guard let text = current(isFooter: isFooter), text.hasRichContent, !text.isEdited else { return nil }
+        return (isFooter ? references.footers : references.headers)[kind]
+    }
+
+    private func appendNumber(isFooter: Bool, total: Bool) {
+        if let id = richPart(isFooter: isFooter) {
+            change { $0.appendMarginNumber(id, total: total) }
+        } else {
+            edit(isFooter: isFooter) { $0.text += total ? HeaderFooterText.pageCountPlaceholder : HeaderFooterText.pageNumberPlaceholder }
         }
     }
 

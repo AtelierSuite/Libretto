@@ -825,7 +825,7 @@ private final class ReviewInspector: InspectorPane {
         goMark.isEnabled = marks.isEnabled
         addMark.isEnabled = protection == nil
         for button in [renameMark, deleteMark, linkMark, refMark] { button.isEnabled = protection == nil && !names.isEmpty }
-        showForms(editor.document.formFields + editor.document.propertyFields + editor.document.pictureFields)
+        showForms(editor.document.formFields + editor.document.propertyFields + editor.document.pictureFields + editor.document.marginFields)
         tracking.state = editor.document.trackRevisions ? .on : .off
         let selected = Set(state.selectedCommentIDs)
         let all = editor.document.comments
@@ -944,7 +944,8 @@ private final class ReviewInspector: InspectorPane {
         guard !fields.isEmpty else { return }
         var heading = ""
         for field in fields {
-            let title = field.id.hasPrefix("picture/") ? WordDocument.picturesHeading
+            let title = field.id.hasPrefix("margin/") ? WordDocument.marginsHeading
+                : field.id.hasPrefix("picture/") ? WordDocument.picturesHeading
                 : field.id.hasPrefix("property/") ? WordDocument.propertiesHeading : WordFormField.heading
             if title != heading {
                 formFields.addArrangedSubview(header(title))
@@ -1004,7 +1005,7 @@ private final class ReviewInspector: InspectorPane {
         editor.flush()
         guard editor.document.editInspectorField(id, value: value) else {
             shownFields = []
-            showForms(editor.document.formFields + editor.document.propertyFields + editor.document.pictureFields)
+            showForms(editor.document.formFields + editor.document.propertyFields + editor.document.pictureFields + editor.document.marginFields)
             if let window {
                 let alert = NSAlert()
                 alert.messageText = WordFormField.invalid

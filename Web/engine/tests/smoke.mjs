@@ -569,6 +569,31 @@ test("renders the header logo from its own part and retains footer table fields"
   }
 });
 
+test("edits formatted margin text without changing the live fields or logo", () => {
+  const name = "header.docx";
+  const fixture = new URL("../../../Apple/LibrettoTests/Resources/Rendering/" + name, import.meta.url);
+  call("open", { name }, new Uint8Array(readFileSync(fixture)));
+  const fields = () => call("info").result.forms.filter(field => field.id.startsWith("margin/"));
+  const title = fields().find(field => field.value === "Quarterly Report");
+  const cell = fields().find(field => field.value === "Confidential");
+  assert.ok(!fields().some(field => field.value === "1"));
+  call("fillForm", { id: title.id, value: "Spring & Summer" });
+  call("undo");
+  assert.equal(fields().find(field => field.id === title.id).value, title.value);
+  call("redo");
+  call("fillForm", { id: cell.id, value: "Private" });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const doc = render();
+  const { head, foot } = doc.sections[0];
+  const [logo, , changed] = head.default.blocks[0].r;
+  assert.equal(call("media", { id: logo.id }).result.mime, "image/png");
+  assert.equal(changed.t, "Spring & Summer");
+  assert.equal(doc.runStyles[changed.s].b, true);
+  assert.equal(head.default.watermark.text, "DRAFT");
+  assert.equal(foot.default.blocks[0].k, "t");
+  assert.equal(foot.default.t, "PrivatePage {PAGE} of {NUMPAGES}");
+});
+
 test("retains rotated headings and first-page borders across a save", () => {
   const name = "PageLayout.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

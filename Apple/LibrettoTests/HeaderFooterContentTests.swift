@@ -39,6 +39,37 @@ struct HeaderFooterContentTests {
         #expect(layout.sectionPageCount(forPage: 1, total: 5) == 2)
     }
 
+    @Test("Editing a header run and a footer cell preserves artwork and live fields")
+    func editRuns() throws {
+        var document = try document()
+        let title = try #require(document.marginFields.first { $0.value == "Quarterly Report" })
+        let cell = try #require(document.marginFields.first { $0.value == "Confidential" })
+        #expect(!document.marginFields.contains { $0.value == "1" })
+        func edit(_ id: String, _ value: String) -> Bool { document.editInspectorField(id, value: value) }
+        #expect(!edit(title.id, "Invalid\nline"))
+        #expect(edit(title.id, ""))
+        #expect(edit(title.id, " Q1 & Q2 "))
+        #expect(edit(cell.id, "Internal"))
+        let id = try #require(document.pageSetup.headerFooters.headers[.default])
+        document.alignMargin(id, to: .center)
+        document.appendMarginNumber(id, total: false)
+        let saved = try DOCXWriter.data(from: document)
+        let reopened = try DOCXReader.document(from: saved)
+        let header = try #require(reopened.header)
+        #expect(header.watermark?.text == "DRAFT")
+        #expect(header.alignment == .center)
+        #expect(header.resolved(page: 4, of: 7).hasSuffix(" Q1 & Q2 4"))
+        guard case .paragraph(let paragraph)? = header.blocks.first else {
+            Issue.record("Missing header paragraph")
+            return
+        }
+        #expect(paragraph.inlines.contains { $0.plainText == " Q1 & Q2 " && $0.format.style.isBold == true })
+        #expect(paragraph.inlines.contains { if case .image = $0.content { return true } else { return false } })
+        let footer = try #require(reopened.footer)
+        #expect(footer.blocks.contains { if case .table = $0 { return true } else { return false } })
+        #expect(footer.resolved(page: 4, of: 7).contains("InternalPage 4 of 7"))
+    }
+
     @Test("A header is read with its formatting, its picture and its watermark")
     func readsContent() throws {
         let document = try document()

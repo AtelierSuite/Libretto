@@ -2170,6 +2170,7 @@ public struct HeaderFooterText: Equatable, Sendable {
     }
     public var styleReferences: [StyleReference] = []
     public var runningTemplate: String?
+    var editableRuns: [String] = []
 
     public var text: String
     /// The part's content as read, drawn while the text is as it was; empty for one made in Libretto.

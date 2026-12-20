@@ -1639,7 +1639,126 @@ public enum PageSetupReader: Sendable {
     }
 }
 
+extension WordDocument {
+    public static var marginsHeading: String { String(localized: "Margins.Title", bundle: .engine) }
+
+    public var marginFields: [WordFormField] {
+        var seen = Set<String>()
+        var fields: [WordFormField] = []
+        for id in headerFooters.keys.sorted() {
+            guard let part = headerFooters[id], !part.isEdited, let path = part.partPath, seen.insert(path).inserted else { continue }
+            let title = part.isFooter ? String(localized: "Margins.Footer", bundle: .engine) : String(localized: "Margins.Header", bundle: .engine)
+            let runs = part.editableRuns.isEmpty ? [""] : part.editableRuns
+            for (index, value) in runs.enumerated() {
+                fields.append(WordFormField(id: "margin/\(index)/\(id)", title: "\(title) · \(fields.count + 1)", kind: .text,
+                                            value: value, locked: protection != nil))
+            }
+        }
+        return fields
+    }
+
+    mutating func editMargin(_ key: String, value: String) -> Bool {
+        let pieces = key.split(separator: "/", maxSplits: 2)
+        guard protection == nil, pieces.count == 3, let index = Int(pieces[1]),
+              !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 0xFFFE || $0.value == 0xFFFF }) else { return false }
+        return changeMargin(String(pieces[2])) { root in
+            let nodes = HeaderFooterReader.editableText(in: root)
+            let node: XMLElement
+            if nodes.isEmpty && index == 0 {
+                let paragraph = Self.lastMarginParagraph(root)
+                let run = XMLElement.word("r")
+                node = .word("t")
+                run.insertChild(node, at: 0)
+                paragraph.insertChild(run, at: paragraph.children.count)
+            } else {
+                guard nodes.indices.contains(index) else { return false }
+                node = nodes[index]
+            }
+            node.setText(value)
+            node.setAttribute("xml:space", "preserve")
+            return true
+        }
+    }
+
+    private static func lastMarginParagraph(_ root: XMLElement) -> XMLElement {
+        if let paragraph = root.children.last, paragraph.name == "p" { return paragraph }
+        let paragraph = XMLElement.word("p")
+        root.insertChild(paragraph, at: root.children.count)
+        return paragraph
+    }
+
+    @discardableResult
+    public mutating func appendMarginNumber(_ id: String, total: Bool) -> Bool {
+        changeMargin(id) { root in
+            let paragraph = Self.lastMarginParagraph(root)
+            let field = XMLElement.word("fldSimple", ["instr": total ? " NUMPAGES " : " PAGE "])
+            let run = XMLElement.word("r")
+            let result = XMLElement.word("t")
+            result.setText("1")
+            run.insertChild(result, at: 0)
+            field.insertChild(run, at: 0)
+            paragraph.insertChild(field, at: paragraph.children.count)
+            return true
+        }
+    }
+
+    @discardableResult
+    public mutating func alignMargin(_ id: String, to alignment: ParagraphAlignment) -> Bool {
+        changeMargin(id) { root in
+            let paragraphs = root.children(named: "p")
+            for paragraph in paragraphs {
+                let properties = paragraph.firstChild(named: "pPr") ?? .word("pPr")
+                if properties.parent == nil { paragraph.insertChild(properties, at: 0) }
+                properties.children(named: "jc").forEach(properties.removeChild)
+                properties.insertChild(.word("jc", ["val": alignment.rawValue]), at: properties.children.count)
+                properties.sortChildren(by: DOCXPatcher.paragraphPropertyOrder)
+            }
+            return !paragraphs.isEmpty
+        }
+    }
+
+    private mutating func changeMargin(_ id: String, change: (XMLElement) -> Bool) -> Bool {
+        guard protection == nil, let part = headerFooters[id], !part.isEdited, let path = part.partPath,
+              let data = package.parts[path], let root = try? XMLLite.parse(data),
+              HeaderFooterReader.editableText(in: root).map(\.text) == part.editableRuns else { return false }
+        if root.namespaceDeclarations["w"] == nil { root.declareNamespaces(["w": OOXML.wordNamespace]) }
+        guard change(root), let xml = XMLLite.serialize(root) else { return false }
+        let relationships = package.seen(fromPartAt: path).relationships
+        let context = ReadContext(namespaces: root.namespaceDeclarations, relationships: relationships, styles: styles,
+                                  drawings: DrawingObjectReader.Package(parts: package.parts, relationships: relationships, documentPath: path))
+        var updated = HeaderFooterReader.text(from: root)
+        updated.partPath = path
+        updated.watermark = HeaderFooterReader.watermark(in: root)
+        updated.blocks = context.blocks(from: root.children).blocks
+        package.parts[path] = Data(xml.utf8)
+        for id in headerFooters.keys where headerFooters[id]?.partPath == path {
+            updated.isFooter = headerFooters[id]?.isFooter == true
+            headerFooters[id] = updated
+        }
+        return true
+    }
+}
+
 public enum HeaderFooterReader: Sendable {
+    static func editableText(in root: XMLElement) -> [XMLElement] {
+        var result: [XMLElement] = []
+        var depth = 0
+        func visit(_ node: XMLElement) {
+            switch node.name {
+            case "hdr", "ftr", "tbl", "tr", "tc", "p", "hyperlink", "r":
+                node.children.forEach(visit)
+            case "fldChar":
+                if node.attribute("fldCharType") == "begin" { depth += 1 }
+                if node.attribute("fldCharType") == "end" { depth = max(0, depth - 1) }
+            case "t" where depth == 0 && node.parent?.name == "r":
+                result.append(node)
+            default: break
+            }
+        }
+        visit(root)
+        return result
+    }
+
     public static func template(_ text: HeaderFooterText, document: WordDocument, width: Double) -> [Block] {
         var environment = FieldEnvironment()
         environment.marginTemplate = true
@@ -1729,7 +1848,12 @@ public enum HeaderFooterReader: Sendable {
             .flatMap { XMLLite.serialize($0, inheritedNamespaces: namespaces) }
         text.runPropertiesXML = first.flatMap { firstTextRun(in: $0) }?.firstChild(named: "rPr")
             .flatMap { XMLLite.serialize($0, inheritedNamespaces: namespaces) }
-        text.hasRichContent = paragraphs.contains { $0.name != "p" } || paragraphs.contains { containsDrawing($0) }
+        text.editableRuns = editableText(in: root).map(\.text)
+        text.hasRichContent = paragraphs.count > 1 || text.editableRuns.count > 1 || paragraphs.contains {
+            $0.name != "p" || containsDrawing($0) || $0.children.contains { child in
+                child.name != "pPr" && (child.name != "r" || child.children.contains { !["rPr", "t", "tab"].contains($0.name) })
+            }
+        }
         return text
     }
 

@@ -436,7 +436,7 @@ final class Bridge {
             "protection": document.protection?.label ?? "",
             "protectionAction": document.protection?.requiresPassword == false ? document.protection?.action ?? "" : "",
             "allowsTyping": document.allowsTyping,
-            "forms": (document.formFields + document.propertyFields + document.pictureFields).map { field -> [String: Any] in
+            "forms": (document.formFields + document.propertyFields + document.pictureFields + document.marginFields).map { field -> [String: Any] in
                 ["id": field.id, "title": field.title, "kind": field.kind.rawValue, "value": field.value,
                  "options": field.options, "limit": field.limit, "locked": field.locked || !document.allowsForms]
             },

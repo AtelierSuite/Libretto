@@ -5397,31 +5397,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This one has pictures or tables, which editing its text replaces."
+            "value": "Only plain text can be edited here. Formatting, fields, pictures and tables are preserved."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このヘッダー/フッターには画像や表が含まれています。テキストを編集すると置き換えられます。"
+            "value": "ここではテキストのみを編集できます。書式、フィールド、画像、表は保持されます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 머리글/바닥글에는 사진이나 표가 있으며, 텍스트를 편집하면 대치됩니다."
+            "value": "여기에서는 텍스트만 편집할 수 있습니다. 서식, 필드, 그림 및 표는 유지됩니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "其中包含图片或表格，编辑文本会将其替换。"
+            "value": "此处只能编辑文本。格式、域、图片和表格将保留。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "其中包含圖片或表格，編輯文字會將其取代。"
+            "value": "此處只能編輯文字。格式、欄位、圖片和表格會保留。"
           }
         }
       }
