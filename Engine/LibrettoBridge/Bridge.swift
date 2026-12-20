@@ -382,6 +382,7 @@ final class Bridge {
             "isText": file.isText,
             "isMarkdown": file.format == .markdown,
             "hasMacros": document.hasMacros,
+            "properties": document.fieldProperties,
             "trackRevisions": document.trackRevisions,
             "hasRevisions": Revisions.contains(document.body),
             "wordCount": document.wordCount,

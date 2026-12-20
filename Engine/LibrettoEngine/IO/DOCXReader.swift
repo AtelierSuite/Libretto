@@ -103,6 +103,20 @@ public enum DOCXReader: Sendable {
             ),
             unsupportedFeatures: report
         )
+        let aliases = ["creator": "AUTHOR", "description": "COMMENTS", "lastModifiedBy": "LASTSAVEDBY", "revision": "REVNUM"]
+        for (kind, fallback) in [("core-properties", "core"), ("extended-properties", "app"), ("custom-properties", "custom")] {
+            let relationship = packageRelationships.values.first { $0.type.hasSuffix("/" + kind) && !$0.isExternal }
+            let path = relationship.map { DOCXPaths.resolve($0.target, relativeTo: "") } ?? "docProps/\(fallback).xml"
+            guard let data = parts[path], let root = try? XMLLite.parse(data) else { continue }
+            for node in root.children {
+                if kind == "custom-properties" {
+                    guard let name = node.attribute("name"), let value = node.children.first, value.children.isEmpty else { continue }
+                    document.fieldProperties[name.uppercased()] = value.text
+                } else if node.children.isEmpty {
+                    document.fieldProperties[aliases[node.name] ?? node.name.uppercased()] = node.text
+                }
+            }
+        }
         document.trailingXML = trailing
         document.trackRevisions = tracksRevisions
         document.originalTrackRevisions = tracksRevisions

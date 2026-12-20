@@ -7,6 +7,7 @@ public struct FieldEnvironment {
     public var pageOfParagraph: (Paragraph.ID) -> Int? = { _ in nil }
     /// The page number a bookmark starts on.
     public var pageOfBookmark: (String) -> Int? = { _ in nil }
+    public var properties: [String: String] = [:]
     public var pageCount = 1
     public var now = Date()
     public var wordCount = 0
@@ -231,6 +232,16 @@ public enum Fields: Sendable {
             return number(environment.wordCount, format)
         case "NUMCHARS":
             return number(environment.characterCount, format)
+        case "AUTHOR", "TITLE", "SUBJECT", "KEYWORDS", "COMMENTS", "LASTSAVEDBY", "REVNUM":
+            guard switches.isEmpty || switches.first?.hasPrefix("\\") == true else { return nil }
+            return environment.properties[type]
+        case "DOCPROPERTY":
+            guard let name = switches.first else { return nil }
+            return environment.properties[name.uppercased()]
+        case "QUOTE":
+            guard let literal = switches.first, !literal.hasPrefix("\\"),
+                  switches.count == 1 || switches[1].hasPrefix("\\") else { return nil }
+            return literal
         case "FILENAME":
             guard let name = environment.fileName else { return nil }
             return switches.contains(where: { $0.lowercased() == "\\p" }) ? name : (name as NSString).lastPathComponent

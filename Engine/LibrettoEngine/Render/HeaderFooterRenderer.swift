@@ -17,7 +17,7 @@ public final class HeaderFooterRenderer {
 
     /// Whether what it has laid out still stands for a document rendered with `other`.
     public func matches(_ other: RenderContext) -> Bool {
-        context.scheme == other.scheme && context.styles == other.styles && context.numbering == other.numbering
+        context.fieldProperties == other.fieldProperties && context.scheme == other.scheme && context.styles == other.styles && context.numbering == other.numbering
             && context.defaultTabInterval == other.defaultTabInterval
     }
 
@@ -60,6 +60,7 @@ public final class HeaderFooterRenderer {
         ].joined(separator: "\u{1}")
         if let cached = layouts[key] { return cached }
         var environment = FieldEnvironment(pageOfParagraph: { _ in nil }, pageCount: count)
+        environment.properties = context.fieldProperties
         environment.pageNumberText = number
         let blocks = Self.resolved(
             Fields.update(HeaderFooterReader.blocks(of: text, styles: context.styles), environment: environment),

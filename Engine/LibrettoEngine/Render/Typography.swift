@@ -10,6 +10,7 @@ import AppKit
 public struct RenderContext: Sendable {
     public var styles: StyleSheet
     public var numbering: NumberingDefinitions
+    public var fieldProperties: [String: String] = [:]
     public var package: DocumentPackage
     public var scheme: ColorScheme
     /// Points.
@@ -31,6 +32,7 @@ public struct RenderContext: Sendable {
     public init(document: WordDocument, scheme: ColorScheme, images: ImageStore) {
         styles = document.styles
         numbering = document.numbering
+        fieldProperties = document.fieldProperties
         package = document.package
         self.scheme = scheme
         contentWidth = document.pageSetup.contentWidth
