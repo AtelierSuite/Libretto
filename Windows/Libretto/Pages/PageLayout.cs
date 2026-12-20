@@ -566,6 +566,7 @@ sealed class PageLayout
         public float[] Columns = [];
         public float[] RowHeights = [];
         public Dictionary<TableCell, float> ContentHeights = new();
+        public Dictionary<TableCell, float> LineWidths = new();
         public float Width;
     }
 
@@ -609,7 +610,21 @@ sealed class PageLayout
                     });
                     measured = Math.Clamp(MathF.Ceiling(measured), 24, limit);
                 }
-                else measured = MathF.Ceiling(MeasureBlocks(cell.Blocks, inner, true));
+                else
+                {
+                    if ((cell.NoWrap || cell.FitText) && cell.Blocks.Count > 0
+                        && cell.Blocks.All(block => block is Paragraph p && p.Runs.All(run => run.Picture == null)))
+                    {
+                        var natural = cell.Blocks.Cast<Paragraph>().Max(p =>
+                        {
+                            var box = Ensure(p, 100000);
+                            return box.TextX + (float)box.Segments.Max(s => s.Layout.LayoutBounds.Width)
+                                + (float)Math.Max(0, p.Look.Right) * PX + 1;
+                        });
+                        if (natural > inner) shape.LineWidths[cell] = inner = MathF.Ceiling(natural);
+                    }
+                    measured = MathF.Ceiling(MeasureBlocks(cell.Blocks, inner, true));
+                }
                 shape.ContentHeights[cell] = measured;
                 height = Math.Max(height, measured + (pad[0] + pad[2]) * PX);
             }
@@ -730,7 +745,20 @@ sealed class PageLayout
                 }
                 var spare = Math.Max(0, height - measured - (pad[0] + pad[2]) * PX);
                 var shift = cell.Vertical switch { "center" => spare / 2, "bottom" => spare, _ => 0 };
-                PlaceBlocks(cell.Blocks, cellX + pad[3] * PX, y + pad[0] * PX + shift, Math.Max(24, width - (pad[1] + pad[3]) * PX));
+                var inner = Math.Max(24, width - (pad[1] + pad[3]) * PX);
+                var origin = cellX + pad[3] * PX;
+                var lineWidth = shape.LineWidths.GetValueOrDefault(cell, inner);
+                var start = page.Placements.Count;
+                PlaceBlocks(cell.Blocks, origin, y + pad[0] * PX + shift, lineWidth);
+                if (lineWidth > inner)
+                {
+                    var scale = cell.FitText ? inner / lineWidth : 1;
+                    for (var i = start; i < page.Placements.Count; i++)
+                    {
+                        page.Placements[i].CellBounds = new Rect(origin, y, inner, height);
+                        page.Placements[i].Rotation = Matrix3x2.CreateScale(scale, 1, new Vector2(origin, y));
+                    }
+                }
             }
             cellX += width;
             column += cell.Span;

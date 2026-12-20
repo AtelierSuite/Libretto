@@ -860,6 +860,8 @@ private final class ReadContext {
         }
         cell.shadingHex = tcPr?.firstChild(named: "shd").flatMap(PropertyReader.fill)
         cell.shadingPattern = tcPr?.firstChild(named: "shd").flatMap(PropertyReader.pattern)
+        cell.noWrap = PropertyReader.isOn(tcPr?.firstChild(named: "noWrap")) == true
+        cell.fitText = PropertyReader.isOn(tcPr?.firstChild(named: "tcFitText")) == true
         cell.borders = tcPr?.firstChild(named: "tcBorders").map(PropertyReader.tableBorders)
         cell.verticalAlignment = tcPr?.firstChild(named: "vAlign")?.attribute("val")
             .flatMap(TableCell.VerticalAlignment.init(rawValue:))

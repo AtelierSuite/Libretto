@@ -646,6 +646,7 @@ public sealed class Paragraph : Block
 
 public sealed class TableCell
 {
+    public bool FitText, NoWrap;
     public string Id = "";
     public Table Table = null!;
     public List<Block> Blocks = new();
@@ -855,6 +856,8 @@ public sealed class DocModel
                         if (cellJson.TryGetProperty("vm", out var merge)) tableCell.Merge = merge.GetString();
                         tableCell.Background = Tone.Parse(cellJson, "bg");
                         tableCell.Pattern = Shading.Parse(cellJson);
+                        tableCell.FitText = cellJson.TryGetProperty("fit", out var fit) && fit.GetBoolean();
+                        tableCell.NoWrap = cellJson.TryGetProperty("nowrap", out var nowrap) && nowrap.GetBoolean();
                         if (cellJson.TryGetProperty("pad", out var padding))
                             tableCell.Padding = padding.EnumerateArray().Select(value => value.GetSingle()).ToArray();
                         if (cellJson.TryGetProperty("dir", out var direction)) tableCell.Direction = direction.GetString();

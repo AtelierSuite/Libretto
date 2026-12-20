@@ -393,6 +393,12 @@ body {
   table-layout: fixed;
 }
 
+.pages__table td[data-line-mode] > p,
+.pages__table td[data-line-mode] > .pages__cell-exact > p {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
 .pages__table td {
   padding: 0 5.4pt;
   vertical-align: top;

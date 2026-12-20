@@ -658,6 +658,14 @@ test("retains both Word picture sources and skips unreadable SVG extensions", ()
   assert.equal(call("media", { id: first.id }).result.mime, "image/png");
 });
 
+test("preserves fit text, no wrap and explicit off settings in table cells", () => {
+  const name = "FitCells.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const cells = render().blocks[0].rows.map(row => row.c[0]);
+  assert.deepEqual(cells.map(cell => [!!cell.fit, !!cell.nowrap]), [[true, false], [false, true], [false, false]]);
+});
+
 test("round-trips pasted paragraph border styles and padding", () => {
   const name = "Shading.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

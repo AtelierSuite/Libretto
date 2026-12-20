@@ -1730,6 +1730,8 @@ public struct TableRow: Equatable, Sendable, Identifiable {
 }
 
 public struct TableCell: Equatable, Sendable, Identifiable {
+    public var noWrap = false
+    public var fitText = false
     public var shadingPattern: ShapePattern?
     public var id = UUID()
     public var blocks: [Block]

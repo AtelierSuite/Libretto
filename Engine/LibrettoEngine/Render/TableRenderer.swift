@@ -31,7 +31,7 @@ public enum TableRenderer: Sendable {
             var column = 0
             var cells: [(
                 frame: CGRect, text: NSAttributedString?, textHeight: CGFloat, fill: PlatformColor?, continues: Bool,
-                appearance: CellAppearance, direction: ShapeSpec.TextDirection
+                appearance: CellAppearance, direction: ShapeSpec.TextDirection, lineWidth: CGFloat?, fit: Bool
             )] = []
             var height: CGFloat = 14
             for (cellIndex, cell) in row.cells.enumerated() {
@@ -44,18 +44,26 @@ public enum TableRenderer: Sendable {
                 let continues = cell.verticalMerge == .continue
                 let text = continues ? nil : cellText(cell, context: TableStyling.context(context, for: appearance))
                 var textHeight: CGFloat = 0
+                var lineWidth: CGFloat?
                 if let text {
                     let vertical = cell.textDirection != .horizontal
                     let measure = vertical ? max(1, context.contentHeight * 0.9) : max(1, width - margins.left - margins.right)
+                    if !vertical && (cell.noWrap || cell.fitText) {
+                        let natural = text.boundingRect(
+                            with: CGSize(width: 100_000, height: CGFloat.greatestFiniteMagnitude),
+                            options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
+                        )
+                        lineWidth = max(measure, ceil(natural.width) + 1)
+                    }
                     let bounds = text.boundingRect(
-                        with: CGSize(width: measure, height: .greatestFiniteMagnitude),
+                        with: CGSize(width: lineWidth ?? measure, height: .greatestFiniteMagnitude),
                         options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
                     )
                     textHeight = ceil(bounds.height)
                     height = max(height, (vertical ? ceil(bounds.width) : textHeight) + margins.top + margins.bottom)
                 }
                 let fill = appearance.fillHex.flatMap { AdaptiveColor.platformColor(hex: $0, for: context.scheme, isText: false) }
-                cells.append((CGRect(x: x, y: 0, width: width, height: 0), text, textHeight, fill, continues, appearance, cell.textDirection))
+                cells.append((CGRect(x: x, y: 0, width: width, height: 0), text, textHeight, fill, continues, appearance, cell.textDirection, lineWidth, cell.fitText))
             }
             if let twips = row.height {
                 let fixed = CGFloat(twips) / 20
@@ -101,6 +109,13 @@ public enum TableRenderer: Sendable {
                         case .bottom: textFrame.origin.y += spare
                         }
                         if cell.appearance.verticalAlignment != .top { textFrame.size.height -= spare }
+                        if let width = cell.lineWidth, textFrame.width > 0, width > textFrame.width {
+                            graphics.clip(to: textFrame)
+                            graphics.translateBy(x: textFrame.minX, y: 0)
+                            if cell.fit { graphics.scaleBy(x: textFrame.width / width, y: 1) }
+                            textFrame.origin.x = 0
+                            textFrame.size.width = width
+                        }
                         text.draw(with: textFrame, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
                         graphics.restoreGState()
                     }

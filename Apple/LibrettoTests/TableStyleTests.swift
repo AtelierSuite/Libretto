@@ -6,6 +6,27 @@ import Testing
 
 @Suite("Table styles")
 struct TableStyleTests {
+    @Test func fitAndNoWrap() throws {
+        let rows = ["<w:tcFitText/>", "<w:noWrap/>", #"<w:noWrap w:val="0"/><w:tcFitText w:val="off"/>"#].map { option in
+            """
+            <w:tr><w:tc><w:tcPr>\(option)</w:tcPr><w:p><w:r><w:t>Quarterly sales forecast for next year</w:t></w:r></w:p></w:tc></w:tr>
+            """
+        }
+        let body = #"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid>"# + rows.joined() + "</w:tbl>"
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        guard case .table(let table)? = reopened.body.first else {
+            Issue.record("Missing table")
+            return
+        }
+        #expect(table.rows.map { $0.cells[0].fitText } == [true, false, false])
+        #expect(table.rows.map { $0.cells[0].noWrap } == [false, true, false])
+        let context = RenderContext(document: reopened, scheme: .light, images: ImageStore())
+        let heights = TableRenderer.rowImages(table, context: context).map { $0.image.size.height }
+        #expect(heights[0] == heights[1])
+        #expect(heights[2] > heights[0] + 8)
+    }
+
     @Test func patternedShading() throws {
         let document = try DOCXReader.document(fromParts: Fixtures.parts(body: """
             <w:p><w:pPr><w:shd w:val="pct20" w:color="FF0000" w:fill="FFFFFF"/></w:pPr><w:r><w:t>Gray</w:t></w:r></w:p>

@@ -518,6 +518,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           td.style.writingMode = "vertical-rl";
           if (cell.dir === "up") td.style.transform = "rotate(180deg)";
         }
+        if (!cell.dir && (cell.fit || cell.nowrap)) {
+          td.dataset.lineMode = cell.fit ? "fit" : "nowrap";
+          td.style.overflow = "hidden";
+          table.style.width = `${block.w.reduce((sum, width) => sum + width, 0)}pt`;
+        }
         if (cell.pad) td.style.padding = cell.pad.map((n) => `${n}pt`).join(" ");
         if (cell.va) td.style.verticalAlign = cell.va === "center" ? "middle" : cell.va;
         if (cell.bd) {
@@ -665,6 +670,23 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     return reserves;
   }
 
+  fitCells(root) {
+    const paragraphs = [...root.querySelectorAll('td[data-line-mode="fit"] > p, td[data-line-mode="fit"] > .pages__cell-exact > p')];
+    for (const p of paragraphs) {
+      p.style.width = "";
+      p.style.transform = "";
+    }
+    const metrics = paragraphs.map((p) => [p.clientWidth, p.scrollWidth]);
+    paragraphs.forEach((p, i) => {
+      const [width, natural] = metrics[i];
+      if (width > 0 && natural > width) {
+        p.style.width = `${natural}px`;
+        p.style.transformOrigin = "left center";
+        p.style.transform = `scaleX(${width / natural})`;
+      }
+    });
+  }
+
   layoutPages(notePass = 0, reserved = []) {
     const doc = this.doc;
     if (!doc) return;
@@ -700,6 +722,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       }
       if (element.dataset.sb) sectionIndex++;
     }
+    this.fitCells(this.flow);
     const heights = blocks.map((element) => element.offsetHeight);
     const rowHeights = new Map();
     for (const element of blocks) {
@@ -1020,6 +1043,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       return sheet;
     });
     this.sheets.replaceChildren(...sheets);
+    this.fitCells(this.sheets);
     this.loadPictures(this.sheets);
   }
 

@@ -429,6 +429,8 @@ struct WebRenderer {
                 ]
                 let margins = appearance.margins
                 cellOutput["pad"] = [margins.top, margins.right, margins.bottom, margins.left]
+                if cell.fitText { cellOutput["fit"] = true }
+                if cell.noWrap { cellOutput["nowrap"] = true }
                 if cell.textDirection != .horizontal { cellOutput["dir"] = cell.textDirection.rawValue }
                 cellOutput["va"] = appearance.verticalAlignment.rawValue
                 var edges: [String: Any] = [:]
