@@ -700,7 +700,8 @@ struct WebRenderer {
                         return ["token": reference.token, "style": style, "last": reference.last]
                     }
                     var part: [String: Any] = ["t": text, "a": margin.alignment.rawValue, "refs": margin.isEdited ? [] : references]
-                    let blocks = HeaderFooterReader.template(margin, document: document)
+                    let width = (Double(setup.width) - setup.layoutMargins.left - setup.layoutMargins.right) / 20
+                    let blocks = HeaderFooterReader.template(margin, document: document, width: width)
                     let bodyCount = self.references.count
                     pictureSetup = setup
                     marginPath = margin.partPath

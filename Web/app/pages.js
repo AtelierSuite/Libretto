@@ -875,6 +875,32 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     }
   }
 
+  alignMarginTabs(node, style) {
+    const tabs = [...node.querySelectorAll(":scope > .pages__tab")];
+    if (!tabs.length || tabs.length > style.tabs.length) return;
+    const stops = style.tabs.slice(0, tabs.length);
+    if (stops.some((stop) => !["center", "right"].includes(stop.a))) return;
+    const spans = [document.createElement("span")];
+    for (const child of [...node.childNodes]) {
+      if (child === tabs[spans.length - 1]) spans.push(document.createElement("span"));
+      else spans.at(-1).append(child);
+    }
+    node.style.display = "grid";
+    node.style.alignItems = "baseline";
+    node.style.gridTemplateColumns = "100%";
+    spans.forEach((span, i) => {
+      span.style.gridArea = "1 / 1";
+      span.style.justifySelf = "start";
+      if (i) {
+        const stop = stops[i - 1];
+        span.style.position = "relative";
+        span.style.left = `${stop.p - (style.il ?? 0)}pt`;
+        span.style.transform = stop.a === "right" ? "translateX(-100%)" : "translateX(-50%)";
+      }
+    });
+    node.replaceChildren(...spans);
+  }
+
   drawPages(pages, sections, widest, headings = []) {
     const doc = this.doc;
     // A section that starts its numbers over counts from its start on its first page.
@@ -983,13 +1009,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (text.blocks?.length) {
           for (const block of text.blocks) {
             const node = this.block(block);
-            if (block.s?.tabs?.[0]?.a === "right" && block.r?.filter((run) => run.k === "tab").length === 1) {
-              node.style.display = "flex";
-              node.style.alignItems = "baseline";
-              const tab = node.querySelector(".pages__tab");
-              tab.style.flex = "1";
-              tab.textContent = "";
-            }
+            if (block.s?.tabs?.length) this.alignMarginTabs(node, block.s);
             element.append(node);
           }
           const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);

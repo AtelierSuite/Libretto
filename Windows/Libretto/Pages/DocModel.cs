@@ -411,6 +411,7 @@ public abstract class Block
 
 public sealed class ParagraphLook
 {
+    public List<(float Position, string Alignment)> Tabs = new();
     public bool RightToLeft;
     public string Align = "left";
     public double Left, Right, First, Before, After;
@@ -424,6 +425,9 @@ public sealed class ParagraphLook
     public static ParagraphLook Parse(JsonElement e)
     {
         var look = new ParagraphLook { Raw = e.GetRawText() };
+        if (e.TryGetProperty("tabs", out var tabs))
+            foreach (var stop in tabs.EnumerateArray())
+                look.Tabs.Add((stop.GetProperty("p").GetSingle(), stop.GetProperty("a").GetString() ?? "left"));
         look.RightToLeft = e.TryGetProperty("rtl", out var rtl) && rtl.GetBoolean();
         if (e.TryGetProperty("a", out var a)) look.Align = a.GetString() ?? "left";
         look.Left = Number(e, "il");
@@ -759,6 +763,7 @@ public sealed class Section
 /// The document as the engine last drew it, with what has been typed since.
 public sealed class DocModel
 {
+    internal bool IsMargin;
     public List<Block> Blocks = new();
     public List<RunLook> Looks = new();
     public Dictionary<string, string> Notes = new();
@@ -798,7 +803,7 @@ public sealed class DocModel
 
     public DocModel MarginContent(Section.Margin part, double width, double height, Func<string, string> resolve)
     {
-        var model = new DocModel { Looks = Looks, DefaultParagraph = DefaultParagraph, DefaultRun = DefaultRun };
+        var model = new DocModel { IsMargin = true, Looks = Looks, DefaultParagraph = DefaultParagraph, DefaultRun = DefaultRun };
         model.Sections.Add(new Section { Width = width, Height = height, Top = 0, Bottom = 0, Left = 0, Right = 0 });
         if (part.Blocks.ValueKind == JsonValueKind.Array)
             foreach (var block in part.Blocks.EnumerateArray()) model.Blocks.Add(model.ParseBlock(block, model.Blocks, null));

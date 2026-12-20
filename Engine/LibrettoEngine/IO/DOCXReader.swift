@@ -1640,7 +1640,7 @@ public enum PageSetupReader: Sendable {
 }
 
 public enum HeaderFooterReader: Sendable {
-    public static func template(_ text: HeaderFooterText, document: WordDocument) -> [Block] {
+    public static func template(_ text: HeaderFooterText, document: WordDocument, width: Double) -> [Block] {
         var environment = FieldEnvironment()
         environment.marginTemplate = true
         environment.properties = document.fieldProperties
@@ -1648,12 +1648,12 @@ public enum HeaderFooterReader: Sendable {
             text.styleReferences.first { $0.style == style && $0.last == last }?.token
         }
         let input = blocks(of: text, styles: document.styles)
-        return resolved(Fields.update(input, environment: environment), environment: environment)
+        return resolved(Fields.update(input, environment: environment), environment: environment, width: width)
     }
 
     /// The blocks with their simple fields worked out as their other fields are, and nothing
     /// standing in for what is not drawn.
-    static func resolved(_ blocks: [Block], environment: FieldEnvironment) -> [Block] {
+    static func resolved(_ blocks: [Block], environment: FieldEnvironment, width: Double) -> [Block] {
         var sequences: [String: Int] = [:]
         func resolve(_ blocks: [Block]) -> [Block] {
             blocks.map { block in
@@ -1661,6 +1661,17 @@ public enum HeaderFooterReader: Sendable {
                 case .paragraph(var paragraph):
                     for index in paragraph.inlines.indices {
                         switch paragraph.inlines[index].content {
+                        case .runChild(let xml, _) where xml.contains("ptab"):
+                            guard let tab = try? XMLLite.parse(Data(xml.utf8)), tab.name == "ptab",
+                                  let alignment = tab.attribute("alignment").flatMap(TabStop.Alignment.init(rawValue:)) else { continue }
+                            let indented = tab.attribute("relativeTo") == "indent"
+                            let left = indented ? Double(paragraph.properties.indentLeft ?? 0) : 0
+                            let right = width * 20 - (indented ? Double(paragraph.properties.indentRight ?? 0) : 0)
+                            let position = alignment == .center ? (left + right) / 2 : alignment == .right ? right : left
+                            guard let twips = Int(exactly: position.rounded()) else { continue }
+                            let stop = TabStop(position: twips, alignment: alignment, leader: tab.attribute("leader"))
+                            paragraph.properties.tabStops = (paragraph.properties.tabStops ?? []).filter { $0.position != twips } + [stop]
+                            paragraph.inlines[index].content = .tab
                         case .runChild(let xml, "\u{25A2}"?):
                             paragraph.inlines[index].content = .runChild(xml: xml, display: nil)
                         case .paragraphChild(let xml, _):
@@ -1691,7 +1702,6 @@ public enum HeaderFooterReader: Sendable {
         }
         return resolve(blocks)
     }
-
 
     /// A header or footer part's text, with page number fields as placeholders.
     public static func text(from root: XMLElement) -> HeaderFooterText {
@@ -1843,7 +1853,7 @@ public enum HeaderFooterReader: Sendable {
                 }
             case "t":
                 if !state.inCode && !state.skippingResult { output += node.text }
-            case "tab":
+            case "tab", "ptab":
                 if !state.inCode && !state.skippingResult { output += "\t" }
             default:
                 node.children.forEach(visit)

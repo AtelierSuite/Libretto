@@ -10,6 +10,19 @@ struct HeaderFooterContentTests {
         try DOCXReader.document(from: Data(contentsOf: RenderingTests.folder.appending(path: "header.docx")))
     }
 
+    @Test("Positional tabs follow the header width without changing the stored XML")
+    func positionalTabs() throws {
+        let xml = #"<w:ptab xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" w:alignment="center" w:relativeTo="indent"/>"#
+        var paragraph = Paragraph()
+        paragraph.properties.indentLeft = 720
+        paragraph.inlines = [Inline(.runChild(xml: xml, display: nil)), Inline(.text("Heading"))]
+        let result = HeaderFooterReader.resolved([.paragraph(paragraph)], environment: FieldEnvironment(), width: 468)
+        guard case .paragraph(let header)? = result.first else { Issue.record("Missing header"); return }
+        #expect(header.properties.tabStops == [TabStop(position: 5040, alignment: .center)])
+        #expect(header.inlines.first?.content == .tab)
+        #expect(paragraph.inlines.first?.content == .runChild(xml: xml, display: nil))
+    }
+
     @Test("Section page fields count only the pages in their section")
     func sectionPages() throws {
         var layout = WordDocumentHeaderFooter()

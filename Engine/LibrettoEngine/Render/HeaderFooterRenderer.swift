@@ -69,7 +69,7 @@ public final class HeaderFooterRenderer {
         environment.styleReference = { style, _, last in texts.styleText(style, on: page, last: last) }
         let blocks = HeaderFooterReader.resolved(
             Fields.update(HeaderFooterReader.blocks(of: text, styles: context.styles), environment: environment),
-            environment: environment
+            environment: environment, width: Double(shape.contentWidth)
         )
         guard !blocks.isEmpty else { return nil }
         var context = context

@@ -240,6 +240,22 @@ public sealed class ParagraphBox
             if (span.Box != null) layout.SetInlineObject(start, 1, span.Box);
             layout.SetCustomBrush(start, length, index);
         }
+        if (doc.IsMargin && from == 0 && look.Tabs.Count > 0 && !look.RightToLeft)
+        {
+            var tabs = Spans.Where(s => s.Run.Kind == RunKind.Tab).ToList();
+            foreach (var tab in tabs) layout.SetInlineObject(tab.Start, 1, new InlineBox(0, 0));
+            for (int i = 0; i < tabs.Count && i < look.Tabs.Count; i++)
+            {
+                var (position, alignment) = look.Tabs[i];
+                var start = tabs[i].Start;
+                var end = i + 1 < tabs.Count ? tabs[i + 1].Start : text.Length;
+                var x = layout.GetCaretPosition(start, false).X;
+                var extent = Math.Max(0, layout.GetCaretPosition(end - 1, true).X - x);
+                var offset = alignment == "right" ? extent : alignment == "center" ? extent / 2 : 0;
+                var space = Math.Max(0, (position - (float)look.Left) * PX - offset - x - 0.01f);
+                layout.SetInlineObject(start, 1, new InlineBox(space, 0));
+            }
+        }
         return layout;
     }
 
