@@ -236,38 +236,70 @@ public enum MathRenderer: Sendable {
         fileprivate func display(_ element: XMLElement, maxWidth: CGFloat) -> Box {
             var lines: [Box] = []
             for equation in element.children(named: "oMath") {
-                let whole = row(equation)
-                if whole.width <= maxWidth && !equation.children.contains(where: { $0.firstDescendant(atPath: "rPr/brk") != nil }) {
-                    lines.append(whole)
-                    continue
+                func manualBreak(_ node: XMLElement) -> XMLElement? {
+                    node.firstDescendant(atPath: node.name == "box" ? "boxPr/brk" : "rPr/brk")
                 }
+                let manual = equation.children.contains { manualBreak($0) != nil }
+                if !manual {
+                    let whole = row(equation)
+                    if whole.width <= maxWidth {
+                        lines.append(whole)
+                        continue
+                    }
+                }
+                var group: [Box] = []
                 var line: [Box] = [], term: [Box] = []
-                var width: CGFloat = 0
-                func flush(_ forced: Bool = false) {
+                var anchors: [CGFloat] = []
+                var width: CGFloat = 0, indent: CGFloat = 0
+                var operatorInset: CGFloat?
+                func finish() {
+                    guard !line.isEmpty else { return }
+                    group.append(.row(line))
+                    line = []
+                    anchors = []
+                    width = 0
+                }
+                func flush() {
+                    guard !term.isEmpty else { return }
                     let piece = Box.row(term)
-                    if width + piece.width > maxWidth && !line.isEmpty {
-                        lines.append(.row(line))
-                        line = []
-                        width = 0
+                    if width + piece.width > maxWidth { finish() }
+                    if line.isEmpty && indent > 0 {
+                        width = min(max(0, maxWidth - piece.width), max(0, indent - (operatorInset ?? 0)))
+                        line.append(.space(width))
+                        indent = 0
                     }
-                    if !term.isEmpty { line.append(piece); width += piece.width }
+                    if let operatorInset { anchors.append(width + operatorInset) }
+                    line.append(piece)
+                    width += piece.width
                     term = []
-                    if forced && !line.isEmpty {
-                        lines.append(.row(line))
-                        line = []
-                        width = 0
-                    }
+                    operatorInset = nil
                 }
                 var unary = true
                 for child in equation.children where !child.name.hasSuffix("Pr") {
-                    guard child.name == "r" else { term.append(box(child)); unary = false; continue }
-                    if child.firstDescendant(atPath: "rPr/brk") != nil { flush(true) }
+                    if let brk = manualBreak(child) {
+                        flush()
+                        if let index = brk.attribute("alnAt").flatMap(Int.init), index > 0, index <= anchors.count {
+                            indent = anchors[index - 1]
+                        } else { indent = 0 }
+                        finish()
+                    }
+                    guard child.name == "r" else {
+                        if let op = child.firstDescendant(atPath: "boxPr/opEmu"),
+                           MathRenderer.isOn(op.attribute("val"), default: true) {
+                            flush()
+                            operatorInset = 0
+                        }
+                        term.append(box(child))
+                        unary = false
+                        continue
+                    }
                     var part = ""
                     var startsUnary = unary
                     for character in Self.runText(child) {
-                        if Self.operators.contains(character) && !unary {
+                        if Self.operators.contains(character) && (!unary || !Self.signs.contains(character)) {
                             if !part.isEmpty { term.append(run(child, text: part, unary: startsUnary)) }
                             flush()
+                            operatorInset = size * 0.22
                             part = ""
                             startsUnary = false
                         }
@@ -276,7 +308,12 @@ public enum MathRenderer: Sendable {
                     }
                     if !part.isEmpty { term.append(run(child, text: part, unary: startsUnary)) }
                 }
-                flush(true)
+                flush()
+                finish()
+                if manual {
+                    let widest = group.map(\.width).max() ?? 0
+                    lines += group.map { .row([$0, .space(widest - $0.width)]) }
+                } else { lines += group }
             }
             return stack(lines, centered: true)
         }

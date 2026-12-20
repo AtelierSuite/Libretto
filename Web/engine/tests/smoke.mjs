@@ -381,7 +381,18 @@ test("distinguishes inline and display sums and retains manual break properties"
   const { blocks } = render();
   assert.equal(blocks[0].r[1].math.k, "oMath");
   assert.equal(blocks[1].r[0].math.k, "oMathPara");
-  assert.deepEqual(blocks[3].r[0].math.c[0].c[1].p, { brk: "1", alnAt: "1" });
+  const breaks = blocks => blocks.slice(3).map(b => b.r[0].math.c[0].c[1].p);
+  const expected = [
+    { brk: "1", alnAt: "1" }, { brk: "1", alnAt: "3" }, { brk: "1" },
+    { brk: "1", alnAt: "99" }, { opEmu: "1", brk: "1", alnAt: "2" },
+  ];
+  assert.deepEqual(breaks(blocks), expected);
+  blocks[0].r[0].t = "After";
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const saved = render().blocks;
+  assert.equal(saved[0].r[0].t, "After");
+  assert.deepEqual(breaks(saved), expected);
 });
 
 test("keeps Word drawing effects, group frames and linked text areas through editing", () => {

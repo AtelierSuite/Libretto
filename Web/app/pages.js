@@ -20,7 +20,7 @@
 
 import { chartImage } from "./chart.js";
 import { drawObject } from "./drawing.js";
-import { drawEquation, loadMathFont } from "./equation.js";
+import { alignEquations, drawEquation, loadMathFont } from "./equation.js";
 
 const PT = 96 / 72;
 const PAGE_GAP = 24;
@@ -943,6 +943,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     }
     this.fitLabels(this.flow);
     this.fitCells(this.flow);
+    alignEquations(this.flow, this.zoom);
     const heightOf = element => element.getBoundingClientRect().height / this.zoom;
     const heights = blocks.map(heightOf);
     const rowHeights = new Map();

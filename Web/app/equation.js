@@ -19,7 +19,7 @@ function math(tag, children, attrs = {}) {
 const enabled = value => value != null && !["0", "false", "off"].includes(value);
 const row = (...children) => math("mrow", children);
 const op = (text, attrs) => math("mo", [text], attrs);
-const operators = /^[+=−\-±∓×÷·⋅∗≠≈≤≥<>∈∉∪∩→↔≡∝]$/u;
+const operators = /^[+=−\-±∓×÷·⋅∗≠≈≤≥<>∈∉∪∩→←↔⇒⇔⊂⊃≡∝]$/u;
 const accents = new Map([
   ["^", "\u0302"], ["~", "\u0303"], ["\u0307", "˙"], ["\u0308", "¨"], ["\u0301", "´"],
   ["\u0300", "`"], ["\u20d7", "→"], ["\u030c", "ˇ"], ["\u0306", "˘"], ["\u0304", "\u0305"], ["¯", "\u0305"],
@@ -138,36 +138,76 @@ function expression(node, display, normal = false) {
 }
 
 function displayLine(equation) {
-  const line = document.createElement("span");
-  let parts = [];
+  const group = document.createElement("span");
+  let line = document.createElement("span");
+  group.append(line);
+  let parts = [], operator = false;
   function flush() {
-    if (parts.length) line.append(math("math", parts, { displaystyle: true }));
+    if (parts.length) {
+      const term = math("math", parts, { displaystyle: true });
+      if (operator) term.setAttribute("data-operator", "");
+      line.append(term);
+    }
     parts = [];
+    operator = false;
+  }
+  function startOperator() {
+    flush();
+    if (line.childElementCount) line.append(document.createElement("wbr"));
+    operator = true;
   }
   let unary = true;
   for (const node of equation.c ?? []) {
     if (enabled(node.p?.brk)) {
       flush();
-      line.append(document.createElement("br"));
-      unary = true;
+      if (line.childElementCount) {
+        line = document.createElement("span");
+        line.dataset.alignAt = node.p.alnAt ?? "0";
+        group.append(line);
+      }
     }
     if (node.k !== "r") {
+      if (enabled(node.p?.opEmu)) startOperator();
       parts.push(expression(node, true));
       unary = false;
       continue;
     }
     const text = (node.c ?? []).map(t => t.t ?? "").join("");
     for (const item of textRun(text, node.p ?? {})) {
-      if (operators.test(item.textContent) && !unary) {
-        flush();
-        line.append(document.createElement("wbr"));
-      }
-      if (item.localName !== "mspace") unary = operators.test(item.textContent) || /^[([{]$/.test(item.textContent);
+      const op = operators.test(item.textContent);
+      if (op && (!unary || !/^[+−±∓]$/.test(item.textContent))) startOperator();
+      if (item.localName !== "mspace") unary = op || /^[([{⟨,;]$/.test(item.textContent);
       parts.push(item);
     }
   }
   flush();
-  return line;
+  if (group.childElementCount > 1) group.className = "pages__manual-equation";
+  return group;
+}
+
+export function alignEquations(flow, zoom) {
+  for (const group of flow.querySelectorAll(".pages__manual-equation")) {
+    const available = group.parentElement.getBoundingClientRect().width / zoom;
+    for (const line of group.children) line.style.paddingLeft = "";
+    for (const line of group.children) {
+      const previous = line.previousElementSibling;
+      const index = Number(line.dataset.alignAt);
+      if (!previous || !Number.isInteger(index) || index < 1 || !line.firstElementChild) continue;
+      const last = previous.lastElementChild.getBoundingClientRect();
+      const middle = (last.top + last.bottom) / 2;
+      const operators = [...previous.querySelectorAll("[data-operator]")].filter(term => {
+        const bounds = term.getBoundingClientRect();
+        return bounds.top <= middle && middle <= bounds.bottom;
+      });
+      const target = operators[index - 1];
+      if (!target) continue;
+      const start = line.firstElementChild.getBoundingClientRect();
+      const symbolLeft = term => (term.querySelector("mo") ?? term).getBoundingClientRect().left;
+      const offset = (symbolLeft(target) - symbolLeft(line.firstElementChild)) / zoom;
+      const room = available - start.width / zoom - parseFloat(getComputedStyle(group).fontSize) * 0.16;
+      line.style.paddingLeft = Math.max(0, Math.min(room, offset)) + "px";
+    }
+  }
 }
 
 export function drawEquation(element, run) {
@@ -178,7 +218,11 @@ export function drawEquation(element, run) {
     const align = run.math.p?.jc;
     element.style.textAlign = align === "left" || align === "right" ? align : "center";
     for (const equation of run.math.c ?? []) {
-      if (equation.k === "oMath") element.append(displayLine(equation));
+      if (equation.k !== "oMath") continue;
+      const group = displayLine(equation);
+      if (align === "left") group.style.marginLeft = "0";
+      if (align === "right") group.style.marginRight = "0";
+      element.append(group);
     }
   } else element.append(math("math", [expression(run.math, false)]));
   if (!element.childElementCount) element.textContent = run.t ?? "";

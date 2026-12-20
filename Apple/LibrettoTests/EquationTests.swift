@@ -294,6 +294,29 @@ struct EquationTests {
 }
 
 extension EquationTests {
+    @Test func numberedBreakAlignment() throws {
+        func equation(_ index: String) -> String {
+            let at = index.isEmpty ? "" : " m:alnAt=\"\(index)\""
+            return """
+            <m:oMathPara \(Self.m)><m:oMath>\(r("a=b+c+d"))<m:r><m:rPr><m:brk\(at)/></m:rPr>
+            <m:t>+e</m:t></m:r></m:oMath></m:oMathPara>
+            """
+        }
+        let left = try inkEnds(equation(""))
+        let first = try inkEnds(equation("1"))
+        let third = try inkEnds(equation("3"))
+        #expect(first.bottom.lowerBound > left.bottom.lowerBound + 10)
+        #expect(third.bottom.lowerBound > first.bottom.lowerBound + 40)
+        #expect(try inkEnds(equation("99")).bottom == left.bottom)
+        let narrow = try #require(MathRenderer.box(forXML: equation("3"), fontSize: Self.size, color: .black, maxWidth: 95))
+        #expect(narrow.width <= 95)
+        let emulator = try inkEnds("""
+        <m:oMathPara \(Self.m)><m:oMath>\(r("a=b+c"))<m:box><m:boxPr><m:opEmu/><m:brk m:alnAt="2"/></m:boxPr>
+        <m:e>\(r("=="))</m:e></m:box>\(r("d"))</m:oMath></m:oMathPara>
+        """)
+        #expect(emulator.bottom.lowerBound > first.bottom.lowerBound + 20)
+    }
+
     @Test("Display equations wrap at operators and explicit breaks")
     func displayBreaks() throws {
         let xml = "<m:oMathPara \(Self.m)><m:oMath>\(r("ab+cd+ef+gh+ij"))</m:oMath></m:oMathPara>"

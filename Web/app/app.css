@@ -359,6 +359,17 @@ body {
   text-indent: 0;
 }
 
+.pages__display-equation > .pages__manual-equation {
+  width: fit-content;
+  max-width: 100%;
+  text-align: left;
+  margin-inline: auto;
+}
+
+.pages__manual-equation > span {
+  display: block;
+}
+
 .pages__display-equation math {
   math-style: normal;
   margin-inline: 0.08em;

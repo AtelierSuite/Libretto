@@ -77,29 +77,50 @@ sealed class EquationBox
             var lines = new List<EquationBox>();
             foreach (var equation in Children(root))
             {
+                int first = lines.Count;
                 var line = new EquationBox();
                 var term = new EquationBox();
-                void Flush(bool force)
+                var anchors = new List<float>();
+                float indent = 0;
+                bool startsOperator = false, manual = false;
+                void Finish()
                 {
-                    if (line.Width + term.Width > width && line.Width > 0)
+                    if (line.Width > 0) lines.Add(line);
+                    anchors.Clear();
+                    line = new();
+                }
+                void Flush()
+                {
+                    if (term.Width == 0 && term.Height == 0) return;
+                    if (line.Width + term.Width > width && line.Width > 0) Finish();
+                    if (line.Width == 0 && indent > 0)
                     {
-                        lines.Add(line);
-                        line = new();
+                        line.Width = Math.Min(indent, Math.Max(0, width - term.Width));
+                        indent = 0;
                     }
+                    if (startsOperator) anchors.Add(line.Width);
                     line.Place(term, line.Width, 0);
                     term = new();
-                    if (force && line.Width > 0)
-                    {
-                        lines.Add(line);
-                        line = new();
-                    }
+                    startsOperator = false;
                 }
                 bool unary = true;
                 foreach (var node in Children(equation))
                 {
-                    if (On(node, "brk")) Flush(true);
+                    if (On(node, "brk"))
+                    {
+                        manual = true;
+                        Flush();
+                        indent = int.TryParse(Property(node, "alnAt"), out var index) && index > 0 && index <= anchors.Count
+                            ? anchors[index - 1] : 0;
+                        Finish();
+                    }
                     if (Kind(node) != "r")
                     {
+                        if (On(node, "opEmu"))
+                        {
+                            Flush();
+                            startsOperator = true;
+                        }
                         term.Place(Build(node, size), term.Width, 0);
                         unary = false;
                         continue;
@@ -108,18 +129,25 @@ sealed class EquationBox
                     int start = 0;
                     for (int i = 0; i < text.Length; i++)
                     {
-                        bool op = "+-=−±∓×÷·≠≈≤≥<>∈∉∪∩→↔≡∝".Contains(text[i]);
-                        if (op && !unary)
+                        bool op = "+-=−±∓×÷·≠≈≤≥<>∈∉∪∩→←↔⇒⇔⊂⊃≡∝".Contains(text[i]);
+                        if (op && (!unary || !"+−-±∓".Contains(text[i])))
                         {
                             term.Place(Run(node, text[start..i], size), term.Width, 0);
-                            Flush(false);
+                            Flush();
+                            startsOperator = true;
                             start = i;
                         }
                         if (!char.IsWhiteSpace(text[i])) unary = op || "([{".Contains(text[i]);
                     }
                     term.Place(Run(node, text[start..], size), term.Width, 0);
                 }
-                Flush(true);
+                Flush();
+                Finish();
+                if (manual && first < lines.Count)
+                {
+                    float widest = Math.Min(width, lines.Skip(first).Max(l => l.Width));
+                    for (int i = first; i < lines.Count; i++) lines[i].Width = Math.Max(lines[i].Width, widest);
+                }
             }
             var stack = new EquationBox { Width = width };
             foreach (var line in lines)
