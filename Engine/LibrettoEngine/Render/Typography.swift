@@ -122,10 +122,11 @@ public final class ImageStore: @unchecked Sendable {
            vector.size.width > 0, vector.size.height > 0, picture.crop.isEmpty || vector.cgImage != nil {
             picture.relationshipID = id
         }
-        guard picture.colorMatrix != nil || picture.rotation.truncatingRemainder(dividingBy: 360) != 0 || picture.flipsHorizontally || picture.flipsVertically else {
+        let decorated = picture.pictureStyle != nil || picture.softEdge > 0
+        guard decorated || picture.colorMatrix != nil || picture.rotation.truncatingRemainder(dividingBy: 360) != 0 || picture.flipsHorizontally || picture.flipsVertically else {
             return croppedImage(for: picture, in: package)
         }
-        let key = "\(package.documentPath)|\(picture.relationshipID)#\(picture.crop)#\(picture.colorMatrix ?? [])#\(picture.width)x\(picture.height)#\(picture.rotation),\(picture.flipsHorizontally),\(picture.flipsVertically)"
+        let key = "\(package.documentPath)|\(picture.relationshipID)#\(picture.pictureStyle.hashValue)#\(picture.softEdge)#\(picture.crop)#\(picture.colorMatrix ?? [])#\(picture.width)x\(picture.height)#\(picture.rotation),\(picture.flipsHorizontally),\(picture.flipsVertically)"
         lock.lock()
         if let cached = images[key] {
             lock.unlock()
@@ -136,7 +137,7 @@ public final class ImageStore: @unchecked Sendable {
         if let matrix = picture.colorMatrix, let adjusted = Self.adjusted(source, matrix: matrix) {
             source = adjusted
         }
-        if picture.rotation == 0 && !picture.flipsHorizontally && !picture.flipsVertically {
+        if !decorated && picture.rotation == 0 && !picture.flipsHorizontally && !picture.flipsVertically {
             lock.lock()
             images[key] = source
             lock.unlock()
@@ -147,8 +148,22 @@ public final class ImageStore: @unchecked Sendable {
         // Turned about its centre, and made smaller if need be so all of it stays inside its frame.
         let turned = CGRect(origin: .zero, size: size).applying(CGAffineTransform(rotationAngle: angle)).size
         let fit = min(1, size.width / max(turned.width, 1), size.height / max(turned.height, 1))
-        let result = PlatformImage.drawn(size: size) { context in
-            context.translateBy(x: size.width / 2, y: size.height / 2)
+        let past = ObjectRenderer.pictureOverhang(picture)
+        let canvas = past.around(CGRect(origin: .zero, size: size)).size
+        guard canvas.width.isFinite, canvas.height.isFinite, canvas.width > 0, canvas.height > 0 else { return source }
+        let scale = min(1, 2048 / max(canvas.width, canvas.height))
+        let target = CGSize(width: max(1, canvas.width * scale), height: max(1, canvas.height * scale))
+        let result = PlatformImage.drawn(size: target) { context in
+            context.scaleBy(x: scale, y: scale)
+            if let style = picture.pictureStyle, let shadow = style.shadow {
+                let offset = ObjectRenderer.shadowOffset(shadow, of: style)
+                let (base, scale) = ObjectRenderer.baseSpace(offset, ctm: context.ctm)
+                let ink = ObjectRenderer.color(shadow.colorHex).withAlphaComponent(shadow.alpha)
+                context.setShadow(offset: base, blur: shadow.blur * scale, color: ink.cgColor)
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
+            }
+            context.saveGState()
+            context.translateBy(x: past.left + size.width / 2, y: past.top + size.height / 2)
             context.rotate(by: angle)
             context.scaleBy(x: (picture.flipsHorizontally ? -1 : 1) * fit, y: (picture.flipsVertically ? -1 : 1) * fit)
             let frame = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
@@ -157,11 +172,36 @@ public final class ImageStore: @unchecked Sendable {
             #else
             source.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             #endif
+            if let style = picture.pictureStyle, let hex = style.lineHex {
+                let width = min(style.lineWidth, min(frame.width, frame.height) / 2)
+                context.setLineWidth(width)
+                context.setStrokeColor(ObjectRenderer.color(hex).withAlphaComponent(style.lineAlpha).cgColor)
+                if let dashes = style.lineDashes { context.setLineDash(phase: 0, lengths: dashes.map { $0 * width }) }
+                context.stroke(frame.insetBy(dx: width / 2, dy: width / 2))
+            }
+            if picture.softEdge > 0 {
+                Self.soften(frame, radius: picture.softEdge, in: context)
+            }
+            context.restoreGState()
+            if picture.pictureStyle?.shadow != nil { context.endTransparencyLayer() }
         }
         lock.lock()
         images[key] = result
         lock.unlock()
         return result
+    }
+
+    private static func soften(_ frame: CGRect, radius: CGFloat, in context: CGContext) {
+        let colors = [PlatformColor.clear.cgColor, PlatformColor.black.cgColor] as CFArray
+        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) else { return }
+        context.setBlendMode(.destinationIn)
+        for _ in 0..<2 {
+            context.drawLinearGradient(gradient, start: CGPoint(x: frame.minX, y: 0),
+                                       end: CGPoint(x: frame.minX + radius, y: 0), options: [])
+            context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: frame.minY),
+                                       end: CGPoint(x: 0, y: frame.minY + radius), options: [])
+            context.rotate(by: .pi)
+        }
     }
 
     private static let filterContext = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])

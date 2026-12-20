@@ -453,6 +453,42 @@ struct PictureTests {
 }
 
 extension PictureTests {
+    @Test func pictureEdges() throws {
+        let (controller, latest) = makeController()
+        controller.textView.selectedRange = NSRange(location: 0, length: 0)
+        controller.insertImage(png(width: 160, height: 80))
+        var parts = try Fixtures.written(try #require(latest()))
+        let effects = """
+            <a:ln w="38100"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:ln>
+            <a:effectLst><a:outerShdw blurRad="25400" dist="127000" dir="0"><a:srgbClr val="0000FF"/></a:outerShdw>
+            <a:softEdge rad="25400"/></a:effectLst>
+            """
+        let xml = Fixtures.text(parts, "word/document.xml")
+        parts["word/document.xml"] = Data(xml.replacingOccurrences(of: "</pic:spPr>", with: effects + "</pic:spPr>").utf8)
+        let document = try DOCXReader.document(fromParts: parts)
+        guard case .image(let picture)? = document.allParagraphs.first?.inlines.first?.content else {
+            Issue.record("Expected a picture")
+            return
+        }
+        #expect(picture.softEdge == 2)
+        #expect(picture.pictureStyle?.lineWidth == 3)
+        let image = try #require(ImageStore().image(for: picture, in: document.package))
+        #expect(abs(image.size.width - picture.width - 12) < 0.5)
+        let cg = try #require(image.cgImage)
+        let width = cg.width
+        var row = [UInt8](repeating: 0, count: 4 * width)
+        try row.withUnsafeMutableBytes { bytes in
+            let context = try #require(CGContext(data: bytes.baseAddress, width: width, height: 1, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(cg, in: CGRect(x: 0, y: -cg.height / 2, width: width, height: cg.height))
+        }
+        #expect(row[3] < 140)
+        let line = 4 * Int(2 * image.scale)
+        #expect(row[line + 1] > 200 && row[line] < 10)
+        let shadow = 4 * Int((picture.width + 5) * image.scale)
+        #expect(row[shadow + 2] > 200 && row[shadow] < 10)
+    }
+
     @Test func pictureAdjustments() throws {
         let (controller, latest) = makeController()
         controller.textView.selectedRange = NSRange(location: 0, length: 0)

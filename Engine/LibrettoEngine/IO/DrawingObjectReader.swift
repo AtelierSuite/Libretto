@@ -261,7 +261,7 @@ public enum DrawingObjectReader: Sendable {
     }
 
     /// Fill and line, from the shape's own properties, else its style's theme references.
-    private static func read(properties: XMLElement?, style: XMLElement?, into shape: inout ShapeSpec) {
+    static func read(properties: XMLElement?, style: XMLElement?, into shape: inout ShapeSpec) {
         shape.geometry = properties?.firstChild(named: "prstGeom")?.attribute("prst") ?? "rect"
         if let transform = properties?.firstChild(named: "xfrm") {
             shape.rotation = (Double(transform.attribute("rot") ?? "") ?? 0) / 60_000

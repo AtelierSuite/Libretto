@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Effects;
+using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Windows.Foundation;
 using Windows.UI;
@@ -694,6 +695,26 @@ sealed class TextPainter : ICanvasTextRenderer
             Math.Max(0, size.Width - span.PastLeft - span.PastRight), Math.Max(0, size.Height - span.PastTop - span.PastBottom)));
     }
 
+    static CanvasCommandList? EdgeMask(CanvasDrawingSession session, Rect rect, float radius, bool horizontal)
+    {
+        if (radius <= 0 || rect.Width <= 0 || rect.Height <= 0) return null;
+        var mask = new CanvasCommandList(session);
+        using var drawing = mask.CreateDrawingSession();
+        var fade = Math.Min(0.5f, radius / (float)(horizontal ? rect.Width : rect.Height));
+        var solid = Color.FromArgb(255, 255, 255, 255);
+        CanvasGradientStop[] stops = [
+            new() { Position = 0, Color = default }, new() { Position = fade, Color = solid },
+            new() { Position = 1 - fade, Color = solid }, new() { Position = 1, Color = default },
+        ];
+        using var brush = new CanvasLinearGradientBrush(drawing, stops)
+        {
+            StartPoint = new Vector2((float)rect.Left, (float)rect.Top),
+            EndPoint = new Vector2((float)(horizontal ? rect.Right : rect.Left), (float)(horizontal ? rect.Top : rect.Bottom)),
+        };
+        drawing.FillRectangle(rect, brush);
+        return mask;
+    }
+
     /// A picture, or the shapes it stands for, in a frame.
     public void DrawPicture(CanvasDrawingSession session, Picture picture, Rect rect)
     {
@@ -742,7 +763,7 @@ sealed class TextPainter : ICanvasTextRenderer
                 session.Transform = Matrix3x2.CreateScale(picture.FlipH ? -fit : fit, picture.FlipV ? -fit : fit, center)
                     * Matrix3x2.CreateRotation(angle, center) * original;
             }
-            try
+            void Paint(CanvasDrawingSession drawing)
             {
                 if (picture.ColorMatrix is { Length: 20 } m)
                 {
@@ -758,9 +779,43 @@ sealed class TextPainter : ICanvasTextRenderer
                             M51 = m[4], M52 = m[9], M53 = m[14], M54 = m[19],
                         },
                     };
-                    session.DrawImage(adjusted, rect, source, 1, CanvasImageInterpolation.HighQualityCubic);
+                    drawing.DrawImage(adjusted, rect, source, 1, CanvasImageInterpolation.HighQualityCubic);
                 }
-                else session.DrawImage(bitmap, rect, source, 1, CanvasImageInterpolation.HighQualityCubic);
+                else drawing.DrawImage(bitmap, rect, source, 1, CanvasImageInterpolation.HighQualityCubic);
+                if (picture.FrameStyle is { Line: Color line } frame)
+                {
+                    float width = (float)Math.Min(frame.LineWidth * ParagraphBox.PX, Math.Min(rect.Width, rect.Height) / 2);
+                    using var style = new CanvasStrokeStyle();
+                    if (frame.Dashes is { Length: > 0 } dashes) style.CustomDashStyle = dashes.Select(d => (float)d).ToArray();
+                    drawing.DrawRectangle(new Rect(rect.X + width / 2, rect.Y + width / 2,
+                        rect.Width - width, rect.Height - width), line, width, style);
+                }
+            }
+            try
+            {
+                if (picture.SoftEdge <= 0 && picture.FrameStyle?.HasShadow != true) Paint(session);
+                else
+                {
+                    using var layer = new CanvasCommandList(session);
+                    using (var drawing = layer.CreateDrawingSession()) Paint(drawing);
+                    using var horizontal = EdgeMask(session, rect, picture.SoftEdge * ParagraphBox.PX, true);
+                    using var vertical = EdgeMask(session, rect, picture.SoftEdge * ParagraphBox.PX, false);
+                    using var first = horizontal == null ? null : new AlphaMaskEffect { Source = layer, AlphaMask = horizontal };
+                    using var second = vertical == null ? null : new AlphaMaskEffect { Source = first, AlphaMask = vertical };
+                    ICanvasImage content = second is null ? layer : second;
+                    if (picture.FrameStyle is { HasShadow: true } frame)
+                    {
+                        using var shadow = new ShadowEffect { Source = content, ShadowColor = frame.ShadowColor,
+                            BlurAmount = (float)Math.Min(250, frame.ShadowBlur * ParagraphBox.PX / 2) };
+                        var offset = new Vector2((float)frame.ShadowX * ParagraphBox.PX, (float)frame.ShadowY * ParagraphBox.PX);
+                        if (frame.ShadowTurns) offset = Vector2.TransformNormal(offset, Matrix3x2.CreateRotation(picture.Rotation * MathF.PI / 180));
+                        var transform = session.Transform;
+                        session.Transform = transform * Matrix3x2.CreateTranslation(Vector2.TransformNormal(offset, original));
+                        session.DrawImage(shadow);
+                        session.Transform = transform;
+                    }
+                    session.DrawImage(content);
+                }
             }
             finally { session.Transform = original; }
         }

@@ -595,6 +595,17 @@ private final class ReadContext {
         )
         image.svgRelationshipID = vector
         image.colorMatrix = DrawingReader.pictureMatrix(blip)
+        if let pic = firstDescendant(named: "pic", in: container), let properties = pic.firstChild(named: "spPr") {
+            var style = ShapeSpec(fillHex: nil, lineHex: nil)
+            DrawingObjectReader.read(properties: properties, style: pic.firstChild(named: "style"), into: &style)
+            if !style.lineWidth.isFinite || style.lineWidth <= 0 { style.lineHex = nil }
+            if let shadow = style.shadow, !shadow.blur.isFinite || !shadow.distance.isFinite || !shadow.direction.isFinite
+                || !(0...512).contains(shadow.blur) || abs(shadow.distance) > 2048 { style.shadow = nil }
+            if style.lineHex != nil || style.shadow != nil { image.pictureStyle = style }
+            if let radius = properties.firstDescendant(atPath: "effectLst/softEdge")?.attribute("rad").flatMap(UInt32.init) {
+                image.softEdge = min(Double(radius) / 12_700, min(image.width, image.height) / 2)
+            }
+        }
         if let source = firstDescendant(named: "srcRect", in: container) {
             func fraction(_ name: String) -> Double { (Double(source.attribute(name) ?? "") ?? 0) / 100_000 }
             image.crop = ImageCrop(left: fraction("l"), top: fraction("t"), right: fraction("r"), bottom: fraction("b"))

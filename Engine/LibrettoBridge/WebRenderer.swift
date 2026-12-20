@@ -265,6 +265,8 @@ struct WebRenderer {
             pictures.insert(image.relationshipID)
             output["id"] = image.relationshipID
             output["matrix"] = image.colorMatrix
+            if let style = image.pictureStyle { output["frameStyle"] = Self.describe(style) }
+            if image.softEdge > 0 { output["softEdge"] = image.softEdge }
             if let vector = image.svgRelationshipID {
                 pictures.insert(vector)
                 output["svg"] = vector

@@ -442,7 +442,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// How far a floating object at `scale` is drawn past its frame, and how far text keeps clear past it.
     private static func overhangs(_ picture: InlineImage, scale: CGFloat)
         -> (drawn: ObjectRenderer.Overhang, kept: ObjectRenderer.Overhang) {
-        guard let object = picture.object else { return (.zero, .zero) }
+        guard let object = picture.object else { return (ObjectRenderer.pictureOverhang(picture).scaled(by: scale), .zero) }
         let size = CGSize(width: picture.width, height: picture.height)
         return (
             ObjectRenderer.overhang(for: object, size: size).scaled(by: scale),

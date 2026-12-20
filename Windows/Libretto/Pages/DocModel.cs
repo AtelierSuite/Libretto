@@ -72,6 +72,8 @@ public sealed class Picture
 {
     public string? SvgId;
     public float[]? ColorMatrix;
+    public Shape? FrameStyle;
+    public float SoftEdge;
     public uint StackingOrder;
     public bool AllowsOverlap = true;
     public string? Id;
@@ -102,6 +104,8 @@ public sealed class Picture
         var picture = new Picture
         {
             Width = r.GetProperty("w").GetDouble(), Height = r.GetProperty("h").GetDouble(),
+            FrameStyle = r.TryGetProperty("frameStyle", out var style) ? Shape.Parse(style) : null,
+            SoftEdge = r.TryGetProperty("softEdge", out var softEdge) ? softEdge.GetSingle() : 0,
             ColorMatrix = r.TryGetProperty("matrix", out var matrix) ? matrix.EnumerateArray().Select(v => v.GetSingle()).ToArray() : null,
             SvgId = r.TryGetProperty("svg", out var svg) ? svg.GetString() : null,
             Id = r.TryGetProperty("id", out var id) ? id.GetString() : null,

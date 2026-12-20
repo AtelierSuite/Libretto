@@ -340,7 +340,7 @@ body {
 .pages__picture {
   vertical-align: baseline;
   max-width: 100%;
-  object-fit: contain;
+  object-fit: fill;
 }
 
 .pages__picture--left {

@@ -603,6 +603,10 @@ test("retains both Word picture sources and skips unreadable SVG extensions", ()
   assert.deepEqual(gray.matrix.slice(0, 5), [0.1063, 0.3576, 0.0361, 0, 0.35]);
   assert.equal(gray.matrix[18], 0.5);
   assert.deepEqual(red.matrix.slice(0, 5), [0, 0, 0, 0, 1]);
+  assert.equal(red.softEdge, 2);
+  assert.equal(red.frameStyle.line, "00FF00");
+  assert.equal(red.frameStyle.lw, 3);
+  assert.deepEqual(red.frameStyle.shadow, { b: 2, x: 10, y: 0, c: "0000FF", a: 1, t: false });
   assert.equal(call("media", { id: first.svg }).result.mime, "image/svg+xml");
   assert.equal(call("media", { id: first.id }).result.mime, "image/png");
 });

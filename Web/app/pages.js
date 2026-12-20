@@ -351,6 +351,9 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       turns.push(`rotate(${run.rot}deg) scale(${fit})`);
     }
     if (run.fh || run.fv) turns.push(`scale(${run.fh ? -1 : 1}, ${run.fv ? -1 : 1})`);
+    const frame = run.frameStyle;
+    const decorated = frame || run.softEdge;
+    const orientation = decorated ? turns.splice(0).join(" ") : "";
     if (run.crop) {
       const [left, top, right, bottom] = run.crop;
       const width = 1 - left - right;
@@ -366,7 +369,48 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     }
     const url = this.pictures.get(run.svg ?? run.id);
     if (url) image.src = url;
-    return image;
+    if (!decorated) return image;
+    const wrapper = document.createElement("span");
+    wrapper.className = image.className;
+    wrapper.contentEditable = "false";
+    wrapper.style.display = "inline-block";
+    wrapper.style.width = image.style.width;
+    wrapper.style.height = image.style.height;
+    wrapper.style.position = "relative";
+    if (run.order !== undefined) {
+      wrapper.dataset.pictureOrder = String(run.order);
+      delete image.dataset.pictureOrder;
+    }
+    image.className = "pages__picture";
+    image.style.width = "100%";
+    image.style.height = "100%";
+    image.style.display = "block";
+    const layer = document.createElement("span");
+    layer.style.cssText = "position:absolute;inset:0;overflow:hidden";
+    layer.style.transform = orientation;
+    layer.append(image);
+    const color = (hex, alpha = 1) => "#" + hex + Math.round(255 * alpha).toString(16).padStart(2, "0");
+    if (frame?.line) {
+      const border = document.createElement("span");
+      border.style.cssText = "position:absolute;inset:0;pointer-events:none";
+      border.style.border = `${frame.lw}pt ${frame.dash ? "dashed" : "solid"} ${color(frame.line, frame.la)}`;
+      layer.append(border);
+    }
+    if (run.softEdge) {
+      const edge = run.softEdge + "pt";
+      const stops = `transparent, black ${edge}, black calc(100% - ${edge}), transparent`;
+      layer.style.maskImage = `linear-gradient(to right, ${stops}), linear-gradient(to bottom, ${stops})`;
+      layer.style.maskComposite = "intersect";
+    }
+    if (frame?.shadow) {
+      const { x, y, b, c, a, t } = frame.shadow;
+      const angle = t ? (run.rot ?? 0) * Math.PI / 180 : 0;
+      const dx = x * Math.cos(angle) - y * Math.sin(angle);
+      const dy = x * Math.sin(angle) + y * Math.cos(angle);
+      wrapper.style.filter = `drop-shadow(${dx}pt ${dy}pt ${b / 2}pt ${color(c, a)})`;
+    }
+    wrapper.append(layer);
+    return wrapper;
   }
 
   /** Asks the engine for the bytes of pictures not loaded yet, and shows them. */

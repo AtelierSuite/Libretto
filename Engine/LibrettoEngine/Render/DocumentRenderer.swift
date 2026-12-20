@@ -271,7 +271,7 @@ public enum DocumentRenderer: Sendable {
         // Never wider than the text, nor taller than a page, or it could not be laid out at all. An object
         // drawn past its frame, turned or with effects, takes that room in its line too, as in Word.
         let past = image.object.map { ObjectRenderer.overhang(for: $0, size: CGSize(width: image.width, height: image.height)) }
-            ?? .zero
+            ?? ObjectRenderer.pictureOverhang(image)
         let width = image.width + past.left + past.right
         let height = image.height + past.top + past.bottom
         let tallest = maximumHeight ?? context.contentHeight * 0.75

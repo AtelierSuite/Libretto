@@ -65,6 +65,13 @@ public enum ObjectRenderer: Sendable {
         }
     }
 
+    static func pictureOverhang(_ picture: InlineImage) -> Overhang {
+        guard let style = picture.pictureStyle, let shadow = style.shadow else { return .zero }
+        let delta = shadowOffset(shadow, of: style)
+        return Overhang(top: max(0, shadow.blur - delta.height), left: max(0, shadow.blur - delta.width),
+                        bottom: max(0, shadow.blur + delta.height), right: max(0, shadow.blur + delta.width))
+    }
+
     /// How far an object at a size is drawn past its frame: the corners of a turned shape, and
     /// with `effects`, its shadow and glow and the heads on its line's ends. Text keeps clear
     /// of a turned shape's corners, as in Word, but not of its effects.

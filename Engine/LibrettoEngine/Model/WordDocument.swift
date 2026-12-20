@@ -726,6 +726,8 @@ public enum InlineContent: Equatable, Sendable {
 
 /// A picture in the flow of text.
 public struct InlineImage: Equatable, Sendable {
+    public var pictureStyle: ShapeSpec?
+    public var softEdge: Double = 0
     public var svgRelationshipID: String?
     public internal(set) var colorMatrix: [Double]?
     /// The relationship naming the image part.
@@ -792,7 +794,9 @@ public struct InlineImage: Equatable, Sendable {
     /// What is cut off each edge, as a fraction of the picture: left, top, right, bottom.
     public var crop = ImageCrop()
     /// `a:xfrm`'s turn, in degrees clockwise, and whether it is mirrored across or upside down.
-    public var rotation: Double = 0
+    public var rotation: Double = 0 {
+        didSet { pictureStyle?.rotation = rotation }
+    }
     public var flipsHorizontally = false
     public var flipsVertically = false
     public var clickRelationshipID: String?
