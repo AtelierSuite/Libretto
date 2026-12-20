@@ -244,6 +244,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (block.sln) p.dataset.sln = "1";
     if (block.pb) p.dataset.pb = "1";
     if (block.kn) p.dataset.kn = "1";
+    if (block.kl) p.dataset.kl = "1";
+    if (block.wc === false) p.dataset.wc = "0";
     if (block.sb) p.dataset.sb = block.sb;
     const s = block.s ?? {};
     const style = p.style;
@@ -1021,6 +1023,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         element.style.marginLeft = `${parseFloat(element.style.marginLeft) + mirror + columnX()}px`;
         element.style.marginTop = `${top - cursor}px`;
       };
+      let paragraphPage;
       const page = pages.at(-1);
       const left = (widest - setup.width) / 2 + page.left + columnX();
       const availableWidth = setup.columns?.[column]?.w * PT || setup.width - page.left - page.right;
@@ -1174,7 +1177,25 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           }
         }
         const firstBreak = runs.find((run) => run.style?.display === "block" && run.getAttribute(KIND) === "col");
-        if (top + (firstBreak?.offsetTop ?? height) > area.bottom && top > area.top) {
+        const next = blocks[index + 1];
+        if (element.dataset.kn && next?.tagName === "P" && !next.dataset.pb && !element.dataset.sb
+          && !obstacles.length && top > area.top && top + height + heights[index + 1] > area.bottom) {
+          const following = next.dataset.kl ? null : this.paragraphLines(next);
+          const required = height + (following
+            ? following.padding + following.edges[next.dataset.wc === "0" ? 1 : 2] : heights[index + 1]);
+          if (required <= area.bottom - area.top && top + required > area.bottom + 0.5) {
+            advance();
+            measure();
+          }
+        }
+        const overflow = top + height > area.bottom + 0.5;
+        const oversized = height > area.bottom - area.top;
+        const split = overflow && element.tagName === "P" && !firstBreak && !setup.columns?.length
+          && !obstacles.length && (oversized || (!element.dataset.kn && !element.dataset.kl))
+          && (!setup.mirror || setup.left === setup.right);
+        const layout = split ? this.paragraphLines(element) : null;
+        if (top + (firstBreak?.offsetTop ?? height) > area.bottom && top > area.top
+          && !layout?.canStart(area.bottom - top)) {
           advance();
           measure();
         }
@@ -1185,9 +1206,38 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           element.style.paddingLeft = `${even ? outside : inside}pt`;
           element.style.paddingRight = `${even ? inside : outside}pt`;
         }
+        paragraphPage = pages.length - 1;
         const origin = top;
         const initialX = columnX() + pages.at(-1).left;
         let shift = 0;
+        if (layout && top + height > area.bottom + 0.5) {
+          let start = top + layout.padding;
+          let from = 0;
+          const spacers = document.createDocumentFragment();
+          while (from < layout.count) {
+            const room = area.bottom - start;
+            const end = layout.breakAt(from, room);
+            if (end <= from || end === layout.count) break;
+            pages.at(-1).split = true;
+            area = newPage();
+            pages.at(-1).split = true;
+            // Exclude the page gap without splitting text nodes or changing selection offsets.
+            const spacer = document.createElement("span");
+            spacer.className = "pages__spacer pages__placeholder";
+            spacer.contentEditable = "false";
+            spacer.setAttribute("aria-hidden", "true");
+            spacer.style.cssFloat = "left";
+            spacer.style.width = "100%";
+            spacer.style.height = (area.top - start) + "px";
+            const boundary = layout.edges[end] - layout.edges[from];
+            spacer.style.shapeOutside = "inset(" + Math.min(room, boundary + 1) + "px 0 0)";
+            spacers.append(spacer);
+            start = area.top;
+            from = end;
+          }
+          element.prepend(spacers);
+          height = heightOf(element);
+        }
         if (firstBreak) {
           for (const run of runs.slice(leading)) {
             if (run.getAttribute?.(KIND) === "col") {
@@ -1214,11 +1264,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       current.textBottom = Math.max(current.textBottom ?? 0, cursor - current.top);
       setup.lastPage = pages.length - 1;
       element.dataset.sectionIndex = String(Math.min(section, sections.length - 1));
-      element.dataset.pageIndex = String(pages.length - 1);
+      element.dataset.pageIndex = String(paragraphPage ?? pages.length - 1);
       if (element.dataset.h && element.dataset.l) {
-        headings.push({ page: pages.length - 1, level: Number(element.dataset.h), number: element.dataset.l.trim().replace(/[.):]+$/, "") });
+        headings.push({ page: paragraphPage ?? pages.length - 1, level: Number(element.dataset.h), number: element.dataset.l.trim().replace(/[.):]+$/, "") });
       }
-      // A block taller than its page runs on over the gap; the next starts where it ends.
+      // An indivisible oversized block can still extend past the page.
       while (cursor > area.bottom + 0.5) area = newPage();
       // A page break ending a paragraph, or a section that starts a new page, moves what follows on.
       const endsInBreak = runs.at(-1)?.getAttribute?.(KIND) === "page";
@@ -1263,6 +1313,39 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.dispatchEvent(new CustomEvent("pages", { detail: { count: pages.length } }));
   }
 
+  paragraphLines(element) {
+    const style = getComputedStyle(element);
+    const padding = parseFloat(style.paddingTop) + parseFloat(style.borderTopWidth);
+    const origin = element.getBoundingClientRect().top;
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const lines = [];
+    let bottom = -Infinity;
+    for (const rect of range.getClientRects()) {
+      const middle = (rect.top + rect.bottom) / 2;
+      if (!rect.width || !rect.height || middle <= bottom) continue;
+      lines.push((middle - origin) / this.zoom - padding);
+      bottom = rect.bottom;
+    }
+    const count = lines.length;
+    if (count < 2) return null;
+    const edges = [0];
+    for (let i = 1; i < count; i++) edges.push((lines[i - 1] + lines[i]) / 2);
+    edges.push(2 * lines.at(-1) - edges.at(-1));
+    const protect = element.dataset.wc !== "0";
+    const breakAt = (from, room) => {
+      let end = from;
+      while (end < count && edges[end + 1] - edges[from] <= room + 0.5) end++;
+      if (protect && end === count - 1 && end - from >= 3) end--;
+      return end;
+    };
+    const canStart = room => {
+      const end = breakAt(0, room - padding);
+      return end > 0 && end < count && (!protect || (end >= 2 && count - end >= 2));
+    };
+    return { count, padding, edges, breakAt, canStart };
+  }
+
   numberLines(blocks, pages, sections) {
     const origin = this.column.getBoundingClientRect().top;
     const range = document.createRange();
@@ -1272,16 +1355,18 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     for (const block of blocks) {
       const setup = sections[Math.min(section, sections.length - 1)];
       const lines = setup.ln;
-      const index = Number(block.dataset.pageIndex);
+      let index = Number(block.dataset.pageIndex);
       if (!lines) next = undefined;
       else if (next === undefined || (index !== previous && lines.restart === "newPage")) next = lines.start;
       if (lines && block.tagName === "P" && !block.dataset.sln) {
         range.selectNodeContents(block);
+        const firstRun = [...block.childNodes].findIndex(child => !child.classList?.contains("pages__spacer"));
+        if (firstRun > 0) range.setStart(block, firstRun);
         const rects = [...range.getClientRects()].filter((rect) => rect.height > 0 && rect.width > 0);
         if (!rects.length) rects.push(block.getBoundingClientRect());
         let bottom = -Infinity;
         let previousColumn;
-        const page = pages[index];
+        let page = pages[index];
         const left = block.getBoundingClientRect().left;
         const base = parseFloat(block.style.marginLeft) - (this.column.offsetWidth - page.width) / 2 - page.left;
         for (const rect of rects) {
@@ -1289,6 +1374,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           const center = base + ((rect.left + rect.right) / 2 - left) / this.zoom;
           const column = setup.columns?.find(c => center >= c.x * PT && center <= (c.x + c.w) * PT);
           if (middle <= bottom && previousColumn === column) continue;
+          while (index + 1 < pages.length && (middle - origin) / this.zoom >= pages[index + 1].top) {
+            page = pages[++index];
+            if (lines.restart === "newPage") next = lines.start;
+          }
           previousColumn = column;
           bottom = rect.bottom;
           if (next % lines.by === 0) {
@@ -1697,7 +1786,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (found) return found;
     const last = paragraph.lastChild;
     if (last?.nodeType === Node.TEXT_NODE) return { node: last, offset: last.data.length };
-    const placeholderIndex = [...paragraph.childNodes].findIndex((child) => child.classList?.contains("pages__placeholder"));
+    const placeholderIndex = [...paragraph.childNodes].findIndex((child) => child.classList?.contains("pages__placeholder") && !child.classList.contains("pages__spacer"));
     return { node: paragraph, offset: placeholderIndex >= 0 ? placeholderIndex : paragraph.childNodes.length };
   }
 
