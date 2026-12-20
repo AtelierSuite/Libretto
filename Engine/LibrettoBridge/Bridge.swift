@@ -39,7 +39,7 @@ final class Bridge {
     private func perform(_ command: String, _ r: [String: Any], payload: Data?, output: inout Data?) throws -> Any? {
         if let restriction = session.document.protection {
             switch command {
-            case "init", "new", "open", "save", "rename", "info", "environment", "render", "media",
+            case "init", "new", "open", "save", "saved", "rename", "info", "environment", "render", "media",
                  "undo", "redo", "look", "text", "highlight", "symbols", "suggest", "markdownHTML",
                  "edit", "fillForm", "stopProtection": break
             case "comment" where session.document.allowsComments: break
@@ -73,7 +73,7 @@ final class Bridge {
         case "open":
             guard let payload else { throw Failure(message: "No file was given.") }
             let name = r["name"] as? String ?? "Untitled"
-            session = WebSession(file: try WebDocument(data: payload, fileName: name))
+            session = WebSession(file: try WebDocument(data: payload, fileName: name), draft: r["draft"] as? Bool == true)
             return info()
         case "save":
             let format = (r["format"] as? String).flatMap(DocumentFile.Format.init(key:)) ?? session.file.defaultSaveFormat
@@ -81,7 +81,12 @@ final class Bridge {
             copy.document.saveAuthor = r["author"] as? String
             output = try copy.data(as: format)
             if r["keep"] as? Bool != true { session.markSaved() }
-            return ["fileName": session.file.fileName(for: format), "format": format.key, "mime": format.mimeType]
+            return ["fileName": session.file.fileName(for: format), "format": format.key, "mime": format.mimeType,
+                    "revision": session.revision, "version": session.contentVersion]
+        case "saved":
+            guard r["revision"] as? String == session.revision else { return false }
+            session.markSaved()
+            return true
         case "rename":
             if let name = r["name"] as? String { session.file.fileName = name }
             return info()

@@ -317,6 +317,27 @@ test("tracks browser text replacements across a save and rejects them without lo
   assert.deepEqual(texts(), ["A😄B"]);
 });
 
+test("only confirms the revision written to disk and keeps restored drafts edited", () => {
+  const name = "Draft.docx";
+  call("new", { name });
+  const [p] = render().blocks;
+  const edit = t => call("edit", { blocks: [{ k: "p", id: p.id, r: [{ t }] }] });
+  edit("First");
+  const first = call("save", { keep: true });
+  assert.equal(first.state.edited, true);
+  edit("Second");
+  assert.equal(call("saved", { revision: first.result.revision }).result, false);
+  assert.equal(call("info").state.edited, true);
+  const second = call("save", { keep: true });
+  assert.equal(call("saved", { revision: second.result.revision }).state.edited, false);
+  call("open", { name, draft: true }, second.payload);
+  const draft = call("save", { keep: true });
+  call("open", { name, draft: true }, first.payload);
+  assert.equal(call("saved", { revision: draft.result.revision }).result, false);
+  assert.equal(call("render").state.edited, true);
+  assert.deepEqual(texts(), ["First"]);
+});
+
 test("fills an inline child without replacing its parent or locked sibling", () => {
   const name = "NestedInline.docx";
   const { result } = call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

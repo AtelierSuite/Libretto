@@ -34,6 +34,8 @@ final class WebSession {
     private let revisionDate = Reviewer.now
 
     /// Counts edits, so the page knows to draw again and to autosave.
+    private let sessionID = UUID()
+    var revision: String { "\(sessionID.uuidString)/\(contentVersion)" }
     private(set) var contentVersion = 0
     private(set) var savedVersion = 0
 
@@ -41,8 +43,9 @@ final class WebSession {
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
 
-    init(file: WebDocument) {
+    init(file: WebDocument, draft: Bool = false) {
         self.file = file
+        if draft { savedVersion = -1 }
         if document.body.isEmpty { document.body = [.paragraph(Paragraph())] }
     }
 
