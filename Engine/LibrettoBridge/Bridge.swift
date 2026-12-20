@@ -48,10 +48,12 @@ final class Bridge {
         }
         switch command {
         case "init":
+            #if !canImport(Darwin)
             if let strings = r["strings"] as? [String: String] { PortableStrings.load(strings) }
             if let locale = r["locale"] as? String {
                 PortableStrings.localeIdentifier = locale.replacingOccurrences(of: "-", with: "_")
             }
+            #endif
             return nil
         case "new":
             let name = r["name"] as? String ?? "Untitled.docx"
@@ -86,7 +88,11 @@ final class Bridge {
         case "info":
             return info()
         case "environment":
+            #if canImport(Darwin)
+            return ["locale": Locale.current.identifier, "timeZone": TimeZone.current.identifier]
+            #else
             return ["locale": PortableStrings.localeIdentifier, "timeZone": TimeZone.current.identifier]
+            #endif
         case "render":
             return session.render()
         case "media":

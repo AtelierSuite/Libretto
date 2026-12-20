@@ -13,6 +13,7 @@ import PackageDescription
 
 let package = Package(
     name: "LibrettoEngine",
+    platforms: [.macOS("26.0")],
     products: [
         .library(name: "LibrettoEngine", targets: ["LibrettoEngine"]),
         .library(name: "LibrettoBridge", targets: ["LibrettoBridge"]),
