@@ -21,8 +21,8 @@ public enum Revisions: Sendable {
                 let before = paragraph
                 paragraph.leadingXML.removeAll(where: isMoveMarker)
                 resolveFieldNumbers(&paragraph.inlines, accept: accept)
-                paragraph.inlines = resolve(paragraph.inlines, accept: accept)
-                resolveFormatting(of: &paragraph, accept: accept)
+                paragraph.inlines = resolve(paragraph.inlines, accept: accept, colors: styles.themeColors)
+                resolveFormatting(of: &paragraph, accept: accept, colors: styles.themeColors)
                 resolveStructure(of: &paragraph, accept: accept)
                 if let previous = joining {
                     paragraph.inlines = previous.inlines + paragraph.inlines
@@ -65,7 +65,7 @@ public enum Revisions: Sendable {
     }
 
     /// Keeps what stays of a run of inlines, no longer marked as changed.
-    public static func resolve(_ inlines: [Inline], accept: Bool) -> [Inline] {
+    public static func resolve(_ inlines: [Inline], accept: Bool, colors: [String: String] = [:]) -> [Inline] {
         inlines.compactMap { inline in
             var inline = inline
             if case .paragraphChild(let xml, _) = inline.content, isMoveMarker(xml) { return nil }
@@ -74,7 +74,7 @@ public enum Revisions: Sendable {
                 inline.revision = nil
             }
             if let xml = inline.format.preservedPropertiesXML, xml.contains("rPrChange"),
-               let resolved = resolvedRunProperties(xml, accept: accept) {
+               let resolved = resolvedRunProperties(xml, accept: accept, colors: colors) {
                 inline.format = resolved
             }
             return inline
@@ -131,7 +131,7 @@ public enum Revisions: Sendable {
         XMLLite.fragment(xml, namespaces: DOCXPatcher.namespaceBindings(for: xml))
     }
 
-    private static func resolvedRunProperties(_ xml: String, accept: Bool) -> RunFormat? {
+    private static func resolvedRunProperties(_ xml: String, accept: Bool, colors: [String: String]) -> RunFormat? {
         guard let edited = DOCXPatcher.editing(xml, { rPr in
             guard let change = rPr.firstChild(named: "rPrChange") else { return }
             if accept {
@@ -142,11 +142,11 @@ public enum Revisions: Sendable {
                 for (index, child) in old.enumerated() { rPr.insertChild(child, at: index) }
             }
         }) else { return nil }
-        let style = element(edited).map(PropertyReader.runStyle(from:)) ?? RunStyle()
+        let style = element(edited).map { PropertyReader.runStyle(from: $0, colors: colors) } ?? RunStyle()
         return RunFormat(style: style, original: style, preservedPropertiesXML: edited == "<w:rPr/>" ? nil : edited)
     }
 
-    private static func resolveFormatting(of paragraph: inout Paragraph, accept: Bool) {
+    private static func resolveFormatting(of paragraph: inout Paragraph, accept: Bool, colors: [String: String]) {
         guard let xml = paragraph.preservedPropertiesXML, xml.contains("pPrChange"),
               let edited = DOCXPatcher.editing(xml, { pPr in
                   guard let change = pPr.firstChild(named: "pPrChange") else { return }
@@ -160,7 +160,7 @@ public enum Revisions: Sendable {
                   }
                   pPr.sortChildren(by: DOCXPatcher.paragraphPropertyOrder)
               }) else { return }
-        let properties = element(edited).map(PropertyReader.paragraphProperties(from:)) ?? ParagraphProperties()
+        let properties = element(edited).map { PropertyReader.paragraphProperties(from: $0, colors: colors) } ?? ParagraphProperties()
         paragraph.preservedPropertiesXML = edited
         paragraph.properties = properties
         paragraph.originalProperties = properties

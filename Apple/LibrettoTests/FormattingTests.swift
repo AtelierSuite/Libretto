@@ -7,6 +7,45 @@ import UIKit
 @MainActor
 @Suite("Character and paragraph formatting")
 struct FormattingTests {
+    @Test func themedText() throws {
+        let body = """
+        <w:p><w:pPr><w:shd w:val="clear" w:themeFill="accent3" w:themeFillTint="33" w:fill="EEEEEE"/></w:pPr>
+        <w:r><w:rPr><w:color w:val="111111" w:themeColor="accent1" w:themeTint="80"/>
+        <w:u w:val="single" w:themeColor="accent3" w:themeShade="80" w:color="AAAAAA"/></w:rPr><w:t>Mapped</w:t></w:r>
+        <w:r><w:rPr><w:color w:val="111111" w:themeColor="text1"/></w:rPr><w:t>System</w:t></w:r>
+        <w:r><w:rPr><w:color w:val="ABCDEF" w:themeColor="accent6"/></w:rPr><w:t>Fallback</w:t></w:r>
+        <w:r><w:rPr><w:color w:val="333333"/><w14:textFill><w14:solidFill><w14:schemeClr w14:val="accent3"/></w14:solidFill></w14:textFill></w:rPr><w:t>Solid</w:t></w:r></w:p>
+        """
+        let theme = """
+        <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Test"><a:themeElements><a:clrScheme name="Palette">
+        <a:dk1><a:sysClr val="windowText" lastClr="123456"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+        <a:accent1><a:srgbClr val="008000"/></a:accent1><a:accent2><a:srgbClr val="FF0000"/></a:accent2>
+        <a:accent3><a:srgbClr val="0000FF"/></a:accent3>
+        </a:clrScheme></a:themeElements></a:theme>
+        """
+        var parts = Fixtures.parts(body: body, settings: #"<w:clrSchemeMapping w:accent1="accent2" w:t1="dark1"/>"#)
+        let path = "word/_rels/document.xml.rels"
+        let link = #"<Relationship Id="palette" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/palette.xml"/>"#
+        parts[path] = Data(Fixtures.text(parts, path).replacingOccurrences(of: "</Relationships>", with: link + "</Relationships>").utf8)
+        parts["word/theme/palette.xml"] = Data(theme.utf8)
+        var document = try DOCXReader.document(fromParts: parts)
+        guard case .paragraph(var paragraph) = document.body.first else { Issue.record("Missing paragraph"); return }
+        #expect(paragraph.inlines.map(\.format.style.colorHex) == ["FF7F7F", "123456", "ABCDEF", "0000FF"])
+        #expect(paragraph.properties.shadingHex == "CCCCFF")
+        #expect(paragraph.inlines.first?.format.style.underlineColorHex == "000080")
+        paragraph.inlines[0].format.style.underlineStyle = "double"
+        paragraph.inlines[3].format.style.colorHex = "005599"
+        document.body[0] = .paragraph(paragraph)
+        let saved = try Fixtures.written(document)
+        let xml = Fixtures.text(saved, "word/document.xml")
+        #expect(xml.contains("themeTint=\"80\"") && xml.contains("themeShade=\"80\""))
+        #expect(xml.contains("111111") && !xml.contains("textFill"))
+        let reopened = try DOCXReader.document(fromParts: saved)
+        let runs = try #require(reopened.allParagraphs.first?.inlines)
+        #expect(runs[0].format.style.underlineColorHex == "000080")
+        #expect(runs[3].format.style.colorHex == "005599")
+    }
+
     @Test func openTypeFeatures() throws {
         let xml = """
         <w:p><w:r><w:rPr>

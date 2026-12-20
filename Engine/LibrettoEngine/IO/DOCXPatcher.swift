@@ -262,8 +262,18 @@ public enum DOCXPatcher: Sendable {
             if new.isStruckThrough != old.isStruckThrough { set(["strike"], toggle(new.isStruckThrough)) }
             if new.allCaps != old.allCaps { set(["caps"], toggle(new.allCaps)) }
             if new.isHidden != old.isHidden { set(["vanish"], toggle(new.isHidden)) }
-            if new.underline != old.underline || new.underlineStyle != old.underlineStyle {
-                set(["u"], new.underline.map { ["val": $0 ? new.underlineStyle ?? "single" : "none"] })
+            if new.underline != old.underline || new.underlineStyle != old.underlineStyle || new.underlineColorHex != old.underlineColorHex {
+                if let enabled = new.underline {
+                    let line = rPr.firstChild(named: "u") ?? XMLElement.word("u")
+                    if line.parent == nil { rPr.insertChild(line, at: rPr.children.count) }
+                    line.setWordAttribute("val", enabled ? new.underlineStyle ?? "single" : "none")
+                    if new.underlineColorHex != old.underlineColorHex {
+                        for name in ["themeColor", "themeTint", "themeShade"] { line.setWordAttribute(name, nil) }
+                        line.setWordAttribute("color", new.underlineColorHex)
+                    }
+                } else {
+                    set(["u"], nil)
+                }
             }
             if new.isDoubleStruckThrough != old.isDoubleStruckThrough { set(["dstrike"], toggle(new.isDoubleStruckThrough)) }
             if new.smallCaps != old.smallCaps { set(["smallCaps"], toggle(new.smallCaps)) }
@@ -275,7 +285,10 @@ public enum DOCXPatcher: Sendable {
                 set(["spacing"], new.characterSpacing.map { ["val": String($0)] })
             }
             if new.position != old.position { set(["position"], new.position.map { ["val": String($0)] }) }
-            if new.colorHex != old.colorHex { set(["color"], new.colorHex.map { ["val": $0] }) }
+            if new.colorHex != old.colorHex {
+                set(["color"], new.colorHex.map { ["val": $0] })
+                rPr.children(named: "textFill").forEach(rPr.removeChild)
+            }
             if new.fontSize != old.fontSize { set(["sz", "szCs"], new.fontSize.map { ["val": String($0)] }) }
             if new.highlight != old.highlight { set(["highlight"], new.highlight.map { ["val": $0] }) }
             if new.verticalAlignment != old.verticalAlignment {

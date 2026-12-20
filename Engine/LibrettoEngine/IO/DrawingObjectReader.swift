@@ -427,7 +427,7 @@ public enum DrawingObjectReader: Sendable {
     }
 
     /// `a:lumMod` and `a:lumOff`, `a:tint` and `a:shade`, as near as RGB comes.
-    private static func adjusted(_ hex: String, by element: XMLElement) -> String {
+    static func adjusted(_ hex: String, by element: XMLElement) -> String {
         guard hex.count == 6, let value = Int(hex, radix: 16) else { return hex }
         var red = Double((value >> 16) & 0xFF) / 255
         var green = Double((value >> 8) & 0xFF) / 255

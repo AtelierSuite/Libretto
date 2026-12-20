@@ -24,22 +24,25 @@ public enum DOCXReader: Sendable {
         guard !bodies.isEmpty else { throw DOCXError.missingBody }
         let linePitch = (bodies.last?.children.last).flatMap { $0.name == "sectPr" ? PageSetupReader.pageSetup(from: $0).linePitch : nil }
 
-        var styles = part(ofType: OOXML.stylesType).flatMap { try? XMLLite.parse($0) }
-            .map { StyleReader.styleSheet(from: $0, linePitch: linePitch) } ?? StyleSheet()
         let settings = part(ofType: OOXML.settingsType).flatMap { try? XMLLite.parse($0) }
+        let theme = part(ofType: OOXML.themeType).flatMap { try? XMLLite.parse($0) }
+        let colors = WordColors.palette(theme, mapping: settings?.firstChild(named: "clrSchemeMapping"))
+        var styles = part(ofType: OOXML.stylesType).flatMap { try? XMLLite.parse($0) }
+            .map { StyleReader.styleSheet(from: $0, linePitch: linePitch, colors: colors) } ?? StyleSheet()
+        styles.themeColors = colors
         styles.fixedAutomaticSpacing = PropertyReader.isOn(settings?.firstDescendant(atPath: "compat/doNotUseHTMLParagraphAutoSpacing")) == true
         styles.autoHyphenation = PropertyReader.isOn(settings?.firstChild(named: "autoHyphenation")) == true
         styles.doNotHyphenateCaps = PropertyReader.isOn(settings?.firstChild(named: "doNotHyphenateCaps")) == true
         styles.hyphenationZone = settings?.firstChild(named: "hyphenationZone")?.attribute("val").flatMap(UInt16.init).map(Int.init)
         styles.consecutiveHyphenLimit = settings?.firstChild(named: "consecutiveHyphenLimit")?.attribute("val").flatMap(UInt16.init).map(Int.init)
-        if let theme = part(ofType: OOXML.themeType).flatMap({ try? XMLLite.parse($0) }) {
+        if let theme {
             StyleReader.readThemeFonts(theme, language: settings?.firstChild(named: "themeFontLang"), into: &styles)
         }
         var numbering = NumberingDefinitions()
         if let relation = relationships.values.first(where: { $0.type == OOXML.numberingType && !$0.isExternal }) {
             let path = DOCXPaths.resolve(relation.target, relativeTo: documentPath)
             if let bytes = parts[path], let definitions = try? XMLLite.parse(bytes) {
-                numbering = StyleReader.numbering(from: definitions)
+                numbering = StyleReader.numbering(from: definitions, colors: colors)
                 let links = Self.relationships(at: DOCXPaths.relationshipsPath(for: path), in: parts)
                 let reader = ReadContext(namespaces: definitions.namespaceDeclarations, relationships: links, styles: styles,
                                          drawings: .init(parts: parts, relationships: links, documentPath: path))
@@ -65,10 +68,10 @@ public enum DOCXReader: Sendable {
         // one's section; it writes back the single body the format allows.
         var children = bodies.flatMap(\.children)
         let finalSection = children.last?.name == "sectPr" ? children.removeLast() : nil
-        context.pageLeft = max(0, finalSection.map(PageSetupReader.pageSetup(from:))?.marginLeft ?? 1440)
+        context.pageLeft = max(0, finalSection.map { PageSetupReader.pageSetup(from: $0, colors: colors) }?.marginLeft ?? 1440)
         var (blocks, trailing) = context.blocks(from: children)
 
-        var pageSetup = finalSection.map(PageSetupReader.pageSetup(from:)) ?? PageSetup()
+        var pageSetup = finalSection.map { PageSetupReader.pageSetup(from: $0, colors: colors) } ?? PageSetup()
         pageSetup.gutterAtTop = context.gutterAtTop
         pageSetup.mirrorMargins = context.mirrorMargins
         pageSetup.preservedXML = finalSection.flatMap { context.serialize($0) }
@@ -208,6 +211,7 @@ private final class ReadContext {
     let styles: StyleSheet
     /// What charts and diagrams are read from.
     let drawings: DrawingObjectReader.Package
+    private var colors: [String: String] { styles.themeColors }
     /// The document's linked text boxes, by the `id` they share.
     var textBoxChains: [String: (content: XMLElement?, areas: [Int: ShapeFrame])] = [:]
     /// The document grid's line pitch, which spacing measured in lines counts in.
@@ -287,7 +291,7 @@ private final class ReadContext {
         paragraph.attributesXML = element.qualifiedAttributes.sorted { $0.key < $1.key }
             .map { " \($0.key)=\"\(XMLLite.escape($0.value))\"" }.joined()
         if let pPr = element.firstChild(named: "pPr") {
-            paragraph.properties = PropertyReader.paragraphProperties(from: pPr)
+            paragraph.properties = PropertyReader.paragraphProperties(from: pPr, colors: colors)
             PropertyReader.applyCharacterUnits(
                 from: pPr, to: &paragraph.properties,
                 fontSize: styles.resolvedRunStyle(
@@ -298,7 +302,7 @@ private final class ReadContext {
             paragraph.originalProperties = paragraph.properties
             paragraph.preservedPropertiesXML = serialize(pPr)
             if let sectPr = pPr.firstChild(named: "sectPr") {
-                var section = PageSetupReader.pageSetup(from: sectPr)
+                var section = PageSetupReader.pageSetup(from: sectPr, colors: colors)
                 section.gutterAtTop = gutterAtTop
                 section.mirrorMargins = mirrorMargins
                 section.preservedXML = serialize(sectPr)
@@ -475,7 +479,7 @@ private final class ReadContext {
     }
 
     private func runFormat(_ rPr: XMLElement) -> RunFormat {
-        let style = PropertyReader.runStyle(from: rPr)
+        let style = PropertyReader.runStyle(from: rPr, colors: colors)
         return RunFormat(style: style, original: style, preservedPropertiesXML: serialize(rPr))
     }
 
@@ -831,7 +835,7 @@ private final class ReadContext {
                 isHeader: row.firstChild(named: "trPr")?.firstChild(named: "tblHeader") != nil
             )
             result.cellSpacing = spacing(row.firstChild(named: "trPr")) ?? spacing(row.firstChild(named: "tblPrEx"))
-            result.borders = row.firstChild(named: "tblPrEx")?.firstChild(named: "tblBorders").map(PropertyReader.tableBorders)
+            result.borders = row.firstChild(named: "tblPrEx")?.firstChild(named: "tblBorders").map { PropertyReader.tableBorders($0, colors: colors) }
             if let height = row.firstChild(named: "trPr")?.firstChild(named: "trHeight"),
                let value = height.attribute("val").flatMap({ Int($0) }), value > 0, height.attribute("hRule") != "auto" {
                 result.height = value
@@ -844,9 +848,9 @@ private final class ReadContext {
             styleID: styleID,
             hasBorders: explicitBorders ?? styles.tableHasBorders(styleID: styleID)
         )
-        table.borderColorHex = tblPr?.firstChild(named: "tblBorders").flatMap(PropertyReader.borderColor)
+        table.borderColorHex = tblPr?.firstChild(named: "tblBorders").flatMap { PropertyReader.borderColor($0, colors: colors) }
             ?? styles.tableBorderColor(styleID: styleID)
-        table.borders = tblPr?.firstChild(named: "tblBorders").map(PropertyReader.tableBorders)
+        table.borders = tblPr?.firstChild(named: "tblBorders").map { PropertyReader.tableBorders($0, colors: colors) }
         table.rightToLeftOverride = PropertyReader.isOn(tblPr?.firstChild(named: "bidiVisual"))
         table.styleRightToLeft = styles.tableRightToLeft(styleID: styleID)
         table.autoFit = tblPr?.firstChild(named: "tblLayout")?.attribute("type") != "fixed"
@@ -908,12 +912,12 @@ private final class ReadContext {
         if let merge = tcPr?.firstChild(named: "vMerge") {
             cell.verticalMerge = merge.attribute("val") == "restart" ? .restart : .continue
         }
-        cell.shadingHex = tcPr?.firstChild(named: "shd").flatMap(PropertyReader.fill)
-        cell.shadingPattern = tcPr?.firstChild(named: "shd").flatMap(PropertyReader.pattern)
+        cell.shadingHex = tcPr?.firstChild(named: "shd").flatMap { PropertyReader.fill($0, colors: colors) }
+        cell.shadingPattern = tcPr?.firstChild(named: "shd").flatMap { PropertyReader.pattern($0, colors: colors) }
         (cell.preferredWidth, cell.preferredFraction) = preferredWidth(tcPr?.firstChild(named: "tcW"))
         cell.noWrap = PropertyReader.isOn(tcPr?.firstChild(named: "noWrap")) == true
         cell.fitText = PropertyReader.isOn(tcPr?.firstChild(named: "tcFitText")) == true
-        cell.borders = tcPr?.firstChild(named: "tcBorders").map(PropertyReader.tableBorders)
+        cell.borders = tcPr?.firstChild(named: "tcBorders").map { PropertyReader.tableBorders($0, colors: colors) }
         cell.verticalAlignment = tcPr?.firstChild(named: "vAlign")?.attribute("val")
             .flatMap(TableCell.VerticalAlignment.init(rawValue:))
         cell.margins = tcPr?.firstChild(named: "tcMar").map(PropertyReader.cellMargins)
@@ -922,6 +926,58 @@ private final class ReadContext {
 }
 
 // MARK: - Properties
+
+private enum WordColors {
+    static func palette(_ theme: XMLElement?, mapping: XMLElement?) -> [String: String] {
+        guard let scheme = theme?.firstDescendant(atPath: "themeElements/clrScheme") else { return [:] }
+        var base: [String: String] = [:]
+        for entry in scheme.children {
+            guard let hex = entry.firstChild(named: "srgbClr")?.attribute("val") ?? entry.firstChild(named: "sysClr")?.attribute("lastClr"),
+                  hex.utf8.count == 6, UInt32(hex, radix: 16) != nil else { continue }
+            base[entry.name] = hex.uppercased()
+        }
+        let names = ["dark1": "dk1", "dark2": "dk2", "light1": "lt1", "light2": "lt2",
+                     "hyperlink": "hlink", "followedHyperlink": "folHlink"]
+        var result = base
+        for (role, key) in names { result[role] = base[key] }
+        var roles = ["t1": "dark1", "t2": "dark2", "bg1": "light1", "bg2": "light2",
+                     "hyperlink": "hyperlink", "followedHyperlink": "followedHyperlink"]
+        for i in 1...6 { roles["accent\(i)"] = "accent\(i)" }
+        let aliases = ["t1": "text1", "t2": "text2", "bg1": "background1", "bg2": "background2"]
+        for (role, fallback) in roles {
+            let key = mapping?.attribute(role) ?? fallback
+            let hex = base[names[key] ?? key]
+            result[aliases[role] ?? role] = hex
+            if role == "t1" || role == "t2" { result[role == "t1" ? "tx1" : "tx2"] = hex }
+            else { result[role] = hex }
+        }
+        return result
+    }
+
+    static func read(_ element: XMLElement?, _ key: String, in colors: [String: String]) -> String? {
+        guard let element else { return nil }
+        let prefix = key == "fill" ? "themeFill" : "theme"
+        guard let role = element.attribute(key == "fill" ? "themeFill" : "themeColor"),
+              let hex = colors[role], let rgb = UInt32(hex, radix: 16) else {
+            return element.attribute(key).flatMap { $0 == "auto" ? nil : $0.uppercased() }
+        }
+        func factor(_ name: String) -> Double? {
+            guard let raw = element.attribute(prefix + name), raw.utf8.count == 2, let byte = UInt8(raw, radix: 16) else { return nil }
+            return Double(byte) / 255
+        }
+        let tint = factor("Tint")
+        guard let amount = tint ?? factor("Shade") else { return hex }
+        let components = [16, 8, 0].map { Double((rgb >> $0) & 255) / 255 }
+        let light = ((components.min() ?? 0) + (components.max() ?? 0)) / 2
+        let target = tint == nil ? light * amount : 1 - (1 - light) * amount
+        // Preserve HSL hue and saturation as luminance changes.
+        let scale = light == 0 || light == 1 ? 0 : min(target, 1 - target) / min(light, 1 - light)
+        return components.map { channel in
+            let adjusted = target + (channel - light) * scale
+            return String(format: "%02X", Int((max(0, min(1, adjusted)) * 255).rounded()))
+        }.joined()
+    }
+}
 
 public enum PropertyReader: Sendable {
     static func noteSettings(_ element: XMLElement?) -> [NoteKind: NoteSettings] {
@@ -944,7 +1000,7 @@ public enum PropertyReader: Sendable {
         return !["0", "false", "off", "none"].contains(value)
     }
 
-    public static func paragraphProperties(from pPr: XMLElement) -> ParagraphProperties {
+    public static func paragraphProperties(from pPr: XMLElement, colors: [String: String] = [:]) -> ParagraphProperties {
         var result = ParagraphProperties()
         result.styleID = pPr.firstChild(named: "pStyle")?.attribute("val")
         result.alignment = pPr.firstChild(named: "jc")?.attribute("val").flatMap(ParagraphAlignment.init(ooxml:))
@@ -984,15 +1040,15 @@ public enum PropertyReader: Sendable {
         result.kinsoku = isOn(pPr.firstChild(named: "kinsoku"))
         result.rightToLeft = isOn(pPr.firstChild(named: "bidi"))
         result.snapsToGrid = isOn(pPr.firstChild(named: "snapToGrid"))
-        result.shadingHex = pPr.firstChild(named: "shd").flatMap(fill)
-        result.shadingPattern = pPr.firstChild(named: "shd").flatMap(pattern)
+        result.shadingHex = pPr.firstChild(named: "shd").flatMap { fill($0, colors: colors) }
+        result.shadingPattern = pPr.firstChild(named: "shd").flatMap { pattern($0, colors: colors) }
         if let pBdr = pPr.firstChild(named: "pBdr") {
             var borders = ParagraphBorders()
-            borders.top = borderLine(pBdr.firstChild(named: "top"))
-            borders.left = borderLine(pBdr.firstChild(named: "left") ?? pBdr.firstChild(named: "start"))
-            borders.bottom = borderLine(pBdr.firstChild(named: "bottom"))
-            borders.right = borderLine(pBdr.firstChild(named: "right") ?? pBdr.firstChild(named: "end"))
-            borders.between = borderLine(pBdr.firstChild(named: "between"))
+            borders.top = borderLine(pBdr.firstChild(named: "top"), colors: colors)
+            borders.left = borderLine(pBdr.firstChild(named: "left") ?? pBdr.firstChild(named: "start"), colors: colors)
+            borders.bottom = borderLine(pBdr.firstChild(named: "bottom"), colors: colors)
+            borders.right = borderLine(pBdr.firstChild(named: "right") ?? pBdr.firstChild(named: "end"), colors: colors)
+            borders.between = borderLine(pBdr.firstChild(named: "between"), colors: colors)
             result.borders = borders
         }
         if let tabs = pPr.firstChild(named: "tabs") {
@@ -1035,16 +1091,16 @@ public enum PropertyReader: Sendable {
     }
 
     /// A border, unless it says there is none.
-    public static func borderLine(_ element: XMLElement?) -> BorderLine? {
+    public static func borderLine(_ element: XMLElement?, colors: [String: String] = [:]) -> BorderLine? {
         guard let element, let style = element.attribute("val"), style != "nil", style != "none" else { return nil }
-        let color = element.attribute("color").flatMap { $0 == "auto" ? nil : $0.uppercased() }
+        let color = WordColors.read(element, "color", in: colors)
         return BorderLine(
             style: style, size: element.attribute("sz").flatMap { Int($0) } ?? 4, colorHex: color,
             space: element.attribute("space").flatMap { Int($0) } ?? 0
         )
     }
 
-    public static func runStyle(from rPr: XMLElement) -> RunStyle {
+    public static func runStyle(from rPr: XMLElement, colors: [String: String] = [:]) -> RunStyle {
         var result = RunStyle()
         result.characterStyleID = rPr.firstChild(named: "rStyle")?.attribute("val")
         if let fonts = rPr.firstChild(named: "rFonts") {
@@ -1087,12 +1143,12 @@ public enum PropertyReader: Sendable {
         result.emboss = isOn(rPr.firstChild(named: "emboss"))
         result.imprint = isOn(rPr.firstChild(named: "imprint"))
         result.isStruckThrough = isOn(rPr.firstChild(named: "strike"))
-        if let color = rPr.firstChild(named: "color")?.attribute("val"), color != "auto" {
-            result.colorHex = color.uppercased()
-        }
-        if let color = rPr.firstDescendant(atPath: "textFill/solidFill/srgbClr")?.attribute("val"),
-           color.count == 6, UInt32(color, radix: 16) != nil {
-            result.colorHex = color.uppercased()
+        result.colorHex = WordColors.read(rPr.firstChild(named: "color"), "val", in: colors)
+        if let fill = rPr.firstDescendant(atPath: "textFill/solidFill"),
+           let node = fill.children.first,
+           let color = node.name == "schemeClr" ? node.attribute("val").flatMap({ colors[$0] }) : node.name == "srgbClr" ? node.attribute("val") : nil,
+           color.utf8.count == 6, UInt32(color, radix: 16) != nil {
+            result.colorHex = DrawingObjectReader.adjusted(color.uppercased(), by: node)
         }
         if let highlight = rPr.firstChild(named: "highlight")?.attribute("val"), highlight != "none" {
             result.highlight = highlight
@@ -1101,10 +1157,8 @@ public enum PropertyReader: Sendable {
             .flatMap(RunStyle.VerticalPosition.init(rawValue:))
         result.allCaps = isOn(rPr.firstChild(named: "caps"))
         result.isHidden = isOn(rPr.firstChild(named: "vanish")) ?? isOn(rPr.firstChild(named: "specVanish"))
-        if let color = rPr.firstChild(named: "u")?.attribute("color"), color != "auto" {
-            result.underlineColorHex = color.uppercased()
-        }
-        result.shadingHex = rPr.firstChild(named: "shd").flatMap(fill)
+        result.underlineColorHex = WordColors.read(rPr.firstChild(named: "u"), "color", in: colors)
+        result.shadingHex = rPr.firstChild(named: "shd").flatMap { fill($0, colors: colors) }
         if let ligatures = rPr.firstChild(named: "ligatures")?.attribute("val")?.lowercased() {
             for (name, tag) in [("standard", "liga"), ("contextual", "clig"), ("historical", "hlig"), ("discretional", "dlig")] {
                 result.fontFeatures[tag] = ligatures == "all" || ligatures.contains(name)
@@ -1133,7 +1187,7 @@ public enum PropertyReader: Sendable {
     }
 
     /// `w:tblBorders` or `w:tcBorders`: each side that is named, with its line or with none.
-    public static func tableBorders(_ element: XMLElement) -> TableBorders {
+    public static func tableBorders(_ element: XMLElement, colors: [String: String] = [:]) -> TableBorders {
         var borders = TableBorders()
         let names: [(String, TableBorders.Side)] = [
             ("top", .top), ("left", .left), ("start", .left), ("bottom", .bottom), ("right", .right), ("end", .right),
@@ -1141,7 +1195,7 @@ public enum PropertyReader: Sendable {
         ]
         for (name, side) in names {
             guard let line = element.firstChild(named: name) else { continue }
-            borders.sides[side] = .some(borderLine(line))
+            borders.sides[side] = .some(borderLine(line, colors: colors))
         }
         return borders
     }
@@ -1159,9 +1213,9 @@ public enum PropertyReader: Sendable {
     }
 
     /// The colour of the first border that has one.
-    public static func borderColor(_ borders: XMLElement) -> String? {
+    public static func borderColor(_ borders: XMLElement, colors: [String: String] = [:]) -> String? {
         borders.children.lazy.compactMap { border -> String? in
-            guard let color = border.attribute("color"), color != "auto",
+            guard let color = WordColors.read(border, "color", in: colors),
                   !["nil", "none"].contains(border.attribute("val") ?? "nil") else { return nil }
             return color.uppercased()
         }.first
@@ -1173,25 +1227,25 @@ public enum PropertyReader: Sendable {
         "thinDiagStripe": "upDiag", "thinReverseDiagStripe": "dnDiag", "thinHorzCross": "cross", "thinDiagCross": "diagCross",
     ]
 
-    static func pattern(_ shading: XMLElement) -> ShapePattern? {
+    static func pattern(_ shading: XMLElement, colors: [String: String] = [:]) -> ShapePattern? {
         guard let name = shading.attribute("val") else { return nil }
         let preset: String
         if let stripe = stripes[name] { preset = stripe }
         else if name.hasPrefix("pct"), let value = Int(name.dropFirst(3)), (1...99).contains(value) { preset = name }
         else { return nil }
         func color(_ key: String, fallback: String) -> String {
-            guard let hex = shading.attribute(key), hex.count == 6, UInt32(hex, radix: 16) != nil else { return fallback }
+            guard let hex = WordColors.read(shading, key, in: colors), hex.count == 6, UInt32(hex, radix: 16) != nil else { return fallback }
             return hex.uppercased()
         }
         return ShapePattern(preset: preset, foregroundHex: color("color", fallback: "000000"), backgroundHex: color("fill", fallback: "FFFFFF"))
     }
 
     /// A shading's fill, unless it is automatic.
-    public static func fill(_ shading: XMLElement) -> String? {
-        let background = shading.attribute("fill").flatMap { $0 == "auto" ? nil : $0.uppercased() }
+    public static func fill(_ shading: XMLElement, colors: [String: String] = [:]) -> String? {
+        let background = WordColors.read(shading, "fill", in: colors)
         let pattern = shading.attribute("val") ?? "clear"
         if pattern == "nil" { return nil }
-        let foreground = shading.attribute("color").flatMap { $0 == "auto" ? nil : $0.uppercased() } ?? "000000"
+        let foreground = WordColors.read(shading, "color", in: colors) ?? "000000"
         if pattern == "solid" { return foreground }
         if stripes[pattern] != nil { return background ?? "FFFFFF" }
         guard pattern.hasPrefix("pct"), let percent = Int(pattern.dropFirst(3)), (0...100).contains(percent),
@@ -1240,19 +1294,19 @@ extension RunStyle {
 }
 
 public enum StyleReader: Sendable {
-    public static func styleSheet(from root: XMLElement, linePitch: Int? = nil) -> StyleSheet {
+    public static func styleSheet(from root: XMLElement, linePitch: Int? = nil, colors: [String: String] = [:]) -> StyleSheet {
         var sheet = StyleSheet()
         if let defaults = root.firstChild(named: "docDefaults") {
             if let rPr = defaults.firstDescendant(atPath: "rPrDefault/rPr") {
-                sheet.defaultRunStyle = PropertyReader.runStyle(from: rPr)
+                sheet.defaultRunStyle = PropertyReader.runStyle(from: rPr, colors: colors)
             }
             if let pPr = defaults.firstDescendant(atPath: "pPrDefault/pPr") {
-                sheet.defaultParagraphProperties = PropertyReader.paragraphProperties(from: pPr)
+                sheet.defaultParagraphProperties = PropertyReader.paragraphProperties(from: pPr, colors: colors)
             }
         }
         let namespaces = root.namespaceDeclarations
         for element in root.children(named: "style") {
-            guard var style = style(from: element) else { continue }
+            guard var style = style(from: element, colors: colors) else { continue }
             style.isQuick = element.firstChild(named: "qFormat") != nil
             style.isHidden = PropertyReader.isOn(element.firstChild(named: "semiHidden")) ?? false
             style.paragraphPropertiesXML = element.firstChild(named: "pPr")
@@ -1310,7 +1364,7 @@ public enum StyleReader: Sendable {
         sheet.minorComplexScriptFont = font("minorFont", "cs", complex)
     }
 
-    public static func style(from element: XMLElement) -> StyleSheet.Style? {
+    public static func style(from element: XMLElement, colors: [String: String] = [:]) -> StyleSheet.Style? {
         guard let id = element.attribute("styleId"),
               let kind = StyleSheet.Style.Kind(rawValue: element.attribute("type") ?? "paragraph") else { return nil }
         var style = StyleSheet.Style(
@@ -1319,39 +1373,39 @@ public enum StyleReader: Sendable {
             next: element.firstChild(named: "next")?.attribute("val")
         )
         if let pPr = element.firstChild(named: "pPr") {
-            style.paragraphProperties = PropertyReader.paragraphProperties(from: pPr)
+            style.paragraphProperties = PropertyReader.paragraphProperties(from: pPr, colors: colors)
             style.paragraphProperties.styleID = nil
         }
         if let rPr = element.firstChild(named: "rPr") {
-            style.runStyle = PropertyReader.runStyle(from: rPr)
+            style.runStyle = PropertyReader.runStyle(from: rPr, colors: colors)
             style.runStyle.characterStyleID = nil
         }
         style.originalParagraphProperties = style.paragraphProperties
         style.originalRunStyle = style.runStyle
         if let borders = element.firstDescendant(atPath: "tblPr/tblBorders") {
             style.hasTableBorders = PropertyReader.hasVisibleBorders(borders)
-            style.tableBorderColorHex = PropertyReader.borderColor(borders)
-            style.tableBorders = PropertyReader.tableBorders(borders)
+            style.tableBorderColorHex = PropertyReader.borderColor(borders, colors: colors)
+            style.tableBorders = PropertyReader.tableBorders(borders, colors: colors)
         }
         style.tableRightToLeft = PropertyReader.isOn(element.firstDescendant(atPath: "tblPr/bidiVisual"))
         style.tableCellMargins = element.firstDescendant(atPath: "tblPr/tblCellMar").map(PropertyReader.cellMargins)
         if kind == .table {
             var whole = TableCondition(runStyle: style.runStyle, paragraphProperties: style.paragraphProperties)
-            whole.fillHex = element.firstDescendant(atPath: "tcPr/shd").flatMap(PropertyReader.fill)
-            whole.shadingPattern = element.firstDescendant(atPath: "tcPr/shd").flatMap(PropertyReader.pattern)
+            whole.fillHex = element.firstDescendant(atPath: "tcPr/shd").flatMap { PropertyReader.fill($0, colors: colors) }
+            whole.shadingPattern = element.firstDescendant(atPath: "tcPr/shd").flatMap { PropertyReader.pattern($0, colors: colors) }
             whole.verticalAlignment = element.firstDescendant(atPath: "tcPr/vAlign")?.attribute("val")
                 .flatMap(TableCell.VerticalAlignment.init(rawValue:))
             style.tableConditions[.wholeTable] = whole
             for part in element.children(named: "tblStylePr") {
                 guard let type = part.attribute("type").flatMap(TableCondition.Kind.init(rawValue:)) else { continue }
                 var condition = TableCondition()
-                if let rPr = part.firstChild(named: "rPr") { condition.runStyle = PropertyReader.runStyle(from: rPr) }
+                if let rPr = part.firstChild(named: "rPr") { condition.runStyle = PropertyReader.runStyle(from: rPr, colors: colors) }
                 if let pPr = part.firstChild(named: "pPr") {
-                    condition.paragraphProperties = PropertyReader.paragraphProperties(from: pPr)
+                    condition.paragraphProperties = PropertyReader.paragraphProperties(from: pPr, colors: colors)
                 }
-                condition.fillHex = part.firstDescendant(atPath: "tcPr/shd").flatMap(PropertyReader.fill)
-                condition.shadingPattern = part.firstDescendant(atPath: "tcPr/shd").flatMap(PropertyReader.pattern)
-                condition.borders = part.firstDescendant(atPath: "tcPr/tcBorders").map(PropertyReader.tableBorders)
+                condition.fillHex = part.firstDescendant(atPath: "tcPr/shd").flatMap { PropertyReader.fill($0, colors: colors) }
+                condition.shadingPattern = part.firstDescendant(atPath: "tcPr/shd").flatMap { PropertyReader.pattern($0, colors: colors) }
+                condition.borders = part.firstDescendant(atPath: "tcPr/tcBorders").map { PropertyReader.tableBorders($0, colors: colors) }
                 condition.verticalAlignment = part.firstDescendant(atPath: "tcPr/vAlign")?.attribute("val")
                     .flatMap(TableCell.VerticalAlignment.init(rawValue:))
                 style.tableConditions[type] = condition
@@ -1360,7 +1414,7 @@ public enum StyleReader: Sendable {
         return style
     }
 
-    public static func numbering(from root: XMLElement) -> NumberingDefinitions {
+    public static func numbering(from root: XMLElement, colors: [String: String] = [:]) -> NumberingDefinitions {
         var result = NumberingDefinitions()
         // A definition that only names a list style uses the levels of the one that style is defined by.
         var styleDefinitions: [String: Int] = [:]
@@ -1370,7 +1424,7 @@ public enum StyleReader: Sendable {
             var levels: [Int: NumberingDefinitions.ListLevel] = [:]
             for element in abstract.children(named: "lvl") {
                 guard let index = element.attribute("ilvl").flatMap({ Int($0) }) else { continue }
-                levels[index] = level(from: element)
+                levels[index] = level(from: element, colors: colors)
             }
             result.abstracts[id] = levels
             if let name = abstract.firstChild(named: "styleLink")?.attribute("val") { styleDefinitions[name] = id }
@@ -1387,7 +1441,7 @@ public enum StyleReader: Sendable {
             for override in instance.children(named: "lvlOverride") {
                 guard let index = override.attribute("ilvl").flatMap({ Int($0) }) else { continue }
                 if let own = override.firstChild(named: "lvl") {
-                    result.levelOverrides[id, default: [:]][index] = level(from: own)
+                    result.levelOverrides[id, default: [:]][index] = level(from: own, colors: colors)
                 }
                 if let start = override.firstChild(named: "startOverride")?.attribute("val").flatMap({ Int($0) }) {
                     result.overrides[id, default: [:]][index] = start
@@ -1397,7 +1451,7 @@ public enum StyleReader: Sendable {
         return result
     }
 
-    private static func level(from element: XMLElement) -> NumberingDefinitions.ListLevel {
+    private static func level(from element: XMLElement, colors: [String: String] = [:]) -> NumberingDefinitions.ListLevel {
         let ind = element.firstDescendant(atPath: "pPr/ind")
         var level = NumberingDefinitions.ListLevel(
             format: element.firstChild(named: "numFmt")?.attribute("val") ?? "decimal",
@@ -1418,7 +1472,7 @@ public enum StyleReader: Sendable {
         level.pictureID = element.firstChild(named: "lvlPicBulletId")?.attribute("val").flatMap(Int.init)
         level.isLegal = PropertyReader.isOn(element.firstChild(named: "isLgl")) ?? false
         if let rPr = element.firstChild(named: "rPr") {
-            let style = PropertyReader.runStyle(from: rPr)
+            let style = PropertyReader.runStyle(from: rPr, colors: colors)
             if style != RunStyle() { level.markerStyle = style }
         }
         return level
@@ -1608,7 +1662,7 @@ public enum CommentReader: Sendable {
 }
 
 public enum PageSetupReader: Sendable {
-    public static func pageSetup(from sectPr: XMLElement) -> PageSetup {
+    public static func pageSetup(from sectPr: XMLElement, colors: [String: String] = [:]) -> PageSetup {
         var setup = PageSetup()
         func value(_ element: XMLElement?, _ name: String) -> Int? {
             guard let raw = element?.attribute(name) else { return nil }
@@ -1699,7 +1753,7 @@ public enum PageSetupReader: Sendable {
                     style: style,
                     // Eighths of a point.
                     width: max(0.25, (Double(line.attribute("sz") ?? "") ?? 4) / 8),
-                    colorHex: line.attribute("color").flatMap { $0 == "auto" ? nil : $0.uppercased() },
+                    colorHex: WordColors.read(line, "color", in: colors),
                     space: Double(line.attribute("space") ?? "") ?? 0
                 )
             }

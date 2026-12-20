@@ -3,6 +3,7 @@ import Foundation
 /// The document's style definitions, from `word/styles.xml`.
 public struct StyleSheet: Equatable, Sendable {
     public var styles: [String: Style] = [:]
+    public var themeColors: [String: String] = [:]
     public var fixedAutomaticSpacing = false
     public var autoHyphenation = false
     public var hyphenationZone: Int?

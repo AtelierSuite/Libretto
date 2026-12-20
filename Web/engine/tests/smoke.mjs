@@ -354,6 +354,25 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("resolves remapped theme colors and keeps independent text edits after reopening", () => {
+  const name = "ThemeColors.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  for (let pass = 0; pass < 2; pass++) {
+    const { blocks, runStyles } = render();
+    const paragraph = blocks[0];
+    const looks = paragraph.r.map(run => runStyles[run.s]);
+    assert.deepEqual(looks.map(look => look.c[0]), ["#ff7f7f", "#123456", "#abcdef", pass ? "#005599" : "#0000ff"]);
+    assert.equal(looks[0].uc[0], "#000080");
+    assert.equal(paragraph.s.bg[0], "#ccccff");
+    if (!pass) {
+      paragraph.r[0].p = { b: true };
+      paragraph.r[3].p = { c: "005599" };
+      call("edit", { blocks });
+      call("open", { name }, call("save", { keep: true }).payload);
+    } else assert.equal(looks[0].b, true);
+  }
+});
+
 test("inherits Word typography and keeps disabled OpenType features across a text edit", () => {
   const name = "OpenType.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
