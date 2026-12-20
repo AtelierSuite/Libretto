@@ -1,0 +1,185 @@
+let mathFont;
+export function loadMathFont() {
+  if (!mathFont) {
+    const url = new URL("./fonts/STIXTwoMath.woff", import.meta.url);
+    const face = new FontFace("STIX Two Math", 'url("' + url.href + '")');
+    document.fonts.add(face);
+    mathFont = face.load().catch(() => null);
+  }
+  return mathFont;
+}
+
+function math(tag, children, attrs = {}) {
+  const node = document.createElementNS("http://www.w3.org/1998/Math/MathML", tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  for (const child of children) if (child != null) node.append(child);
+  return node;
+}
+
+const enabled = value => value != null && !["0", "false", "off"].includes(value);
+const row = (...children) => math("mrow", children);
+const op = (text, attrs) => math("mo", [text], attrs);
+const operators = /^[+=−\-±∓×÷·⋅∗≠≈≤≥<>∈∉∪∩→↔≡∝]$/u;
+const accents = new Map([
+  ["^", "\u0302"], ["~", "\u0303"], ["\u0307", "˙"], ["\u0308", "¨"], ["\u0301", "´"],
+  ["\u0300", "`"], ["\u20d7", "→"], ["\u030c", "ˇ"], ["\u0306", "˘"], ["\u0304", "\u0305"], ["¯", "\u0305"],
+]);
+
+function textRun(text, p, normal) {
+  if (enabled(p.nor) || enabled(p.lit)) return [math("mtext", [text])];
+  const result = [];
+  for (const [part] of text.matchAll(/\p{N}+(?:[.,]\p{N}+)?|\s+|\P{M}\p{M}*|\p{M}/gu)) {
+    if (/^\s/u.test(part)) result.push(math("mspace", [], { width: part.length * 0.25 + "em" }));
+    else if (/^\p{N}/u.test(part)) result.push(math("mn", [part]));
+    else if (/^\p{L}/u.test(part)) {
+      const plain = normal || p.sty === "p" || p.sty === "b";
+      const letter = math("mi", [part], plain ? { mathvariant: "normal" } : {});
+      if (p.sty === "b" || p.sty === "bi") letter.style.fontWeight = "bold";
+      result.push(letter);
+    } else result.push(op(part === "-" ? "−" : part));
+  }
+  return result;
+}
+
+function arrayCells(entry, display) {
+  const cells = [[]];
+  for (const child of entry.c ?? []) {
+    if (child.k !== "r") {
+      cells.at(-1).push(expression(child, display));
+      continue;
+    }
+    if (enabled(child.p?.aln)) cells.push([]);
+    const parts = (child.c ?? []).map(t => t.t ?? "").join("").split("&");
+    parts.forEach((part, i) => {
+      if (i) cells.push([]);
+      cells.at(-1).push(...textRun(part, child.p ?? {}));
+    });
+  }
+  return cells.map((parts, i) => {
+    const cell = math("mtd", parts);
+    cell.style.textAlign = i % 2 ? "left" : "right";
+    return cell;
+  });
+}
+
+function expression(node, display, normal = false) {
+  const { k, c = [], p = {} } = node;
+  const get = key => c.find(child => child.k === key);
+  const part = key => get(key) ? expression(get(key), display, key === "fName") : row();
+  const base = () => part("e");
+  switch (k) {
+    case "r": return row(...textRun(c.map(t => t.t ?? "").join(""), p, normal));
+    case "f": {
+      const a = part("num"), b = part("den");
+      if (p.type === "lin") return row(a, op("/"), b);
+      if (p.type === "skw") return row(math("msup", [row(), a]), op("⁄"), math("msub", [row(), b]));
+      return math("mfrac", [a, b], p.type === "noBar" ? { linethickness: 0 } : {});
+    }
+    case "sSup": return math("msup", [base(), part("sup")]);
+    case "sSub": return math("msub", [base(), part("sub")]);
+    case "sSubSup": return math("msubsup", [base(), part("sub"), part("sup")]);
+    case "sPre": return math("mmultiscripts", [base(), math("mprescripts", []), part("sub"), part("sup")]);
+    case "rad": return enabled(p.degHide) || !get("deg")?.c?.length
+      ? math("msqrt", [base()]) : math("mroot", [base(), part("deg")]);
+    case "nary": {
+      const symbol = p.chr ?? "∫";
+      const stacked = display && (p.limLoc ?? (/[∫-∳⨌]/u.test(symbol) ? "subSup" : "undOvr")) === "undOvr";
+      const operator = op(symbol, { largeop: display, movablelimits: false, stretchy: enabled(p.grow) });
+      const sub = !enabled(p.subHide) && get("sub")?.c?.length;
+      const sup = !enabled(p.supHide) && get("sup")?.c?.length;
+      const tag = stacked ? (sub && sup ? "munderover" : sub ? "munder" : "mover")
+        : (sub && sup ? "msubsup" : sub ? "msub" : "msup");
+      const limits = [operator];
+      if (sub) limits.push(part("sub"));
+      if (sup) limits.push(part("sup"));
+      return row(limits.length > 1 ? math(tag, limits) : operator, base());
+    }
+    case "d": {
+      const fence = s => s ? op(s, { stretchy: enabled(p.grow ?? "1"), fence: true }) : null;
+      const items = [fence(p.begChr ?? "(")];
+      for (const e of c.filter(child => child.k === "e")) {
+        if (items.length > 1) items.push(fence(p.sepChr ?? "|"));
+        items.push(expression(e, display));
+      }
+      return row(...items, fence(p.endChr ?? ")"));
+    }
+    case "func": return row(part("fName"), op("⁡"), base());
+    case "acc": {
+      const mark = p.chr ?? "^";
+      return math("mover", [base(), op(accents.get(mark) ?? mark, { stretchy: true })], { accent: true });
+    }
+    case "bar":
+    case "groupChr": {
+      const above = p.pos === "top";
+      const mark = k === "bar" ? (above ? "\u0305" : "_") : p.chr ?? (above ? "⏞" : "⏟");
+      return math(above ? "mover" : "munder", [base(), op(mark, { stretchy: true })], { [above ? "accent" : "accentunder"]: true });
+    }
+    case "limLow":
+    case "limUpp": return math(k === "limLow" ? "munder" : "mover", [base(), part("lim")]);
+    case "m": return math("mtable", c.filter(r => r.k === "mr").map(r =>
+      math("mtr", (r.c ?? []).filter(e => e.k === "e").map(e => math("mtd", [expression(e, display)])))));
+    case "eqArr": return math("mtable", c.filter(e => e.k === "e").map(e => math("mtr", arrayCells(e, display))));
+    case "borderBox": {
+      const box = base();
+      box.style.border = "1px solid currentColor";
+      box.style.padding = "0.15em";
+      return box;
+    }
+    case "phant": {
+      const content = enabled(p.show ?? "1") ? base() : math("mphantom", [base()]);
+      const sizes = {};
+      if (enabled(p.zeroWid)) sizes.width = 0;
+      if (enabled(p.zeroAsc)) sizes.height = 0;
+      if (enabled(p.zeroDesc)) sizes.depth = 0;
+      return math("mpadded", [content], sizes);
+    }
+    default: return row(...c.map(child => expression(child, display, normal)));
+  }
+}
+
+function displayLine(equation) {
+  const line = document.createElement("span");
+  let parts = [];
+  function flush() {
+    if (parts.length) line.append(math("math", parts, { displaystyle: true }));
+    parts = [];
+  }
+  let unary = true;
+  for (const node of equation.c ?? []) {
+    if (enabled(node.p?.brk)) {
+      flush();
+      line.append(document.createElement("br"));
+      unary = true;
+    }
+    if (node.k !== "r") {
+      parts.push(expression(node, true));
+      unary = false;
+      continue;
+    }
+    const text = (node.c ?? []).map(t => t.t ?? "").join("");
+    for (const item of textRun(text, node.p ?? {})) {
+      if (operators.test(item.textContent) && !unary) {
+        flush();
+        line.append(document.createElement("wbr"));
+      }
+      if (item.localName !== "mspace") unary = operators.test(item.textContent) || /^[([{]$/.test(item.textContent);
+      parts.push(item);
+    }
+  }
+  flush();
+  return line;
+}
+
+export function drawEquation(element, run) {
+  element.dataset.linear = run.t ?? "";
+  element.setAttribute("aria-label", run.t ?? "");
+  if (run.math.k === "oMathPara") {
+    element.classList.add("pages__display-equation");
+    const align = run.math.p?.jc;
+    element.style.textAlign = align === "left" || align === "right" ? align : "center";
+    for (const equation of run.math.c ?? []) {
+      if (equation.k === "oMath") element.append(displayLine(equation));
+    }
+  } else element.append(math("math", [expression(run.math, false)]));
+  if (!element.childElementCount) element.textContent = run.t ?? "";
+}

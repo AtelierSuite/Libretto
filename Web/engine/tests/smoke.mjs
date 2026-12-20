@@ -354,6 +354,36 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("retains all 33 Office Math trees when editing alongside an equation", () => {
+  const name = "Equations.docx";
+  const fixture = new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url);
+  call("open", { name }, new Uint8Array(readFileSync(fixture)));
+  const { blocks } = render();
+  const equations = blocks => blocks.flatMap(b => b.r ?? []).filter(r => r.eq).map(r => r.math);
+  const before = equations(blocks);
+  assert.equal(before.length, 33);
+  assert.equal(before[0].k, "oMath");
+  assert.equal(before[32].k, "oMathPara");
+  for (const kind of ["nary", "f", "m", "eqArr", "acc", "rad", "phant", "sPre"]) {
+    assert.ok(JSON.stringify(before).includes('"k":"' + kind + '"'));
+  }
+  blocks[1].r[2].t = " edited";
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const saved = render().blocks;
+  assert.equal(saved[1].r[2].t, " edited");
+  assert.deepEqual(equations(saved), before);
+});
+
+test("distinguishes inline and display sums and retains manual break properties", () => {
+  const name = "EquationBreaks.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks } = render();
+  assert.equal(blocks[0].r[1].math.k, "oMath");
+  assert.equal(blocks[1].r[0].math.k, "oMathPara");
+  assert.deepEqual(blocks[3].r[0].math.c[0].c[1].p, { brk: "1", alnAt: "1" });
+});
+
 test("keeps Word drawing effects, group frames and linked text areas through editing", () => {
   const name = "shapes.docx";
   const fixture = new URL("../../../Apple/LibrettoTests/Resources/Rendering/" + name, import.meta.url);

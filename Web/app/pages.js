@@ -20,6 +20,7 @@
 
 import { chartImage } from "./chart.js";
 import { drawObject } from "./drawing.js";
+import { drawEquation, loadMathFont } from "./equation.js";
 
 const PT = 96 / 72;
 const PAGE_GAP = 24;
@@ -110,6 +111,9 @@ export class PageEditor extends EventTarget {
     anchors.sort((a, b) => Number(a.dataset.pictureOrder) - Number(b.dataset.pictureOrder));
     anchors.forEach((image, index) => { image.style.zIndex = String(index + 1); });
     this.flow.replaceChildren(fragment);
+    if (this.flow.querySelector(".pages__equation math")) {
+      loadMathFont().then(() => { if (this.doc === doc) this.paginate(); });
+    }
     this.loadPictures();
     this.observer.observe(this.flow, { childList: true, subtree: true, characterData: true });
     this.paginate();
@@ -360,7 +364,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (run.note && run.group) element.dataset.noteGroup = run.group;
         element.className = run.note ? "pages__field pages__note" : run.eq ? "pages__field pages__equation" : "pages__field";
         element.contentEditable = "false";
-        if (run.pc) {
+        if (run.math) drawEquation(element, run);
+        else if (run.pc) {
           // Its runs, each in its own formatting; read back whole, by its text.
           for (const piece of run.pc) {
             const part = document.createElement("span");
@@ -1519,7 +1524,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (node.classList.contains("pages__placeholder")) return 0;
     const kind = node.getAttribute(KIND);
     if (kind === "tab" || kind === "page" || kind === "col" || kind === "img" || node.tagName === "BR" || node.tagName === "IMG") return 1;
-    if (kind === "tok") return node.textContent.length;
+    if (kind === "tok") return (node.dataset.linear ?? node.textContent).length;
     let total = 0;
     for (const child of node.childNodes) total += PageEditor.length(child);
     return total;
@@ -1781,7 +1786,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         return;
       }
       if (kind === "tok") {
-        runs.push({ r: run.r, k: "tok", t: node.textContent, ...(run.m ? { m: run.m } : {}) });
+        runs.push({ r: run.r, k: "tok", t: node.dataset.linear ?? node.textContent, ...(run.m ? { m: run.m } : {}) });
         return;
       }
       if (node.tagName === "IMG") return;

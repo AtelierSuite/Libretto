@@ -343,8 +343,25 @@ body {
   font-size: 0.7em;
 }
 
-.pages__equation {
+.pages__equation:not([data-linear]) {
   font-style: italic;
+}
+
+.ds-document-content .pages__equation math {
+  font-family: "STIX Two Math", "Cambria Math", math;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.pages__display-equation, .pages__display-equation > span {
+  display: block;
+  white-space: normal;
+  text-indent: 0;
+}
+
+.pages__display-equation math {
+  math-style: normal;
+  margin-inline: 0.08em;
 }
 
 .pages__link {

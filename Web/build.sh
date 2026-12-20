@@ -47,7 +47,7 @@ echo "Converting strings…"
 echo "Listing files for offline use…"
 cd "$WEB"
 FILES=$( { echo index.html; echo manifest.webmanifest;
-    find app design engine build -type f \( -name "*.js" -o -name "*.css" -o -name "*.json" -o -name "*.bin" -o -name "*.png" -o -name "*.svg" \) \
+    find app design engine build -type f \( -name "*.js" -o -name "*.css" -o -name "*.json" -o -name "*.bin" -o -name "*.png" -o -name "*.svg" -o -name "*.woff" -o -name "*-LICENSE.txt" \) \
         -not -path "engine/swift/.build/*" -not -path "engine/swift/Sources/*" -not -name "lint.mjs" -not -name "serve.mjs" -not -name "version.js" -not -name "version.json"; } | sort)
 if command -v sha256sum > /dev/null; then SHA256="sha256sum"; else SHA256="shasum -a 256"; fi
 VERSION=$(echo "$FILES" | xargs $SHA256 | $SHA256 | cut -c1-16)

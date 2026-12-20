@@ -183,9 +183,13 @@ struct WebRenderer {
                 run["k"] = "img"
                 if let image = inline.displayImage { run.merge(picture(image)) { _, new in new } }
             case .paragraphChild(let xml, _) where Self.isEquation(xml):
-                // An equation reads as its linear form, as the equation panel edits it.
                 run["k"] = "tok"
                 run["eq"] = true
+                var namespaces = DOCXPatcher.namespaceBindings(for: xml)
+                namespaces["m"] = LinearMath.namespace
+                if let root = XMLLite.fragment(xml, namespaces: namespaces) {
+                    run["math"] = Self.math(root)
+                }
                 run["t"] = Self.display(of: inline, noteNumbers: noteNumbers)
             case .runChild, .paragraphChild:
                 run["k"] = "tok"
@@ -219,6 +223,26 @@ struct WebRenderer {
         if let revision = paragraph.markRevision {
             output["rev"] = ["k": revision.kind.adds ? "ins" : "del", "a": revision.author ?? ""]
         }
+        return output
+    }
+
+    private static func math(_ node: LibrettoEngine.XMLElement) -> [String: Any] {
+        var output: [String: Any] = ["k": node.name]
+        if node.name == "t" { output["t"] = node.text }
+        var properties: [String: String] = [:]
+        var children: [[String: Any]] = []
+        for child in node.children {
+            if child.name.hasSuffix("Pr") {
+                for property in child.children where property.name != "ctrlPr" {
+                    properties[property.name] = property.attribute("val") ?? "1"
+                    if let alignment = property.attribute("alnAt") { properties["alnAt"] = alignment }
+                }
+            } else {
+                children.append(math(child))
+            }
+        }
+        if !properties.isEmpty { output["p"] = properties }
+        if !children.isEmpty { output["c"] = children }
         return output
     }
 
