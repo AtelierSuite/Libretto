@@ -137,6 +137,8 @@ struct WebRenderer {
         if resolved.suppressesLineNumbers == true { output["sln"] = true }
         if resolved.pageBreakBefore == true { output["pb"] = true }
         if resolved.keepNext == true { output["kn"] = true }
+        if resolved.keepLines == true { output["kl"] = true }
+        if let control = resolved.widowControl { output["wc"] = control }
         if let section = paragraph.section { output["sb"] = section.start.rawValue }
 
         var runs: [[String: Any]] = []

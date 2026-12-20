@@ -354,6 +354,26 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("keeps paragraph pagination settings after replacing text across pages", () => {
+  const name = "LongParagraph.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks } = render();
+  assert.equal(blocks[0].kl, true);
+  assert.equal(blocks[1].wc, true);
+  assert.equal(blocks[2].wc, false);
+  const run = blocks[1].r[0];
+  const expected = run.t.slice(0, 1570) + "Edited" + run.t.slice(2130);
+  run.t = expected;
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const saved = render().blocks;
+  assert.equal(saved.length, 3);
+  assert.equal(saved[1].r.map(r => r.t).join(""), expected);
+  assert.equal(saved[0].kl, true);
+  assert.equal(saved[1].wc, true);
+  assert.equal(saved[2].wc, false);
+});
+
 test("preserves positioned table anchors, clearances and overlap settings after cell edits", () => {
   const name = "TableWrap.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
