@@ -241,6 +241,20 @@ body {
   white-space: pre-wrap;
 }
 
+.pages__notes {
+  position: absolute;
+  color: var(--ds-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 10pt;
+  line-height: 1.2;
+  padding-top: 6pt;
+}
+
+.pages__note-separator {
+  padding-bottom: 5pt;
+}
+
 .pages__line-number {
   font-size: 9pt;
   transform: translateY(-50%);

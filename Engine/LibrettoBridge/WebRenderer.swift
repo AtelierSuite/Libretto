@@ -38,7 +38,14 @@ struct WebRenderer {
     mutating func render() -> [String: Any] {
         let blocks = document.body.map { self.block($0) }
         let defaults = defaults()
+        var separators: [String: Any] = [:]
+        for separator in document.noteSeparators {
+            let key = separator.kind.rawValue + (separator.continuation ? "Continued" : "")
+            separators[key] = ["rule": separator.rule, "text": FormattedText.plainText(of: separator.paragraphs)] as [String: Any]
+        }
         return [
+            "noteSeparators": separators,
+            "notes": Dictionary(document.notes.map { ($0.key, $0.text) }, uniquingKeysWith: { first, _ in first }),
             "blocks": blocks,
             "noteSeries": noteSeries.labels,
             "runStyles": runStyles,
@@ -128,7 +135,9 @@ struct WebRenderer {
                 run["k"] = "img"
                 run.merge(picture(image)) { _, new in new }
             case .note(let note):
-                run["group"] = noteSeries.group["\(note.kind.rawValue):\(note.id)"]
+                let key = "\(note.kind.rawValue):\(note.id)"
+                run["noteKey"] = key
+                run["group"] = noteSeries.group[key]
                 run["k"] = "tok"
                 run["note"] = true
                 run["t"] = Self.display(of: inline, noteNumbers: noteNumbers)
@@ -615,6 +624,9 @@ struct WebRenderer {
                 "start": setup.start.rawValue, "cols": setup.columns,
                 "title": section.titlePage,
             ]
+            for kind in NoteKind.allCases {
+                output[kind.rawValue + "Position"] = setup.noteSettings[kind]?.position ?? document.noteSettings[kind]?.position
+            }
             if let format = section.pageNumberFormat { output["nf"] = format }
             if let start = section.pageNumberStart { output["ns"] = start }
             if let chapters = section.chapterNumbering { output["nc"] = ["l": chapters.headingLevel, "s": chapters.separator] }

@@ -521,6 +521,7 @@ test("restarts note references by page and preserves them through a paragraph ed
   const name = "Notes.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
   const doc = render();
+  assert.deepEqual(doc.blocks.map(block => doc.notes[block.r[1].noteKey]), ["Source 1", "Source 2", "Source 3"]);
   const marks = doc.blocks.map((block, i) => ({
     textContent: block.r[1].t, dataset: { noteGroup: block.r[1].group },
     getBoundingClientRect: () => ({ top: [50, 80, 1250][i] * 1.5 }),
@@ -533,6 +534,7 @@ test("restarts note references by page and preserves them through a paragraph ed
   call("edit", { blocks });
   call("open", { name }, call("save", { keep: true }).payload);
   assert.equal(render().blocks[2].r[1].note, true);
+  assert.equal(render().notes[render().blocks[2].r[1].noteKey], "Source 3");
 });
 
 test("exposes running heading references without replacing the Word field", () => {

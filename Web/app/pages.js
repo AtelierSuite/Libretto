@@ -254,6 +254,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         break;
       case "tok":
         element = document.createElement("span");
+        if (run.noteKey) element.dataset.noteKey = run.noteKey;
         if (run.note && run.group) element.dataset.noteGroup = run.group;
         element.className = run.note ? "pages__field pages__note" : run.eq ? "pages__field pages__equation" : "pages__field";
         element.contentEditable = "false";
@@ -486,7 +487,93 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     return changed;
   }
 
-  layoutPages(notePass = 0) {
+  placeNotes(pages, sections, newPage) {
+    if (!this.doc.notes || !Object.keys(this.doc.notes).length) return [];
+    const origin = this.column.getBoundingClientRect().top;
+    const seen = new Set();
+    const notes = [];
+    for (const mark of this.flow.querySelectorAll("[data-note-key]")) {
+      const key = mark.dataset.noteKey;
+      const text = this.doc.notes[key];
+      if (seen.has(key) || text === undefined) continue;
+      seen.add(key);
+      const kind = key.split(":")[0];
+      const y = (mark.getBoundingClientRect().top - origin) / this.zoom;
+      let page = Math.max(0, pages.findLastIndex(p => p.top <= y));
+      const section = Number(mark.closest("[data-section-index]")?.dataset.sectionIndex ?? pages[page].section);
+      const position = sections[section]?.[kind + "Position"];
+      if (kind === "endnote") {
+        page = position === "sectEnd" ? Math.max(page, sections[section].lastPage ?? page) : pages.length - 1;
+      }
+      notes.push({ page, kind, text, label: mark.textContent, beneath: kind === "endnote" || position === "beneathText" });
+    }
+    let index = 0;
+    const reserves = [];
+    for (const note of notes.sort((a, b) => a.page - b.page || Number(a.kind === "endnote") - Number(b.kind === "endnote"))) {
+      index = Math.max(index, note.page);
+      let text = note.text;
+      let first = true;
+      do {
+        if (!pages[index]) newPage();
+        const page = pages[index];
+        const setup = sections[page.section];
+        const limit = Math.max(40, (page.height - setup.top - setup.bottom) * 0.6);
+        if (!page.notes) {
+          const continued = index > note.page;
+          const separator = this.doc.noteSeparators?.[note.kind + (continued ? "Continued" : "")];
+          const box = document.createElement("div");
+          box.className = "pages__notes";
+          box.style.width = `${page.width - page.left - page.right}px`;
+          box.style.left = `${page.left}px`;
+          const rule = document.createElement("div");
+          rule.className = "pages__note-separator";
+          if (separator?.rule !== false) rule.style.borderTop = "0.5pt solid currentColor";
+          if (!continued && !separator?.text) rule.style.width = "33%";
+          rule.textContent = separator?.text ?? "";
+          box.append(rule);
+          this.sheets.append(box);
+          page.notes = box;
+          page.beneath = true;
+        }
+        const box = page.notes;
+        const line = document.createElement("div");
+        if (first) {
+          const label = document.createElement("sup");
+          label.textContent = note.label;
+          line.append(label, " ");
+        }
+        const body = document.createTextNode(text);
+        line.append(body);
+        box.append(line);
+        if (box.offsetHeight > limit && box.childElementCount > 2) {
+          line.remove();
+          index++;
+          continue;
+        }
+        if (box.offsetHeight > limit && text.length > 1) {
+          let low = 0, high = text.length;
+          while (low + 1 < high) {
+            const mid = Math.floor((low + high) / 2);
+            body.data = text.slice(0, mid);
+            if (box.offsetHeight <= limit) low = mid;
+            else high = mid;
+          }
+          const space = text.lastIndexOf(" ", low - 1);
+          let cut = space > low / 2 ? space + 1 : Math.max(1, low);
+          if (text.charCodeAt(cut) >= 0xdc00 && text.charCodeAt(cut) <= 0xdfff) cut++;
+          body.data = text.slice(0, cut);
+          text = text.slice(cut);
+        } else text = "";
+        page.beneath &&= note.beneath;
+        reserves[index] = box.offsetHeight;
+        first = false;
+        if (text) index++;
+      } while (text || first);
+    }
+    return reserves;
+  }
+
+  layoutPages(notePass = 0, reserved = []) {
     const doc = this.doc;
     if (!doc) return;
     const sections = doc.sections.map((section) => ({
@@ -537,7 +624,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const left = mirrored ? setup.right : setup.left;
       const right = mirrored ? setup.left : setup.right;
       pages.push({ top, height: setup.height, width: setup.width, section: index, left, right });
-      return { top: top + setup.top, bottom: top + setup.height - setup.bottom };
+      return { top: top + setup.top, bottom: top + setup.height - setup.bottom - (reserved[pages.length - 1] ?? 0) };
     };
     // Everything is in the column's coordinates: a block's push is how far
     // below where it would fall its page lets it start.
@@ -611,6 +698,9 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         (current.blocks ??= []).push(element);
         current.free = area.bottom - cursor;
       }
+      current.textBottom = cursor - current.top;
+      setup.lastPage = pages.length - 1;
+      element.dataset.sectionIndex = String(Math.min(section, sections.length - 1));
       element.dataset.pageIndex = String(pages.length - 1);
       if (element.dataset.h && element.dataset.l) {
         headings.push({ page: pages.length - 1, level: Number(element.dataset.h), number: element.dataset.l.trim().replace(/[.):]+$/, "") });
@@ -637,12 +727,18 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.flow.style.top = `${flowTop}px`;
     this.flow.style.minHeight = `${Math.max(0, pages.at(-1).top + pages.at(-1).height - (sections[pages.at(-1).section].bottom) - flowTop)}px`;
 
+    this.column.style.transform = this.zoom === 1 ? "" : `scale(${this.zoom})`;
+    const changed = this.renumberNotes(pages);
+    const measured = this.placeNotes(pages, sections, newPage);
+    if (notePass < 4 && (changed || measured.some((size, index) => size > (reserved[index] ?? 0)))) {
+      for (const page of pages) page.notes?.remove();
+      measured.forEach((size, index) => { reserved[index] = Math.max(size, reserved[index] ?? 0); });
+      return this.layoutPages(notePass + 1, reserved);
+    }
     const height = pages.at(-1).top + pages.at(-1).height;
     this.column.style.height = `${height}px`;
     this.sizer.style.width = `${widest * this.zoom}px`;
     this.sizer.style.height = `${height * this.zoom}px`;
-    this.column.style.transform = this.zoom === 1 ? "" : `scale(${this.zoom})`;
-    if (notePass < 3 && this.renumberNotes(pages)) return this.layoutPages(notePass + 1);
     if (sections.some((setup) => setup.ln)) this.numberLines(blocks, pages, sections);
     this.drawPages(pages, sections, widest, headings);
     this.pageCount = pages.length;
@@ -721,6 +817,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       sheet.style.left = `${(widest - page.width) / 2}px`;
       sheet.style.width = `${page.width}px`;
       sheet.style.height = `${page.height}px`;
+      if (page.notes) {
+        if (page.beneath && !setup.va) page.notes.style.top = `${page.textBottom ?? setup.top}px`;
+        else page.notes.style.bottom = `${setup.bottom}px`;
+        sheet.append(page.notes);
+      }
       const firstOfSection = index === 0 || pages[index - 1].section !== page.section;
       const kind = firstOfSection && setup.title ? "first" : doc.evenAndOdd && index % 2 === 1 ? "even" : "default";
       const chapter = setup.nc && headings.findLast((heading) => heading.page <= index && heading.level === setup.nc.l);
