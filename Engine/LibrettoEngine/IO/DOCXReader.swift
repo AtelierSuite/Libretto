@@ -464,7 +464,12 @@ private final class ReadContext {
             add(.runChild(xml: xml, display: display))
         }
 
-        for child in element.children {
+        var consumedMark = false
+        for (index, child) in element.children.enumerated() {
+            if consumedMark {
+                consumedMark = false
+                continue
+            }
             switch child.name {
             case "rPr", "lastRenderedPageBreak":
                 continue
@@ -531,7 +536,28 @@ private final class ReadContext {
                     keep(child, display: nil)
                     continue
                 }
-                add(.note(NoteReference(kind: child.name == "footnoteReference" ? .footnote : .endnote, id: id, xml: xml)))
+                var reference = NoteReference(kind: child.name == "footnoteReference" ? .footnote : .endnote, id: id, xml: xml)
+                if let flag = child.attribute("customMarkFollows"), ["true", "1", "on"].contains(flag) {
+                    reference.customMark = "\u{200B}"
+                    if index + 1 < element.children.count {
+                        let mark = element.children[index + 1]
+                        if mark.name == "t", let first = mark.text.first {
+                            reference.customMark = String(first)
+                            reference.xml += "<w:t>\(XMLLite.escape(String(first)))</w:t>"
+                            consumedMark = true
+                            add(.note(reference))
+                            if mark.text.count > 1 { add(.text(String(mark.text.dropFirst()))) }
+                            continue
+                        }
+                        if mark.name == "sym", let code = mark.attribute("char").flatMap({ UInt32($0, radix: 16) }),
+                           let scalar = UnicodeScalar(code >= 0xF000 ? code - 0xF000 : code), let symbol = serialize(mark) {
+                            reference.customMark = String(scalar)
+                            reference.xml += symbol
+                            consumedMark = true
+                        }
+                    }
+                }
+                add(.note(reference))
             case "commentReference":
                 keep(child, display: nil)
             default:

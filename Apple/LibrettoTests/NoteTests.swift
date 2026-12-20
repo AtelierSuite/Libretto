@@ -134,6 +134,20 @@ struct NoteTests {
 }
 
 extension NoteTests {
+    @Test func customMarks() throws {
+        let body = """
+            <w:p><w:r><w:t>Claim</w:t><w:footnoteReference w:id="1" w:customMarkFollows="1"/><w:t>†.</w:t></w:r>
+            <w:r><w:t>Next</w:t><w:footnoteReference w:id="2"/></w:r></w:p>
+            """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        document.notes = [Note(kind: .footnote, id: "1", text: "Custom"), Note(kind: .footnote, id: "2", text: "Auto")]
+        for copy in [document, try DOCXReader.document(from: DOCXWriter.data(from: document))] {
+            let controller = DocumentTextController(document: copy, scheme: .light)
+            #expect(controller.textView.text == "Claim†.Next1")
+            #expect(controller.layoutManager.notesByPage[0]?.first?.string == "† Custom")
+        }
+    }
+
     @Test func sectionNotePositions() throws {
         let body = """
             <w:p><w:r><w:t>First</w:t><w:footnoteReference w:id="1"/><w:endnoteReference w:id="2"/></w:r></w:p>

@@ -2187,6 +2187,7 @@ public enum NoteKind: String, CaseIterable, Sendable {
 
 /// Where a note is referred to: `w:footnoteReference` or `w:endnoteReference`.
 public struct NoteReference: Equatable, Hashable, Sendable {
+    public var customMark: String?
     public var kind: NoteKind
     public var id: String
     /// The reference element as read, or as made.
@@ -2321,6 +2322,10 @@ public enum NoteNumbering: Sendable {
                 for reference in pending where reference.kind == kind {
                     let key = "\(kind.rawValue):\(reference.id)"
                     guard result[key] == nil else { continue }
+                    if let mark = reference.customMark {
+                        result[key] = mark
+                        continue
+                    }
                     let start = local?.start ?? defaults?.start ?? 1
                     if (local?.restart ?? defaults?.restart) == "eachPage" {
                         let group = "\(kind.rawValue)/\(start)/\(format)"
