@@ -420,6 +420,7 @@ struct WebRenderer {
         output["rows"] = table.rows.enumerated().map { rowIndex, row -> [String: Any] in
             var rowOutput: [String: Any] = ["id": row.id.uuidString]
             if row.isHeader { rowOutput["hd"] = true }
+            if row.spacing(in: table) > 0 { rowOutput["gap"] = row.spacing(in: table) }
             if let height = points(row.height) { rowOutput[row.isHeightExact ? "hx" : "h"] = height }
             rowOutput["c"] = row.cells.enumerated().map { cellIndex, cell -> [String: Any] in
                 let appearance = appearances[rowIndex][cellIndex]

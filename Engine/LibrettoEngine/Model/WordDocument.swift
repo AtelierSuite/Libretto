@@ -1623,6 +1623,7 @@ public struct Table: Equatable, Sendable, Identifiable {
     public var gridColumns: [Int]
     public var preferredWidth: Double?
     public var preferredFraction: Double?
+    public var cellSpacing: Int?
 
     public func layoutWidths(available: Double) -> [Double] {
         let count = max(1, columnCount)
@@ -1702,6 +1703,12 @@ public struct Table: Equatable, Sendable, Identifiable {
 }
 
 public struct TableRow: Equatable, Sendable, Identifiable {
+    public var cellSpacing: Int?
+
+    public func spacing(in table: Table) -> Double {
+        Double(cellSpacing ?? table.cellSpacing ?? 0) / 20
+    }
+
     public var id = UUID()
     public var cells: [TableCell]
     /// `w:tblPrEx`: table properties this row overrides.

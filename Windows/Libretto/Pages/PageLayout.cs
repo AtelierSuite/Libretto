@@ -565,6 +565,7 @@ sealed class PageLayout
     {
         public float[] Columns = [];
         public float[] RowHeights = [];
+        public float[] Gaps = [];
         public Dictionary<TableCell, float> ContentHeights = new();
         public Dictionary<TableCell, float> LineWidths = new();
         public float Width;
@@ -587,6 +588,8 @@ sealed class PageLayout
         }
         shape.Width = total;
         shape.RowHeights = new float[table.Rows.Count];
+        var maxGap = count == 0 ? 0 : Math.Max(0, shape.Columns.Min() - 1);
+        shape.Gaps = table.Rows.Select(row => Math.Min(maxGap, row.Spacing * PX)).ToArray();
         for (var rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
         {
             var row = table.Rows[rowIndex];
@@ -594,7 +597,7 @@ sealed class PageLayout
             var column = 0;
             foreach (var cell in row.Cells)
             {
-                var width = CellWidth(shape, column, cell.Span);
+                var width = CellWidth(shape, column, cell.Span) - shape.Gaps[rowIndex];
                 column += cell.Span;
                 if (cell.Merge == "c") continue;
                 var pad = cell.Padding;
@@ -628,6 +631,7 @@ sealed class PageLayout
                 shape.ContentHeights[cell] = measured;
                 height = Math.Max(height, measured + (pad[0] + pad[2]) * PX);
             }
+            height += shape.Gaps[rowIndex];
             if (row.Height is { } minimum) height = Math.Max(height, (float)minimum * PX);
             if (row.ExactHeight is { } exact) height = (float)exact * PX;
             shape.RowHeights[rowIndex] = Math.Max(height, row.ExactHeight == null ? 14 * PX : 1) + (rowIndex == table.Rows.Count - 1 ? PX : 0);
@@ -692,11 +696,15 @@ sealed class PageLayout
         var height = shape.RowHeights[rowIndex];
         var border = table.BorderColor ?? DefaultBorder;
         var column = 0;
-        var cellX = x;
+        var gap = shape.Gaps[rowIndex];
+        var gapInset = Math.Min(gap, Math.Max(0, height - 1)) / 2;
+        height -= gapInset * 2;
+        y += gapInset;
+        var cellX = x + gap / 2;
         const float line = 0.75f;
         foreach (var cell in row.Cells)
         {
-            var width = CellWidth(shape, column, cell.Span);
+            var width = CellWidth(shape, column, cell.Span) - gap;
             if (cell.Background is { } background) page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, width, height), Tone = background, Pattern = cell.Pattern });
             if (cell.Edges is { } edges)
             {
@@ -739,7 +747,7 @@ sealed class PageLayout
                         page.Placements[i].Rotation = rotation;
                         page.Placements[i].CellBounds = new Rect(cellX, y, width, height);
                     }
-                    cellX += width;
+                    cellX += width + gap;
                     column += cell.Span;
                     continue;
                 }
@@ -761,7 +769,7 @@ sealed class PageLayout
                     }
                 }
             }
-            cellX += width;
+            cellX += width + gap;
             column += cell.Span;
         }
         if (table.Borders && row.Cells.All(cell => cell.Edges == null))

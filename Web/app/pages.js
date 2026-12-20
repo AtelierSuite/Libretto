@@ -508,6 +508,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const tr = document.createElement("tr");
       tr.dataset.id = row.id;
       if (row.hd) tr.dataset.header = "1";
+      const gap = Math.max(0, Math.min(row.gap ?? 0, row.hx ?? Infinity, ...block.w.map(width => width - 1)));
       if (row.h) tr.style.height = `${row.h}pt`;
       if (row.hx) tr.style.height = `${row.hx}pt`;
       row.c.forEach((cell, cellIndex) => {
@@ -523,30 +524,43 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           td.style.overflow = "hidden";
           table.style.width = `${block.w.reduce((sum, width) => sum + width, 0)}pt`;
         }
-        if (cell.pad) td.style.padding = cell.pad.map((n) => `${n}pt`).join(" ");
+        const box = gap ? document.createElement("div") : td;
+        if (gap) {
+          td.style.padding = `${gap / 2}pt`;
+          td.style.height = "1px";
+          td.style.border = "none";
+          box.className = "pages__cell-exact";
+          box.style.boxSizing = "border-box";
+          box.style.height = row.hx ? `${row.hx - gap}pt` : "100%";
+          table.style.width = `${block.w.reduce((sum, width) => sum + width, 0)}pt`;
+          td.append(box);
+        }
+        if (cell.pad) box.style.padding = cell.pad.map((n) => `${n}pt`).join(" ");
         if (cell.va) td.style.verticalAlign = cell.va === "center" ? "middle" : cell.va;
         if (cell.bd) {
           for (const [edge, side] of [["t", "Top"], ["l", "Left"], ["b", "Bottom"], ["r", "Right"]]) {
             const line = cell.bd[edge];
-            td.style[`border${side}`] = line ? `${line.w}pt ${line.s} light-dark(${line.c[0]}, ${line.c[1]})` : "none";
+            box.style[`border${side}`] = line ? `${line.w}pt ${line.s} light-dark(${line.c[0]}, ${line.c[1]})` : "none";
           }
         }
         if (cell.span > 1) td.colSpan = cell.span;
         if (spans[rowIndex][cellIndex] > 1) td.rowSpan = spans[rowIndex][cellIndex];
         if (cell.bg) {
-          this.shading(td.style, cell);
-          td.classList.add("pages__cell--shaded");
+          this.shading(box.style, cell);
+          box.classList.add("pages__cell--shaded");
         }
         // An exact row is that tall whatever its cells hold, as a table row on its own is not.
-        const holder = row.hx ? document.createElement("div") : td;
-        if (row.hx) {
+        const holder = row.hx && !gap ? document.createElement("div") : box;
+        if (row.hx && !gap) {
           holder.className = "pages__cell-exact";
           const verticalPadding = (cell.pad?.[0] ?? 0) + (cell.pad?.[2] ?? 0);
           const edges = ((cell.bd?.t?.w ?? 0) + (cell.bd?.b?.w ?? 0)) / 2;
           holder.style.height = `${Math.max(0, row.hx - verticalPadding - edges)}pt`;
+          td.append(holder);
+        }
+        if (holder !== td) {
           if (cell.va === "center") holder.style.justifyContent = "safe center";
           if (cell.va === "bottom") holder.style.justifyContent = "safe flex-end";
-          td.append(holder);
         }
         for (const inner of cell.b) holder.append(this.block(inner));
         if (!cell.b.length) holder.append(this.paragraph({ id: "", r: [] }));

@@ -6,6 +6,26 @@ import Testing
 
 @Suite("Table styles")
 struct TableStyleTests {
+    @Test func rowSpacing() throws {
+        let row = """
+        <w:tc><w:tcPr><w:tcBorders><w:right w:val="single" w:sz="8"/></w:tcBorders></w:tcPr><w:p/></w:tc>
+        <w:tc><w:tcPr><w:tcBorders><w:left w:val="single" w:sz="24"/></w:tcBorders></w:tcPr><w:p/></w:tc>
+        """
+        let body = """
+        <w:tbl><w:tblPr><w:tblCellSpacing w:w="120" w:type="dxa"/></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="1800"/><w:gridCol w:w="1800"/></w:tblGrid>
+        <w:tr>\(row)</w:tr><w:tr><w:trPr><w:tblCellSpacing w:w="0"/></w:trPr>\(row)</w:tr></w:tbl>
+        """
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        guard case .table(let table)? = document.body.first else { Issue.record("Missing table"); return }
+        let cells = TableStyling.resolvedAppearances(of: table, styles: document.styles)
+        #expect(cells[0][0].borders[.right]?.size == 8)
+        #expect(cells[1][0].borders[.right]?.size == 24)
+        let context = RenderContext(document: document, scheme: .light, images: ImageStore())
+        let heights = TableRenderer.rowImages(table, context: context).map { $0.image.size.height }
+        #expect(heights[0] - heights[1] == 5)
+    }
+
     @Test func rowAndTableFormatting() throws {
         let row = "<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:p/></w:tc></w:tr>"
         let body = """

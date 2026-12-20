@@ -664,6 +664,7 @@ public sealed class TableRow
     public string Id = "";
     public bool Header;
     public double? Height, ExactHeight;
+    public float Spacing;
     public List<TableCell> Cells = new();
 }
 
@@ -846,6 +847,7 @@ public sealed class DocModel
                 foreach (var rowJson in e.GetProperty("rows").EnumerateArray())
                 {
                     var row = new TableRow { Id = rowJson.GetProperty("id").GetString() ?? "" };
+                    if (rowJson.TryGetProperty("gap", out var gap)) row.Spacing = gap.GetSingle();
                     row.Header = rowJson.TryGetProperty("hd", out _);
                     if (rowJson.TryGetProperty("h", out var height)) row.Height = height.GetDouble();
                     if (rowJson.TryGetProperty("hx", out var exact)) row.ExactHeight = exact.GetDouble();

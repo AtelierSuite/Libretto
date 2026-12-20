@@ -777,6 +777,12 @@ private final class ReadContext {
         let styleID = tblPr?.firstChild(named: "tblStyle")?.attribute("val")
         let grid = element.firstChild(named: "tblGrid")?.children(named: "gridCol")
             .map { Int($0.attribute("w") ?? "") ?? 0 } ?? []
+        func spacing(_ properties: XMLElement?) -> Int? {
+            guard let node = properties?.firstChild(named: "tblCellSpacing") else { return nil }
+            if node.attribute("type") == "nil" { return 0 }
+            guard (node.attribute("type") ?? "dxa") == "dxa", let value = node.attribute("w").flatMap(Int32.init) else { return nil }
+            return min(31680, max(0, Int(value)))
+        }
         let explicitBorders = tblPr?.firstChild(named: "tblBorders").map(PropertyReader.hasVisibleBorders)
 
         // An editable table holds only rows of cells; a kept one, read only to be drawn, may hold
@@ -788,6 +794,7 @@ private final class ReadContext {
                 preservedPropertiesXML: row.firstChild(named: "trPr").flatMap { serialize($0) },
                 isHeader: row.firstChild(named: "trPr")?.firstChild(named: "tblHeader") != nil
             )
+            result.cellSpacing = spacing(row.firstChild(named: "trPr")) ?? spacing(row.firstChild(named: "tblPrEx"))
             result.borders = row.firstChild(named: "tblPrEx")?.firstChild(named: "tblBorders").map(PropertyReader.tableBorders)
             if let height = row.firstChild(named: "trPr")?.firstChild(named: "trHeight"),
                let value = height.attribute("val").flatMap({ Int($0) }), value > 0, height.attribute("hRule") != "auto" {
@@ -814,6 +821,7 @@ private final class ReadContext {
                 }
             }
         }
+        table.cellSpacing = spacing(tblPr)
         table.cellMargins = tblPr?.firstChild(named: "tblCellMar").map(PropertyReader.cellMargins)
         table.look = PropertyReader.tableLook(tblPr?.firstChild(named: "tblLook"))
         table.alignment = tblPr?.firstChild(named: "jc")?.attribute("val").flatMap(ParagraphAlignment.init(ooxml:))

@@ -158,7 +158,10 @@ public enum TableStyling: Sendable {
                 let after = cellIndex + 1 < edges[rowIndex].count ? edges[rowIndex][cellIndex + 1][.left] : nil
                 var drawn: [TableBorders.Side: BorderLine] = [:]
                 for (side, neighbour) in [(TableBorders.Side.top, above), (.bottom, below), (.left, before), (.right, after)] {
-                    if let line = heavier(mine[side] ?? Edge(), neighbour) { drawn[side] = line }
+                    let otherRow = side == .top ? rowIndex - 1 : side == .bottom ? rowIndex + 1 : rowIndex
+                    let separated = table.rows[rowIndex].spacing(in: table) > 0
+                        || (table.rows.indices.contains(otherRow) && table.rows[otherRow].spacing(in: table) > 0)
+                    if let line = heavier(mine[side] ?? Edge(), separated ? nil : neighbour) { drawn[side] = line }
                 }
                 appearances[rowIndex][cellIndex].borders = drawn
             }

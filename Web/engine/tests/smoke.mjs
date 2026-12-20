@@ -658,6 +658,16 @@ test("retains both Word picture sources and skips unreadable SVG extensions", ()
   assert.equal(call("media", { id: first.id }).result.mime, "image/png");
 });
 
+test("keeps spaced cell borders independent and honors zero row spacing", () => {
+  const name = "CellSpacing.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const rows = render().blocks[0].rows;
+  assert.deepEqual(rows.map(row => row.gap ?? 0), [6, 0, 6]);
+  assert.deepEqual(rows.map(row => row.c[0].bd.r.w), [1, 3, 1]);
+  assert.equal(rows[0].c[1].bd.l.w, 3);
+});
+
 test("changes selected row heights and table alignment across a save", () => {
   const name = "FitCells.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
