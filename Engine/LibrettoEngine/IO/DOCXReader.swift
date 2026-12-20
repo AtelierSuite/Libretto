@@ -316,6 +316,12 @@ private final class ReadContext {
                 if let value { inlines[field.begin].content = .runChild(xml: xml, display: value) }
             }
         }
+        for field in Fields.fields(in: inlines) {
+            guard let separator = field.separator, let link = Fields.hyperlink(field.code) else { continue }
+            for index in (separator + 1)..<field.end where inlines[index].hyperlink == nil {
+                inlines[index].hyperlink = link
+            }
+        }
         paragraph.inlines = InlineNormalizer.normalized(inlines)
         paragraph.originalInlines = paragraph.inlines
         paragraph.originalXML = serialize(element)
@@ -342,6 +348,9 @@ private final class ReadContext {
         case "oMath", "oMathPara":
             // Kept whole, and drawn; its text is what the reader and plain text show.
             return token(child, display: HeaderFooterReader.plainText(of: child), hyperlink: hyperlink, revision: revision)
+        case "fldSimple":
+            let link = hyperlink ?? child.attribute("instr").flatMap(Fields.hyperlink)
+            return token(child, display: HeaderFooterReader.plainText(of: child), hyperlink: link, revision: revision, drawsRuns: true)
         case "sdt":
             report.insert(.contentControls)
             var display = HeaderFooterReader.plainText(of: child)

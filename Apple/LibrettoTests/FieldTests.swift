@@ -234,3 +234,28 @@ extension FieldUpdateTests {
         #expect(Array(reopened.allParagraphs.prefix(4).map(\.plainText)) == expected)
     }
 }
+
+extension FieldUpdateTests {
+    @Test func fieldLinks() throws {
+        let body = """
+            <w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>
+            <w:r><w:instrText>HYPERLINK "https://example.org/path?a=1&amp;b=2" \\l "Here"</w:instrText></w:r>
+            <w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Open</w:t></w:r>
+            <w:r><w:fldChar w:fldCharType="end"/></w:r>
+            <w:fldSimple w:instr="HYPERLINK \\l &quot;Chapter&quot;"><w:r><w:t>Go</w:t></w:r></w:fldSimple></w:p>
+            """
+        var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        var paragraph = try #require(doc.allParagraphs.first)
+        let links = paragraph.inlines.compactMap(\.hyperlink)
+        #expect(links.first?.url?.absoluteString == "https://example.org/path?a=1&b=2#Here")
+        #expect(links.last?.anchor == "Chapter")
+        #expect(Fields.hyperlink(#"HYPERLINK "javascript:alert(1)""#) == nil)
+        #expect(Fields.hyperlink(#"HYPERLINK "file:///tmp/local""#) == nil)
+        paragraph.inlines.append(Inline(.text("After")))
+        doc.body[0] = .paragraph(paragraph)
+        let saved = try Fixtures.written(doc)
+        #expect(!Fixtures.text(saved, "word/document.xml").contains("<w:hyperlink"))
+        let reopened = try DOCXReader.document(fromParts: saved)
+        #expect(reopened.allParagraphs[0].inlines.compactMap(\.hyperlink) == links)
+    }
+}

@@ -1372,6 +1372,7 @@ public struct Revision: Equatable, Hashable, Sendable {
 
 /// A hyperlink wrapping some of a paragraph's runs.
 public struct Hyperlink: Equatable, Hashable, Sendable {
+    var isFieldResult = false
     public var relationshipID: String?
     public var anchor: String?
     /// The resolved address, for opening in the mobile view.

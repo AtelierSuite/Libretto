@@ -119,6 +119,41 @@ public enum Fields: Sendable {
         return words
     }
 
+    static func hyperlink(_ code: String) -> Hyperlink? {
+        let parts = words(code)
+        guard parts.first?.uppercased() == "HYPERLINK" else { return nil }
+        var target: String?, anchor: String?
+        var i = 1
+        while i < parts.count {
+            let word = parts[i]
+            i += 1
+            switch word.lowercased() {
+            case "\\l", "\\o", "\\t", "\\*":
+                guard i < parts.count else { return nil }
+                if word.lowercased() == "\\l" { anchor = parts[i] }
+                i += 1
+            case "\\n", "\\m": continue
+            default:
+                guard target == nil, !word.hasPrefix("\\") else { return nil }
+                target = word
+            }
+        }
+        var link = Hyperlink(attributesXML: "")
+        link.isFieldResult = true
+        if let target, !target.isEmpty, !target.hasPrefix("#") {
+            guard var components = URLComponents(string: target), let scheme = components.scheme?.lowercased(),
+                  (["https", "http"].contains(scheme) && components.host?.isEmpty == false)
+                    || (scheme == "mailto" && !components.path.isEmpty) else { return nil }
+            if let anchor { components.fragment = anchor }
+            guard let url = components.url else { return nil }
+            link.url = url
+        } else {
+            guard let name = anchor ?? target.map({ String($0.dropFirst()) }), !name.isEmpty else { return nil }
+            link.anchor = name
+        }
+        return link
+    }
+
     // MARK: - Updating
 
     /// The blocks with every field Libretto can work out given its result afresh.

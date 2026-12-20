@@ -489,6 +489,17 @@ test("refreshes a sorted Word index with cross-references and page numbers", () 
   assert.deepEqual(texts().slice(0, 2), ["Apple - See Fruit", "Zinc - 2, 6"]);
 });
 
+test("exposes Word hyperlink field targets without replacing the display text", () => {
+  const name = "FieldLinks.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const links = () => render().blocks[0].r.map(run => [run.t, run.href]);
+  const expected = [["Open", "https://example.org/path?a=1&b=2#Here"], ["Go", "#Chapter"]];
+  assert.deepEqual(links(), expected);
+  call("updateFields", { count: 1 });
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(links(), expected);
+});
+
 test("exposes running heading references without replacing the Word field", () => {
   const name = "Chapters.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

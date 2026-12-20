@@ -145,9 +145,10 @@ public struct BodyWriter: Sendable {
         }
 
         for inline in paragraph.inlines {
-            if inline.hyperlink != openLink {
+            let link = inline.hyperlink?.isFieldResult == true ? nil : inline.hyperlink
+            if link != openLink {
                 closeLink()
-                if let link = inline.hyperlink {
+                if let link {
                     output += "<w:hyperlink\(link.attributesXML)>"
                     openLink = link
                 }
