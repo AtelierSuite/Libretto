@@ -78,7 +78,7 @@ sealed class PageLayout
     readonly DocModel doc;
     readonly ICanvasResourceCreator device;
     PageInfo page = null!;
-    float areaTop, areaBottom, areaX, areaWidth, cursor;
+    float areaTop, areaBottom, areaX, areaWidth, cursor, across;
     int columnIndex;
     /// Where text keeps clear of the floating pictures on the page being filled; `Across` keeps it from either side.
     readonly List<(Rect Rect, bool Across)> exclusions = new();
@@ -266,6 +266,7 @@ sealed class PageLayout
             areaWidth = setup.Columns[index].Width * PX;
         }
         cursor = areaTop;
+        across = 0;
         exclusions.Clear();
     }
 
@@ -289,19 +290,25 @@ sealed class PageLayout
                         else if (paragraph.Runs[i].Kind == RunKind.Column) NextColumn();
                         else break;
                     }
-                    var box = Ensure(paragraph, areaWidth);
-                    if (paragraph.KeepNext && !isLast && cursor > areaTop && box.Height < (areaBottom - areaTop) / 2)
+                    if (SectionAt(section).TextDirection is { } direction && !paragraph.Runs.Any(r => r.Picture?.Floats == true))
+                        FlowVertical(paragraph, direction);
+                    else
                     {
-                        var following = doc.Blocks[index + 1] is Paragraph next ? Ensure(next, areaWidth) : null;
-                        var needed = box.Height + (following != null ? following.Before + following.LineHeight[0] : 24);
-                        if (cursor + needed > areaBottom + 0.5f) NextColumn();
+                        across = 0;
+                        var box = Ensure(paragraph, areaWidth);
+                        if (paragraph.KeepNext && !isLast && cursor > areaTop && box.Height < (areaBottom - areaTop) / 2)
+                        {
+                            var following = doc.Blocks[index + 1] is Paragraph next ? Ensure(next, areaWidth) : null;
+                            var needed = box.Height + (following != null ? following.Before + following.LineHeight[0] : 24);
+                            if (cursor + needed > areaBottom + 0.5f) NextColumn();
+                        }
+                        Flow(Ensure(paragraph, areaWidth));
                     }
-                    Flow(Ensure(paragraph, areaWidth));
                     if (paragraph.SectionBreak != null)
                     {
                         sectionEnds[section] = Pages.Count - 1;
                         section++;
-                        if (SectionAt(section).Start != "continuous" && !isLast) NewPage();
+                        if (!isLast && (SectionAt(section).Start != "continuous" || SectionAt(section).TextDirection != SectionAt(section - 1).TextDirection)) NewPage();
                         else if (!isLast && (SectionAt(section - 1).Columns.Length > 1 || SectionAt(section).Columns.Length > 1))
                         {
                             areaTop = Math.Max(cursor, page.Placements.Select(p => (float)p.Bottom).DefaultIfEmpty(areaTop).Max());
@@ -315,9 +322,11 @@ sealed class PageLayout
                     }
                     break;
                 case Table table:
+                    across = 0;
                     FlowTable(table);
                     break;
                 case Preserved preserved:
+                    across = 0;
                     preserved.Shown.Container = block.Container;
                     Flow(Ensure(preserved.Shown, areaWidth));
                     break;
@@ -404,9 +413,36 @@ sealed class PageLayout
         page.Height = Height;
     }
 
+    internal static Matrix3x2 VerticalLine(string direction, float left, float top, float width, float height) =>
+        direction == "btLr" ? new Matrix3x2(0, -1, 1, 0, left, top + height) : new Matrix3x2(0, 1, -1, 0, left + width, top);
+
+    void FlowVertical(Paragraph paragraph, string direction)
+    {
+        if (across == 0 && cursor > areaTop) NextColumn();
+        var extent = Math.Max(24, areaBottom - areaTop);
+        var box = Ensure(paragraph, extent);
+        box.WritingDirection = direction;
+        for (var line = 0; line < box.LineCount; line++)
+        {
+            var before = line == 0 ? box.Before : 0;
+            var breadth = box.LineHeight[line];
+            if (across > 0 && across + before + breadth > areaWidth + 0.5f) NextColumn();
+            across += before;
+            var left = areaX + (direction is "btLr" or "tbLrV" ? across : areaWidth - across - breadth);
+            Place(box, line, 1, 0, 0);
+            var item = page.Placements[^1];
+            item.Rotation = VerticalLine(direction, left, areaTop, breadth, extent);
+            item.CellBounds = new Rect(left, areaTop, breadth, extent);
+            across += breadth;
+        }
+        across += box.After;
+        cursor = areaBottom;
+    }
+
     ParagraphBox Ensure(Paragraph paragraph, float width)
     {
         if (paragraph.Box == null || Math.Abs(paragraph.Box.Width - width) > 0.5f) paragraph.Box = new ParagraphBox(paragraph, doc, width, device);
+        paragraph.Box.WritingDirection = null;
         return paragraph.Box;
     }
 
@@ -416,7 +452,7 @@ sealed class PageLayout
         page.Placements.Add(placement);
         if (!Placed.TryGetValue(box.Paragraph, out var list)) Placed[box.Paragraph] = list = new List<Placement>(1);
         list.Add(placement);
-        if (doc.IsCode || box.Paragraph.Cell != null || !ReferenceEquals(box.Paragraph.Container, doc.Blocks)) return;
+        if (doc.IsCode || box.WritingDirection != null || box.Paragraph.Cell != null || !ReferenceEquals(box.Paragraph.Container, doc.Blocks)) return;
         var numbering = SectionAt(section).Numbering;
         if (numbering == null)
         {

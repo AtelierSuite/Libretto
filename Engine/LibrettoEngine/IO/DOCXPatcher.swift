@@ -348,6 +348,12 @@ public enum DOCXPatcher: Sendable {
                 numbering.setWordAttribute("start", setup.pageNumberStart.map(String.init))
                 if numbering.attributes.isEmpty { sectPr.removeChild(numbering) }
             }
+            if (setup.original?.textDirection ?? .horizontal) != setup.textDirection {
+                sectPr.children(named: "textDirection").forEach(sectPr.removeChild)
+                if setup.textDirection != .horizontal {
+                    sectPr.insertChild(.word("textDirection", ["val": setup.textDirection.rawValue]), at: sectPr.children.count)
+                }
+            }
             if setup.original?.rightToLeft != setup.rightToLeft {
                 sectPr.children(named: "bidi").forEach(sectPr.removeChild)
                 if setup.rightToLeft { sectPr.insertChild(.word("bidi"), at: sectPr.children.count) }

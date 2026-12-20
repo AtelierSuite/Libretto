@@ -1766,6 +1766,8 @@ public enum PageSetupReader: Sendable {
             .flatMap(PageSetup.VerticalAlignment.init(rawValue:)) ?? .top
         setup.gutter = max(0, value(margins, "gutter") ?? 0)
         setup.rightToLeft = PropertyReader.isOn(sectPr.firstChild(named: "bidi")) == true
+        setup.textDirection = sectPr.firstChild(named: "textDirection")?.attribute("val")
+            .flatMap(PageSetup.TextDirection.init(rawValue:)) ?? .horizontal
         setup.rightGutter = PropertyReader.isOn(sectPr.firstChild(named: "rtlGutter")) == true
         setup.headerDistance = value(margins, "header") ?? setup.headerDistance
         setup.footerDistance = value(margins, "footer") ?? setup.footerDistance

@@ -2047,6 +2047,12 @@ public struct PageSetup: Equatable, Sendable {
         }
     }
     public var verticalAlignment: VerticalAlignment = .top
+    public enum TextDirection: String, Sendable {
+        case horizontal = "lrTb", down = "tbRl", up = "btLr", verticalRight = "tbRlV", verticalLeft = "tbLrV", horizontalVertical = "lrTbV"
+
+        public var isVertical: Bool { self != .horizontal && self != .horizontalVertical }
+    }
+    public var textDirection: TextDirection = .horizontal
     public var rightGutter = false
     public var rightToLeft = false
 
@@ -2119,6 +2125,7 @@ public struct PageSetup: Equatable, Sendable {
     public struct PageSetupValues: Equatable, Sendable {
         public var width, height, marginTop, marginBottom, marginLeft, marginRight, gutter: Int
         public var verticalAlignment: VerticalAlignment
+        public var textDirection: TextDirection
         public var rightToLeft: Bool
         public var start: SectionStart = .nextPage
         public var columns = 1
@@ -2129,7 +2136,7 @@ public struct PageSetup: Equatable, Sendable {
         public init(
             width: Int, height: Int, marginTop: Int, marginBottom: Int, marginLeft: Int, marginRight: Int,
             gutter: Int = 0, verticalAlignment: VerticalAlignment = .top, start: SectionStart = .nextPage,
-            columns: Int = 1, rightToLeft: Bool = false,
+            columns: Int = 1, rightToLeft: Bool = false, textDirection: TextDirection = .horizontal,
             columnSpacing: Int = 708,
             pageNumberFormat: String? = nil,
             pageNumberStart: Int? = nil
@@ -2142,6 +2149,7 @@ public struct PageSetup: Equatable, Sendable {
             self.marginRight = marginRight
             self.gutter = gutter
             self.verticalAlignment = verticalAlignment
+            self.textDirection = textDirection
             self.start = start
             self.columns = columns
             self.rightToLeft = rightToLeft
@@ -2155,7 +2163,7 @@ public struct PageSetup: Equatable, Sendable {
         PageSetupValues(
             width: width, height: height, marginTop: marginTop, marginBottom: marginBottom,
             marginLeft: marginLeft, marginRight: marginRight, gutter: gutter, verticalAlignment: verticalAlignment,
-            start: start, columns: columns, rightToLeft: rightToLeft, columnSpacing: columnSpacing,
+            start: start, columns: columns, rightToLeft: rightToLeft, textDirection: textDirection, columnSpacing: columnSpacing,
             pageNumberFormat: pageNumberFormat, pageNumberStart: pageNumberStart
         )
     }

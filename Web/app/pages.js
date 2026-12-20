@@ -252,11 +252,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       p.dataset.inside = s.il ?? 0;
       p.dataset.outside = s.ir ?? 0;
     }
-    if (s.il) style.paddingLeft = `${s.il}pt`;
-    if (s.ir) style.paddingRight = `${s.ir}pt`;
+    if (s.il) style[s.rtl ? "paddingInlineEnd" : "paddingInlineStart"] = `${s.il}pt`;
+    if (s.ir) style[s.rtl ? "paddingInlineStart" : "paddingInlineEnd"] = `${s.ir}pt`;
     if (s.fi && !s.li) style.textIndent = `${s.fi}pt`;
-    style.paddingTop = `${s.sb ?? 0}pt`;
-    style.paddingBottom = `${s.sa ?? 0}pt`;
+    style.paddingBlockStart = `${s.sb ?? 0}pt`;
+    style.paddingBlockEnd = `${s.sa ?? 0}pt`;
     if (s.lm) style.lineHeight = String(Math.max(0.6, 1.15 * s.lm));
     if (s.le) style.lineHeight = `${s.le}pt`;
     if (s.ll) style.minHeight = `${s.ll}pt`;
@@ -915,7 +915,13 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         element.style.marginLeft = `${start}px`;
       } else {
         element.style.marginLeft = `${start}px`;
-        element.style.width = `${width}px`;
+        const vertical = section.td && element.tagName === "P";
+        element.style.writingMode = !vertical ? "" : section.td === "tbLrV" || section.td === "btLr" ? "vertical-lr" : "vertical-rl";
+        element.style.textOrientation = vertical && section.td.endsWith("V") ? "upright" : "";
+        element.style.rotate = vertical && section.td === "btLr" ? "180deg" : "";
+        element.style.width = vertical ? "max-content" : `${width}px`;
+        element.style.height = vertical ? `${Math.max(1, section.height - section.top - section.bottom)}px` : "";
+        element.style.columnWidth = element.style.columnGap = element.style.columnFill = "";
       }
       if (element.dataset.sb) sectionIndex++;
     }
@@ -930,9 +936,9 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
 
     const pages = [];
     let section = 0;
-    let column = 0;
+    let column = 0, across = 0;
     const newPage = () => {
-      column = 0;
+      column = across = 0;
       const index = Math.min(section, sections.length - 1);
       const setup = sections[index];
       const top = pages.length ? pages.at(-1).top + pages.at(-1).height + PAGE_GAP : 0;
@@ -960,6 +966,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const advance = () => {
         if (column + 1 < (setup.columns?.length ?? 1)) {
           column++;
+          across = 0;
           top = area.top;
         } else startPage();
       };
@@ -975,9 +982,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         else break;
         leading++;
       }
+      const vertical = setup.td && element.tagName === "P";
       let height = heights[index];
       const measure = () => {
-        if (!setup.columns?.length || element.tagName === "TABLE") return;
+        if (vertical || !setup.columns?.length || element.tagName === "TABLE") return;
         const width = setup.columns[column].w * PT;
         if (Math.abs(parseFloat(element.style.width) - width) > 0.01) {
           element.style.width = `${width}px`;
@@ -990,7 +998,32 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         element.style.marginLeft = `${parseFloat(element.style.marginLeft) + mirror + columnX()}px`;
         element.style.marginTop = `${top - cursor}px`;
       };
-      if (element.tagName === "TABLE") {
+      if (vertical) {
+        const available = () => Math.max(1, setup.columns?.[column]?.w * PT || setup.width - setup.left - setup.right);
+        const pageHeight = () => Math.max(1, area.bottom - area.top);
+        if (Math.abs(height - pageHeight()) > 0.5) element.style.height = `${pageHeight()}px`;
+        const breadth = element.getBoundingClientRect().width / this.zoom;
+        if (across && across + breadth > available() + 0.5) advance();
+        else if (!across && top > area.top + 0.5) advance();
+        top = area.top;
+        const width = Math.min(breadth, available());
+        const offset = element.style.writingMode === "vertical-lr" ? across : available() - across - width;
+        align();
+        element.style.marginLeft = `${parseFloat(element.style.marginLeft) + offset}px`;
+        across += width;
+        cursor = area.bottom;
+        if (breadth > width + 0.5) {
+          element.style.width = `${width}px`;
+          element.style.columnWidth = `${pageHeight()}px`;
+          element.style.columnFill = "auto";
+          element.style.columnGap = `${setup.height + PAGE_GAP - pageHeight()}px`;
+          const count = Math.ceil((element.scrollHeight - pageHeight() - 0.5) / (setup.height + PAGE_GAP));
+          for (let page = 0; page < count; page++) area = newPage();
+          across = width;
+          cursor = top + height;
+        }
+      } else if (element.tagName === "TABLE") {
+        across = 0;
         // A table breaks between its rows.
         const rows = [...element.rows];
         const measured = rowHeights.get(element);
@@ -1086,7 +1119,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         cursor = origin + height + shift;
       }
       const current = pages.at(-1);
-      if (sections[current.section].va) {
+      if (!vertical && sections[current.section].va) {
         (current.blocks ??= []).push(element);
         current.free = area.bottom - cursor;
       }
@@ -1104,7 +1137,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       if (element.dataset.sb) {
         section++;
         column = 0;
-        if (element.dataset.sb !== "continuous" && index < blocks.length - 1) area = newPage();
+        if ((element.dataset.sb !== "continuous" || setup.td !== sections[section]?.td) && index < blocks.length - 1) area = newPage();
         else if (setup.columns || sections[section]?.columns) area.top = current.textBottom + current.top;
       } else if (runs.at(-1)?.getAttribute?.(KIND) === "col") {
         pendingColumn = true;

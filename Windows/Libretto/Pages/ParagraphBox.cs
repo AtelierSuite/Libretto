@@ -117,6 +117,7 @@ public sealed class ParagraphBox
     const float Narrowest = 72 * PX;
 
     public Paragraph Paragraph;
+    public string? WritingDirection;
     public readonly float Width;
     public float TextX, TextWidth, Before, After, TextHeight;
     public float[] LineTop = [], LineHeight = [], LineBaseline = [];
@@ -879,6 +880,30 @@ sealed class TextPainter : ICanvasTextRenderer
                 return;
             }
             target.DrawGlyphRun(point, fontFace, fontSize, letters, isSideways, bidiLevel, Brush(color));
+        }
+        if (box.WritingDirection is { } direction && !isSideways && bidiLevel % 2 == 0)
+        {
+            var original = session.Transform;
+            var angle = direction == "btLr" ? MathF.PI / 2 : -MathF.PI / 2;
+            int character = 0;
+            for (int i = 0; i < glyphs.Length; i++)
+            {
+                if (clusterMapIndices == null || clusterMapIndices.Length == 0) character = i;
+                else while (character + 1 < clusterMapIndices.Length && clusterMapIndices[character + 1] <= i) character++;
+                var c = character < textString.Length ? textString[character] : ' ';
+                var upright = direction is "tbRlV" or "tbLrV" || c is >= '\u2E80' and <= '\uA4CF' or >= '\uAC00' and <= '\uD7AF'
+                    or >= '\uF900' and <= '\uFAFF' or >= '\uFF01' and <= '\uFFEF' || char.IsHighSurrogate(c);
+                var advance = glyphs[i].Advance;
+                if (upright)
+                {
+                    var center = point + new Vector2(advance / 2, -fontSize * 0.38f);
+                    session.Transform = Matrix3x2.CreateRotation(angle, center) * original;
+                }
+                try { Paint(session, [glyphs[i]]); }
+                finally { session.Transform = original; }
+                point.X += advance;
+            }
+            return;
         }
         if (span?.WidthFactor is float scale && scale != 1 && !isSideways)
         {

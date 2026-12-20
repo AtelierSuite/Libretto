@@ -804,7 +804,7 @@ public sealed class Section
     public string Start = "nextPage";
     public bool TitlePage, MirrorMargins, RightToLeft;
     public (float X, float Width)[] Columns = [];
-    public string? VerticalAlignment, FootnotePosition, EndnotePosition;
+    public string? TextDirection, VerticalAlignment, FootnotePosition, EndnotePosition;
     public string? NumberFormat;
     public int? NumberStart;
     public sealed record LineNumbers(long Start, long Step, float Distance, string Restart);
@@ -829,6 +829,7 @@ public sealed class Section
             FootnotePosition = e.TryGetProperty("footnotePosition", out var fp) ? fp.GetString() : null,
             EndnotePosition = e.TryGetProperty("endnotePosition", out var ep) ? ep.GetString() : null,
             Start = e.GetProperty("start").GetString() ?? "nextPage",
+            TextDirection = e.TryGetProperty("td", out var direction) ? direction.GetString() : null,
             VerticalAlignment = e.TryGetProperty("va", out var alignment) ? alignment.GetString() : null,
             RightToLeft = e.TryGetProperty("rtl", out var rtl) && rtl.GetBoolean(),
             MirrorMargins = e.TryGetProperty("mirror", out var mirror) && mirror.GetBoolean(),

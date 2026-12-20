@@ -82,6 +82,24 @@ struct FileSupportTests {
         }
     }
 
+    @Test("Vertical writing is independent of page orientation and paragraph alignment")
+    func sectionWritingDirections() throws {
+        let body = """
+        <w:p><w:pPr><w:sectPr><w:textDirection w:val="tbRl"/></w:sectPr></w:pPr>
+        <w:r><w:t>縦書き</w:t></w:r></w:p><w:p><w:r><w:t>Horizontal</w:t></w:r></w:p>
+        """
+        var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        #expect(doc.allParagraphs.first?.section?.textDirection == .down)
+        #expect(doc.pageSetup.textDirection == .horizontal)
+        for direction in [PageSetup.TextDirection.verticalRight, .verticalLeft, .up, .down, .horizontal] {
+            doc.pageSetup.textDirection = direction
+            doc.pageSetup.marginLeft += 10
+            doc = try DOCXReader.document(from: DOCXWriter.data(from: doc))
+            #expect(doc.pageSetup.textDirection == direction)
+            #expect(doc.allParagraphs.first?.section?.textDirection == .down)
+        }
+    }
+
     @Test("Vertical alignment changes at each section boundary")
     func verticalSections() throws {
         func section(_ mode: String) -> String {

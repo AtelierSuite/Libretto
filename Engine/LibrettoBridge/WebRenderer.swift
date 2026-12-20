@@ -758,6 +758,7 @@ struct WebRenderer {
             if let format = section.pageNumberFormat { output["nf"] = format }
             if let start = section.pageNumberStart { output["ns"] = start }
             if let chapters = section.chapterNumbering { output["nc"] = ["l": chapters.headingLevel, "s": chapters.separator] }
+            if setup.textDirection.isVertical { output["td"] = setup.textDirection.rawValue }
             if setup.verticalAlignment != .top { output["va"] = setup.verticalAlignment.rawValue }
             if setup.rightToLeft { output["rtl"] = true }
             if setup.hasColumns {
