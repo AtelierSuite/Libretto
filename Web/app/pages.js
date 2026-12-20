@@ -19,6 +19,7 @@
 // list label not at all, as the engine counts them.
 
 import { chartImage } from "./chart.js";
+import { drawObject } from "./drawing.js";
 
 const PT = 96 / 72;
 const PAGE_GAP = 24;
@@ -403,6 +404,12 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     return element;
   }
 
+  wrapPicture(image, run) {
+    if (run.wrap && ["square", "tight", "through", "topAndBottom"].includes(run.wrap)) {
+      image.classList.add(run.align === "right" ? "pages__picture--right" : run.align === "center" ? "pages__picture--centre" : "pages__picture--left");
+    }
+  }
+
   picture(run) {
     if (run.obj) {
       const box = document.createElement("span");
@@ -410,6 +417,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       box.contentEditable = "false";
       box.style.width = `${run.w}pt`;
       box.style.height = `${run.h}pt`;
+      this.wrapPicture(box, run);
+      if (!run.chart && drawObject(box, run)) return box;
       if (run.fill) {
         box.style.setProperty("--pages-object-fill", run.fill[0]);
         box.style.setProperty("--pages-object-fill-dark", run.fill[1]);
@@ -463,9 +472,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       }
     }
     if (turns.length) image.style.transform = turns.join(" ");
-    if (run.wrap && ["square", "tight", "through", "topAndBottom"].includes(run.wrap)) {
-      image.classList.add(run.align === "right" ? "pages__picture--right" : run.align === "center" ? "pages__picture--centre" : "pages__picture--left");
-    }
+    this.wrapPicture(image, run);
     const url = this.pictures.get(run.svg ?? run.id);
     if (url) image.src = url;
     if (!decorated) return image;

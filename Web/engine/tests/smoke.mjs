@@ -354,6 +354,32 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("keeps Word drawing effects, group frames and linked text areas through editing", () => {
+  const name = "shapes.docx";
+  const fixture = new URL("../../../Apple/LibrettoTests/Resources/Rendering/" + name, import.meta.url);
+  call("open", { name }, new Uint8Array(readFileSync(fixture)));
+  for (let pass = 0; pass < 2; pass++) {
+    const { blocks } = render();
+    const objects = blocks.flatMap(b => b.r ?? []).filter(r => r.obj);
+    assert.equal(objects.length, 12);
+    assert.equal(objects[0].shape.grad.stops.length, 3);
+    assert.equal(objects[0].shape.shadow.b, 6);
+    assert.equal(objects[4].shape.rot, 30);
+    assert.equal(objects[5].shape.fh, true);
+    assert.equal(objects[6].shape.td, "up");
+    assert.deepEqual(objects[9].group.shapes.map(s => s.g), ["ellipse", "triangle", "diamond"]);
+    assert.deepEqual(objects[10].shape.previousBoxes, []);
+    const [[width, height]] = objects[11].shape.previousBoxes;
+    assert.ok(Math.abs(width - 115.2) < 0.01 && Math.abs(height - 32.4) < 0.01);
+    if (pass) assert.equal(blocks[0].r[0].t, "Edited title");
+    else {
+      blocks[0].r[0].t = "Edited title";
+      call("edit", { blocks });
+      call("open", { name }, call("save", { keep: true }).payload);
+    }
+  }
+});
+
 test("preserves sparse bubble positions and relative areas through a text edit", () => {
   const name = "Bubble.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

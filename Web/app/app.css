@@ -400,6 +400,40 @@ body {
   text-align: center;
 }
 
+.pages__object.pages__drawing {
+  position: relative;
+  display: inline-block;
+  overflow: visible;
+  --pages-object-fill: transparent;
+  --pages-object-fill-dark: transparent;
+  box-shadow: none;
+  vertical-align: bottom;
+  writing-mode: horizontal-tb;
+}
+
+.pages__drawing.pages__picture--centre {
+  display: block;
+}
+
+.pages__shape, .pages__shape-text {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
+.pages__shape-text {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--ds-type-body-compact);
+  line-height: normal;
+  letter-spacing: normal;
+  text-indent: 0;
+  text-shadow: none;
+}
+
 .pages__scaled-run {
   display: inline-block;
   width: max-content;

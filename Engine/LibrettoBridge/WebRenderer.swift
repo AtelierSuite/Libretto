@@ -265,6 +265,7 @@ struct WebRenderer {
             pageHeight: Double(pictureSetup.height) / 20, left: margins.left / 20, right: margins.right / 20,
             top: margins.top / 20, bottom: Double(pictureSetup.marginBottom) / 20)
         var output: [String: Any] = ["w": image.width, "h": image.height]
+        if let alt = image.accessibleDescription { output["alt"] = alt }
         if let object = image.object {
             switch object {
             case .shape(let shape):
@@ -321,7 +322,6 @@ struct WebRenderer {
             if image.rotation.truncatingRemainder(dividingBy: 360) != 0 { output["rot"] = image.rotation }
             if image.flipsHorizontally { output["fh"] = true }
             if image.flipsVertically { output["fv"] = true }
-            if let alt = image.accessibleDescription { output["alt"] = alt }
         }
         if image.isFloating {
             output["wrap"] = image.wrap.rawValue
@@ -383,6 +383,9 @@ struct WebRenderer {
         if shape.textDirection != .horizontal { output["td"] = shape.textDirection.rawValue }
         if let anchor = shape.textAnchor { output["ta"] = anchor.rawValue }
         if let insets = shape.textInsets { output["ti"] = [insets.left, insets.top, insets.right, insets.bottom] }
+        if let flow = shape.linkedText {
+            output["previousBoxes"] = flow.areas.prefix(flow.index).map { [$0.width, $0.height] }
+        }
         if let gradient = shape.gradient { output["grad"] = describe(gradient) }
         if let pattern = shape.pattern {
             var cells = ""
