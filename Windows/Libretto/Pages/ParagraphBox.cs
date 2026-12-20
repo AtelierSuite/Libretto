@@ -133,7 +133,7 @@ public sealed class ParagraphBox
     RunLook first = null!;
     CanvasTextLayout? label;
     RunLook? labelLook;
-    float labelX, labelShift, borderInset;
+    float labelX, labelShift, borderInset, emphasisAbove, emphasisBelow;
     string text = "";
 
     public float Height => Before + TextHeight + After;
@@ -210,6 +210,8 @@ public sealed class ParagraphBox
                 span.Size *= 0.65f;
             }
             span.Shift -= (float)runLook.Position * PX;
+            if (runLook.Emphasis == "underDot") emphasisBelow = Math.Max(emphasisBelow, span.Size * 0.34f);
+            else if (runLook.Emphasis != null) emphasisAbove = Math.Max(emphasisAbove, span.Size * 0.34f);
             if (run.Kind == RunKind.Token && run.Guide is { } guide && run.Text == run.TokenText && span.Length > 0)
             {
                 var reading = doc.Looks[Math.Clamp(guide.Style, 0, doc.Looks.Count - 1)];
@@ -313,13 +315,15 @@ public sealed class ParagraphBox
                 _ => CanvasHorizontalAlignment.Left,
             },
         };
-        if (borderInset > 0 && look.LineExact == null)
+        if ((borderInset > 0 || emphasisAbove + emphasisBelow > 0) && look.LineExact == null)
         {
-            var extra = borderInset / Math.Max(1, format.FontSize * 1.2f);
+            var natural = Math.Max(1, format.FontSize * 1.2f);
+            var above = (borderInset + emphasisAbove) / natural;
+            var below = (borderInset + emphasisBelow) / natural;
             var spacing = Math.Max(1, (float)(look.LineMultiple ?? 1));
             format.LineSpacingMode = CanvasLineSpacingMode.Proportional;
-            format.LineSpacing = spacing + 2 * extra;
-            format.LineSpacingBaseline = spacing + extra;
+            format.LineSpacing = spacing + above + below;
+            format.LineSpacingBaseline = spacing + above;
         }
         else if (look.LineExact is { } exact)
         {
@@ -846,6 +850,22 @@ sealed class TextPainter : ICanvasTextRenderer
         if (span?.Run.Kind is RunKind.Page or RunKind.Column) return;
         if (span != null) point.Y += span.Shift;
         var color = ColorOf(span);
+        if (span?.Look.Emphasis is { } mark && !isSideways)
+        {
+            var y = point.Y + fontSize * (mark == "underDot" ? 0.34f : -1.08f);
+            foreach (var offset in MarkCenters(textString, clusterMapIndices, glyphs))
+            {
+                var center = new Vector2(point.X + (bidiLevel % 2 == 0 ? offset : -offset), y);
+                if (mark == "circle") session.DrawCircle(center, fontSize * 0.125f, color, fontSize * 0.045f);
+                else if (mark == "comma")
+                {
+                    var delta = new Vector2(fontSize * 0.06f, -fontSize * 0.1f);
+                    session.DrawLine(center - delta, center + delta, color, fontSize * 0.11f);
+                    session.FillCircle(center + delta, fontSize * 0.07f, color);
+                }
+                else session.FillCircle(center, fontSize * 0.1f, color);
+            }
+        }
         if (box.Paragraph.Tints is { } tints && span != null)
         {
             DrawTinted(point, fontFace, fontSize, glyphs, bidiLevel, clusterMapIndices, (int)characterIndex - box.Prefix, textString.Length, tints);
@@ -986,6 +1006,23 @@ sealed class TextPainter : ICanvasTextRenderer
             session.DrawGlyphRun(point, fontFace, fontSize, piece, false, bidiLevel, Brush(color));
             foreach (var glyph in piece) point.X += glyph.Advance;
             glyphStart = glyphEnd;
+        }
+    }
+
+    internal static IEnumerable<float> MarkCenters(string text, int[]? clusters, CanvasGlyph[] glyphs)
+    {
+        var x = 0f;
+        var glyph = 0;
+        for (var at = 0; at < text.Length && glyph < glyphs.Length;)
+        {
+            var next = at + System.Globalization.StringInfo.GetNextTextElementLength(text, at);
+            var end = clusters != null && next < clusters.Length ? Math.Min(clusters[next], glyphs.Length)
+                : next == text.Length ? glyphs.Length : glyph + 1;
+            var start = x;
+            while (glyph < end) x += glyphs[glyph++].Advance;
+            if (x > start && Rune.TryGetRuneAt(text, at, out var rune) && !Rune.IsWhiteSpace(rune)
+                && !Rune.IsPunctuation(rune) && !Rune.IsControl(rune)) yield return (x + start) / 2;
+            at = next;
         }
     }
 

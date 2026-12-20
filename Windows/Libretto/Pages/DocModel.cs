@@ -80,7 +80,7 @@ public sealed class RunLook
     public string? GradientKey, StrokeGradientKey;
     public Color? Stroke;
     public float StrokeWidth, InkAlpha = 1;
-    public string? Underline;
+    public string? Underline, Emphasis;
     public Tone? UnderlineColor, Highlight, Shade, Color;
     public BorderLine? Border;
     public int Strike;
@@ -134,6 +134,8 @@ public sealed class RunLook
         if (e.TryGetProperty("features", out var features))
             look.Features = features.EnumerateObject().Where(f => f.Name.Length == 4)
                 .OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => (f.Name, f.Value.GetBoolean())).ToArray();
+        if (e.TryGetProperty("em", out var em) && em.GetString() is "dot" or "circle" or "comma" or "underDot")
+            look.Emphasis = em.GetString();
         if (e.TryGetProperty("u", out var u)) look.Underline = u.GetString();
         if (e.TryGetProperty("x", out var x)) look.Strike = x.GetInt32();
         if (e.TryGetProperty("v", out var v)) look.Vertical = v.GetString();
@@ -151,7 +153,7 @@ public sealed class RunLook
 
     public RunLook Clone() => (RunLook)MemberwiseClone();
 
-    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Stroke}|{StrokeWidth}|{GradientKey}|{StrokeGradientKey}|{InkAlpha}|{LegacyShadow}|{Reflection}|{Shadow}|{Glow}|{Underline}|{UnderlineColor}|{Border}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{ScaleX}|{FitWidth}|{FitId}|{Kerning}|{string.Join(",", Features)}";
+    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Stroke}|{StrokeWidth}|{GradientKey}|{StrokeGradientKey}|{InkAlpha}|{LegacyShadow}|{Reflection}|{Shadow}|{Glow}|{Emphasis}|{Underline}|{UnderlineColor}|{Border}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{ScaleX}|{FitWidth}|{FitId}|{Kerning}|{string.Join(",", Features)}";
 }
 
 public enum RunKind { Text, Tab, Break, Page, Column, Image, Token }
