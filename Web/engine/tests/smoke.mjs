@@ -302,6 +302,20 @@ test("tracks paragraphs joined and split, and settles each mark on its own", () 
   assert.deepEqual(texts(), ["OneTwoThree"]);
 });
 
+test("tracks browser text replacements across a save and rejects them without losing Unicode", () => {
+  call("new", { name: "Review.docx" });
+  const id = render().blocks[0].id;
+  const replace = (t) => call("edit", { author: "Ada", trackText: true, blocks: [{ k: "p", id, r: [{ t }] }] });
+  replace("A😄B");
+  call("trackChanges", { on: true });
+  replace("A楽B");
+  const runs = render().blocks[0].r;
+  assert.deepEqual(runs.map((r) => r.rev?.k), [undefined, "del", "ins", undefined]);
+  call("open", { name: "Review.docx" }, call("save", { keep: true }).payload);
+  call("revisions", { accept: false });
+  assert.deepEqual(texts(), ["A😄B"]);
+});
+
 test("fills a protected form, rejects body edits and reopens with the answer", () => {
   const name = "Protected.docx";
   const bytes = new Uint8Array(readFileSync(new URL(name, import.meta.url)));

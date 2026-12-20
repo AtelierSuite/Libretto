@@ -124,7 +124,7 @@ final class WebSession {
     /// Typing joins the undo step of the typing before it, unless `newStep`
     /// says this edit starts one: the page says so after a Return, a paste or
     /// a move of the caret elsewhere.
-    func edit(_ blocks: [[String: Any]], newStep: Bool = false, author: String? = nil) -> Bool {
+    func edit(_ blocks: [[String: Any]], newStep: Bool = false, author: String? = nil, trackText: Bool = false) -> Bool {
         var originals: [UUID: Block] = [:]
         var rows: [UUID: TableRow] = [:]
         var cells: [UUID: TableCell] = [:]
@@ -138,6 +138,12 @@ final class WebSession {
         // A table must be followed by a paragraph, which Word insists on.
         if case .paragraph = body.last {} else { body.append(.paragraph(Paragraph())) }
         guard body != document.body else { return true }
+        if trackText && document.trackRevisions {
+            Self.mapParagraphs(in: &body) { paragraph in
+                guard case .paragraph(let old) = originals[paragraph.id], paragraph.inlines != old.inlines else { return }
+                trackReplacement(from: old, to: &paragraph, author: author ?? Reviewer.name)
+            }
+        }
         if document.protection != nil {
             var candidate = document
             candidate.body = body
@@ -149,6 +155,45 @@ final class WebSession {
         if reader.package != document.package { document.package = reader.package }
         changed()
         return true
+    }
+
+    private func trackReplacement(from old: Paragraph, to new: inout Paragraph, author: String) {
+        guard (old.inlines + new.inlines).allSatisfy({ inline in
+            if case .text = inline.content { return true }
+            return false
+        }) else { return }
+        let before = old.plainText, after = new.plainText
+        guard before != after else { return }
+        let prefix = zip(before, after).prefix { $0 == $1 }.count
+        let a = before.dropFirst(prefix), b = after.dropFirst(prefix)
+        let suffix = zip(a.reversed(), b.reversed()).prefix { $0 == $1 }.count
+        let start = before.prefix(prefix).utf16.count
+        let removed = a.dropLast(suffix).utf16.count
+        let inserted = b.dropLast(suffix).utf16.count
+        let original = split(old.inlines, at: start..<(start + removed))
+        let replacement = split(new.inlines, at: start..<(start + inserted))
+        var result: [Inline] = []
+        var offset = 0
+        for inline in original.inlines {
+            let end = offset + length(of: inline)
+            if end <= start { result.append(inline) }
+            offset = end
+        }
+        for var inline in original.inlines[original.selected] {
+            if inline.revision?.kind.adds == true && inline.revision?.author == author { continue }
+            if inline.revision == nil { inline.revision = Revision(kind: .deletion, author: author, date: revisionDate) }
+            result.append(inline)
+        }
+        for var inline in replacement.inlines[replacement.selected] {
+            inline.revision = Revision(kind: .insertion, author: author, date: revisionDate)
+            result.append(inline)
+        }
+        offset = 0
+        for inline in original.inlines {
+            if offset >= start + removed { result.append(inline) }
+            offset += length(of: inline)
+        }
+        new.inlines = InlineNormalizer.normalized(result)
     }
 
     private static func index(

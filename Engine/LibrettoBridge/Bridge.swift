@@ -96,7 +96,8 @@ final class Bridge {
 
         // Editing the text
         case "edit":
-            guard session.edit(r["blocks"] as? [[String: Any]] ?? [], newStep: r["step"] as? Bool ?? false, author: r["author"] as? String) else {
+            guard session.edit(r["blocks"] as? [[String: Any]] ?? [], newStep: r["step"] as? Bool ?? false,
+                               author: r["author"] as? String, trackText: r["trackText"] as? Bool ?? false) else {
                 throw Failure(message: session.document.protection?.label ?? WordFormField.invalid)
             }
             return ["labels": session.changedLabels()]

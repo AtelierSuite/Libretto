@@ -818,7 +818,9 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.structureChanged = false;
     this.newStep = false;
     this.syncing = this.syncing.then(async () => {
-      const result = await this.engine.call("edit", { blocks, step });
+      const trackText = this.engine.info?.trackRevisions === true;
+      const result = await this.engine.call("edit", { blocks, step, trackText });
+      if (trackText && !this.dirty.size && !this.structureChanged) await this.refresh();
       this.relabel(result?.labels ?? {});
       this.dispatchEvent(new CustomEvent("edited"));
     }).catch(async (error) => {
