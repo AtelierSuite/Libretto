@@ -13,6 +13,21 @@ struct ReviewPanel: View {
 
     var body: some View {
         Form {
+            if let protection = document.protection {
+                Section {
+                    Label(protection.label, systemImage: "lock")
+                    if !protection.requiresPassword {
+                        Button(protection.action) {
+                            guard let controller else { return }
+                            controller.flush()
+                            guard controller.document.stopProtection() else { return }
+                            state.pendingScope = .stopProtection
+                            controller.render()
+                            controller.onChange?(controller.document)
+                        }
+                    }
+                }
+            }
             let fields = document.formFields
             if !fields.isEmpty {
                 Section(WordFormField.heading) {
@@ -21,11 +36,11 @@ struct ReviewPanel: View {
                             guard let controller else { return false }
                             controller.flush()
                             guard controller.document.fillForm(field.id, value: answer) else { return false }
-                            state.pendingScope = .review
+                            state.pendingScope = .form
                             controller.render()
                             controller.onChange?(controller.document)
                             return true
-                        }.disabled(field.locked)
+                        }.disabled(field.locked || !document.allowsForms)
                     }
                 }
             }
@@ -34,6 +49,7 @@ struct ReviewPanel: View {
                     get: { document.trackRevisions },
                     set: { controller?.setTracking($0) }
                 ))
+                .disabled(document.protection != nil)
                 .accessibilityIdentifier("review.track")
             } footer: {
                 Text("Review.TrackChanges.Footer")
@@ -70,7 +86,7 @@ struct ReviewPanel: View {
                     controller?.resolveAllChanges(accept: false)
                 }
             }
-            .disabled(!hasChanges)
+            .disabled(!hasChanges || document.protection != nil)
 
             Section {
                 TextField("Comments.YourName.Placeholder", text: $authorName)

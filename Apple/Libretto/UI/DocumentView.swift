@@ -34,7 +34,19 @@ struct DocumentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Namespace private var panelTransition
 
-    private var wordDocument: Binding<WordDocument> { $document.document }
+    private var wordDocument: Binding<WordDocument> {
+        Binding(get: { document.document }, set: { next in
+            guard document.document.permits(next, edit: state.pendingScope.protectedEdit) else {
+                state.pendingScope = .other
+                if let controller = state.controller {
+                    controller.document = document.document
+                    controller.render()
+                }
+                return
+            }
+            document.document = next
+        })
+    }
 
     var body: some View {
         content

@@ -77,12 +77,23 @@ enum EditScope: Equatable {
     case pageSetup
     case headerFooter
     case comment
+    case form, stopProtection
     case review
     case notes
     case other
 
     /// Typing, and editing a table's text or a header, arrive a keystroke at a time.
     var coalesces: Bool { self == .typing || self == .table || self == .headerFooter || self == .notes }
+
+    var protectedEdit: WordDocument.ProtectedEdit {
+        switch self {
+        case .typing: return .typing
+        case .form: return .form
+        case .stopProtection: return .stop
+        case .comment: return .comment
+        default: return .other
+        }
+    }
 
     var actionName: String {
         switch self {
@@ -95,7 +106,7 @@ enum EditScope: Equatable {
         case .pageSetup: return String(localized: "Undo.PageSetup")
         case .headerFooter: return String(localized: "Undo.HeaderFooter")
         case .comment: return String(localized: "Undo.Comment")
-        case .review: return String(localized: "Undo.Review")
+        case .form, .stopProtection, .review: return String(localized: "Undo.Review")
         case .notes: return String(localized: "Undo.Notes")
         case .other: return String(localized: "Undo.Edit")
         }

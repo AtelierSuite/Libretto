@@ -100,6 +100,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     /// Renders the whole document into the text, keeping the selection
     /// roughly where it was.
     func render() {
+        textView.isEditable = document.allowsTyping
         // The cell being edited is drawn afresh with the rest; what was typed in it is left to its session.
         if let session = cellSession {
             cellSession = nil
@@ -139,7 +140,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     func update(document new: WordDocument, scheme newScheme: ColorScheme) {
         guard new != document || newScheme != scheme else { return }
         let newGeometry = PageGeometry(setup: new.pageSetup, gap: PagedDocumentView.pageGap)
-        let needsRender = newScheme != scheme || newGeometry != baseGeometry || new.body != lastBody
+        let needsRender = new.protection != document.protection || newScheme != scheme || newGeometry != baseGeometry || new.body != lastBody
             || new.styles != document.styles || new.numbering != document.numbering
         let marginsChanged = WordDocumentHeaderFooter(document: new) != WordDocumentHeaderFooter(document: document)
             || new.notes != document.notes

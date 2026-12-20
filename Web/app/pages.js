@@ -90,6 +90,7 @@ export class PageEditor extends EventTarget {
   }
 
   render(doc) {
+    this.flow.contentEditable = String(this.engine.info?.allowsTyping !== false);
     this.doc = doc;
     this.observer.disconnect();
     this.dirty.clear();
@@ -820,7 +821,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const result = await this.engine.call("edit", { blocks, step });
       this.relabel(result?.labels ?? {});
       this.dispatchEvent(new CustomEvent("edited"));
-    }).catch((error) => this.dispatchEvent(new CustomEvent("message", { detail: error.message })));
+    }).catch(async (error) => {
+      this.dispatchEvent(new CustomEvent("message", { detail: error.message }));
+      if (this.engine.info?.protection) this.render(await this.engine.call("render"));
+    });
     return this.syncing;
   }
 

@@ -369,7 +369,7 @@ export class DocumentWindow {
       deleteColumn: { label: t("Table.DeleteColumn"), enabled: inTable, run: () => this.tableOperation("deleteColumn") },
       headerRow: { label: t("Table.Look.HeaderRow"), enabled: inTable, run: () => this.tableOperation("headerRow") },
       deleteTable: { label: t("ActionBar.DeleteTable"), enabled: inTable, run: () => this.tableOperation("deleteTable") },
-      trackChanges: { label: t("Review.TrackChanges"), enabled: rich, checked: info?.trackRevisions, run: () => this.engine.call("trackChanges", { on: !info?.trackRevisions }) },
+      trackChanges: { label: t("Review.TrackChanges"), enabled: rich && !info?.protection, checked: info?.trackRevisions, run: () => this.engine.call("trackChanges", { on: !info?.trackRevisions }) },
       acceptAll: { label: t("Review.AcceptAll"), enabled: rich && info?.hasRevisions, run: () => this.resolveRevisions(true) },
       rejectAll: { label: t("Review.RejectAll"), enabled: rich && info?.hasRevisions, run: () => this.resolveRevisions(false) },
       zoomIn: { label: t("Mac.Menu.ZoomIn"), shortcut: shortcut("="), enabled: rich, run: () => this.stepZoom(1) },
@@ -849,6 +849,8 @@ export class DocumentWindow {
         + row(t("PageSetup.Orientation"), popup("orientation", t("PageSetup.Orientation"),
           `<option value="portrait"${portrait ? " selected" : ""}>${escapeHTML(t("PageSetup.Portrait"))}</option><option value="landscape"${portrait ? "" : " selected"}>${escapeHTML(t("PageSetup.Landscape"))}</option>`)))
         + section(t("PageSetup.Section.Margins"), margin("top", t("Mac.Page.Top")) + margin("bottom", t("Mac.Page.Bottom")) + margin("left", t("Mac.Page.Left")) + margin("right", t("Mac.Page.Right")))
+        + (info.protection ? section(escapeHTML(info.protection), info.protectionAction
+          ? `<button type="button" data-stop-protection>${escapeHTML(info.protectionAction)}</button>` : "") : "")
         + (info.forms?.length ? section(t("Forms.Title"), info.forms.map((field, index) => {
           const attrs = `data-answer="${index}" aria-label="${escapeHTML(field.title)}"${field.locked ? " disabled" : ""}`;
           if (field.kind === "checkbox") return row(field.title, `<input type="checkbox" ${attrs}${field.value === "1" ? " checked" : ""}>`);
@@ -901,6 +903,10 @@ export class DocumentWindow {
         input.dispatchEvent(new Event("change"));
       });
     }
+    inspector.querySelector("[data-stop-protection]")?.addEventListener("click", async () => {
+      await this.pages.sync();
+      await this.engine.call("stopProtection");
+    });
     for (const input of inspector.querySelectorAll("[data-answer]")) {
       const field = this.engine.info.forms[Number(input.dataset.answer)];
       input.addEventListener("change", async () => {

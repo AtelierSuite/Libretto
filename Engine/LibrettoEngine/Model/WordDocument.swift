@@ -27,6 +27,7 @@ public struct WordDocument: Equatable, Sendable {
     public var originalComments: [Comment] = []
     /// Whether changes are recorded as tracked changes, from the settings
     /// part's `w:trackRevisions`, and whether they were when the file was read.
+    public var protection: DocumentProtection?
     public var trackRevisions = false
     public var originalTrackRevisions = false
     /// Footnotes and endnotes, from their parts, separators left out; and as read.
@@ -1807,6 +1808,7 @@ public struct PageSetup: Equatable, Sendable {
     public var height = 16838
     public var marginTop = 1440
     public var marginBottom = 1440
+    public var formProtected: Bool?
     public var gutter = 0
     public var gutterAtTop = false
     public var rightGutter = false

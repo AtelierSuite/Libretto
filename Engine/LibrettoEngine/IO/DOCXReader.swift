@@ -58,11 +58,8 @@ public enum DOCXReader: Sendable {
         if case .paragraph = blocks.last {} else { blocks.append(.paragraph(Paragraph())) }
 
         var report = context.report
-        if let protection = settings?.firstChild(named: "documentProtection"),
-           ["1", "true", "on"].contains(protection.attribute("enforcement") ?? ""),
-           protection.attribute("edit") != "none" {
-            report.insert(.editingRestrictions)
-        }
+        let protection = DocumentProtection(settings)
+        if protection != nil { report.insert(.editingRestrictions) }
         if parts.keys.contains(where: { $0.lowercased().hasSuffix("vbaproject.bin") }) { report.insert(.macros) }
 
 
@@ -124,7 +121,8 @@ public enum DOCXReader: Sendable {
             }
         }
         document.trailingXML = trailing
-        document.trackRevisions = tracksRevisions
+        document.protection = protection
+        document.trackRevisions = tracksRevisions || protection?.mode == .trackedChanges
         document.originalTrackRevisions = tracksRevisions
         document.evenAndOddHeaders = evenAndOdd
         document.originalEvenAndOddHeaders = evenAndOdd
@@ -1385,6 +1383,7 @@ public enum PageSetupReader: Sendable {
         setup.marginBottom = abs(value(margins, "bottom") ?? setup.marginBottom)
         setup.marginLeft = value(margins, "left") ?? value(margins, "start") ?? setup.marginLeft
         setup.marginRight = value(margins, "right") ?? value(margins, "end") ?? setup.marginRight
+        setup.formProtected = PropertyReader.isOn(sectPr.firstChild(named: "formProt"))
         setup.noteSettings = PropertyReader.noteSettings(sectPr)
         setup.gutter = max(0, value(margins, "gutter") ?? 0)
         setup.rightGutter = PropertyReader.isOn(sectPr.firstChild(named: "rtlGutter")) == true

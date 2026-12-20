@@ -631,6 +631,7 @@ public sealed partial class PageView
         if (!result.Ok)
         {
             Failed?.Invoke(result.Error ?? "");
+            await Refresh();
             return;
         }
         if (result.Result.ValueKind == JsonValueKind.Object && result.Result.TryGetProperty("labels", out var labels)) Relabel(labels);
@@ -701,6 +702,8 @@ public sealed partial class PageView
     public Task ToggleList(string kind) => Command("list", new JsonObject { ["kind"] = kind });
     public Task Indent(int step) => Command("indent", new JsonObject { ["step"] = step });
     public Task AcceptRevisions(bool accept) => Command("revisions", new JsonObject { ["accept"] = accept }, selection: false);
+    public Task StopProtection() => Command("stopProtection", new JsonObject(), selection: false);
+
     public Task FillForm(string id, string value) => Command("fillForm", new JsonObject { ["id"] = id, ["value"] = value }, selection: false);
     public Task TrackChanges(bool on) => Command("trackChanges", new JsonObject { ["on"] = on }, selection: false);
     public Task PageSetup(JsonObject setup) => Command("pageSetup", setup, selection: false);

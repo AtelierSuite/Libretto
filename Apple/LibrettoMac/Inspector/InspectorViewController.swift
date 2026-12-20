@@ -677,6 +677,8 @@ private final class PageInspector: InspectorPane {
 // MARK: - Review
 
 private final class ReviewInspector: InspectorPane {
+    private let restriction = NSTextField(wrappingLabelWithString: "")
+    private let stopButton = NSButton()
     private let formFields = NSStackView()
     private var shownFields: [WordFormField] = []
     private let tracking = NSButton(checkboxWithTitle: String(localized: "Review.TrackChanges"), target: nil, action: nil)
@@ -686,6 +688,10 @@ private final class ReviewInspector: InspectorPane {
 
     override init() {
         super.init()
+        stopButton.target = self
+        stopButton.action = #selector(stopProtection)
+        addArrangedSubview(restriction)
+        addArrangedSubview(stopButton)
         formFields.orientation = .vertical
         formFields.alignment = .leading
         formFields.spacing = 8
@@ -746,6 +752,12 @@ private final class ReviewInspector: InspectorPane {
     override func refresh(editor: PageEditor?, state: EditorState) {
         tracking.isEnabled = editor != nil
         guard let editor else { return }
+        let protection = editor.document.protection
+        tracking.isEnabled = protection == nil
+        restriction.isHidden = protection == nil
+        restriction.stringValue = protection?.label ?? ""
+        stopButton.isHidden = protection?.requiresPassword != false
+        stopButton.title = protection?.action ?? ""
         showForms(editor.document.formFields)
         tracking.state = editor.document.trackRevisions ? .on : .off
         let selected = Set(state.selectedCommentIDs)
@@ -775,6 +787,14 @@ private final class ReviewInspector: InspectorPane {
             card.widthAnchor.constraint(equalTo: comments.widthAnchor).isActive = true
         }
         comments.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+    }
+
+    @objc private func stopProtection() {
+        guard let editor else { return }
+        editor.flush()
+        guard editor.document.stopProtection() else { return }
+        shownFields = []
+        editor.commitDocument(scope: .stopProtection)
     }
 
     private func showForms(_ fields: [WordFormField]) {
@@ -814,7 +834,7 @@ private final class ReviewInspector: InspectorPane {
             control.identifier = NSUserInterfaceItemIdentifier(field.id)
             control.target = self
             control.action = #selector(answer(_:))
-            control.isEnabled = !field.locked
+            control.isEnabled = !field.locked && editor?.document.allowsForms == true
             control.setAccessibilityLabel(field.title)
             if field.kind != .checkbox { formFields.addArrangedSubview(NSTextField(labelWithString: field.title)) }
             formFields.addArrangedSubview(control)
@@ -847,7 +867,7 @@ private final class ReviewInspector: InspectorPane {
             }
             return
         }
-        editor.commitDocument(scope: .review)
+        editor.commitDocument(scope: .form)
     }
 
     @objc private func trackingToggled() {

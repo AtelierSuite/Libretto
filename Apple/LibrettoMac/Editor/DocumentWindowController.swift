@@ -224,6 +224,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     }
 
     private func editorChanged(_ new: WordDocument, scope: EditScope) {
+        if let content = libretto?.content, !content.permits(new, edit: scope.protectedEdit) {
+            pageEditor?.document = content
+            pageEditor?.render()
+            NSSound.beep()
+            return
+        }
         libretto?.apply(new, scope: scope)
         refreshNotice()
         inspector.refresh()

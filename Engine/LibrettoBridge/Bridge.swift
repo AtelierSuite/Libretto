@@ -37,6 +37,15 @@ final class Bridge {
     // MARK: - Commands
 
     private func perform(_ command: String, _ r: [String: Any], payload: Data?, output: inout Data?) throws -> Any? {
+        if let restriction = session.document.protection {
+            switch command {
+            case "init", "new", "open", "save", "rename", "info", "environment", "render", "media",
+                 "undo", "redo", "look", "text", "highlight", "symbols", "suggest", "markdownHTML",
+                 "edit", "fillForm", "stopProtection": break
+            case "comment" where session.document.allowsComments: break
+            default: throw Failure(message: restriction.label)
+            }
+        }
         switch command {
         case "init":
             if let strings = r["strings"] as? [String: String] { PortableStrings.load(strings) }
@@ -87,7 +96,9 @@ final class Bridge {
 
         // Editing the text
         case "edit":
-            session.edit(r["blocks"] as? [[String: Any]] ?? [], newStep: r["step"] as? Bool ?? false, author: r["author"] as? String)
+            guard session.edit(r["blocks"] as? [[String: Any]] ?? [], newStep: r["step"] as? Bool ?? false, author: r["author"] as? String) else {
+                throw Failure(message: session.document.protection?.label ?? WordFormField.invalid)
+            }
             return ["labels": session.changedLabels()]
         case "undo":
             session.undo()
@@ -164,6 +175,8 @@ final class Bridge {
             return info()
 
         // The document
+        case "stopProtection":
+            guard session.stopProtection() else { throw Failure(message: session.document.protection?.label ?? WordFormField.invalid) }
         case "fillForm":
             guard let id = r["id"] as? String, let value = r["value"] as? String,
                   session.fillForm(id, value: value) else { throw Failure(message: WordFormField.invalid) }
@@ -386,9 +399,12 @@ final class Bridge {
             "isMarkdown": file.format == .markdown,
             "hasMacros": document.hasMacros,
             "properties": document.fieldProperties,
+            "protection": document.protection?.label ?? "",
+            "protectionAction": document.protection?.requiresPassword == false ? document.protection?.action ?? "" : "",
+            "allowsTyping": document.allowsTyping,
             "forms": document.formFields.map { field -> [String: Any] in
                 ["id": field.id, "title": field.title, "kind": field.kind.rawValue, "value": field.value,
-                 "options": field.options, "limit": field.limit, "locked": field.locked]
+                 "options": field.options, "limit": field.limit, "locked": field.locked || !document.allowsForms]
             },
             "trackRevisions": document.trackRevisions,
             "hasRevisions": Revisions.contains(document.body),

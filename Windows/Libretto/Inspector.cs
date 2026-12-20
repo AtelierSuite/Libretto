@@ -278,6 +278,16 @@ public sealed class Inspector : Grid
     void ShowFormFields(JsonElement info)
     {
         formFields.Children.Clear();
+        if (info.TryGetProperty("protection", out var protection) && protection.GetString() is { Length: > 0 } label)
+        {
+            formFields.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap });
+            if (info.GetProperty("protectionAction").GetString() is { Length: > 0 } action)
+            {
+                var stop = new Button { Content = action };
+                stop.Click += async (_, _) => await view.StopProtection();
+                formFields.Children.Add(stop);
+            }
+        }
         if (!info.TryGetProperty("forms", out var forms) || forms.GetArrayLength() == 0) return;
         var controls = new StackPanel { Spacing = 8 };
         formFields.Children.Add(Section(Loc.T("Forms.Title"), controls));
@@ -418,6 +428,7 @@ public sealed class Inspector : Grid
         }
 
         ShowFormFields(info);
+        track.IsEnabled = !info.TryGetProperty("protection", out var restriction) || string.IsNullOrEmpty(restriction.GetString());
         track.IsOn = info.GetProperty("trackRevisions").GetBoolean();
         comments.Children.Clear();
         commentCards.Clear();

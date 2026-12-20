@@ -124,7 +124,7 @@ final class WebSession {
     /// Typing joins the undo step of the typing before it, unless `newStep`
     /// says this edit starts one: the page says so after a Return, a paste or
     /// a move of the caret elsewhere.
-    func edit(_ blocks: [[String: Any]], newStep: Bool = false, author: String? = nil) {
+    func edit(_ blocks: [[String: Any]], newStep: Bool = false, author: String? = nil) -> Bool {
         var originals: [UUID: Block] = [:]
         var rows: [UUID: TableRow] = [:]
         var cells: [UUID: TableCell] = [:]
@@ -137,12 +137,18 @@ final class WebSession {
         if body.isEmpty { body = [.paragraph(Paragraph())] }
         // A table must be followed by a paragraph, which Word insists on.
         if case .paragraph = body.last {} else { body.append(.paragraph(Paragraph())) }
-        guard body != document.body else { return }
+        guard body != document.body else { return true }
+        if document.protection != nil {
+            var candidate = document
+            candidate.body = body
+            guard reader.package == document.package, document.permits(candidate, edit: .typing) else { return false }
+        }
         if newStep { lastTypingStep = nil }
         recordUndo(typing: true)
         document.body = body
         if reader.package != document.package { document.package = reader.package }
         changed()
+        return true
     }
 
     private static func index(
@@ -1051,6 +1057,15 @@ final class WebSession {
         }
         if let previous = joining { result.append(.paragraph(previous)) }
         blocks = result
+    }
+
+    func stopProtection() -> Bool {
+        var updated = document
+        guard updated.stopProtection() else { return false }
+        recordUndo()
+        document = updated
+        changed()
+        return true
     }
 
     func fillForm(_ id: String, value: String) -> Bool {

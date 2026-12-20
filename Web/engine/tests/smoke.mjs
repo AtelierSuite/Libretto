@@ -302,6 +302,25 @@ test("tracks paragraphs joined and split, and settles each mark on its own", () 
   assert.deepEqual(texts(), ["OneTwoThree"]);
 });
 
+test("fills a protected form, rejects body edits and reopens with the answer", () => {
+  const name = "Protected.docx";
+  const bytes = new Uint8Array(readFileSync(new URL(name, import.meta.url)));
+  const { result } = call("open", { name }, bytes);
+  assert.equal(result.allowsTyping, false);
+  const id = render().blocks[0].id;
+  assert.equal(engine.call({ cmd: "edit", blocks: [{ k: "p", id, r: [{ t: "Overwrite" }] }] }).response.ok, false);
+  assert.equal(result.forms[0].value, "Guest");
+  call("fillForm", { id: result.forms[0].id, value: "Ada & José" });
+  call("undo");
+  assert.equal(call("info").result.forms[0].value, "Guest");
+  call("redo");
+  const reopened = call("open", { name }, call("save", { keep: true }).payload).result;
+  assert.equal(reopened.forms[0].value, "Ada & José");
+  assert.equal(reopened.allowsTyping, false);
+  call("stopProtection");
+  assert.equal(call("open", { name }, call("save", { keep: true }).payload).result.allowsTyping, true);
+});
+
 test("reports a malformed request rather than trapping", () => {
   const { response } = engine.call({ cmd: "nonsense" });
   assert.equal(response.ok, false);

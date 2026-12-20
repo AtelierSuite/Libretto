@@ -23,6 +23,7 @@ extension WordDocument {
 
     @discardableResult
     public mutating func fillForm(_ id: String, value: String) -> Bool {
+        guard allowsForms else { return false }
         var scan = FormScan()
         scan.read(body)
         guard let field = scan.fields.first(where: { $0.id == id }), !field.locked,
@@ -138,7 +139,7 @@ private struct FormScan {
             field.kind = .date
             field.value = String((date.attribute("fullDate") ?? "").prefix(10))
         } else if let input = properties.firstChild(named: "textInput") {
-            field.limit = max(0, input.firstChild(named: "maxLength")?.attribute("val").flatMap(Int.init) ?? 0)
+            field.limit = min(32767, max(0, input.firstChild(named: "maxLength")?.attribute("val").flatMap(Int.init) ?? 0))
             switch input.firstChild(named: "type")?.attribute("val") {
             case "number": field.kind = .number
             case "date": field.kind = .date

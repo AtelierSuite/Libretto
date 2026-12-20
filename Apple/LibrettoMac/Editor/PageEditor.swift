@@ -95,6 +95,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
 
     /// Renders the whole document into the text, keeping the selection roughly where it was.
     func render() {
+        textView.isEditable = document.allowsTyping
         refreshContext()
         let previous = selection
         let rendered = DocumentRenderer.render(document.body, context: context, finalSection: document.pageSetup)
@@ -128,7 +129,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
     func update(document new: WordDocument, scheme newScheme: ColorScheme) {
         guard new != document || newScheme != scheme else { return }
         let newGeometry = PageGeometry(setup: new.pageSetup, gap: PageCanvasView.pageGap)
-        let needsRender = newScheme != scheme || newGeometry != baseGeometry || new.body != lastBody
+        let needsRender = new.protection != document.protection || newScheme != scheme || newGeometry != baseGeometry || new.body != lastBody
             || new.styles != document.styles || new.numbering != document.numbering
         let marginsChanged = WordDocumentHeaderFooter(document: new) != WordDocumentHeaderFooter(document: document)
             || new.notes != document.notes
