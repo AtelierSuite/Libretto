@@ -453,6 +453,31 @@ struct PictureTests {
 }
 
 extension PictureTests {
+    @Test("Picture annotations keep anchor attributes, effects and click targets")
+    func preserveDrawing() throws {
+        let body = """
+            <w:p><w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+            <wp:anchor relativeHeight="73" allowOverlap="0"><wp:extent cx="127000" cy="254000"/>
+            <wp:docPr name="Graph" id="7" descr="Before"><a:hlinkClick r:id="click"/></wp:docPr>
+            <a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:link="link"/></pic:blipFill>
+            <pic:spPr><a:effectLst><a:outerShdw blurRad="12700"/></a:effectLst></pic:spPr>
+            </pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>
+            """
+        var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        for (key, value) in [("alt", "After"), ("decorative", "1"), ("rotation", "45")] {
+            let id = try #require(doc.pictureFields.first { $0.id.hasSuffix("/" + key) }?.id)
+            let changed = doc.editInspectorField(id, value: value)
+            try #require(changed)
+        }
+        let xml = Fixtures.text(try Fixtures.written(doc), "word/document.xml")
+        for attribute in ["relativeHeight=\"73\"", "allowOverlap=\"0\"", "r:id=\"click\"", "blurRad=\"12700\"",
+                          "descr=\"After\"", "rot=\"2700000\"", "adec:decorative"] {
+            #expect(xml.contains(attribute))
+        }
+    }
+
     @Test("Resizing a linked picture keeps its description and click link")
     func linkedPicture() throws {
         let body = """

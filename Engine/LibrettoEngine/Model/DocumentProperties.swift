@@ -75,7 +75,12 @@ extension WordDocument {
                         else { picture.flipsVertically = value == "1" }
                     default: return false
                     }
-                    picture.isEdited = true
+                    let transform = parts[3] != "alt" && parts[3] != "decorative"
+                    if let xml = DrawingWriter.updatingPicture(picture, transform: transform) {
+                        picture.xml = xml
+                    } else {
+                        picture.isEdited = true
+                    }
                     paragraph.inlines[index].content = .image(picture)
                     blocks[i] = .paragraph(paragraph)
                     return true

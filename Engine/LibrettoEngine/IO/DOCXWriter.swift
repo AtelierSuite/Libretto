@@ -301,25 +301,57 @@ public enum DrawingWriter: Sendable {
                   let properties = container.firstChild(named: "docPr") else { return nil }
             return XMLLite.serialize(properties, inheritedNamespaces: namespaces)
         } ?? fallback
-        return DOCXPatcher.editing(original) { properties in
-            if let alt = image.altText, alt != (properties.attribute("descr") ?? properties.attribute("title")) {
-                properties.setAttribute("descr", alt)
+        return DOCXPatcher.editing(original) { updateProperties($0, image: image) } ?? original
+    }
+
+    private static func updateProperties(_ properties: XMLElement, image: InlineImage) {
+        if let alt = image.altText, alt != (properties.attribute("descr") ?? properties.attribute("title")) {
+            properties.setAttribute("descr", alt)
+        }
+        let list = properties.firstChild(named: "extLst")
+        if let flag = list?.children.compactMap({ $0.firstChild(named: "decorative") }).first {
+            flag.setAttribute("val", image.isDecorative ? "1" : "0")
+        } else if image.isDecorative {
+            let xml = """
+                <a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}">\
+                <adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext>
+                """
+            let parent = list ?? properties
+            let fragment = list == nil ? "<a:extLst>\(xml)</a:extLst>" : xml
+            if let node = XMLLite.fragment(fragment, namespaces: OOXML.standardNamespaces) {
+                parent.insertChild(node, at: parent.children.count)
             }
-            let list = properties.firstChild(named: "extLst")
-            if let flag = list?.children.compactMap({ $0.firstChild(named: "decorative") }).first {
-                flag.setAttribute("val", image.isDecorative ? "1" : "0")
-            } else if image.isDecorative {
-                let xml = """
-                    <a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}">\
-                    <adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext>
-                    """
-                let parent = list ?? properties
-                let fragment = list == nil ? "<a:extLst>\(xml)</a:extLst>" : xml
-                if let node = XMLLite.fragment(fragment, namespaces: OOXML.standardNamespaces) {
-                    parent.insertChild(node, at: parent.children.count)
-                }
+        }
+    }
+
+    private static func updateTransform(_ element: XMLElement, image: InlineImage) {
+        let angle = image.rotation.truncatingRemainder(dividingBy: 360)
+        element.setAttribute("rot", angle.isFinite && angle != 0 ? String(Int((angle * 60_000).rounded())) : nil)
+        element.setAttribute("flipH", image.flipsHorizontally ? "1" : nil)
+        element.setAttribute("flipV", image.flipsVertically ? "1" : nil)
+    }
+
+    static func updatingPicture(_ image: InlineImage, transform: Bool) -> String? {
+        guard let xml = image.xml, !image.isEdited else { return nil }
+        let namespaces = DOCXPatcher.namespaceBindings(for: xml)
+        guard let drawing = XMLLite.fragment(xml, namespaces: namespaces),
+              let container = drawing.children.first(where: { $0.name == "anchor" || $0.name == "inline" }) else { return nil }
+        if transform {
+            guard let shape = container.firstDescendant(atPath: "graphic/graphicData/pic/spPr") else { return nil }
+            let element: XMLElement
+            if let existing = shape.firstChild(named: "xfrm") {
+                element = existing
+            } else {
+                guard let new = XMLLite.fragment("<a:xfrm/>", namespaces: OOXML.standardNamespaces) else { return nil }
+                shape.insertChild(new, at: 0)
+                element = new
             }
-        } ?? original
+            updateTransform(element, image: image)
+        } else {
+            guard let properties = container.firstChild(named: "docPr") else { return nil }
+            updateProperties(properties, image: image)
+        }
+        return XMLLite.serialize(drawing, inheritedNamespaces: namespaces)
     }
 
     public static func xml(for image: InlineImage, id fallbackID: Int) -> String {
@@ -497,10 +529,7 @@ public enum DrawingWriter: Sendable {
         return DOCXPatcher.editing(graphic) { root in
             func visit(_ element: XMLElement) {
                 if element.name == "xfrm", element.parent?.name == "spPr", image.object == nil {
-                    let angle = image.rotation.truncatingRemainder(dividingBy: 360)
-                    element.setAttribute("rot", angle.isFinite && angle != 0 ? String(Int((angle * 60_000).rounded())) : nil)
-                    element.setAttribute("flipH", image.flipsHorizontally ? "1" : nil)
-                    element.setAttribute("flipV", image.flipsVertically ? "1" : nil)
+                    updateTransform(element, image: image)
                 }
                 if element.name == "ext", element.parent?.name == "xfrm" {
                     element.setAttribute("cx", String(cx))
