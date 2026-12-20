@@ -286,6 +286,9 @@ private enum IndexField {
                      styles: StyleSheet, previous: ArraySlice<Block>) -> [Block]? {
         let words = Fields.words(code)
         var separator = ", ", between = ", ", dash = "–", identifier = "i"
+        var heading: String?
+        var letters: ClosedRange<String>?
+        var bookmark: String?
         var i = 1
         while i < words.count {
             guard i + 1 < words.count else { return nil }
@@ -295,6 +298,12 @@ private enum IndexField {
             case "\\l": between = argument
             case "\\g": dash = argument
             case "\\f": identifier = argument.lowercased()
+            case "\\h": heading = argument
+            case "\\b": bookmark = argument
+            case "\\p":
+                let bounds = argument.uppercased().split(separator: "-").map { String($0).trimmed }
+                guard bounds.count == 2, bounds.allSatisfy({ $0.count == 1 }), bounds[0] <= bounds[1] else { return nil }
+                letters = bounds[0]...bounds[1]
             case "\\c", "\\z": break
             case "\\*" where argument.uppercased() == "MERGEFORMAT": break
             default: return nil
@@ -310,8 +319,21 @@ private enum IndexField {
             }
         }
         var entries: [String: [Reference]] = [:]
+        var active: String?
         for paragraph in paragraphs {
+            var position = 0
+            func scan(to end: Int) {
+                guard let bookmark, end > position else { return }
+                for inline in paragraph.inlines[position..<end] {
+                    guard let marker = BookmarkAnchors.marker(inline) else { continue }
+                    if marker.name == bookmark { active = marker.id }
+                    else if marker.name == nil && active == marker.id { active = nil }
+                }
+                position = end
+            }
             for field in Fields.fields(in: paragraph.inlines) {
+                scan(to: field.begin)
+                guard bookmark == nil || active != nil else { continue }
                 let parts = Fields.words(field.code)
                 guard parts.count >= 2, parts[0].uppercased() == "XE", !parts[1].isEmpty else { continue }
                 let flags = parts.dropFirst(2).map { $0.lowercased() }
@@ -336,6 +358,7 @@ private enum IndexField {
                 }
                 let levels = parts[1].split(separator: ":").map { String($0).trimmed }
                 guard !levels.isEmpty, levels.count <= 9 else { return nil }
+                if let letters, !letters.contains(levels[0].prefix(1).uppercased()) { continue }
                 for count in 1..<levels.count {
                     let parent = levels.prefix(count).joined(separator: ":")
                     if entries[parent] == nil { entries[parent] = [] }
@@ -344,6 +367,7 @@ private enum IndexField {
                 if entries[key]?.contains(where: { $0.text == text }) == true { continue }
                 entries[key, default: []].append(Reference(text: text, page: page, bold: flags.contains("\\b"), italic: flags.contains("\\i")))
             }
+            scan(to: paragraph.inlines.count)
         }
         guard !entries.isEmpty, case .paragraph(let first) = previous.first, case .paragraph(let last) = previous.last else { return nil }
         let field = Fields.inlines(code: code, result: "", format: RunFormat())
@@ -354,19 +378,29 @@ private enum IndexField {
             }
             return a.count < b.count
         }
-        return keys.enumerated().map { index, key in
-            let levels = key.split(separator: ":")
+        var lines: [(key: String, heading: Bool)] = []
+        var initial = ""
+        for key in keys {
+            let letter = key.prefix(1).uppercased()
+            if let heading, initial != letter {
+                initial = letter
+                lines.append((heading.replacingOccurrences(of: "A", with: letter), true))
+            }
+            lines.append((key, false))
+        }
+        return lines.enumerated().map { index, line in
+            let levels = line.key.split(separator: ":")
             var p = Paragraph()
             if index < previous.count { p.id = previous[previous.startIndex + index].id }
-            let name = "index \(levels.count)"
+            let name = line.heading ? "index heading" : "index \(levels.count)"
             p.properties.styleID = styles.styles.values.first { $0.kind == .paragraph && $0.name.lowercased() == name }?.id
             if p.properties.styleID == nil && levels.count > 1 { p.properties.indentLeft = (levels.count - 1) * 220 }
             if index == 0 {
                 p.leadingXML = first.leadingXML
                 p.inlines += field.prefix(3)
             }
-            p.inlines.append(Inline(.text(String(levels.last ?? ""))))
-            let refs = (entries[key] ?? []).sorted { ($0.page ?? Int.max) < ($1.page ?? Int.max) }
+            p.inlines.append(Inline(.text(line.heading ? line.key : String(levels.last ?? ""))))
+            let refs = (line.heading ? [] : entries[line.key] ?? []).sorted { ($0.page ?? Int.max) < ($1.page ?? Int.max) }
             for (offset, reference) in refs.enumerated() {
                 p.inlines.append(Inline(.text(offset == 0 ? separator : between)))
                 var format = RunFormat()
@@ -374,7 +408,7 @@ private enum IndexField {
                 if reference.italic { format.style.isItalic = true }
                 p.inlines.append(Inline(.text(reference.text), format: format))
             }
-            if index == keys.count - 1 {
+            if index == lines.count - 1 {
                 p.inlines.append(field[4])
                 p.section = last.section
             }

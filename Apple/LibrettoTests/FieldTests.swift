@@ -203,6 +203,27 @@ extension FieldUpdateTests {
 }
 
 extension FieldUpdateTests {
+    @Test func filteredIndexHeadings() throws {
+        func field(_ code: String) -> Paragraph {
+            var p = Paragraph()
+            p.inlines = Fields.inlines(code: code, result: "Cached", format: RunFormat())
+            return p
+        }
+        var doc = WordDocument()
+        let index = field(#"INDEX \h "A" \p "B-D" \b Topic"#)
+        var first = field(#"XE "Book""#)
+        first.inlines.insert(BookmarkAnchors.start(id: "1", name: "Topic"), at: 0)
+        let excluded = field(#"XE "Apple""#)
+        var last = field(#"XE "Cat""#)
+        last.inlines.append(BookmarkAnchors.end(id: "1"))
+        last.inlines += field(#"XE "Dog""#).inlines
+        doc.body = [index, first, excluded, last].map(Block.paragraph)
+        doc.refreshFields(pages: [first.id: 2, excluded.id: 3, last.id: 4], count: 4, fileName: nil)
+        let saved = try DOCXReader.document(fromParts: Fixtures.written(doc))
+        #expect(Array(saved.allParagraphs.prefix(4).map(\.plainText)) == ["B", "Book, 2", "C", "Cat, 4"])
+        #expect(saved.allParagraphs.count == 7)
+    }
+
     @Test func indexEntries() throws {
         var doc = WordDocument()
         func field(_ code: String) -> Paragraph {
