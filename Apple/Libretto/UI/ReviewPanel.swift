@@ -57,6 +57,14 @@ struct ReviewPanel: View {
                     }
                 }
             }
+            let pictures = document.pictureFields
+            if !pictures.isEmpty {
+                Section {
+                    DisclosureGroup(WordDocument.picturesHeading) {
+                        ForEach(pictures) { field in answer(field).disabled(field.locked) }
+                    }
+                }
+            }
             Section {
                 DisclosureGroup(WordDocument.propertiesHeading) {
                     ForEach(document.propertyFields) { field in

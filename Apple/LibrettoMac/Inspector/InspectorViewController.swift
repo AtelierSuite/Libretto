@@ -825,7 +825,7 @@ private final class ReviewInspector: InspectorPane {
         goMark.isEnabled = marks.isEnabled
         addMark.isEnabled = protection == nil
         for button in [renameMark, deleteMark, linkMark, refMark] { button.isEnabled = protection == nil && !names.isEmpty }
-        showForms(editor.document.formFields + editor.document.propertyFields)
+        showForms(editor.document.formFields + editor.document.propertyFields + editor.document.pictureFields)
         tracking.state = editor.document.trackRevisions ? .on : .off
         let selected = Set(state.selectedCommentIDs)
         let all = editor.document.comments
@@ -944,7 +944,8 @@ private final class ReviewInspector: InspectorPane {
         guard !fields.isEmpty else { return }
         var heading = ""
         for field in fields {
-            let title = field.id.hasPrefix("property/") ? WordDocument.propertiesHeading : WordFormField.heading
+            let title = field.id.hasPrefix("picture/") ? WordDocument.picturesHeading
+                : field.id.hasPrefix("property/") ? WordDocument.propertiesHeading : WordFormField.heading
             if title != heading {
                 formFields.addArrangedSubview(header(title))
                 heading = title
@@ -1003,7 +1004,7 @@ private final class ReviewInspector: InspectorPane {
         editor.flush()
         guard editor.document.editInspectorField(id, value: value) else {
             shownFields = []
-            showForms(editor.document.formFields + editor.document.propertyFields)
+            showForms(editor.document.formFields + editor.document.propertyFields + editor.document.pictureFields)
             if let window {
                 let alert = NSAlert()
                 alert.messageText = WordFormField.invalid

@@ -134,6 +134,34 @@ struct PictureTests {
         #expect(result.accessibleDescription == "Updated & checked")
     }
 
+    @Test("Picture inspector updates the attachment label and keeps decorative descriptions on save")
+    func pictureInspector() throws {
+        let (controller, latest) = makeController()
+        controller.textView.selectedRange = NSRange(location: 0, length: 0)
+        controller.insertImage(png(width: 140, height: 80))
+        var doc = try #require(latest())
+        func field(_ key: String) throws -> String {
+            try #require(doc.pictureFields.first { $0.id.hasSuffix("/" + key) }?.id)
+        }
+        let alt = try field("alt")
+        let angle = try field("rotation")
+        let flag = try field("decorative")
+        #expect(doc.editInspectorField(alt, value: "River & bridge") == true)
+        #expect(doc.editInspectorField(angle, value: "NaN") == false)
+        #expect(doc.editInspectorField(angle, value: "30") == true)
+        let editor = DocumentTextController(document: doc, scheme: .light)
+        let attachment = try #require(editor.storage.attribute(.attachment, at: 0, effectiveRange: nil) as? ImageAttachment)
+        #expect(attachment.accessibilityLabel == "River & bridge")
+        #expect(doc.editInspectorField(flag, value: "1") == true)
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: doc))
+        let after = DocumentTextController(document: reopened, scheme: .light)
+        let hidden = try #require(after.storage.attribute(.attachment, at: 0, effectiveRange: nil) as? ImageAttachment)
+        #expect(hidden.accessibilityLabel == nil)
+        #expect(hidden.accessibilityElementsHidden)
+        guard case .image(let picture) = hidden.inline.content else { Issue.record("Missing picture"); return }
+        #expect(picture.rotation == 30 && picture.altText == "River & bridge")
+    }
+
     @Test("Wrap distances come from the anchor, else the wrapping, else Word's own")
     func readsWrapDistances() throws {
         var image = InlineImage(relationshipID: "rId1", width: 100, height: 50, isFloating: true)

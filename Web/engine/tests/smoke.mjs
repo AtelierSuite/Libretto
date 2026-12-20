@@ -447,6 +447,32 @@ test("keeps the vertical alignment of each section", () => {
   assert.deepEqual(modes(), ["center", "bottom", "top", "center"]);
 });
 
+test("edits one picture independently of another that uses the same media", () => {
+  const name = "floating-picture.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL("../../../Apple/LibrettoTests/Resources/Rendering/" + name, import.meta.url))));
+  const fields = () => call("info").result.forms.filter(field => field.id.startsWith("picture/"));
+  const pictures = () => render().blocks.flatMap(block => block.r ?? []).filter(run => run.k === "img");
+  assert.equal(pictures().length, 3);
+  assert.equal(pictures()[1].id, pictures()[2].id);
+  const set = (key, value) => call("fillForm", { id: fields().filter(f => f.id.endsWith("/" + key))[1].id, value });
+  set("alt", "Sales & costs");
+  set("rotation", "30");
+  set("flipH", "1");
+  set("decorative", "1");
+  assert.equal(pictures()[1].alt, undefined);
+  call("undo");
+  assert.equal(pictures()[1].alt, "Sales & costs");
+  call("redo");
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.equal(pictures()[1].alt, undefined);
+  assert.equal(pictures()[1].rot, 30);
+  assert.equal(pictures()[1].fh, true);
+  set("decorative", "0");
+  assert.equal(pictures()[1].alt, "Sales & costs");
+  assert.equal(pictures()[2].alt, undefined);
+  assert.equal(pictures()[2].rot, undefined);
+});
+
 test("reports a malformed request rather than trapping", () => {
   const { response } = engine.call({ cmd: "nonsense" });
   assert.equal(response.ok, false);

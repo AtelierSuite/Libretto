@@ -862,11 +862,12 @@ export class DocumentWindow {
             ).join("")) + "</div>").join(""), false)
         + (info.protection ? section(info.protection, info.protectionAction
           ? `<button type="button" data-stop-protection>${escapeHTML(info.protectionAction)}</button>` : "") : "")
-        + [false, true].map((properties) => {
+        + ["Forms.Title", "Properties.Title", "Pictures.Title"].map((heading) => {
           const entries = (info.forms ?? []).map((field, index) => ({ field, index }))
-            .filter(({ field }) => field.id.startsWith("property/") === properties);
+            .filter(({ field }) => (field.id.startsWith("property/") ? "Properties.Title"
+              : field.id.startsWith("picture/") ? "Pictures.Title" : "Forms.Title") === heading);
           if (!entries.length) return "";
-          return section(t(properties ? "Properties.Title" : "Forms.Title"), entries.map(({ field, index }) => {
+          return section(t(heading), entries.map(({ field, index }) => {
             const attrs = `data-answer="${index}" aria-label="${escapeHTML(field.title)}"${field.locked ? " disabled" : ""}`;
             if (field.kind === "checkbox") return row(field.title, `<input type="checkbox" ${attrs}${field.value === "1" ? " checked" : ""}>`);
             const options = field.options.map((option) => `<option${option === field.value ? " selected" : ""}>${escapeHTML(option)}</option>`).join("");
@@ -878,7 +879,7 @@ export class DocumentWindow {
             const limit = field.limit ? ` maxlength="${field.limit}"` : "";
             return row(field.title, `<input class="ds-input" type="${field.kind === "date" ? "date" : "text"}" ${attrs}${choices}${limit} value="${escapeHTML(field.value)}">`
               + (choices ? `<datalist id="options-${index}">${options}</datalist>` : ""));
-          }).join(""), !properties);
+          }).join(""), heading === "Forms.Title");
         }).join("")
         + section(t("Review.Section.Changes"),
           `<span class="ds-form__label"></span><span class="ds-form__control">${check("track", t("Review.TrackChanges"), info.trackRevisions)}</span>`

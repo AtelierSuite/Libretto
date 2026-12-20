@@ -375,7 +375,8 @@ public sealed class Inspector : Grid
         {
             string Read(string name) => field.GetProperty(name).GetString() ?? "";
             var id = Read("id");
-            var titleKey = id.StartsWith("property/", StringComparison.Ordinal) ? "Properties.Title" : "Forms.Title";
+            var titleKey = id.StartsWith("picture/", StringComparison.Ordinal) ? "Pictures.Title"
+                : id.StartsWith("property/", StringComparison.Ordinal) ? "Properties.Title" : "Forms.Title";
             if (titleKey != heading)
             {
                 heading = titleKey;

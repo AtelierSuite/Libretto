@@ -27,7 +27,75 @@ extension WordDocument {
         return fields
     }
 
+    public static var picturesHeading: String { String(localized: "Pictures.Title", bundle: .engine) }
+
+    public var pictureFields: [WordFormField] {
+        var fields: [WordFormField] = []
+        var number = 0
+        for paragraph in allParagraphs {
+            for (index, run) in paragraph.inlines.enumerated() {
+                guard case .image(let image) = run.content, image.object == nil, !image.isStandIn else { continue }
+                number += 1
+                let prefix = "picture/\(paragraph.id)/\(index)/"
+                func field(_ key: String, _ title: String, _ kind: WordFormField.Kind, _ value: String) {
+                    fields.append(WordFormField(id: prefix + key, title: "\(number) · \(title)", kind: kind,
+                                                value: value, locked: protection != nil))
+                }
+                field("alt", String(localized: "Pictures.Description", bundle: .engine), .text, image.altText ?? "")
+                field("decorative", String(localized: "Pictures.Decorative", bundle: .engine), .checkbox, image.isDecorative ? "1" : "0")
+                field("rotation", String(localized: "Pictures.Rotation", bundle: .engine), .number, String(image.rotation))
+                field("flipH", String(localized: "Pictures.FlipH", bundle: .engine), .checkbox, image.flipsHorizontally ? "1" : "0")
+                field("flipV", String(localized: "Pictures.FlipV", bundle: .engine), .checkbox, image.flipsVertically ? "1" : "0")
+            }
+        }
+        return fields
+    }
+
+    private mutating func editPicture(_ id: String, value: String) -> Bool {
+        let parts = id.split(separator: "/")
+        guard protection == nil, parts.count == 4, let target = UUID(uuidString: String(parts[1])),
+              let index = Int(parts[2]) else { return false }
+        func edit(_ blocks: inout [Block]) -> Bool {
+            for i in blocks.indices {
+                switch blocks[i] {
+                case .paragraph(var paragraph) where paragraph.id == target:
+                    guard paragraph.inlines.indices.contains(index), case .image(var picture) = paragraph.inlines[index].content,
+                          picture.object == nil, !picture.isStandIn else { return false }
+                    switch parts[3] {
+                    case "alt":
+                        guard !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 0xFFFE || $0.value == 0xFFFF }) else { return false }
+                        picture.altText = value
+                    case "rotation":
+                        guard let angle = Double(value), angle.isFinite else { return false }
+                        picture.rotation = angle.truncatingRemainder(dividingBy: 360)
+                    case "decorative", "flipH", "flipV":
+                        guard value == "1" || value == "0" else { return false }
+                        if parts[3] == "decorative" { picture.isDecorative = value == "1" }
+                        else if parts[3] == "flipH" { picture.flipsHorizontally = value == "1" }
+                        else { picture.flipsVertically = value == "1" }
+                    default: return false
+                    }
+                    picture.isEdited = true
+                    paragraph.inlines[index].content = .image(picture)
+                    blocks[i] = .paragraph(paragraph)
+                    return true
+                case .table(var table):
+                    for row in table.rows.indices {
+                        for cell in table.rows[row].cells.indices where edit(&table.rows[row].cells[cell].blocks) {
+                            blocks[i] = .table(table)
+                            return true
+                        }
+                    }
+                default: break
+                }
+            }
+            return false
+        }
+        return edit(&body)
+    }
+
     public mutating func editInspectorField(_ id: String, value: String) -> Bool {
+        if id.hasPrefix("picture/") { return editPicture(id, value: value) }
         guard id.hasPrefix("property/") else { return fillForm(id, value: value) }
         let key = String(id.dropFirst("property/".count))
         guard protection == nil, Self.propertyNames.contains(where: { $0.0 == key }),
