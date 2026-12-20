@@ -39,4 +39,7 @@ fi
 "$WEB/build.sh"
 
 echo "Testing the engine…"
-node "$WEB/engine/tests/smoke.mjs"
+node "$WEB/engine/tests/crash.mjs"
+FIXTURES="$WEB/../Apple/LibrettoTests/Resources"
+node "$WEB/engine/tests/smoke.mjs" "$FIXTURES"/Rendering/*.docx "$FIXTURES"/Equations.docx \
+    "$FIXTURES"/{FloatingObjects,Sample,Formats,Layout,Formats09,TwoPages}.pages

@@ -319,8 +319,13 @@ for (const path of process.argv.slice(2)) {
       assert.ok(doc.blocks.length > 0);
       console.log(`  ${doc.blocks.length} blocks, ${result.wordCount} words, ${doc.sections.length} section(s)`);
     }
-    const { payload } = call("save", { keep: true });
+    const { result: savedFile, payload } = call("save", { keep: true });
     assert.ok(payload.length > 0);
+    const reopened = call("open", { name: savedFile.fileName }, payload).result;
+    if (!result.isText) {
+      assert.ok(render().blocks.length > 0);
+      if (result.wordCount > 0) assert.ok(reopened.wordCount > 0);
+    }
   });
 }
 
