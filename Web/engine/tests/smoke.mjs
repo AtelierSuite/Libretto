@@ -117,6 +117,9 @@ test("inserts a table and edits it", () => {
   let table = render().blocks.find((block) => block.k === "t");
   assert.equal(table.rows.length, 2);
   assert.equal(table.rows[0].c.length, 3);
+  assert.equal(table.rows[0].c[0].pad.length, 4);
+  assert.equal(table.rows[0].c[0].va, "top");
+  assert.ok(table.rows[0].c[0].bd.t.w > 0);
   call("table", { cell: table.rows[0].c[0].id, op: "rowBelow" });
   table = render().blocks.find((block) => block.k === "t");
   assert.equal(table.rows.length, 3);

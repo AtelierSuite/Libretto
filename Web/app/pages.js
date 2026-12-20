@@ -382,6 +382,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (cell.vm === "c") return;
         const td = document.createElement("td");
         td.dataset.id = cell.id;
+        if (cell.pad) td.style.padding = cell.pad.map((n) => `${n}pt`).join(" ");
+        if (cell.va) td.style.verticalAlign = cell.va === "center" ? "middle" : cell.va;
+        if (cell.bd) {
+          for (const [edge, side] of [["t", "Top"], ["l", "Left"], ["b", "Bottom"], ["r", "Right"]]) {
+            const line = cell.bd[edge];
+            td.style[`border${side}`] = line ? `${line.w}pt ${line.s} light-dark(${line.c[0]}, ${line.c[1]})` : "none";
+          }
+        }
         if (cell.span > 1) td.colSpan = cell.span;
         if (spans[rowIndex][cellIndex] > 1) td.rowSpan = spans[rowIndex][cellIndex];
         if (cell.bg) {

@@ -601,6 +601,9 @@ public sealed class TableCell
     public string Id = "";
     public Table Table = null!;
     public List<Block> Blocks = new();
+    public float[] Padding = [1.5f, 5.4f, 1.5f, 5.4f];
+    public string? Vertical;
+    public Dictionary<char, (float Width, Tone Color)>? Edges;
     public int Span = 1;
     public string? Merge;
     public Tone? Background;
@@ -732,6 +735,15 @@ public sealed class DocModel
                         if (cellJson.TryGetProperty("span", out var span)) tableCell.Span = span.GetInt32();
                         if (cellJson.TryGetProperty("vm", out var merge)) tableCell.Merge = merge.GetString();
                         tableCell.Background = Tone.Parse(cellJson, "bg");
+                        if (cellJson.TryGetProperty("pad", out var padding))
+                            tableCell.Padding = padding.EnumerateArray().Select(value => value.GetSingle()).ToArray();
+                        if (cellJson.TryGetProperty("va", out var vertical)) tableCell.Vertical = vertical.GetString();
+                        if (cellJson.TryGetProperty("bd", out var edges))
+                        {
+                            tableCell.Edges = new();
+                            foreach (var edge in edges.EnumerateObject())
+                                tableCell.Edges[edge.Name[0]] = (edge.Value.GetProperty("w").GetSingle(), Tone.Parse(edge.Value, "c") ?? default);
+                        }
                         foreach (var inner in cellJson.GetProperty("b").EnumerateArray())
                         {
                             tableCell.Blocks.Add(ParseBlock(inner, tableCell.Blocks, tableCell));

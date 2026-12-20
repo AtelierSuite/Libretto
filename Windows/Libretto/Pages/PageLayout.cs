@@ -51,7 +51,7 @@ sealed class PageLayout
 {
     public const float Gap = 20;
     const float PX = ParagraphBox.PX;
-    const float CellPadding = 5.4f * PX, CellInset = 1.5f * PX, TableAfter = 8 * PX;
+    const float TableAfter = 8 * PX;
     static readonly Tone DefaultBorder = new(Windows.UI.Color.FromArgb(255, 0, 0, 0), Windows.UI.Color.FromArgb(255, 200, 200, 200));
 
     public readonly List<PageInfo> Pages = new();
@@ -328,6 +328,7 @@ sealed class PageLayout
     {
         public float[] Columns = [];
         public float[] RowHeights = [];
+        public Dictionary<TableCell, float> ContentHeights = new();
         public float Width;
     }
 
@@ -354,7 +355,12 @@ sealed class PageLayout
             {
                 var width = CellWidth(shape, column, cell.Span);
                 column += cell.Span;
-                if (cell.Merge != "c") height = Math.Max(height, MathF.Ceiling(MeasureBlocks(cell.Blocks, Math.Max(24, width - CellPadding * 2), true)) + CellInset * 2);
+                if (cell.Merge == "c") continue;
+                var pad = cell.Padding;
+                var inner = Math.Max(24, width - (pad[1] + pad[3]) * PX);
+                var measured = MathF.Ceiling(MeasureBlocks(cell.Blocks, inner, true));
+                shape.ContentHeights[cell] = measured;
+                height = Math.Max(height, measured + (pad[0] + pad[2]) * PX);
             }
             if (row.Height is { } minimum) height = Math.Max(height, (float)minimum * PX);
             if (row.ExactHeight is { } exact) height = (float)exact * PX;
@@ -426,16 +432,37 @@ sealed class PageLayout
         {
             var width = CellWidth(shape, column, cell.Span);
             if (cell.Background is { } background) page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, width, height), Tone = background });
-            if (table.Borders)
+            if (cell.Edges is { } edges)
+            {
+                foreach (var (side, edge) in edges)
+                {
+                    var thickness = edge.Width * PX;
+                    var rect = side switch
+                    {
+                        'l' => new Rect(cellX, y, thickness, height),
+                        'r' => new Rect(cellX + width - thickness, y, thickness, height),
+                        'b' => new Rect(cellX, y + height - thickness, width, thickness),
+                        _ => new Rect(cellX, y, width, thickness),
+                    };
+                    page.Decorations.Add(new Decoration { Rect = rect, Tone = edge.Color });
+                }
+            }
+            else if (table.Borders)
             {
                 page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, line, height), Tone = border });
                 if (cell.Merge != "c") page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, width, line), Tone = border });
             }
-            PlaceBlocks(cell.Blocks, cellX + CellPadding, y + CellInset, Math.Max(24, width - CellPadding * 2));
+            if (shape.ContentHeights.TryGetValue(cell, out var measured))
+            {
+                var pad = cell.Padding;
+                var spare = Math.Max(0, height - measured - (pad[0] + pad[2]) * PX);
+                var shift = cell.Vertical switch { "center" => spare / 2, "bottom" => spare, _ => 0 };
+                PlaceBlocks(cell.Blocks, cellX + pad[3] * PX, y + pad[0] * PX + shift, Math.Max(24, width - (pad[1] + pad[3]) * PX));
+            }
             cellX += width;
             column += cell.Span;
         }
-        if (table.Borders)
+        if (table.Borders && row.Cells.All(cell => cell.Edges == null))
         {
             page.Decorations.Add(new Decoration { Rect = new Rect(cellX, y, line, height + line), Tone = border });
             var last = rowIndex == table.Rows.Count - 1;

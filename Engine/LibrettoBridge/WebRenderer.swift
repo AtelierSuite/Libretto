@@ -350,7 +350,7 @@ struct WebRenderer {
     }
 
     private mutating func table(_ table: Table) -> [String: Any] {
-        let appearances = TableStyling.appearances(of: table, styles: document.styles)
+        let appearances = TableStyling.resolvedAppearances(of: table, styles: document.styles)
         let hasBorders = table.hasBorders || document.styles.tableHasBorders(styleID: table.styleID)
         var output: [String: Any] = [
             "k": "t", "id": table.id.uuidString,
@@ -375,6 +375,19 @@ struct WebRenderer {
                     "id": cell.id.uuidString,
                     "b": cell.blocks.map { self.block($0, cell: appearance) },
                 ]
+                let margins = appearance.margins
+                cellOutput["pad"] = [margins.top, margins.right, margins.bottom, margins.left]
+                cellOutput["va"] = appearance.verticalAlignment.rawValue
+                var edges: [String: Any] = [:]
+                for (key, side) in [("t", TableBorders.Side.top), ("r", .right), ("b", .bottom), ("l", .left)] {
+                    guard let line = appearance.borders[side] else { continue }
+                    let style = line.style.lowercased()
+                    edges[key] = [
+                        "w": max(0.5, Double(line.size) / 8), "c": colors(line.colorHex ?? "000000", isText: true),
+                        "s": style == "double" ? "double" : style.contains("dash") ? "dashed" : style.contains("dot") ? "dotted" : "solid",
+                    ]
+                }
+                cellOutput["bd"] = edges
                 if cell.gridSpan > 1 { cellOutput["span"] = cell.gridSpan }
                 switch cell.verticalMerge {
                 case .restart: cellOutput["vm"] = "r"
