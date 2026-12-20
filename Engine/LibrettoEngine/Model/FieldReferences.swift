@@ -16,11 +16,14 @@ extension FieldEnvironment {
         let notes = NoteNumbering.numbers(in: document, pages: notePages)
         var counter = ListCounter(styles: document.styles, numbering: document.numbering)
         var open: [String: String] = [:]
+        var numbers: [UUID: ListCounter.NumberReference] = [:]
+        var targets: [String: UUID] = [:]
         var markPages: [String: Int] = [:]
         var styled: [String: [(order: Int, value: String)]] = [:]
         for (order, paragraph) in document.allParagraphs.enumerated() {
             paragraphOrder[paragraph.id] = order
-            let label = counter.label(for: paragraph.properties)
+            _ = counter.label(for: paragraph.properties)
+            numbers[paragraph.id] = counter.currentReference
             if let id = paragraph.properties.styleID {
                 var keys = Set([id.lowercased()])
                 if let name = document.styles.styles[id]?.name { keys.insert(name.lowercased()) }
@@ -33,7 +36,7 @@ extension FieldEnvironment {
                         open[marker.id] = name
                         markPages[name] = pageOfParagraph(paragraph.id)
                         bookmarkOrder[name] = order
-                        bookmarkLabels[name] = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        targets[name] = paragraph.id
                     } else { open[marker.id] = nil }
                 }
                 if case .note(let note) = inline.content {
@@ -42,6 +45,11 @@ extension FieldEnvironment {
                     }
                 }
             }
+        }
+        referenceNumber = { [numbering = document.numbering] name, source, mode, suppressText in
+            guard let id = targets[name], let target = numbers[id] else { return nil }
+            return target.label(in: numbering, relativeTo: mode == "\\r" ? numbers[source] : nil,
+                                full: mode != "\\n", suppressText: suppressText)
         }
         let previous = pageOfBookmark
         pageOfBookmark = { previous($0) ?? markPages[$0] }

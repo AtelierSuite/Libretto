@@ -10,7 +10,7 @@ public struct FieldEnvironment {
     public var properties: [String: String] = [:]
     var paragraphOrder: [UUID: Int] = [:]
     var bookmarkOrder: [String: Int] = [:]
-    var bookmarkLabels: [String: String] = [:]
+    var referenceNumber: (String, UUID, String, Bool) -> String? = { _, _, _, _ in nil }
     var bookmarkNotes: [String: String] = [:]
     var styleReference: (String, UUID, Bool) -> String? = { _, _, _ in nil }
     public var pageCount = 1
@@ -387,14 +387,18 @@ public enum Fields: Sendable {
             return environment.styleReference(style, paragraph.id, switches.contains("\\l"))
         case "REF", "NOTEREF":
             guard let name = switches.first else { return nil }
-            if switches.contains("\\p"), let target = environment.bookmarkOrder[name], let here = environment.paragraphOrder[paragraph.id],
+            let flags = switches.dropFirst().map { $0.lowercased() }
+            var position: String?
+            if flags.contains("\\p"), let target = environment.bookmarkOrder[name], let here = environment.paragraphOrder[paragraph.id],
                target != here {
-                return target < here ? String(localized: "Fields.Above", bundle: .engine) : String(localized: "Fields.Below", bundle: .engine)
+                position = target < here ? String(localized: "Fields.Above", bundle: .engine) : String(localized: "Fields.Below", bundle: .engine)
             }
-            if type == "NOTEREF" { return environment.bookmarkNotes[name] }
-            if switches.contains(where: { ["\\n", "\\r", "\\w"].contains($0) }) {
-                return environment.bookmarkLabels[name]?.trimmingCharacters(in: CharacterSet(charactersIn: ".):"))
+            if type == "NOTEREF" { return position ?? environment.bookmarkNotes[name] }
+            if let mode = flags.first(where: { ["\\n", "\\r", "\\w"].contains($0) }) {
+                guard let label = environment.referenceNumber(name, paragraph.id, mode, flags.contains("\\t")) else { return nil }
+                return position.map { label + " " + $0 } ?? label
             }
+            if let position { return position }
             return bookmarks[name]
         case "PAGEREF":
             guard let name = switches.first else { return nil }

@@ -317,6 +317,14 @@ test("tracks browser text replacements across a save and rejects them without lo
   assert.deepEqual(texts(), ["A😄B"]);
 });
 
+test("refreshes local, full and relative list references", () => {
+  const name = "ListRefs.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("updateFields", { count: 1 });
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(texts().slice(2), ["a", "Part 1.a", "a", "1.a", "a above", "Next", "Part 1.a"]);
+});
+
 test("settles moved paragraph breaks and preserves adjacent text", () => {
   const name = "MultiMove.docx";
   const bytes = new Uint8Array(readFileSync(new URL(name, import.meta.url)));
