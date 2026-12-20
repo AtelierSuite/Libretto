@@ -129,7 +129,7 @@ public sealed class ParagraphBox
     RunLook first = null!;
     CanvasTextLayout? label;
     RunLook? labelLook;
-    float labelX;
+    float labelX, labelShift;
     string text = "";
 
     public float Height => Before + TextHeight + After;
@@ -152,7 +152,7 @@ public sealed class ParagraphBox
         var builder = new StringBuilder();
         var hanging = look.First < 0 && Paragraph.Label != null;
         TextX = (float)Math.Max(0, look.Left) * PX;
-        if (look.First > 0)
+        if (look.First > 0 && (Paragraph.Label == null || look.Suffix == null))
         {
             builder.Append('\uFFFC');
             Prefix = 1;
@@ -228,6 +228,15 @@ public sealed class ParagraphBox
                 FontStyle = labelLook.Italic ? FontStyle.Italic : FontStyle.Normal,
             };
             label = new CanvasTextLayout(device, labelText.Trim(), labelFormat, 0, 0);
+            if (look.Suffix != null)
+            {
+                using var space = new CanvasTextLayout(device, " ", labelFormat, 0, 0);
+                var placement = look.LabelPlacement(Paragraph.Bullet?.Width ?? label.LayoutBounds.Width / PX,
+                    space.LayoutBoundsIncludingTrailingWhitespace.Width / PX, Width / PX);
+                labelX = (float)placement.LabelX * PX;
+                labelShift = (float)placement.FirstLineShift * PX;
+                return;
+            }
             var room = hanging ? (float)-look.First * PX : 18 * PX;
             labelX = TextX - room;
             if (labelX < 0) labelX = Math.Max(0, TextX - (float)label.LayoutBounds.Width - 6);
@@ -410,13 +419,17 @@ public sealed class ParagraphBox
                 continue;
             }
             var free = rooms[0];
-            var layout = Make(start, Math.Max(24, free.Width));
+            var shift = start == 0 && bands.Length == 0 ? labelShift : 0;
+            var leftShift = Paragraph.Look.RightToLeft ? 0 : shift;
+            var lineWidth = Math.Max(24, free.Width - shift);
+            var layout = Make(start, lineWidth);
             var metrics = layout.LineMetrics;
             var take = 0;
             var used = 0f;
             var characters = 0;
             foreach (var metric in metrics)
             {
+                if (shift != 0 && take > 0) break;
                 if (bands.Length > 0 && (Rooms(y + used, metric.Height) is not { Length: 1 } beside || beside[0] != free)) break;
                 tops.Add(y + used);
                 heights.Add(metric.Height);
@@ -437,7 +450,7 @@ public sealed class ParagraphBox
             Segments.Add(new Segment
             {
                 Layout = layout, Start = start, End = start + characters, FirstLine = tops.Count - take, LineCount = take,
-                X = free.Left, Top = y, Width = Math.Max(24, free.Width), Whole = take == metrics.Length,
+                X = free.Left + leftShift, Top = y, Width = lineWidth, Whole = take == metrics.Length,
             });
             y += used;
             start += characters;
@@ -618,7 +631,7 @@ public sealed class ParagraphBox
         }
         if (label != null && firstLine == 0 && labelLook != null)
         {
-            var left = x + labelX + Segments[0].X;
+            var left = x + labelX + (bands.Length > 0 ? Segments[0].X : 0);
             var bottom = originY + LineTop[0] + LineBaseline[0];
             if (Paragraph.Bullet is { } bullet && painter.PictureSource(bullet) is { } bitmap)
             {

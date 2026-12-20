@@ -432,6 +432,28 @@ public sealed class ParagraphLook
     public double Left, Right, First, Before, After;
     public double? LineMultiple, LineExact, LineAtLeast;
     public bool ListItem;
+    public string? LabelAlign, Suffix;
+    public double TabInterval = 36;
+
+    public (double LabelX, double FirstLineShift) LabelPlacement(double width, double space, double available)
+    {
+        var indent = RightToLeft ? Right : Left;
+        var start = Math.Max(0, indent + First) - width * (LabelAlign switch { "right" => 1, "center" => 0.5, _ => 0 });
+        var end = start + width;
+        var text = end;
+        if (Suffix == "space") text += space;
+        if (Suffix == "tab")
+        {
+            text = indent;
+            if (end > indent - 0.5)
+            {
+                text = (Math.Floor((end + 0.5) / TabInterval) + 1) * TabInterval;
+                foreach (var stop in Tabs) if (stop.Position > end + 0.5) text = Math.Min(text, stop.Position);
+            }
+        }
+        return (RightToLeft ? available - end : start, text - indent);
+    }
+
     public Shading? Pattern;
     public Tone? Background;
     public Dictionary<char, BorderLine>? Borders;
@@ -448,6 +470,9 @@ public sealed class ParagraphLook
         look.Left = Number(e, "il");
         look.Right = Number(e, "ir");
         look.First = Number(e, "fi");
+        if (e.TryGetProperty("labelAlign", out var alignment)) look.LabelAlign = alignment.GetString();
+        if (e.TryGetProperty("suffix", out var suffix)) look.Suffix = suffix.GetString();
+        if (e.TryGetProperty("tabInterval", out var interval)) look.TabInterval = Math.Max(1, interval.GetDouble());
         look.Before = Number(e, "sb");
         look.After = Number(e, "sa");
         if (e.TryGetProperty("lm", out var lm)) look.LineMultiple = lm.GetDouble();

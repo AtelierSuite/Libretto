@@ -300,7 +300,8 @@ body {
 .pages__p--listed::before {
   content: attr(data-l);
   position: absolute;
-  left: var(--pages-label-x, 0);
+  inset-inline-start: var(--pages-label-x, 0);
+  text-indent: 0;
   white-space: pre;
   pointer-events: none;
 }

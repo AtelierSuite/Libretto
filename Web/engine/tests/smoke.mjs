@@ -354,6 +354,20 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("carries the marker alignment, suffix and formatting independently of the text", () => {
+  const name = "ListPlacement.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks, runStyles } = render();
+  assert.deepEqual(blocks.map(p => p.s.labelAlign), ["right", "center", "left"]);
+  assert.deepEqual(blocks.map(p => p.s.suffix), ["tab", "nothing", "space"]);
+  for (const p of blocks) {
+    assert.equal(p.l, "10.");
+    assert.equal(runStyles[p.ls].z, 15);
+    assert.ok(runStyles[p.ls].b);
+    assert.notEqual(p.ls, p.r[0].s);
+  }
+});
+
 test("reads picture bullets from numbering relationships and falls back on a missing override", () => {
   const name = "PictureBullets.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

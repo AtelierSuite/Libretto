@@ -150,12 +150,17 @@ export class PageEditor extends EventTarget {
       if (look.sd) css.push(`background-color:${look.sd[0]}`);
       if (look.uc) css.push(`text-decoration-color:${look.uc[0]}`);
       light.push(`.pages .r${index}{${css.join(";")}}`);
+      const marker = css.filter(rule => !rule.startsWith("position:") && !rule.startsWith("top:"));
+      light.push(`.pages .rl${index}::before{${marker.join(";")}}`);
       const darkCSS = [];
       if (look.c && !look.o) darkCSS.push(`color:${look.c[1]}`);
       if (look.hl) darkCSS.push(`background-color:${look.hl[1]}`);
       if (look.sd) darkCSS.push(`background-color:${look.sd[1]}`);
       if (look.uc) darkCSS.push(`text-decoration-color:${look.uc[1]}`);
-      if (darkCSS.length) dark.push(`.pages .r${index}{${darkCSS.join(";")}}`);
+      if (darkCSS.length) {
+        dark.push(`.pages .r${index}{${darkCSS.join(";")}}`);
+        dark.push(`.pages .rl${index}::before{${darkCSS.join(";")}}`);
+      }
     });
     const darkRules = dark.join("\n");
     return `${light.join("\n")}
@@ -254,7 +259,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         style.setProperty("--pages-bullet-height", `${block.bullet.h}pt`);
       }
       p.classList.add("pages__p--listed", `rl${block.ls ?? 0}`);
-      style.setProperty("--pages-label-x", `${Math.max(0, (s.il ?? 0) + (s.fi ?? 0))}pt`);
+      p.listLook = s;
+      style.setProperty("--pages-label-x", `${Math.max(0, ((s.rtl ? s.ir : s.il) ?? 0) + (s.fi ?? 0))}pt`);
       p.dataset.ls = String(block.ls ?? 0);
     }
     if (block.rev) p.classList.add(block.rev.k === "ins" ? "pages__mark-ins" : "pages__mark-del");
@@ -451,6 +457,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       p.style.setProperty("--pages-bullet-image", `url("${bullets.get(id)}")`);
       p.classList.add("pages__p--picture-bullet");
     }
+    if (bullets.size) this.fitLabels(root);
     for (const image of root.querySelectorAll("img[data-picture]:not([src])")) {
       for (const id of new Set([image.dataset.svg, image.dataset.picture])) {
         if (!id) continue;
@@ -707,6 +714,40 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     return reserves;
   }
 
+  fitLabels(root) {
+    const items = root.querySelectorAll("p[data-l]");
+    if (!items.length) return;
+    const measure = document.createElement("canvas").getContext("2d");
+    const positions = [];
+    for (const p of items) {
+      const look = p.listLook;
+      if (!look?.suffix || !p.dataset.l) continue;
+      const css = getComputedStyle(p, "::before");
+      measure.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+      const width = (p.classList.contains("pages__p--picture-bullet")
+        ? parseFloat(css.width) : measure.measureText(p.dataset.l).width) / PT;
+      const align = look.labelAlign === "center" ? 0.5 : Number(look.labelAlign === "right");
+      const indent = (look.rtl ? look.ir : look.il) ?? 0;
+      const start = Math.max(0, indent + (look.fi ?? 0)) - width * align;
+      const end = start + width;
+      let text = end;
+      if (look.suffix === "space") text += measure.measureText(" ").width / PT;
+      if (look.suffix === "tab") {
+        const interval = look.tabInterval ?? 36;
+        text = indent;
+        if (end > indent - 0.5) {
+          text = (Math.floor((end + 0.5) / interval) + 1) * interval;
+          for (const stop of look.tabs ?? []) if (stop.p > end + 0.5) text = Math.min(text, stop.p);
+        }
+      }
+      positions.push({ p, start, shift: text - indent });
+    }
+    for (const { p, start, shift } of positions) {
+      p.style.setProperty("--pages-label-x", `${start}pt`);
+      p.style.textIndent = `${shift}pt`;
+    }
+  }
+
   fitColumns(table, available) {
     const cols = [...table.querySelectorAll(":scope > colgroup > col")];
     if (!cols.length) return;
@@ -804,6 +845,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       }
       if (element.dataset.sb) sectionIndex++;
     }
+    this.fitLabels(this.flow);
     this.fitCells(this.flow);
     const heightOf = element => element.getBoundingClientRect().height / this.zoom;
     const heights = blocks.map(heightOf);

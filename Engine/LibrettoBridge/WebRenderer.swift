@@ -520,11 +520,18 @@ struct WebRenderer {
         // A list level's indentation sits between the style's and the paragraph's own.
         let level = ListCounter.listReference(resolved).flatMap { document.numbering.level($0.level, of: $0.numberingID) }
         let left = direct.indentLeft ?? level?.indentLeft ?? resolved.indentLeft ?? 0
-        let firstLine = direct.indentFirstLine ?? level.flatMap { $0.hanging.map { -$0 } } ?? resolved.indentFirstLine ?? 0
+        let firstLine = direct.indentFirstLine ?? level.flatMap { $0.hanging.map { -$0 } ?? $0.firstLine } ?? resolved.indentFirstLine ?? 0
         if left != 0 { look[rtl ? "ir" : "il"] = Double(max(0, left)) / 20 }
         if let right = resolved.indentRight, right != 0 { look[rtl ? "il" : "ir"] = Double(max(0, right)) / 20 }
         if firstLine != 0 { look["fi"] = Double(firstLine) / 20 }
-        if isListItem { look["li"] = true }
+        if isListItem {
+            look["li"] = true
+            if let level {
+                look["labelAlign"] = level.alignment.rawValue
+                look["suffix"] = level.suffix.rawValue
+                look["tabInterval"] = max(1, Double(document.defaultTabStop) / 20)
+            }
+        }
         if document.styles.autoHyphenation && resolved.suppressAutoHyphens != true {
             look["hyphens"] = true
             if let zone = document.styles.hyphenationZone { look["hz"] = Double(zone) / 20 }
