@@ -101,6 +101,8 @@ struct MobileText {
 struct MobileParagraph {
     var text: MobileText
     var label: AttributedString?
+    var marker: CGImage?
+    var markerSize: CGSize = .zero
     var alignment: TextAlignment
     var indent: CGFloat
     var spacingBefore: CGFloat
@@ -241,7 +243,7 @@ struct MobileTextBuilder {
             || context.styles.choice(forStyle: paragraph.properties.styleID) == .title
         let multiple = resolved.lineSpacing?.multiple ?? 1
         return MobileParagraph(
-            text: text, label: labelText, alignment: alignment,
+            text: text, label: labelText, marker: label?.picture, markerSize: label?.pictureSize ?? .zero, alignment: alignment,
             indent: min(32, max(0, indents.left - (label == nil ? 0 : 18)) / 2),
             spacingBefore: min(24, CGFloat(resolved.spacingBefore ?? 0) / 20 * 0.8),
             spacingAfter: min(18, max(6, CGFloat(resolved.spacingAfter ?? 0) / 20 * 0.8)),
@@ -385,7 +387,11 @@ private struct MobileParagraphView: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if let label = paragraph.label {
+            if let marker = paragraph.marker {
+                Image(decorative: marker, scale: 1).resizable()
+                    .frame(width: paragraph.markerSize.width, height: paragraph.markerSize.height)
+                    .frame(minWidth: 16, alignment: .trailing)
+            } else if let label = paragraph.label {
                 Text(label)
                     .frame(minWidth: 16, alignment: .trailing)
             }

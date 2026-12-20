@@ -305,6 +305,15 @@ body {
   pointer-events: none;
 }
 
+.pages__p--picture-bullet::before {
+  content: "";
+  width: var(--pages-bullet-width);
+  height: var(--pages-bullet-height);
+  background: var(--pages-bullet-image) center / 100% 100% no-repeat;
+  top: 0.5lh;
+  transform: translateY(-50%);
+}
+
 .pages__p--shaded,
 .pages__cell--shaded {
   background: var(--pages-shading);

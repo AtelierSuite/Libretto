@@ -477,6 +477,7 @@ public sealed class Paragraph : Block
     public ParagraphLook Look = new();
     public string? Label;
     public int LabelStyle;
+    public Picture? Bullet;
     public string? StyleId;
     public int Heading;
     public bool PageBreakBefore, KeepNext, SuppressLineNumbers, MirrorIndents;
@@ -914,6 +915,7 @@ public sealed class DocModel
         var paragraph = new Paragraph { Id = id, Container = container, Cell = cell };
         paragraph.Look = ParagraphLook.Parse(e.GetProperty("s"));
         if (e.TryGetProperty("l", out var label)) paragraph.Label = label.GetString();
+        if (e.TryGetProperty("bullet", out var bullet)) paragraph.Bullet = Picture.Parse(bullet);
         if (e.TryGetProperty("ls", out var labelStyle)) paragraph.LabelStyle = labelStyle.GetInt32();
         if (e.TryGetProperty("st", out var style)) paragraph.StyleId = style.GetString();
         if (e.TryGetProperty("h", out var heading)) paragraph.Heading = heading.GetInt32();

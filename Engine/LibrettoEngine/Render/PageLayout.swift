@@ -1789,10 +1789,21 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         }
         let text = NSAttributedString(string: label.text, attributes: attributes)
         var x = origin.x + line.minX + label.indent
+        let width = label.picture == nil ? text.size().width : label.pictureSize.width
         switch label.alignment {
         case .left: break
-        case .center: x -= text.size().width / 2
-        case .right: x -= text.size().width
+        case .center: x -= width / 2
+        case .right: x -= width
+        }
+        if let picture = label.picture {
+            let y = origin.y + line.minY + baseline - (font.xHeight + label.pictureSize.height) / 2
+            let rect = CGRect(origin: CGPoint(x: x, y: y), size: label.pictureSize)
+            #if canImport(UIKit)
+            UIImage(cgImage: picture).draw(in: rect)
+            #else
+            NSImage(cgImage: picture, size: rect.size).draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            #endif
+            return
         }
         text.draw(at: CGPoint(x: x, y: origin.y + line.minY + baseline - font.ascender))
     }

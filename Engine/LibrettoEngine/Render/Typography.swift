@@ -628,10 +628,12 @@ public enum Typography: Sendable {
 public struct ListLabeler: Sendable {
     public let context: RenderContext
     private var counter: ListCounter
+    private let picturePackage: DocumentPackage?
 
     public init(context: RenderContext) {
         self.context = context
         counter = ListCounter(styles: context.styles, numbering: context.numbering)
+        picturePackage = context.numbering.picturePart.map { context.package.seen(fromPartAt: $0) }
     }
 
     /// The label for the next paragraph, or `nil` if it is not in a list.
@@ -655,7 +657,13 @@ public struct ListLabeler: Sendable {
             ),
             styles: context.styles
         )
-        let width = (text as NSString).size(withAttributes: [.font: font]).width
+        var picture: CGImage?
+        var size = CGSize.zero
+        if let id = level.pictureID, let image = context.numbering.pictures[id], let picturePackage {
+            picture = context.images.image(for: image, in: picturePackage, scheme: context.scheme)?.cgImage
+            size = CGSize(width: image.width, height: image.height)
+        }
+        let width = picture == nil ? (text as NSString).size(withAttributes: [.font: font]).width : size.width
         let start: CGFloat
         switch level.alignment {
         case .left: start = position
@@ -677,7 +685,8 @@ public struct ListLabeler: Sendable {
         case .nothing:
             textStart = end
         }
-        return ListLabelBox(text: text, indent: position, alignment: level.alignment, textStart: textStart, style: style)
+        return ListLabelBox(text: text, indent: position, alignment: level.alignment, textStart: textStart,
+                            style: style, picture: picture, pictureSize: size)
     }
 
     private static let symbolFonts = ["symbol", "wingdings", "webdings"]

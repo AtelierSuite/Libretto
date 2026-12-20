@@ -120,6 +120,11 @@ struct WebRenderer {
         if let label {
             output["l"] = label
             let level = ListCounter.listReference(resolved).flatMap { document.numbering.level($0.level, of: $0.numberingID) }
+            if let id = level?.pictureID, let marker = document.numbering.pictures[id], let path = document.numbering.picturePart {
+                let key = "@bullet/\(id)"
+                marginMedia[key] = (path, marker.relationshipID)
+                output["bullet"] = ["id": key, "w": marker.width, "h": marker.height] as [String: Any]
+            }
             let first = paragraph.inlines.first(where: { !$0.content.isMarker })?.format.style ?? RunStyle()
             output["ls"] = runStyle(
                 first.merged(with: level?.markerStyle ?? RunStyle()),

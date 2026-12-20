@@ -105,14 +105,18 @@ public final class ListLabelBox: NSObject, Sendable {
     public let textStart: CGFloat?
     /// The marker's own formatting, over the paragraph's.
     public let style: RunStyle?
+    public let picture: CGImage?
+    public let pictureSize: CGSize
 
     public init(
         text: String, indent: CGFloat, alignment: NumberingDefinitions.ListLevel.Alignment = .left,
-        textStart: CGFloat? = nil, style: RunStyle? = nil
+        textStart: CGFloat? = nil, style: RunStyle? = nil, picture: CGImage? = nil, pictureSize: CGSize = .zero
     ) {
         self.text = text
         self.indent = indent
         self.alignment = alignment
+        self.picture = picture
+        self.pictureSize = pictureSize
         self.textStart = textStart
         self.style = style
     }
@@ -120,6 +124,7 @@ public final class ListLabelBox: NSObject, Sendable {
     public override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? ListLabelBox else { return false }
         return other.text == text && other.indent == indent && other.alignment == alignment && other.textStart == textStart && other.style == style
+            && other.picture === picture && other.pictureSize == pictureSize
     }
 
     public override var hash: Int { text.hashValue }

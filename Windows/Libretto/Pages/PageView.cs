@@ -186,7 +186,7 @@ public sealed partial class PageView : Grid
 
     static string Signature(DocModel model, Paragraph paragraph)
     {
-        var builder = new StringBuilder(paragraph.Look.Raw).Append('|').Append(paragraph.Label).Append('|');
+        var builder = new StringBuilder(paragraph.Look.Raw).Append('|').Append(paragraph.Label).Append('|').Append(paragraph.Bullet?.Id);
         if (paragraph.Label != null) builder.Append(model.Looks[Math.Clamp(paragraph.LabelStyle, 0, model.Looks.Count - 1)].Key);
         foreach (var run in paragraph.Runs)
         {
@@ -607,6 +607,8 @@ public sealed partial class PageView : Grid
         foreach (var setup in doc.Sections)
             foreach (var part in setup.Headers.Values.Concat(setup.Footers.Values))
                 paragraphs.AddRange(doc.MarginContent(part, setup.Width, setup.Height, value => value).Flatten());
+        foreach (var paragraph in paragraphs)
+            if (paragraph.Bullet is Picture bullet) PictureFor(bullet);
         foreach (var run in paragraphs.SelectMany(paragraph => paragraph.Runs))
             if (run.Picture is Picture picture) PictureFor(picture);
         await Task.WhenAll(loading.Values.ToArray());

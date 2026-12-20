@@ -454,7 +454,7 @@ public sealed partial class PageView
         var head = new Paragraph
         {
             Id = Guid.NewGuid().ToString().ToUpperInvariant(), Origin = paragraph.Origin ?? paragraph.Id, Container = paragraph.Container,
-            Cell = paragraph.Cell, Look = paragraph.Look, Label = paragraph.Label, LabelStyle = paragraph.LabelStyle, StyleId = paragraph.StyleId,
+            Cell = paragraph.Cell, Look = paragraph.Look, Label = paragraph.Label, LabelStyle = paragraph.LabelStyle, Bullet = paragraph.Bullet, StyleId = paragraph.StyleId,
             Heading = paragraph.Heading, PageBreakBefore = paragraph.PageBreakBefore, KeepNext = paragraph.KeepNext,
         };
         if (Tracking && !doc!.IsCode) MarkParagraph(head, "ins");
@@ -653,6 +653,7 @@ public sealed partial class PageView
             byId ??= flat.GroupBy(paragraph => paragraph.Id, StringComparer.OrdinalIgnoreCase).ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
             if (!byId.TryGetValue(entry.Name, out var paragraph)) continue;
             var label = entry.Value.GetString();
+            if (paragraph.Label != label) paragraph.Bullet = null;
             paragraph.Label = string.IsNullOrEmpty(label) ? null : label;
             paragraph.Box = null;
             changed = true;

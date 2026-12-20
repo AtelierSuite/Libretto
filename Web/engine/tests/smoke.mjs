@@ -354,6 +354,21 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("reads picture bullets from numbering relationships and falls back on a missing override", () => {
+  const name = "PictureBullets.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  for (let pass = 0; pass < 2; pass++) {
+    const blocks = render().blocks;
+    assert.deepEqual(blocks.map(p => p.l), ["•", "•", "•"]);
+    const { id, w, h } = blocks[0].bullet;
+    assert.deepEqual([w, h], [12, 9]);
+    assert.equal(blocks[1].bullet, undefined);
+    assert.deepEqual(blocks[2].bullet, blocks[0].bullet);
+    assert.equal(call("media", { id }).result.mime, "image/png");
+    if (!pass) call("open", { name }, call("save", { keep: true }).payload);
+  }
+});
+
 test("replaces individual pictures in a protected form without changing shared media", () => {
   const name = "PictureForm.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

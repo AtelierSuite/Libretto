@@ -35,8 +35,22 @@ public enum DOCXReader: Sendable {
         if let theme = part(ofType: OOXML.themeType).flatMap({ try? XMLLite.parse($0) }) {
             StyleReader.readThemeFonts(theme, language: settings?.firstChild(named: "themeFontLang"), into: &styles)
         }
-        let numbering = part(ofType: OOXML.numberingType).flatMap { try? XMLLite.parse($0) }
-            .map(StyleReader.numbering(from:)) ?? NumberingDefinitions()
+        var numbering = NumberingDefinitions()
+        if let relation = relationships.values.first(where: { $0.type == OOXML.numberingType && !$0.isExternal }) {
+            let path = DOCXPaths.resolve(relation.target, relativeTo: documentPath)
+            if let bytes = parts[path], let definitions = try? XMLLite.parse(bytes) {
+                numbering = StyleReader.numbering(from: definitions)
+                let links = Self.relationships(at: DOCXPaths.relationshipsPath(for: path), in: parts)
+                let reader = ReadContext(namespaces: definitions.namespaceDeclarations, relationships: links, styles: styles,
+                                         drawings: .init(parts: parts, relationships: links, documentPath: path))
+                for bullet in definitions.children(named: "numPicBullet") {
+                    guard let id = bullet.attribute("numPicBulletId").flatMap(Int.init),
+                          let image = reader.pictureBullet(bullet) else { continue }
+                    numbering.picturePart = path
+                    numbering.pictures[id] = image
+                }
+            }
+        }
 
         let context = ReadContext(
             namespaces: root.namespaceDeclarations, relationships: relationships, styles: styles,
@@ -733,6 +747,16 @@ private final class ReadContext {
         return picture
     }
 
+    func pictureBullet(_ element: XMLElement) -> InlineImage? {
+        let drawing = firstDescendant(named: "drawing", in: element)
+        guard let picture = drawing.flatMap(image(from:)) ?? vmlPicture(in: element, sizedLike: nil),
+              picture.width.isFinite, picture.height.isFinite, picture.width > 0, picture.height > 0,
+              picture.width <= 512, picture.height <= 512,
+              let link = relationships[picture.relationshipID], !link.isExternal, link.type.hasSuffix("/image"),
+              isRasterPicture(picture.relationshipID) else { return nil }
+        return picture
+    }
+
     /// A VML length (`12pt`, `1.5in`, `2cm`, `20mm`, `96px`) in points.
     static func points(fromCSS value: String) -> Double? {
         let units: [(String, Double)] = [("pt", 1), ("in", 72), ("cm", 72 / 2.54), ("mm", 72 / 25.4), ("px", 0.75), ("pc", 12)]
@@ -1372,6 +1396,7 @@ public enum StyleReader: Sendable {
         level.suffix = element.firstChild(named: "suff")?.attribute("val")
             .flatMap(NumberingDefinitions.ListLevel.Suffix.init(rawValue:)) ?? .tab
         level.restartLevel = element.firstChild(named: "lvlRestart")?.attribute("val").flatMap { Int($0) }
+        level.pictureID = element.firstChild(named: "lvlPicBulletId")?.attribute("val").flatMap(Int.init)
         level.isLegal = PropertyReader.isOn(element.firstChild(named: "isLgl")) ?? false
         if let rPr = element.firstChild(named: "rPr") {
             let style = PropertyReader.runStyle(from: rPr)

@@ -618,9 +618,17 @@ public sealed class ParagraphBox
         }
         if (label != null && firstLine == 0 && labelLook != null)
         {
+            var left = x + labelX + Segments[0].X;
+            var bottom = originY + LineTop[0] + LineBaseline[0];
+            if (Paragraph.Bullet is { } bullet && painter.PictureSource(bullet) is { } bitmap)
+            {
+                var bulletTop = bottom - (labelLook.Size * 0.5 + bullet.Height) * PX / 2;
+                session.DrawImage(bitmap, new Rect(left, bulletTop, bullet.Width * PX, bullet.Height * PX), bitmap.Bounds);
+                return;
+            }
             var color = labelLook.Color?.For(dark) ?? painter.TextColor;
             var baseline = label.LineMetrics.Length > 0 ? label.LineMetrics[0].Baseline : 0;
-            session.DrawTextLayout(label, x + labelX + Segments[0].X, originY + LineTop[0] + LineBaseline[0] - baseline, color);
+            session.DrawTextLayout(label, left, bottom - baseline, color);
         }
     }
 }

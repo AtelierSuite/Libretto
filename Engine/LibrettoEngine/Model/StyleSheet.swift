@@ -458,6 +458,9 @@ public struct TableLook: Equatable, Sendable {
 
 /// List definitions, from `word/numbering.xml`.
 public struct NumberingDefinitions: Equatable, Sendable {
+    public var picturePart: String?
+    public var pictures: [Int: InlineImage] = [:]
+
     /// `w:num` instances: numbering ID to the abstract definition it uses.
     public var instances: [Int: Int] = [:]
     public var abstracts: [Int: [Int: ListLevel]] = [:]
@@ -492,6 +495,7 @@ public struct NumberingDefinitions: Equatable, Sendable {
         /// `w:isLgl`: every number in the marker is shown in arabic numerals.
         public var isLegal = false
         /// The marker's own formatting, over the paragraph's.
+        public var pictureID: Int?
         public var markerStyle: RunStyle?
 
         public init(
