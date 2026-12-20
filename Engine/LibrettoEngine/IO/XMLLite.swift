@@ -264,11 +264,15 @@ public enum XMLLite: Sendable {
     /// another tree whatever that tree calls the same namespaces.
     public static func fragment(_ xml: String, namespaces: [String: String]) -> XMLElement? {
         let declarations = namespaces.sorted { $0.key < $1.key }
-            .map { " xmlns:\($0.key)=\"\(escape($0.value))\"" }.joined()
+            .map { prefix, uri in
+                let attribute = prefix.isEmpty ? "xmlns" : "xmlns:" + prefix
+                return " \(attribute)=\"\(escape(uri))\""
+            }.joined()
         guard let wrapper = try? parse(Data("<fragment\(declarations)>\(xml)</fragment>".utf8)),
               let root = wrapper.children.first else { return nil }
         root.parent = nil
-        root.declareNamespaces(namespaces)
+        let declared = root.namespaceDeclarations
+        root.declareNamespaces(namespaces.filter { declared[$0.key] == nil })
         return root
     }
 

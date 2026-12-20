@@ -212,3 +212,15 @@ extension FileSupportTests {
         #expect(xml.contains("ffData") && xml.contains("w:sdtContent") && !xml.contains("☒"))
     }
 }
+
+extension FileSupportTests {
+    @Test func localNamespaceWinsWhenEditingFragments() throws {
+        let bindings = ["": "urn:default", "w": OOXML.wordNamespace, "x": "urn:outer"]
+        let xml = "<w:sdt xmlns:x=\"urn:local\"><x:item/></w:sdt>"
+        let root = try #require(XMLLite.fragment(xml, namespaces: bindings))
+        #expect(root.namespaceDeclarations["x"] == "urn:local")
+        #expect(root.namespaceDeclarations[""] == "urn:default")
+        let saved = try #require(XMLLite.serialize(root, inheritedNamespaces: bindings))
+        #expect(saved.contains("xmlns:x=\"urn:local\""))
+    }
+}
