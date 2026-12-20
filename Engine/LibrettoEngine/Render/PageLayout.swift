@@ -1655,9 +1655,31 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         context.restoreGState()
     }
 
+    private func drawText(_ glyphs: NSRange, at origin: CGPoint) {
+        guard let storage = textStorage, let graphics = PlatformGraphics.currentContext else {
+            super.drawGlyphs(forGlyphRange: glyphs, at: origin)
+            return
+        }
+        let shown = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        storage.enumerateAttribute(.librettoGlow, in: shown) { value, range, _ in
+            let part = NSIntersectionRange(glyphs, self.glyphRange(forCharacterRange: range, actualCharacterRange: nil))
+            guard part.length > 0 else { return }
+            if let glow = value as? NSShadow, let color = glow.shadowColor as? PlatformColor {
+                graphics.saveGState()
+                graphics.setShadow(offset: .zero, blur: glow.shadowBlurRadius, color: color.cgColor)
+                graphics.beginTransparencyLayer(auxiliaryInfo: nil)
+                super.drawGlyphs(forGlyphRange: part, at: origin)
+                graphics.endTransparencyLayer()
+                graphics.restoreGState()
+            } else {
+                super.drawGlyphs(forGlyphRange: part, at: origin)
+            }
+        }
+    }
+
     public override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
         if dropCaps.isEmpty {
-            super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+            drawText(glyphsToShow, at: origin)
         } else {
             // A drop cap's own line is not drawn; its letter is, large, beside the next paragraph.
             var remaining = [glyphsToShow]
@@ -1679,7 +1701,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                     cap.letter.draw(at: CGPoint(x: origin.x + cap.origin.x, y: origin.y + cap.origin.y))
                 }
             }
-            for range in remaining where range.length > 0 { super.drawGlyphs(forGlyphRange: range, at: origin) }
+            for range in remaining where range.length > 0 { drawText(range, at: origin) }
         }
         guard let storage = textStorage else { return }
         let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)

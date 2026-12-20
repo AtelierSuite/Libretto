@@ -354,6 +354,25 @@ test("allows table typing in a free section and keeps the next section protected
   assert.equal(saved[2].r[0].t, "Locked");
 });
 
+test("keeps Word glow and shadow separate from the legacy shadow toggle", () => {
+  const name = "TextEffects.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  for (let pass = 0; pass < 2; pass++) {
+    const { blocks, runStyles } = render();
+    const [modern, legacy] = blocks[0].r.map(r => runStyles[r.s]);
+    assert.deepEqual(modern.shadow, { x: 8, y: 0, b: 1, a: 0.8, c: "FF0000" });
+    assert.deepEqual(modern.glow, { x: 0, y: 0, b: 5, a: 1, c: "0000FF" });
+    assert.equal(modern.sh, undefined);
+    assert.equal(legacy.sh, true);
+    if (pass) assert.equal(blocks[0].r[0].t, "Edited");
+    else {
+      blocks[0].r[0].t = "Edited";
+      call("edit", { blocks });
+      call("open", { name }, call("save", { keep: true }).payload);
+    }
+  }
+});
+
 test("keeps grouped fit widths and character scaling through text edits", () => {
   const name = "RunWidths.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

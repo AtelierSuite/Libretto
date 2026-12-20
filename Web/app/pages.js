@@ -149,7 +149,10 @@ export class PageEditor extends EventTarget {
       if (look.sc) css.push("font-variant-caps:small-caps"); // design-lint-allow: content
       if (look.ls) css.push(`letter-spacing:${look.ls}pt`); // design-lint-allow: content
       if (look.o) css.push("-webkit-text-stroke:0.75px currentColor;color:transparent");
-      if (look.sh) css.push("text-shadow:1px 1px 1px color-mix(in srgb, currentColor 45%, transparent)");
+      const shadows = [look.glow, look.shadow].filter(Boolean).map(({ x, y, b, a, c }) =>
+        `${x}pt ${y}pt ${b}pt #${c}${Math.round(255 * a).toString(16).padStart(2, "0")}`);
+      if (look.sh) shadows.push("1px 1px 1px color-mix(in srgb, currentColor 45%, transparent)");
+      if (shadows.length) css.push(`text-shadow:${shadows.join(",")}`);
       if (look.c && !look.o) css.push(`color:${look.c[0]}`);
       if (look.hl) css.push(`background-color:${look.hl[0]}`);
       if (look.sd) css.push(`background-color:${look.sd[0]}`);

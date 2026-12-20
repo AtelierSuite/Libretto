@@ -7,6 +7,34 @@ import UIKit
 @MainActor
 @Suite("Character and paragraph formatting")
 struct FormattingTests {
+    @Test func wordTextEffects() throws {
+        let body = """
+        <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">
+        <w:r><w:rPr><w:sz w:val="56"/><w:shadow/>
+        <w14:shadow w14:blurRad="25400" w14:dist="101600" w14:dir="0">
+        <w14:srgbClr w14:val="FF0000"><w14:alpha w14:val="80000"/></w14:srgbClr></w14:shadow>
+        <w14:glow w14:rad="63500"><w14:srgbClr w14:val="0000FF"/></w14:glow>
+        </w:rPr><w:t>Effects</w:t></w:r>
+        <w:r><w:rPr><w:shadow/></w:rPr><w:t>Legacy</w:t></w:r></w:p>
+        """
+        let original = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let doc = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        let runs = try #require(doc.allParagraphs.first?.inlines)
+        let style = try #require(runs.first?.format.style)
+        #expect(style.textGlow == ShapeGlow(radius: 5, colorHex: "0000FF"))
+        #expect(style.textShadow == ShapeShadow(blur: 2, distance: 8, direction: 0, colorHex: "FF0000", alpha: 0.8))
+        #expect(runs.last?.format.style.shadow == true)
+        let page = try #require(PrintedPages(document: doc).image(0, scale: 2))
+        let pixels = PageSnapshots.pixels(page)
+        var red = 0, blue = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            if Int(pixels[i]) > Int(pixels[i + 2]) + 40 { red += 1 }
+            if Int(pixels[i + 2]) > Int(pixels[i]) + 40 { blue += 1 }
+        }
+        #expect(red > 100)
+        #expect(blue > 100)
+    }
+
     @Test func fittedRuns() throws {
         let body = """
         <w:p><w:r><w:rPr><w:fitText w:val="1800" w:id="12"/></w:rPr><w:t>Alpha</w:t></w:r>

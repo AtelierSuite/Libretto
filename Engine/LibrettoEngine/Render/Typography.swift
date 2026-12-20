@@ -341,7 +341,13 @@ public enum Typography: Sendable {
             attributes[.strokeWidth] = 3.0
             attributes[.strokeColor] = ink
         }
-        if style.shadow == true {
+        if let effect = style.textShadow {
+            let shadow = NSShadow()
+            shadow.shadowOffset = CGSize(width: effect.offset.x * fontScale, height: effect.offset.y * fontScale)
+            shadow.shadowBlurRadius = effect.blur * fontScale / 2
+            shadow.shadowColor = ObjectRenderer.color(effect.colorHex).withAlphaComponent(effect.alpha)
+            attributes[.shadow] = shadow
+        } else if style.shadow == true {
             let shadow = NSShadow()
             shadow.shadowOffset = CGSize(width: 1, height: 1)
             shadow.shadowBlurRadius = 1
@@ -355,6 +361,14 @@ public enum Typography: Sendable {
             edge.shadowColor = context.scheme == .dark ? PlatformColor.black : PlatformColor.white
             attributes[.shadow] = edge
             attributes[.foregroundColor] = ink.withAlphaComponent(0.6)
+        }
+        if let glow = style.textGlow, glow.radius > 0 {
+            let halo = NSShadow()
+            halo.shadowOffset = .zero
+            halo.shadowBlurRadius = glow.radius * fontScale
+            halo.shadowColor = ObjectRenderer.color(glow.colorHex).withAlphaComponent(glow.alpha)
+            if attributes[.shadow] == nil { attributes[.shadow] = halo }
+            else { attributes[.librettoGlow] = halo }
         }
         if let revision {
             // In the colour of whoever made the change: added text underlined, removed text struck through.

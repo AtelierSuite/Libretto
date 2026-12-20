@@ -46,11 +46,24 @@ public sealed record Shading(string Cells, Tone Foreground, Tone Background)
         && Tone.Parse(pattern, "fg") is Tone ink && Tone.Parse(pattern, "bg") is Tone paper ? new(cells, ink, paper) : null;
 }
 
+public readonly record struct TextEffect(float X, float Y, float Blur, Color Ink)
+{
+    public static TextEffect? Parse(JsonElement item, string name)
+    {
+        if (!item.TryGetProperty(name, out var effect)) return null;
+        var ink = Tone.Hex(effect.GetProperty("c").GetString());
+        ink.A = (byte)Math.Round(effect.GetProperty("a").GetDouble() * 255);
+        return new TextEffect(effect.GetProperty("x").GetSingle(), effect.GetProperty("y").GetSingle(),
+            effect.GetProperty("b").GetSingle(), ink);
+    }
+}
+
 public sealed class RunLook
 {
     public string? Family;
     public double Size = 11;
-    public bool Bold, Italic, Caps, SmallCaps, Outline;
+    public bool Bold, Italic, Caps, SmallCaps, Outline, LegacyShadow;
+    public TextEffect? Shadow, Glow;
     public string? Underline;
     public Tone? UnderlineColor, Highlight, Shade, Color;
     public BorderLine? Border;
@@ -74,6 +87,9 @@ public sealed class RunLook
         look.Caps = On(e, "caps");
         look.SmallCaps = On(e, "sc");
         look.Outline = On(e, "o");
+        look.LegacyShadow = On(e, "sh");
+        look.Shadow = TextEffect.Parse(e, "shadow");
+        look.Glow = TextEffect.Parse(e, "glow");
         if (e.TryGetProperty("scaleX", out var sx)) look.ScaleX = sx.GetSingle();
         if (e.TryGetProperty("fitWidth", out var fit)) look.FitWidth = fit.GetSingle();
         if (e.TryGetProperty("fitId", out var id)) look.FitId = id.GetString();
@@ -98,7 +114,7 @@ public sealed class RunLook
 
     public RunLook Clone() => (RunLook)MemberwiseClone();
 
-    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{Underline}|{UnderlineColor}|{Border}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{ScaleX}|{FitWidth}|{FitId}|{Kerning}|{string.Join(",", Features)}";
+    public string Key => $"{Family}|{Size}|{Bold}|{Italic}|{Caps}|{SmallCaps}|{Outline}|{LegacyShadow}|{Shadow}|{Glow}|{Underline}|{UnderlineColor}|{Border}|{Highlight}|{Shade}|{Color}|{Strike}|{Vertical}|{Position}|{Spacing}|{ScaleX}|{FitWidth}|{FitId}|{Kerning}|{string.Join(",", Features)}";
 }
 
 public enum RunKind { Text, Tab, Break, Page, Column, Image, Token }

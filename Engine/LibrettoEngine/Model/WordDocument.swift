@@ -1485,6 +1485,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     public var position: Int?
     public var outline: Bool?
     public var shadow: Bool?
+    public var textShadow: ShapeShadow?
+    public var textGlow: ShapeGlow?
     public var emboss: Bool?
     /// Engraved, as Word calls it.
     public var imprint: Bool?
@@ -1550,6 +1552,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
             position: other.position ?? position,
             outline: other.outline ?? outline,
             shadow: other.shadow ?? shadow,
+            textShadow: other.textShadow ?? (other.shadow == false ? nil : textShadow),
+            textGlow: other.textGlow ?? textGlow,
             emboss: other.emboss ?? emboss,
             imprint: other.imprint ?? imprint,
             isHidden: other.isHidden ?? isHidden,
@@ -1585,6 +1589,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         position: Int? = nil,
         outline: Bool? = nil,
         shadow: Bool? = nil,
+        textShadow: ShapeShadow? = nil,
+        textGlow: ShapeGlow? = nil,
         emboss: Bool? = nil,
         imprint: Bool? = nil,
         isHidden: Bool? = nil,
@@ -1617,6 +1623,8 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         self.position = position
         self.outline = outline
         self.shadow = shadow
+        self.textShadow = textShadow
+        self.textGlow = textGlow
         self.emboss = emboss
         self.imprint = imprint
         self.isHidden = isHidden

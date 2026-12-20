@@ -807,17 +807,39 @@ sealed class TextPainter : ICanvasTextRenderer
             DrawTinted(point, fontFace, fontSize, glyphs, bidiLevel, clusterMapIndices, (int)characterIndex - box.Prefix, textString.Length, tints);
             return;
         }
+        void Paint(CanvasDrawingSession target, CanvasGlyph[] letters)
+        {
+            if (span?.Look is { } look && (look.Shadow != null || look.Glow != null || look.LegacyShadow))
+            {
+                using var layer = new CanvasCommandList(target);
+                using (var drawing = layer.CreateDrawingSession())
+                    drawing.DrawGlyphRun(point, fontFace, fontSize, letters, isSideways, bidiLevel, Brush(color));
+                void Cast(TextEffect effect)
+                {
+                    using var shadow = new ShadowEffect { Source = layer, ShadowColor = effect.Ink,
+                        BlurAmount = Math.Min(250, effect.Blur * ParagraphBox.PX / 2) };
+                    var original = target.Transform;
+                    target.Transform = Matrix3x2.CreateTranslation(effect.X * ParagraphBox.PX, effect.Y * ParagraphBox.PX) * original;
+                    try { target.DrawImage(shadow); }
+                    finally { target.Transform = original; }
+                }
+                if (look.Shadow is { } offset) Cast(offset);
+                else if (look.LegacyShadow) Cast(new TextEffect(1, 1, 1, Color.FromArgb(115, color.R, color.G, color.B)));
+                if (look.Glow is { } halo) Cast(halo);
+            }
+            target.DrawGlyphRun(point, fontFace, fontSize, letters, isSideways, bidiLevel, Brush(color));
+        }
         if (span?.WidthFactor is float scale && scale != 1 && !isSideways)
         {
             var original = session.Transform;
             var scaled = (CanvasGlyph[])glyphs.Clone();
             for (int i = 0; i < scaled.Length; i++) scaled[i].Advance /= scale;
             session.Transform = Matrix3x2.CreateScale(scale, 1, point) * original;
-            try { session.DrawGlyphRun(point, fontFace, fontSize, scaled, false, bidiLevel, Brush(color)); }
+            try { Paint(session, scaled); }
             finally { session.Transform = original; }
             return;
         }
-        session.DrawGlyphRun(point, fontFace, fontSize, glyphs, isSideways, bidiLevel, Brush(color));
+        Paint(session, glyphs);
     }
 
     /// Source code is one run a line, coloured a token at a time.

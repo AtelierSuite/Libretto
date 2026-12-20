@@ -632,7 +632,13 @@ struct WebRenderer {
         if let emphasis = style.emphasis { look["em"] = emphasis }
         if let spacing = style.characterSpacing, spacing != 0 { look["ls"] = Double(spacing) / 20 }
         if style.outline == true { look["o"] = true }
-        if style.shadow == true { look["sh"] = true }
+        if let shadow = style.textShadow {
+            look["shadow"] = ["x": shadow.offset.x, "y": shadow.offset.y, "b": shadow.blur / 2,
+                              "c": shadow.colorHex, "a": shadow.alpha] as [String: Any]
+        } else if style.shadow == true { look["sh"] = true }
+        if let glow = style.textGlow, glow.radius > 0 {
+            look["glow"] = ["x": 0, "y": 0, "b": glow.radius, "c": glow.colorHex, "a": glow.alpha] as [String: Any]
+        }
         if style.emboss == true || style.imprint == true { look["em"] = style.emboss == true ? "emboss" : "imprint" }
 
         let key = Self.key(look)

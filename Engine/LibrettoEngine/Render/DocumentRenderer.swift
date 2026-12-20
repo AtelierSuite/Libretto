@@ -486,7 +486,7 @@ public enum DocumentRenderer: Sendable {
     private static let displayKeys: [NSAttributedString.Key] = [
         .font, .foregroundColor, .backgroundColor, .underlineStyle, .strikethroughStyle, .baselineOffset,
         .underlineColor, .strikethroughColor, .kern, .expansion, .strokeWidth, .strokeColor, .shadow, .librettoAllCaps, .librettoHidden,
-        .librettoWavyUnderline, .librettoCharacterBorder, .librettoFitText,
+        .librettoWavyUnderline, .librettoCharacterBorder, .librettoFitText, .librettoGlow,
     ]
 
     private static func restyleParagraph(

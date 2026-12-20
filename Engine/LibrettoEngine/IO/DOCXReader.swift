@@ -1136,7 +1136,33 @@ public enum PropertyReader: Sendable {
         result.characterSpacing = rPr.firstChild(named: "spacing")?.attribute("val").flatMap { Int($0) }
         result.position = rPr.firstChild(named: "position")?.attribute("val").flatMap { Int($0) }
         result.outline = isOn(rPr.firstChild(named: "outline"))
-        result.shadow = isOn(rPr.firstChild(named: "shadow"))
+        func points(_ node: XMLElement, _ key: String) -> Double {
+            guard let value = node.attribute(key).flatMap(Int.init) else { return 0 }
+            return min(144, max(0, Double(value) / 12_700))
+        }
+        func effectColor(_ node: XMLElement) -> String? {
+            let color: String?
+            if let scheme = node.firstChild(named: "schemeClr"), let key = scheme.attribute("val"), let hex = colors[key] {
+                color = DrawingObjectReader.adjusted(hex, by: scheme)
+            } else {
+                color = DrawingObjectReader.color(in: node)
+            }
+            guard let color, color.utf8.count == 6, UInt32(color, radix: 16) != nil else { return nil }
+            return color
+        }
+        for shadow in rPr.children(named: "shadow") {
+            if shadow.children.isEmpty && shadow.attribute("dist") == nil && shadow.attribute("blurRad") == nil {
+                result.shadow = isOn(shadow)
+            } else {
+                let angle = shadow.attribute("dir").flatMap(Int.init) ?? 0
+                result.textShadow = ShapeShadow(blur: points(shadow, "blurRad"), distance: points(shadow, "dist"),
+                                                direction: Double(angle % 21_600_000) / 60_000,
+                                                colorHex: effectColor(shadow) ?? "000000", alpha: DrawingObjectReader.alpha(in: shadow))
+            }
+        }
+        if let glow = rPr.firstChild(named: "glow"), let color = effectColor(glow) {
+            result.textGlow = ShapeGlow(radius: points(glow, "rad"), colorHex: color, alpha: DrawingObjectReader.alpha(in: glow))
+        }
         if let outline = rPr.firstChild(named: "textOutline"), outline.firstChild(named: "noFill") == nil {
             result.outline = true
         }
