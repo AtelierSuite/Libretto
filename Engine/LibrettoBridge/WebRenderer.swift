@@ -408,8 +408,13 @@ struct WebRenderer {
                 if !chart.xTickLabels.isEmpty { described["xTickLabels"] = chart.xTickLabels }
                 if !chart.yTickLabels.isEmpty { described["yTickLabels"] = chart.yTickLabels }
                 if !chart.secondaryTickLabels.isEmpty { described["secondaryTickLabels"] = chart.secondaryTickLabels }
-                if !chart.secondaryTicks.isEmpty { described["secondaryTicks"] = chart.secondaryTicks }
+                if !chart.secondaryTicks.isEmpty {
+                    described["secondaryTicks"] = chart.secondaryTicks
+                    described["secondaryTickPositions"] = chart.secondaryTickPositions
+                }
                 if !chart.yTicks.isEmpty {
+                    described["xTickPositions"] = chart.xTickPositions
+                    described["yTickPositions"] = chart.yTickPositions
                     described["xTicks"] = chart.xTicks
                     described["yTicks"] = chart.yTicks
                 }

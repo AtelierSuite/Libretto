@@ -186,17 +186,22 @@ static class ChartPainter
         void DrawMarkers(Rect area)
         {
             var tickWidth = TickWidth(chart.YTickLabels, area);
-            if (chart.XTicks.Length != 5 || chart.YTicks.Length != 5) return;
+            if (chart.XTicks.Length == 0 || chart.YTicks.Length == 0) return;
             var unit = Math.Min(area.Width, area.Height) / 12;
             var padding = Math.Max(3, unit * chart.AllSeries.SelectMany(s => s.Markers).Select(m => m.Size).DefaultIfEmpty().Max());
             if (area.Width <= tickWidth + 16 + 2 * padding || area.Height <= 16 + 2 * padding) return;
             var plot = new Rect(area.X + tickWidth + 4 + padding, area.Y + padding, area.Width - tickWidth - 16 - 2 * padding, area.Height - 16 - 2 * padding);
-            for (int i = 0; i <= 4; i++)
+            for (int i = 0; i < chart.XTickPositions.Length; i++)
             {
-                double x = plot.X + plot.Width * i / 4, y = plot.Bottom - plot.Height * i / 4;
+                double x = plot.X + plot.Width * chart.XTickPositions[i];
                 Line(x, plot.Y, x, plot.Bottom, Grid, 0.5f);
+                Label(chart.XTickLabels.ElementAtOrDefault(i) ?? Number(chart.XTicks[i]), x, area.Bottom - 12,
+                      CanvasHorizontalAlignment.Center, plot.Width / Math.Max(1, chart.XTicks.Length - 1));
+            }
+            for (int i = 0; i < chart.YTickPositions.Length; i++)
+            {
+                double y = plot.Bottom - plot.Height * chart.YTickPositions[i];
                 Line(plot.X, y, plot.Right, y, Grid, 0.5f);
-                Label(chart.XTickLabels.ElementAtOrDefault(i) ?? Number(chart.XTicks[i]), x, area.Bottom - 12, CanvasHorizontalAlignment.Center, plot.Width / 4);
                 Label(chart.YTickLabels.ElementAtOrDefault(i) ?? Number(chart.YTicks[i]), area.X + tickWidth, y - 5, CanvasHorizontalAlignment.Right, tickWidth);
             }
             for (int i = 0; i < chart.AllSeries.Count; i++)
@@ -346,12 +351,15 @@ static class ChartPainter
             var ticks = chart.YTicks;
             if (ticks.Length == 0)
                 ticks = Enumerable.Range(0, 11).Select(i => i * step).Where(v => v <= top + step / 2).ToArray();
+            for (int i = 0; i < chart.SecondaryTickPositions.Length; i++)
+            {
+                var text = chart.SecondaryTickLabels.ElementAtOrDefault(i) ?? Tick(chart.SecondaryTicks[i], chart.SecondaryPercentAxis);
+                Label(text, plot.Right + 3, plot.Bottom - plot.Height * chart.SecondaryTickPositions[i] - 5, CanvasHorizontalAlignment.Left, secondaryWidth);
+            }
             for (var tick = 0; tick < ticks.Length; tick++)
             {
                 var value = ticks[tick];
-                var fraction = chart.YTicks.Length == 0 ? value / top : (double)tick / (ticks.Length - 1);
-                if (tick < chart.SecondaryTicks.Length)
-                    Label(chart.SecondaryTickLabels.ElementAtOrDefault(tick) ?? Tick(chart.SecondaryTicks[tick], chart.SecondaryPercentAxis), plot.Right + 3, plot.Bottom - plot.Height * fraction - 5, CanvasHorizontalAlignment.Left, secondaryWidth);
+                var fraction = chart.YTickPositions.Length == 0 ? value / top : chart.YTickPositions[tick];
                 if (horizontal)
                 {
                     var x = plot.X + plot.Width * fraction;

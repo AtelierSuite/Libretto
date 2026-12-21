@@ -1412,6 +1412,9 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
     public var xTickLabels: [String] = []
     public var yTickLabels: [String] = []
     public var secondaryTickLabels: [String] = []
+    public var xTickPositions: [Double] = []
+    public var yTickPositions: [Double] = []
+    public var secondaryTickPositions: [Double] = []
     public var xTicks: [Double] = []
     public var yTicks: [Double] = []
     public struct Candle: Equatable, Hashable, Sendable {

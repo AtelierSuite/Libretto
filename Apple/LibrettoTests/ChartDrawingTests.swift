@@ -412,6 +412,35 @@ struct ChartDrawingTests {
         #expect(ImageStore().image(for: image, in: document.package) != nil)
     }
 
+    @Test func independentAxisIntervals() throws {
+        let document = try chartDocument("""
+            <c:barChart>\(series("Sales", [-5, 5]))<c:axId val="1"/></c:barChart>
+            <c:lineChart>\(series("Rate", [25, 75]))<c:axId val="2"/></c:lineChart>
+            <c:valAx><c:axId val="1"/><c:majorUnit val="2"/></c:valAx>
+            <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="maxMin"/><c:max val="100"/></c:scaling>
+            <c:majorUnit val="30"/></c:valAx>
+            """)
+        let (image, spec) = try #require(chart(document))
+        #expect(spec.yTicks == [-6, -4, -2, 0, 2, 4, 6])
+        #expect(spec.secondaryTicks == [90, 60, 30, 0])
+        #expect(spec.secondaryTickPositions.map { Int(($0 * 100).rounded()) } == [10, 40, 70, 100])
+        #expect(spec.series[1].spans == [[1, 0.75], [1, 0.25]])
+        #expect(ImageStore().image(for: image, in: document.package) != nil)
+    }
+
+    @Test func fractionalAndInvalidIntervals() throws {
+        for unit in ["0.1", "1e-300", "-1", "NaN", "0"] {
+            let document = try chartDocument("""
+                <c:barChart>\(series("Measurements", [-0.3, 0.3]))<c:axId val="1"/></c:barChart>
+                <c:valAx><c:axId val="1"/><c:majorUnit val="\(unit)"/></c:valAx>
+                """)
+            let spec = try #require(chart(document)?.1)
+            #expect(spec.yTicks.count == (unit == "0.1" ? 7 : 5))
+            #expect(spec.yTicks.contains(0))
+            #expect(spec.yTickPositions.allSatisfy { (0...1).contains($0) })
+        }
+    }
+
     @Test func customScatterAxes() throws {
         let document = try chartDocument("""
         <c:scatterChart><c:ser>
@@ -423,7 +452,8 @@ struct ChartDrawingTests {
         """)
         let (_, spec) = try #require(chart(document))
         #expect(spec.xTicks == [6, 5, 4, 3, 2])
-        #expect(abs(spec.yTicks[2] - 10) < 0.0001)
+        #expect(spec.yTicks == [1, 10, 100])
+        #expect(spec.yTickPositions == [0, 0.5, 1])
         let point = try #require(spec.series.first?.markers.first)
         #expect(spec.series[0].markers.count == 1)
         #expect(abs(point.x - 0.75) < 0.0001)

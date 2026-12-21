@@ -695,7 +695,7 @@ public enum DrawingObjectReader: Sendable {
             normalizeMarkers(&chart, group: element, plot: plot)
         } else if combinable.contains(chart.kind) || chart.kind == .bar {
             if hasLabels || !stockGroups.isEmpty || stacks.contains(where: { $0 != nil }) || sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||
-                secondary != nil || primary?.firstChild(named: "scaling") != nil ||
+                secondary != nil || primary?.firstChild(named: "scaling") != nil || primary?.firstChild(named: "majorUnit") != nil ||
                 primary?.firstChild(named: "numFmt")?.attribute("formatCode")?.contains(where: { $0 == "0" || $0 == "#" }) == true ||
                 chart.series.contains(where: { $0.values.contains(where: { $0 < 0 }) }) {
                 scaleCategories(&chart, sources: sources, stacks: stacks, primary: primary, secondary: secondary)
@@ -804,10 +804,12 @@ public enum DrawingObjectReader: Sendable {
             }
             if side {
                 chart.secondaryTicks = axis.ticks
-                chart.secondaryTickLabels = tickLabels(axis.ticks, axis: secondary)
+                chart.secondaryTickPositions = chart.secondaryTicks.compactMap(axis.position)
+                chart.secondaryTickLabels = tickLabels(chart.secondaryTicks, axis: secondary)
             } else {
                 chart.yTicks = axis.ticks
-                chart.yTickLabels = tickLabels(axis.ticks, axis: primary)
+                chart.yTickPositions = chart.yTicks.compactMap(axis.position)
+                chart.yTickLabels = tickLabels(chart.yTicks, axis: primary)
             }
             for i in indices {
                 chart.series[i].spans = chart.series[i].spans.map { pair in
@@ -820,12 +822,15 @@ public enum DrawingObjectReader: Sendable {
     private struct MarkerAxis {
         let low, high: Double
         let logarithmic, reversed: Bool
+        let base, unit: Double?
 
         init(categories: Int, offset: Double) {
             low = 0.5 - offset
             high = Double(categories) + low
             logarithmic = false
             reversed = false
+            base = nil
+            unit = nil
         }
 
         init(_ axis: XMLElement?, values: [Double]) {
@@ -836,13 +841,23 @@ public enum DrawingObjectReader: Sendable {
                 return number
             }
             reversed = scaling?.firstChild(named: "orientation")?.attribute("val") == "maxMin"
-            let logScale = value("logBase").map { (2...1000).contains($0) } ?? false
+            base = value("logBase").flatMap { (2...1000).contains($0) ? $0 : nil }
+            let logScale = base != nil
             logarithmic = logScale
+            let requested = axis?.firstChild(named: "majorUnit")?.attribute("val").flatMap(Double.init)
+            unit = requested.flatMap { !logScale && $0 > 0 && $0.isFinite ? $0 : nil }
             let valid = logScale ? values.filter { $0 > 0 } : values
             let floor = logScale ? valid.min() ?? 1 : min(0, valid.min() ?? 0)
             let ceiling = logScale ? valid.max() ?? 10 : max(0, valid.max() ?? 0)
-            let start = value("min").flatMap { !logScale || $0 > 0 ? $0 : nil } ?? floor
-            let end = value("max").flatMap { !logScale || $0 > 0 ? $0 : nil } ?? ceiling
+            func rounded(_ bound: Double, by step: Double?, _ direction: FloatingPointRoundingRule) -> Double {
+                guard let step else { return bound }
+                let quotient = bound / step
+                let nearest = quotient.rounded()
+                let result = (abs(quotient - nearest) < 1e-10 ? nearest : quotient.rounded(direction)) * step
+                return result.isFinite ? result : bound
+            }
+            let start = value("min").flatMap { !logScale || $0 > 0 ? $0 : nil } ?? rounded(floor, by: unit, .down)
+            let end = value("max").flatMap { !logScale || $0 > 0 ? $0 : nil } ?? rounded(ceiling, by: unit, .up)
             if start < end {
                 low = start
                 high = end
@@ -856,7 +871,36 @@ public enum DrawingObjectReader: Sendable {
         }
 
         var ticks: [Double] {
-            (0...4).map { index in
+            if let base {
+                let first = Int(ceil(log(low) / log(base) - 1e-10))
+                let last = Int(floor(log(high) / log(base) + 1e-10))
+                if first <= last {
+                    let stride = max(1, (last - first + 199) / 200)
+                    let powers = Swift.stride(from: first, through: last, by: stride).map {
+                        min(high, max(low, pow(base, Double($0))))
+                    }
+                    return reversed ? powers.reversed() : powers
+                }
+            }
+            if let unit {
+                let count = (high - low) / unit
+                if count.isFinite && count <= 200 {
+                    var result = [low]
+                    for index in 1...201 {
+                        let raw = low.addingProduct(Double(index), unit)
+                        let value = abs(raw) < unit * 1e-10 ? 0 : raw
+                        guard let previous = result.last, value.isFinite, value > previous else { break }
+                        if abs(value - high) <= unit * 1e-10 {
+                            result.append(high)
+                            break
+                        }
+                        guard value < high else { break }
+                        result.append(value)
+                    }
+                    if result.count > 1 || count < 1 { return reversed ? result.reversed() : result }
+                }
+            }
+            return (0...4).map { index in
                 let t = Double(reversed ? 4 - index : index) / 4
                 if t == 0 { return low }
                 if t == 1 { return high }
@@ -973,8 +1017,10 @@ public enum DrawingObjectReader: Sendable {
         let yAxis = MarkerAxis(axis(1), values: markers.map(\.y))
         chart.xTicks = xAxis.ticks
         chart.yTicks = yAxis.ticks
-        chart.xTickLabels = tickLabels(xAxis.ticks, axis: axis(0))
-        chart.yTickLabels = tickLabels(yAxis.ticks, axis: axis(1))
+        chart.xTickPositions = chart.xTicks.compactMap(xAxis.position)
+        chart.yTickPositions = chart.yTicks.compactMap(yAxis.position)
+        chart.xTickLabels = tickLabels(chart.xTicks, axis: axis(0))
+        chart.yTickLabels = tickLabels(chart.yTicks, axis: axis(1))
         let width = group.firstChild(named: "sizeRepresents")?.attribute("val") == "w"
         let scale = min(300, max(0, Double(group.firstChild(named: "bubbleScale")?.attribute("val") ?? "") ?? 100)) / 100
         let sources = group.children(named: "ser")

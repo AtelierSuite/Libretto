@@ -843,21 +843,24 @@ private struct ChartDrawing {
 
     private func drawMarkers(in area: CGRect) {
         let tickWidth = tickWidth(chart.yTickLabels, in: area)
-        guard chart.xTicks.count == 5, chart.yTicks.count == 5 else { return }
+        guard !chart.xTicks.isEmpty, !chart.yTicks.isEmpty else { return }
         let unit = min(area.width, area.height) / 12
         let padding = max(3, unit * (chart.series.flatMap(\.markers).map(\.size).max() ?? 0))
         let plot = CGRect(x: area.minX + tickWidth + 4 + padding, y: area.minY + padding,
                           width: area.width - tickWidth - 16 - 2 * padding, height: area.height - 16 - 2 * padding)
         guard plot.size.width > 0, plot.size.height > 0 else { return }
         let grid = PlatformBezierPath()
-        for i in 0...4 {
-            let x = plot.minX + plot.width * CGFloat(i) / 4
-            let y = plot.maxY - plot.height * CGFloat(i) / 4
+        for (i, fraction) in chart.xTickPositions.enumerated() {
+            let x = plot.minX + plot.width * fraction
             grid.move(to: CGPoint(x: x, y: plot.minY))
             grid.addLine(to: CGPoint(x: x, y: plot.maxY))
+            label(chart.xTickLabels.indices.contains(i) ? chart.xTickLabels[i] : Self.format(chart.xTicks[i]),
+                  at: CGPoint(x: x, y: area.maxY - 12), width: plot.width / CGFloat(max(1, chart.xTicks.count - 1)))
+        }
+        for (i, fraction) in chart.yTickPositions.enumerated() {
+            let y = plot.maxY - plot.height * fraction
             grid.move(to: CGPoint(x: plot.minX, y: y))
             grid.addLine(to: CGPoint(x: plot.maxX, y: y))
-            label(chart.xTickLabels.indices.contains(i) ? chart.xTickLabels[i] : Self.format(chart.xTicks[i]), at: CGPoint(x: x, y: area.maxY - 12), width: plot.width / 4)
             label(chart.yTickLabels.indices.contains(i) ? chart.yTickLabels[i] : Self.format(chart.yTicks[i]), at: CGPoint(x: area.minX + tickWidth, y: y - 5), alignment: .right, width: tickWidth)
         }
         PlatformColor(white: 0.85, alpha: 1).setStroke()
@@ -1041,7 +1044,7 @@ private struct ChartDrawing {
             percent ? Self.format(value * 100) + "%" : Self.format(value)
         }
         for (index, value) in ticks.enumerated() {
-            let fraction = chart.yTicks.isEmpty ? CGFloat(value / top) : CGFloat(index) / CGFloat(ticks.count - 1)
+            let fraction = chart.yTickPositions.indices.contains(index) ? chart.yTickPositions[index] : value / top
             let path = PlatformBezierPath()
             if horizontal {
                 let x = plot.minX + plot.width * fraction
@@ -1058,10 +1061,12 @@ private struct ChartDrawing {
             PlatformColor(white: 0.85, alpha: 1).setStroke()
             path.lineWidth = 0.5
             path.stroke()
-            if chart.secondaryTicks.indices.contains(index) {
-                let y = plot.maxY - plot.height * fraction
-                label(chart.secondaryTickLabels.indices.contains(index) ? chart.secondaryTickLabels[index] : tick(chart.secondaryTicks[index], percent: chart.secondaryPercentAxis), at: CGPoint(x: plot.maxX + 3, y: y - 5), alignment: .left, width: secondaryWidth)
-            }
+        }
+        for (index, fraction) in chart.secondaryTickPositions.enumerated() {
+            let y = plot.maxY - plot.height * fraction
+            let text = chart.secondaryTickLabels.indices.contains(index) ? chart.secondaryTickLabels[index]
+                : tick(chart.secondaryTicks[index], percent: chart.secondaryPercentAxis)
+            label(text, at: CGPoint(x: plot.maxX + 3, y: y - 5), alignment: .left, width: secondaryWidth)
         }
         let band = (horizontal ? plot.height : plot.width) / CGFloat(count)
         for index in 0..<count where index < chart.categories.count {

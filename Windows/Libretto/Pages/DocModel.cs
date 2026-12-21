@@ -249,6 +249,7 @@ public sealed class Chart
     public List<(double X, double Y, string Text)> SurfaceLabels = new();
     public string[] XTickLabels = [], YTickLabels = [], SecondaryTickLabels = [];
     public double[] XTicks = [], YTicks = [], SecondaryTicks = [];
+    public double[] XTickPositions = [], YTickPositions = [], SecondaryTickPositions = [];
 
     public sealed class Series
     {
@@ -299,6 +300,11 @@ public sealed class Chart
         };
         string[] TickLabels(string key) => e.TryGetProperty(key, out var names)
             ? names.EnumerateArray().Select(name => name.GetString() ?? "").ToArray() : [];
+        double[] Positions(string key) => e.TryGetProperty(key, out var values)
+            ? values.EnumerateArray().Select(n => n.GetDouble()).ToArray() : [];
+        chart.XTickPositions = Positions("xTickPositions");
+        chart.YTickPositions = Positions("yTickPositions");
+        chart.SecondaryTickPositions = Positions("secondaryTickPositions");
         chart.XTickLabels = TickLabels("xTickLabels");
         chart.YTickLabels = TickLabels("yTickLabels");
         chart.SecondaryTickLabels = TickLabels("secondaryTickLabels");

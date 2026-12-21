@@ -198,11 +198,14 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     const width = right - left - primaryWidth - 16 - 2 * pad, height = bottom - top - 16 - 2 * pad;
     if (width <= 0 || height <= 0) return null;
     const x = v => left + primaryWidth + 4 + pad + width * v, y = v => bottom - 16 - pad - height * v;
-    for (let i = 0; i <= 4; i++) {
-      const a = x(i / 4), b = y(i / 4);
+    for (const [i, position] of chart.xTickPositions.entries()) {
+      const a = x(position);
       path([[a, y(0)], [a, y(1)]], grid);
+      label(chart.xTickLabels?.[i] ?? number.format(chart.xTicks[i]), a, bottom - 7, width / Math.max(1, chart.xTicks.length - 1));
+    }
+    for (const [i, position] of chart.yTickPositions.entries()) {
+      const b = y(position);
       path([[x(0), b], [x(1), b]], grid);
-      label(chart.xTickLabels?.[i] ?? number.format(chart.xTicks[i]), a, bottom - 7, width / 4);
       label(chart.yTickLabels?.[i] ?? number.format(chart.yTicks[i]), left + primaryWidth, b, primaryWidth, "right");
     }
     series.forEach((s, i) => {
@@ -261,10 +264,12 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     const pos = i => (horizontal ? top : left) + band * (i + 0.5);
     const value = v => horizontal ? left + (right - left) * (v - low) / (high - low) : bottom - (bottom - top) * (v - low) / (high - low);
     const at = t => horizontal ? left + (right - left) * t : bottom - (bottom - top) * t;
+    const tick = (value, percent) => percent ? number.format(value * 100) + "%" : number.format(value);
+    for (const [i, fraction] of (chart.secondaryTickPositions ?? []).entries()) {
+      label(chart.secondaryTickLabels?.[i] ?? tick(chart.secondaryTicks[i], chart.secondaryPercentAxis), right + 3, at(fraction), secondaryWidth, "left");
+    }
     for (const [i, v] of ticks.entries()) {
-      const p = at(i / Math.max(1, ticks.length - 1));
-      const tick = (value, percent) => percent ? number.format(value * 100) + "%" : number.format(value);
-      if (chart.secondaryTicks?.length) label(chart.secondaryTickLabels?.[i] ?? tick(chart.secondaryTicks[i], chart.secondaryPercentAxis), right + 3, p, secondaryWidth, "left");
+      const p = at(chart.yTickPositions?.[i] ?? i / Math.max(1, ticks.length - 1));
       path(horizontal ? [[p, top], [p, bottom]] : [[left, p], [right, p]], grid);
       if (horizontal) label(chart.yTickLabels?.[i] ?? tick(v, chart.percentAxis), p, bottom + 8, 28);
       else label(chart.yTickLabels?.[i] ?? tick(v, chart.percentAxis), left - 3, p, primaryWidth, "right");

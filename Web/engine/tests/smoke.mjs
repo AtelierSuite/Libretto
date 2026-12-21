@@ -919,12 +919,32 @@ test("keeps negative stacks independent of a secondary value axis", () => {
   assert.deepEqual(chart.series[2].spans, [[1, 0.75], [1, 0.25]]);
 });
 
+test("keeps independent major intervals on reversed and secondary axes", () => {
+  for (const name of ["Intervals.docx", "LogIntervals.docx"]) {
+    call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+    const chart = render().blocks[1].r[0].chart;
+    if (name === "Intervals.docx") {
+      assert.deepEqual(chart.yTicks, [-6, -4, -2, 0, 2, 4, 6]);
+      assert.deepEqual(chart.secondaryTicks, [90, 60, 30, 0]);
+      assert.deepEqual(chart.secondaryTickPositions.map(p => Math.round(100 * p)), [10, 40, 70, 100]);
+    } else {
+      assert.deepEqual(chart.xTicks, [6, 3, 0]);
+      assert.deepEqual(chart.xTickPositions, [0.25, 0.625, 1]);
+      assert.deepEqual(chart.yTicks, [1, 10]);
+    }
+    const saved = call("save", { keep: true });
+    call("open", { name }, saved.payload);
+    assert.deepEqual(render().blocks[1].r[0].chart.yTickPositions, chart.yTickPositions);
+  }
+});
+
 test("resolves reversed and logarithmic axes by ID and clips hidden points", () => {
   const name = "ChartAxes.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
   const chart = render().blocks[1].r[0].chart;
   assert.deepEqual(chart.xTicks, [8, 6, 4, 2, 0]);
-  chart.yTicks.forEach((tick, i) => assert.ok(Math.abs(tick - 2 ** i) < 1e-9));
+  assert.deepEqual(chart.yTicks, [1, 10]);
+  assert.ok(Math.abs(chart.yTickPositions[1] - Math.log(10) / Math.log(16)) < 1e-9);
   assert.deepEqual(chart.series[0].markers, [[2, 1, 0.25, 1], [3, 0.25, 0.5, 2 / 3]]);
 });
 

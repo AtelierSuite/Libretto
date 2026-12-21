@@ -143,6 +143,18 @@ foreach (var (splitName, part, sum) in new[] { ("PieOfPie.docx", 3, "12%"), ("Ba
         throw new InvalidDataException($"Lost secondary plot in {splitName}");
 }
 
+Open("Intervals.docx");
+Reopen("Intervals.docx");
+var intervalChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
+if (intervalChart.GetProperty("yTicks").GetArrayLength() != 7 || intervalChart.GetProperty("secondaryTicks").GetArrayLength() != 4 ||
+    Math.Abs(intervalChart.GetProperty("secondaryTickPositions")[0].GetDouble() - 0.1) > 1e-9)
+    throw new InvalidDataException("Secondary axis did not retain its own major interval");
+Open("LogIntervals.docx");
+Reopen("LogIntervals.docx");
+var logChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
+if (logChart.GetProperty("xTickPositions")[0].GetDouble() != 0.25 || logChart.GetProperty("yTicks")[1].GetDouble() != 10)
+    throw new InvalidDataException("Lost reversed and logarithmic tick positions");
+
 Open("Legend.docx");
 Reopen("Legend.docx");
 var legendChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
