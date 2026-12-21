@@ -193,6 +193,10 @@ foreach (var enabled in new[] { true, false })
     Open("Sample.pages", headerSave.Payload);
     if (NativeRows()[0].TryGetProperty("hd", out _) != enabled)
         throw new InvalidDataException("Lost the Pages header row setting");
+    Open("TableHeaders.docx", Call(new { cmd = "save", keep = true, format = "docx" }).Payload);
+    if (NativeRows()[0].TryGetProperty("hd", out _) != enabled)
+        throw new InvalidDataException("Lost the header row on Word export");
+    Open("Sample.pages", headerSave.Payload);
 }
 
 Open("Mixed.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Mixed.pages"));

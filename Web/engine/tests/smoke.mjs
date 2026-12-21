@@ -1917,7 +1917,10 @@ test("saves inserted Pages rows and columns and uses a Word copy for unsupported
   call("open", { name }, header.payload);
   const withHeader = render().blocks.find(b => b.rows).rows;
   assert.equal(withHeader[0].hd, true);
-  call("table", { cell: withHeader[2].c[0].id, op: "headerRow" });
+  call("open", { name: "Headers.docx" }, call("save", { format: "docx", keep: true }).payload);
+  assert.equal(render().blocks.find(b => b.rows).rows[0].hd, true);
+  call("open", { name }, header.payload);
+  call("table", { cell: render().blocks.find(b => b.rows).rows[2].c[0].id, op: "headerRow" });
   assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
   const copy = call("save", { keep: true });
   assert.equal(copy.result.fileName, "Sample.docx");

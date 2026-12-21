@@ -249,7 +249,7 @@ public struct BodyWriter: Sendable {
         for row in table.rows {
             output += "<w:tr>"
             output += row.exceptionsXML ?? ""
-            output += row.preservedPropertiesXML ?? ""
+            output += row.preservedPropertiesXML ?? (row.isHeader ? "<w:trPr><w:tblHeader/></w:trPr>" : "")
             var column = 0
             for cell in row.cells {
                 output += "<w:tc>"

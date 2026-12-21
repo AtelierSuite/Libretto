@@ -25,6 +25,12 @@ struct PagesWriterTests {
             document = try PagesReader.document(from: PagesWriter.data(for: document))
             guard case .table(let saved) = document.body[index] else { Issue.record("Missing table"); return }
             #expect(saved.rows.map(\.isHeader) == table.rows.map(\.isHeader))
+            let word = try DOCXReader.document(from: DOCXWriter.data(from: document))
+            let exported = word.body.compactMap { block -> Table? in
+                if case .table(let item) = block { return item }
+                return nil
+            }
+            #expect(exported.first?.rows.map(\.isHeader) == table.rows.map(\.isHeader))
             #expect(saved.rows.map { $0.cells.map(\.plainText) } == table.rows.map { $0.cells.map(\.plainText) })
         }
     }
