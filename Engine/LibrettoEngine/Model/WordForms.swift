@@ -31,13 +31,14 @@ extension WordDocument {
               !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 0xFFFE || $0.value == 0xFFFF })
         else { return false }
         var package = package
+        var changes = [(target, field, answer)]
         if let binding = target.properties.firstChild(named: "dataBinding") {
             if target.properties.firstChild(named: "repeatingSection") != nil {
                 guard let count = Int(answer.raw), let items = target.root.firstChild(named: "sdtContent")?.children,
                       let rows = XMLFormRows(binding, items: items, package: package),
                       rows.resize(count, in: &package) else { return false }
             } else {
-                guard let mapping = XMLFormMapping(binding, package: package) else { return false }
+                guard let mapping = scan.mappings[id] else { return false }
                 var stored = answer.raw
                 if field.kind == .checkbox, ["true", "false"].contains(mapping.value.lowercased()) {
                     stored = answer.raw == "1" ? "true" : "false"
@@ -51,6 +52,13 @@ extension WordDocument {
                     default: stored = answer.display
                     }
                 }
+                for peer in scan.fields where peer.id != id {
+                    guard scan.mappings[peer.id]?.key == mapping.key else { continue }
+                    guard !peer.locked, let control = scan.targets[peer.id],
+                          let replacement = control.mappedAnswer(stored, source: field, answer: answer, field: peer)
+                    else { return false }
+                    changes.append((control, peer, replacement))
+                }
                 mapping.write(stored)
                 guard let xml = XMLLite.serialize(mapping.root) else { return false }
                 package.parts[mapping.path] = Data(xml.utf8)
@@ -59,15 +67,18 @@ extension WordDocument {
         if field.kind == .picture {
             guard let media = target.replacePicture(value, in: package) else { return false }
             package.addedMedia[media.id] = media.part
+            for (control, _, _) in changes.dropFirst() {
+                guard control.attachPicture(media.id) else { return false }
+            }
         }
         let styles = styles
-        func edit(_ blocks: inout [Block]) -> Bool {
+        func edit(_ blocks: inout [Block], _ target: FormTarget, _ field: WordFormField, _ answer: FormTarget.Answer) -> Bool {
             for i in blocks.indices {
                 switch blocks[i] {
                 case .table(var table):
                     for row in table.rows.indices {
                         for cell in table.rows[row].cells.indices {
-                            if edit(&table.rows[row].cells[cell].blocks) {
+                            if edit(&table.rows[row].cells[cell].blocks, target, field, answer) {
                                 blocks[i] = .table(table)
                                 return true
                             }
@@ -114,7 +125,11 @@ extension WordDocument {
             }
             return false
         }
-        guard edit(&body) else { return false }
+        var updated = body
+        for (control, field, answer) in changes {
+            guard edit(&updated, control, field, answer) else { return false }
+        }
+        body = updated
         self.package = package
         return true
     }
@@ -127,6 +142,13 @@ private struct XMLFormMapping {
     let attribute: String?
     private(set) var records: [XMLElement] = []
 
+    struct Key: Hashable {
+        let node: ObjectIdentifier
+        let attribute: String?
+    }
+
+    var key: Key { Key(node: ObjectIdentifier(node), attribute: attribute) }
+
     var value: String {
         if let attribute { return node.qualifiedAttributes[attribute] ?? "" }
         return node.text
@@ -136,7 +158,8 @@ private struct XMLFormMapping {
         if let attribute { node.setAttribute(attribute, value) } else { node.setText(value) }
     }
 
-    init?(_ binding: XMLElement, package: DocumentPackage, section: Bool = false, within record: XMLElement? = nil, skipping depth: Int = 0) {
+    init?(_ binding: XMLElement, package: DocumentPackage, section: Bool = false,
+          within record: XMLElement? = nil, skipping depth: Int = 0, cached: (String, XMLElement)? = nil) {
         guard let store = binding.attribute("storeItemID")?.lowercased(), !store.isEmpty,
               let xpath = binding.attribute("xpath"), xpath.hasPrefix("/"), xpath.count <= 2048,
               let namespaces = XMLLite.fragment("<map " + (binding.attribute("prefixMappings") ?? "") + "/>", namespaces: [:])
@@ -151,6 +174,7 @@ private struct XMLFormMapping {
         if section && (target != nil || steps.count < 2) { return nil }
         func source() -> (String, XMLElement)? {
             if let record { return ("", record) }
+            if let cached { return cached }
             for link in package.relationships.values where !link.isExternal && link.type.hasSuffix("/customXml") {
                 let part = DOCXPaths.resolve(link.target, relativeTo: package.documentPath)
                 guard part.hasPrefix("customXml/"), part.hasSuffix(".xml"), let data = package.parts[part] else { continue }
@@ -284,12 +308,28 @@ private struct FormScan {
     let package: DocumentPackage
     var fields: [WordFormField] = []
     var targets: [String: FormTarget] = [:]
+    var mappings: [String: XMLFormMapping] = [:]
+    var stores: [String: (String, XMLElement)] = [:]
 
     mutating func read(_ blocks: [Block]) {
+        collect(blocks)
+        guard !mappings.isEmpty else { return }
+        let groups = Dictionary(grouping: fields.indices.filter { mappings[fields[$0].id] != nil }) { index in
+            mappings[fields[index].id]?.key
+        }
+        for indices in groups.values where indices.count > 1 {
+            if indices.contains(where: { fields[$0].locked })
+                || Set(indices.map { fields[$0].kind == .picture }).count > 1 {
+                for index in indices { fields[index].locked = true }
+            }
+        }
+    }
+
+    private mutating func collect(_ blocks: [Block]) {
         for block in blocks {
             switch block {
             case .table(let table):
-                for row in table.rows { for cell in row.cells { read(cell.blocks) } }
+                for row in table.rows { for cell in row.cells { collect(cell.blocks) } }
             case .preserved(let kept) where kept.kind == .contentControl || kept.xml.contains("sdtPr"):
                 add(kept.xml, display: kept.displayText, id: kept.id, index: 0, blockControl: true)
             case .paragraph(let paragraph):
@@ -390,10 +430,13 @@ private struct FormScan {
         var field = WordFormField(id: key, title: prefix + title, kind: .text, value: display)
         field.locked = locked || FormTarget.locked(properties, includeBinding: false)
         if let binding = properties.firstChild(named: "dataBinding") {
-            let supported = ["text", "checkbox", "dropDownList", "comboBox", "date"]
-            if !properties.children.contains(where: { supported.contains($0.name) }) || XMLFormMapping(binding, package: package) == nil {
-                field.locked = true
-            }
+            let supported = ["text", "checkbox", "dropDownList", "comboBox", "date", "picture"]
+            if let store = binding.attribute("storeItemID")?.lowercased(),
+               let mapping = XMLFormMapping(binding, package: package, cached: stores[store]) {
+                stores[store] = (mapping.path, mapping.root)
+                mappings[key] = mapping
+                if !properties.children.contains(where: { supported.contains($0.name) }) { field.locked = true }
+            } else { field.locked = true }
         }
         if let box = properties.firstChild(named: "checkbox") ?? properties.firstChild(named: "checkBox") {
             field.kind = .checkbox
@@ -546,8 +589,7 @@ private struct FormTarget {
     }
 
     func replacePicture(_ input: String, in package: DocumentPackage) -> (id: String, part: DocumentPackage.AddedMedia)? {
-        guard let content = root.firstChild(named: "sdtContent"), let picture = Self.blip(content),
-              let data = Data(base64Encoded: input) else { return nil }
+        guard let data = Data(base64Encoded: input) else { return nil }
         let ext: String
         if data.count >= 33, data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
            data.suffix(8).elementsEqual([73, 69, 78, 68, 174, 66, 96, 130]) { ext = "png" }
@@ -561,12 +603,18 @@ private struct FormTarget {
             suffix += 1
             path = "word/media/\(id)-\(suffix).\(ext)"
         }
+        guard attachPicture(id) else { return nil }
+        return (id, DocumentPackage.AddedMedia(path: path, data: data, fileExtension: ext, contentType: "image/" + ext))
+    }
+
+    func attachPicture(_ id: String) -> Bool {
+        guard let content = root.firstChild(named: "sdtContent"), let picture = Self.blip(content) else { return false }
         picture.setAttribute("embed", id)
         for list in picture.children(named: "extLst") {
             for item in list.children where item.firstChild(named: "svgBlip") != nil { list.removeChild(item) }
             if list.children.isEmpty { picture.removeChild(list) }
         }
-        return (id, DocumentPackage.AddedMedia(path: path, data: data, fileExtension: ext, contentType: "image/" + ext))
+        return true
     }
 
     static func simple(_ content: XMLElement) -> Bool {
@@ -583,6 +631,28 @@ private struct FormTarget {
         parser.locale = Locale(identifier: "en_US_POSIX")
         parser.dateFormat = "yyyy-MM-dd"
         return parser
+    }
+
+    func mappedAnswer(_ stored: String, source: WordFormField, answer: Answer, field: WordFormField) -> Answer? {
+        guard (source.kind == .picture) == (field.kind == .picture) else { return nil }
+        var input = stored
+        switch field.kind {
+        case .checkbox:
+            if stored.lowercased() == "true" { input = "1" }
+            if stored.lowercased() == "false" { input = "0" }
+        case .combo, .list:
+            let list = properties.firstChild(named: "dropDownList") ?? properties.firstChild(named: "comboBox")
+            if let option = list?.children(named: "listItem").first(where: {
+                ($0.attribute("value") ?? $0.attribute("displayText")) == stored
+            }) {
+                input = option.attribute("displayText") ?? stored
+            } else if field.kind == .list { return nil }
+        case .date:
+            if source.kind == .date { input = answer.raw }
+            else if stored.hasSuffix("T00:00:00Z") { input = String(stored.dropLast(10)) }
+        default: break
+        }
+        return self.answer(input, field: field)
     }
 
     func answer(_ input: String, field: WordFormField) -> Answer? {

@@ -20,6 +20,18 @@ struct FormTests {
         """
     }
 
+    private func mappedDocument(_ body: String, xml: String) throws -> WordDocument {
+        var parts = Fixtures.parts(body: body)
+        let rels = "word/_rels/document.xml.rels"
+        let original = String(decoding: try #require(parts[rels]), as: UTF8.self)
+        let link = #"<Relationship Id="custom" Type="urn:test/customXml" Target="../customXml/item1.xml"/>"#
+        parts[rels] = Data(original.replacingOccurrences(of: "</Relationships>", with: link + "</Relationships>").utf8)
+        parts["customXml/item1.xml"] = Data(xml.utf8)
+        parts["customXml/_rels/item1.xml.rels"] = Data(#"<Relationships><Relationship Id="p" Type="urn:test/customXmlProps" Target="itemProps1.xml"/></Relationships>"#.utf8)
+        parts["customXml/itemProps1.xml"] = Data(#"<datastoreItem itemID="{test}"/>"#.utf8)
+        return try DOCXReader.document(fromParts: parts)
+    }
+
     @Test func resizeMappedRows() throws {
         func binding(_ path: String) -> String {
             #"<w:dataBinding w:storeItemID="{test}" w:prefixMappings="xmlns:x='urn:test'" w:xpath="\#(path)"/>"#
@@ -37,16 +49,8 @@ struct FormTests {
             </w:sdt>
             """
         let part = "customXml/item1.xml"
-        var parts = Fixtures.parts(body: body)
-        let rels = "word/_rels/document.xml.rels"
-        let original = String(decoding: try #require(parts[rels]), as: UTF8.self)
-        let link = #"<Relationship Id="custom" Type="urn:test/customXml" Target="../customXml/item1.xml"/>"#
-        parts[rels] = Data(original.replacingOccurrences(of: "</Relationships>", with: link + "</Relationships>").utf8)
-        var document = try DOCXReader.document(fromParts: parts)
-        document.package.parts["customXml/_rels/item1.xml.rels"] = Data(#"<Relationships><Relationship Id="p" Type="urn:test/customXmlProps" Target="itemProps1.xml"/></Relationships>"#.utf8)
-        document.package.parts["customXml/itemProps1.xml"] = Data(#"<datastoreItem itemID="{test}"/>"#.utf8)
         let xml = #"<form xmlns="urn:test"><person active="true"><name>Ada</name></person><footer/></form>"#
-        document.package.parts[part] = Data(xml.replacingOccurrences(of: "<person ", with: "<person id=\"private\" ").utf8)
+        var document = try mappedDocument(body, xml: xml.replacingOccurrences(of: "<person ", with: "<person id=\"private\" "))
         let count = try #require(document.formFields.first)
         #expect(count.locked)
         #expect(document.fillForm(count.id, value: "2") == false)
@@ -81,11 +85,8 @@ struct FormTests {
             <w:sdtPr><w15:repeatingSection/><w:dataBinding w:storeItemID="{test}" w:xpath="/form/person"/></w:sdtPr>
             <w:sdtContent>\(row(1, name: "Ada"))\(row(2, name: "Leo"))</w:sdtContent></w:sdt>
             """
-        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
-        document.package.relationships["custom"] = .init(type: "urn:test/customXml", target: "../customXml/item1.xml", isExternal: false)
-        document.package.parts["customXml/item1.xml"] = Data(#"<form><person name="Ada"/><person name="Leo"/></form>"#.utf8)
-        document.package.parts["customXml/_rels/item1.xml.rels"] = Data(#"<Relationships><Relationship Id="p" Type="urn:test/customXmlProps" Target="itemProps1.xml"/></Relationships>"#.utf8)
-        document.package.parts["customXml/itemProps1.xml"] = Data(#"<datastoreItem itemID="{test}"/>"#.utf8)
+        var document = try mappedDocument(body,
+            xml: #"<form><person name="Ada"/><person name="Leo"/></form>"#)
         let fields = document.formFields
         try #require(fields.map(\.locked) == [true, false, true, false, true])
         #expect(document.fillForm(fields[0].id, value: "1") == false)
@@ -105,11 +106,8 @@ struct FormTests {
             <w14:checkbox xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w14:checked w14:val="0"/></w14:checkbox>
             <w:dataBinding w:storeItemID="{test}" w:xpath="/form/ok"/>
             """)
-        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: choice + date + locked + check))
-        document.package.relationships["custom"] = .init(type: "urn:test/customXml", target: "../customXml/item1.xml", isExternal: false)
-        document.package.parts["customXml/item1.xml"] = Data(#"<form xmlns:b="urn:color" b:color="R" color="untouched"><day>old</day><ok>false</ok></form>"#.utf8)
-        document.package.parts["customXml/_rels/item1.xml.rels"] = Data(#"<Relationships><Relationship Id="p" Type="urn:test/customXmlProps" Target="itemProps1.xml"/></Relationships>"#.utf8)
-        document.package.parts["customXml/itemProps1.xml"] = Data(#"<datastoreItem itemID="{test}"/>"#.utf8)
+        var document = try mappedDocument(choice + date + locked + check,
+            xml: #"<form xmlns:b="urn:color" b:color="R" color="untouched"><day>old</day><ok>false</ok></form>"#)
         let fields = document.formFields
         try #require(fields.map(\.locked) == [false, false, true, false])
         #expect(document.fillForm(fields[0].id, value: "Blue") == true)
@@ -126,12 +124,10 @@ struct FormTests {
 
     @Test func mappedText() throws {
         let binding = #"<w:text/><w:dataBinding w:storeItemID="{TEST}" w:prefixMappings="xmlns:x='urn:test'" w:xpath="/x:root[1]/x:name[2]"/>"#
-        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: control(binding)))
-        #expect(document.formFields.first?.locked == true)
-        document.package.relationships["custom"] = .init(type: "urn:test/customXml", target: "../customXml/item1.xml", isExternal: false)
-        document.package.parts["customXml/item1.xml"] = Data(#"<root xmlns="urn:test"><name>One</name><name>Two</name></root>"#.utf8)
-        document.package.parts["customXml/_rels/item1.xml.rels"] = Data(#"<Relationships><Relationship Id="p" Type="urn:test/customXmlProps" Target="itemProps1.xml"/></Relationships>"#.utf8)
-        document.package.parts["customXml/itemProps1.xml"] = Data(#"<datastoreItem itemID="{test}"/>"#.utf8)
+        let unbound = try DOCXReader.document(fromParts: Fixtures.parts(body: control(binding)))
+        #expect(unbound.formFields.first?.locked == true)
+        var document = try mappedDocument(control(binding),
+            xml: #"<root xmlns="urn:test"><name>One</name><name>Two</name></root>"#)
         let field = try #require(document.formFields.first)
         #expect(!field.locked)
         #expect(document.fillForm(field.id, value: "A & B") == true)
@@ -208,6 +204,48 @@ struct FormTests {
         #expect(image.width == 72 && image.height == 36)
         #expect(saved.package.data(forRelationship: image.relationshipID) == Data(base64Encoded: value))
         #expect(DOCXWriter.documentXML(saved).components(separatedBy: "showingPlcHdr").count == 2)
+    }
+
+    @Test func sharedPictureBinding() throws {
+        let graphic = DrawingWriter.pictureGraphic(relationshipID: "rId8", id: 1)
+        let run = """
+            <w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+            <wp:inline><wp:extent cx="914400" cy="457200"/>\(graphic)</wp:inline></w:drawing></w:r>
+            """
+        func picture(_ path: String, locked: Bool = false) -> String {
+            let lock = locked ? #"<w:lock w:val="contentLocked"/>"# : ""
+            return """
+                <w:p><w:sdt><w:sdtPr>\(lock)<w:dataBinding w:storeItemID="{test}" w:xpath="\(path)"/>
+                <w:showingPlcHdr/><w:picture/></w:sdtPr><w:sdtContent>\(run)</w:sdtContent></w:sdt></w:p>
+                """
+        }
+        let part = "customXml/item1.xml"
+        func make(_ locked: Bool) throws -> WordDocument {
+            let body = picture("/form/photo") + picture("/form[1]/photo[1]/text()", locked: locked)
+            return try mappedDocument(body, xml: "<form><photo/><note>Keep</note></form>")
+        }
+        let value = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgmMYAAAEwAJd8UM2mAAAAAElFTkSuQmCC"
+        let locked = try make(true)
+        #expect(locked.formFields.map(\.locked) == [true, true])
+        var document = try make(false)
+        let field = try #require(document.formFields.first)
+        let before = document.package.parts[part]
+        #expect(document.fillForm(field.id, value: "AAAA") == false)
+        #expect(document.package.parts[part] == before)
+        try #require(document.fillForm(field.id, value: value) == true)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let xml = try XMLLite.parse(#require(saved.package.parts[part]))
+        #expect(xml.firstChild(named: "photo")?.text == value)
+        #expect(xml.firstChild(named: "note")?.text == "Keep")
+        let ids = saved.body.compactMap { block -> String? in
+            guard case .paragraph(let paragraph) = block else { return nil }
+            return paragraph.inlines.first?.displayImage?.relationshipID
+        }
+        try #require(ids.count == 2)
+        #expect(ids[0] == ids[1])
+        #expect(saved.package.data(forRelationship: ids[0]) == Data(base64Encoded: value))
     }
 
     @Test func protectedControls() throws {

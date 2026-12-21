@@ -437,6 +437,22 @@ void Fill(string file, string value, string expected)
     CheckText(expected);
 }
 
+const string boundFile = "MappedControls.docx";
+var boundFields = Open(boundFile).GetProperty("forms");
+const string boundPhoto = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgmMYAAAEwAJd8UM2mAAAAAElFTkSuQmCC";
+Call(new { cmd = "fillForm", id = boundFields[1].GetProperty("id").GetString(), value = boundPhoto });
+boundFields = Reopen(boundFile).GetProperty("forms");
+var boundBlocks = Call(new { cmd = "render" }).Result.GetProperty("blocks");
+var photoId = boundBlocks[0].GetProperty("r")[0].GetProperty("id").GetString();
+if (photoId == "rId2" || photoId != boundBlocks[1].GetProperty("picture").GetProperty("id").GetString()
+    || boundBlocks[2].GetProperty("r")[0].GetProperty("id").GetString() != "rId2"
+    || Convert.ToBase64String(Call(new { cmd = "media", id = photoId }).Payload!) != boundPhoto)
+    throw new InvalidDataException("Mapped pictures did not retain the replacement");
+Call(new { cmd = "fillForm", id = boundFields[6].GetProperty("id").GetString(), value = "Bleu" });
+boundFields = Reopen(boundFile).GetProperty("forms");
+if (boundFields[4].GetProperty("value").GetString() != "B" || boundFields[5].GetProperty("value").GetString() != "Blue")
+    throw new InvalidDataException("Mapped choices diverged");
+
 const string rowsFile = "MappedRows.docx";
 var rowFields = Open(rowsFile).GetProperty("forms");
 if (rowFields[0].GetProperty("locked").GetBoolean()) throw new InvalidDataException("Expected editable mapped row count");

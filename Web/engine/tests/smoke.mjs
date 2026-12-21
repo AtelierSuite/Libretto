@@ -1477,6 +1477,35 @@ test("reads picture bullets from numbering relationships and falls back on a mis
   }
 });
 
+test("synchronizes pictures and localized choices through shared custom XML", () => {
+  const name = "MappedControls.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const fields = () => call("info").result.forms;
+  const fill = (index, value) => call("fillForm", { id: fields()[index].id, value });
+  const reopen = () => call("open", { name }, call("save", { keep: true }).payload);
+  const ids = () => render().blocks.slice(0, 4).map(block => (block.picture ?? block.r[0]).id);
+  const photo = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgmMYAAAEwAJd8UM2mAAAAAElFTkSuQmCC";
+  const colors = () => fields().slice(4, 7).map(field => field.value);
+  fill(0, photo);
+  const [newId] = ids();
+  assert.notEqual(newId, "rId2");
+  assert.deepEqual(ids(), [newId, newId, "rId2", "rId2"]);
+  call("undo");
+  assert.deepEqual(ids(), Array(4).fill("rId2"));
+  call("redo");
+  fill(5, "Blue");
+  assert.deepEqual(colors(), ["B", "Blue", "Bleu"]);
+  reopen();
+  assert.deepEqual(colors(), ["B", "Blue", "Bleu"]);
+  assert.deepEqual(ids(), [newId, newId, "rId2", "rId2"]);
+  assert.equal(Buffer.from(call("media", { id: newId }).payload).toString("base64"), photo);
+  assert.equal(engine.call({ cmd: "fillForm", id: fields()[4].id, value: "invalid" }).response.ok, false);
+  assert.deepEqual(colors(), ["B", "Blue", "Bleu"]);
+  fill(4, "R");
+  reopen();
+  assert.deepEqual(colors(), ["R", "Red", "Rouge"]);
+});
+
 test("replaces individual pictures in a protected form without changing shared media", () => {
   const name = "PictureForm.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
