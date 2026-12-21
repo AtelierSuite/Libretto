@@ -174,4 +174,28 @@ struct FormulaTests {
             #expect(table.rows[row - 1].cells[0].plainText == String(downward ? last - row + 1 : row))
         }
     }
+
+    @Test func cellReferencesCountMergedCellsOnce() {
+        func text(_ value: String, span: Int = 1) -> TableCell {
+            var cell = TableCell(blocks: [.paragraph(Paragraph(text: value))])
+            cell.gridSpan = span
+            return cell
+        }
+        func formula(_ code: String) -> TableCell {
+            var paragraph = Paragraph()
+            paragraph.inlines = Fields.inlines(code: code, result: "kept", format: RunFormat())
+            return TableCell(blocks: [.paragraph(paragraph)])
+        }
+        var document = WordDocument()
+        document.body = [.table(Table(rows: [
+            TableRow(cells: [text("1"), text("2"), text("3")]),
+            TableRow(cells: [text("7", span: 2), text("9")]),
+            TableRow(cells: [formula("=B2"), formula("=SUM(A1:B2)"), formula("=SUM(ABOVE)")]),
+            TableRow(cells: [formula("=C2"), text(""), text("")]),
+        ], gridColumns: [], hasBorders: false))]
+        document.refreshFields(pages: [:], count: 1, fileName: nil)
+        guard case .table(let table) = document.body[0] else { Issue.record("Missing table"); return }
+        #expect(table.rows[2].cells.map(\.plainText) == ["9", "19", "12"])
+        #expect(table.rows[3].cells[0].plainText == "kept")
+    }
 }

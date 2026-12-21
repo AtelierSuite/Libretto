@@ -289,11 +289,13 @@ final class TableFormulas {
         let column = starts[row][cell]
         var rows = table.rows.indices
         var cols = 0..<columns
+        var positional = false
         let directional = ["ABOVE", "BELOW", "LEFT", "RIGHT"].contains(name)
         if let end {
             guard let (r, c) = address(name), let (s, d) = address(end) else { return nil }
             rows = min(r, s)..<(max(r, s) + 1)
             cols = min(c, d)..<(max(c, d) + 1)
+            positional = true
         } else if aggregate && (directional || name == "R" || name == "C") {
             switch name {
             case "ABOVE", "BELOW", "C":
@@ -308,6 +310,7 @@ final class TableFormulas {
         } else if let (r, c) = address(name) {
             rows = r..<(r + 1)
             cols = c..<(c + 1)
+            positional = true
         } else { return nil }
 
         var numbers: [Double] = []
@@ -317,9 +320,11 @@ final class TableFormulas {
             for i in source.cells.indices {
                 guard remaining > 0 else { return nil }
                 remaining -= 1
-                let left = starts[r][i]
+                // Word addresses count the cells in a row; directions follow the grid.
+                let left = positional ? i : starts[r][i]
+                let span = positional ? 1 : max(1, source.cells[i].gridSpan)
                 if left >= cols.upperBound { break }
-                if left + max(1, source.cells[i].gridSpan) <= cols.lowerBound || (row == r && cell == i) { continue }
+                if left + span <= cols.lowerBound || (row == r && cell == i) { continue }
                 if source.cells[i].verticalMerge == .continue { continue }
                 switch value(row: r, cell: i) {
                 case .number(let number): numbers.append(number)
