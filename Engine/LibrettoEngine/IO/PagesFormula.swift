@@ -36,7 +36,7 @@ extension PagesNumbers {
                     tokens.append(.operation(kind))
                 case 16:
                     let function = node.uint(2)
-                    guard Aggregate(rawValue: function) != nil ||
+                    guard Aggregate(rawValue: function) != nil || Lookup(rawValue: function) != nil ||
                             [1, 7, 15, 30, 62, 65, 74, 84, 86, 88, 92, 96, 102, 113, 126, 127, 128, 133, 138, 147, 157, 168].contains(function),
                           let count = Int(exactly: node.uint(3)), count > 0, count <= tokens.count else { return nil }
                     tokens.append(.function(function, count))
@@ -229,6 +229,12 @@ extension PagesNumbers {
                     guard count <= stack.count - base else { return nil }
                     let arguments = stack.suffix(count)
                     let result: Operand
+                    if let lookup = Lookup(rawValue: kind) {
+                        guard let output = Self.lookupValue(lookup, Array(arguments)) else { return nil }
+                        stack.removeLast(count)
+                        stack.append(output)
+                        continue
+                    }
                     if let aggregate = Aggregate(rawValue: kind) {
                         guard let total = Self.aggregate(aggregate, Array(arguments)) else { return nil }
                         stack.removeLast(count)
@@ -408,6 +414,114 @@ extension PagesNumbers.Formula {
 }
 
 extension PagesNumbers.Formula {
+    private enum Lookup: UInt64 {
+        case choose = 19, columns = 23, horizontal = 59, index = 63, lookup = 81, match = 83
+        case rows = 130, vertical = 165, xlookup = 314, xmatch = 315
+    }
+
+    private static func lookupValue(_ kind: Lookup, _ args: [Operand]) -> Operand? {
+        func integer(_ index: Int) -> Int? {
+            guard args.indices.contains(index), let n = args[index].number else { return nil }
+            return Int(n.description)
+        }
+        func vector(_ index: Int) -> [Scalar]? {
+            guard args.indices.contains(index), let grid = args[index].grid,
+                  grid.width == 1 || grid.width == grid.values.count else { return nil }
+            return grid.values
+        }
+        func number(_ value: Int) -> Operand { .scalar(.number(Decimal(value))) }
+        switch kind {
+        case .choose:
+            guard let index = integer(0), index > 0, index < args.count else { return nil }
+            return args[index]
+        case .index, .columns, .rows:
+            guard let grid = args[0].grid else { return nil }
+            let height = grid.values.count / grid.width
+            if kind != .index { return args.count == 1 ? number(kind == .rows ? height : grid.width) : nil }
+            guard (2...3).contains(args.count), let row = integer(1), (1...height).contains(row),
+                  let column = args.count == 2 ? 1 : integer(2), (1...grid.width).contains(column) else { return nil }
+            return .scalar(grid.values[(row - 1) * grid.width + column - 1])
+        default: break
+        }
+
+        guard case .scalar(let key) = args[0], args.count >= 2, let grid = args[1].grid else { return nil }
+        let keys: [Scalar]
+        var results: [Scalar]?
+        var mode = 0, direction = 1
+        var fallback: Operand?
+        switch kind {
+        case .horizontal, .vertical:
+            let vertical = kind == .vertical
+            let height = grid.values.count / grid.width
+            guard (3...4).contains(args.count), let index = integer(2),
+                  index > 0, index <= (vertical ? grid.width : height) else { return nil }
+            func slice(_ offset: Int) -> [Scalar] {
+                if vertical { return (0..<height).map { grid.values[$0 * grid.width + offset] } }
+                let start = offset * grid.width
+                return Array(grid.values[start..<(start + grid.width)])
+            }
+            keys = slice(0)
+            results = slice(index - 1)
+            if args.count == 3 { mode = -1 }
+            else if case .boolean(let approximate) = args[3] { mode = approximate ? -1 : 2 }
+            else if let flag = integer(3), flag == 0 || flag == 1 { mode = flag == 0 ? 2 : -1 }
+            else { return nil }
+        case .match, .lookup, .xmatch, .xlookup:
+            guard let search = vector(1) else { return nil }
+            keys = search
+            if kind == .match {
+                guard args.count <= 3, let flag = args.count == 2 ? 1 : integer(2), (-1...1).contains(flag) else { return nil }
+                mode = flag == 0 ? 2 : -flag
+            } else if kind == .lookup {
+                guard args.count <= 3, let output = vector(args.count == 3 ? 2 : 1) else { return nil }
+                results = output
+                mode = -1
+            } else {
+                let offset = kind == .xmatch ? 2 : 4
+                if kind == .xlookup {
+                    guard let output = vector(2) else { return nil }
+                    results = output
+                    if args.count >= 4 { fallback = args[3] }
+                }
+                guard args.count <= offset + 2, let match = args.count > offset ? integer(offset) : 0,
+                      (-1...2).contains(match), let order = args.count > offset + 1 ? integer(offset + 1) : 1,
+                      order == 1 || order == -1 else { return nil }
+                mode = match
+                direction = order
+            }
+        default: return nil
+        }
+        if let results, results.count != keys.count { return nil }
+        if case .string(let text) = key {
+            guard mode >= 0, text.utf8.count <= 1024, mode != 2 || text.last != "~" else { return nil }
+        }
+        var best: Int?
+        var nearest: Decimal?
+        for step in keys.indices {
+            let i = direction == 1 ? step : keys.count - step - 1
+            switch (key, keys[i]) {
+            case (.number(let target), .number(let value)):
+                if value == target { best = i; break }
+                if (mode == -1 && value < target && (nearest.map { value > $0 } ?? true)) ||
+                    (mode == 1 && value > target && (nearest.map { value < $0 } ?? true)) {
+                    nearest = value
+                    best = i
+                }
+                continue
+            case (.string(let pattern), .string(let value)):
+                let matches = mode == 2 ? Criterion.match(value.lowercased(), pattern: pattern.lowercased())
+                    : value.lowercased() == pattern.lowercased()
+                if !matches { continue }
+                best = i
+            default: continue
+            }
+            break
+        }
+        guard let best else { return fallback }
+        if let results { return .scalar(results[best]) }
+        return number(best + 1)
+    }
+
     private enum Aggregate: UInt64 {
         case countIf = 33, sumIf = 145, sumProduct = 146, sumIfs = 231, averageIfs = 232
         case countIfs = 233, averageIf = 234, maxIfs = 309, minIfs = 310
@@ -436,7 +550,7 @@ extension PagesNumbers.Formula {
             }
         }
 
-        private static func match(_ text: String, pattern: String) -> Bool {
+        static func match(_ text: String, pattern: String) -> Bool {
             guard pattern.contains(where: { "*?~".contains($0) }) else { return text == pattern }
             var i = text.startIndex, p = pattern.startIndex
             var star: String.Index?

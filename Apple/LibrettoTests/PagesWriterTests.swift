@@ -818,6 +818,16 @@ struct PagesWriterTests {
             #expect(evaluate([range, function(UInt64(kind))]) == Decimal(expected))
         }
         #expect(evaluate([range, function(168)], limit: 3) == nil)
+        #expect(evaluate([range, function(23)]) == 2)
+        #expect(evaluate([range, function(130)]) == 2)
+        #expect(evaluate([range, number(2), number(1), function(63, 3)]) == 3)
+        #expect(evaluate([range, number(1), number(3), function(63, 3)]) == nil)
+        #expect(evaluate([number(2), number(10), number(20), function(19, 3)]) == 20)
+        #expect(evaluate([number(2), range, number(2), number(0), function(59, 4)]) == 4)
+        #expect(evaluate([number(3), range, number(2), number(0), function(165, 4)]) == 4)
+        #expect(evaluate([number(2), range, number(2), number(0), function(165, 4)]) == nil)
+        #expect(evaluate([number(2), range, number(2), function(165, 3)]) == 2)
+        #expect(evaluate([number(1), range, number(-1), function(59, 3)]) == nil)
         #expect(evaluate([range, function(147)]) == 30)
         #expect(evaluate([range, number(2), function(74, 2)]) == 3)
         #expect(evaluate([range, number(2), function(138, 2)]) == 2)
@@ -891,7 +901,23 @@ struct PagesWriterTests {
             let formula = PagesNumbers.Formula(args + [call], at: .init(row: 0, column: 0), budget: &budget)
             return formula?.value(text: tags) { Decimal(($0.row + 1) * $0.column) }
         }
+        func number(_ n: Double) -> ProtoMessage {
+            var item = node(17)
+            item.set(4, .fixed64(n.bitPattern))
+            return item
+        }
         let names = range(0), values = range(1), weights = range(2)
+        #expect(evaluate(83, [criterion("n*"), names, number(0)]) == 1)
+        #expect(evaluate(83, [criterion("N~*"), names, number(0)]) == 3)
+        #expect(evaluate(83, [number(1.5), values, number(-1)]) == 2)
+        #expect(evaluate(81, [number(2.5), values, weights]) == 4)
+        #expect(evaluate(314, [criterion("east"), names, weights]) == 4)
+        #expect(evaluate(314, [criterion("West"), names, weights, number(42)]) == 42)
+        #expect(evaluate(314, [criterion("West"), names, range(1, 2), number(42)]) == nil)
+        #expect(evaluate(315, [criterion("n*"), names]) == 3)
+        #expect(evaluate(315, [criterion("n*"), names, number(2), number(-1)]) == 3)
+        #expect(evaluate(315, [number(2.5), values, number(-1)]) == 2)
+        #expect(evaluate(315, [number(2.5), values, number(1)]) == 3)
         #expect(evaluate(33, [names, criterion("n*")]) == 2)
         #expect(evaluate(33, [names, criterion("N~*")]) == 1)
         #expect(evaluate(33, [names, criterion("<>east")]) == 2)

@@ -2133,6 +2133,28 @@ test("preserves page-relative tables in Pages layout and Pages '09 body document
   }
 });
 
+test("recalculates Pages VLOOKUP and INDEX/MATCH through changes to both table dimensions", () => {
+  const name = "Lookup.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const cell = (blocks, r, c) => blocks.find(b => b.rows).rows[r].c[c];
+  const save = () => {
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+  };
+  for (const op of ["rowBelow", "columnAfter"]) {
+    call("table", { cell: cell(render().blocks, 1, 1).id, op });
+    save();
+  }
+  for (const [column, input, expected] of [[0, "B", "4938"], [1, "100", "2669"], [0, "A", "100198.5"]]) {
+    const { blocks } = render();
+    cell(blocks, 1, column).b[0].r[0].t = input;
+    call("edit", { blocks });
+    save();
+    assert.equal(cell(render().blocks, 4, 5).b[0].r[0].t, expected);
+  }
+});
+
 test("recalculates shared SUMIF formulas when a row label changes after resizing", () => {
   const name = "Criteria.pages";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

@@ -492,6 +492,21 @@ if (NumericRun(layoutResult, 3, 4)["t"]!.GetValue<string>() != "100198.5" ||
     layoutResult[1]!["position"]!["y"]!.GetValue<double>() != 177)
     throw new InvalidDataException("Placed table lost its total or position");
 
+const string lookupName = "Lookup.pages";
+Open(lookupName);
+foreach (var (column, input, expected) in new[] { (0, "B", "4938"), (1, "100", "2669"), (0, "A", "100198.5") })
+{
+    var edits = RenderBlocks();
+    NumericRun(edits, 1, column)["t"] = input;
+    Call(new { cmd = "edit", blocks = edits });
+    var savedLookup = Call(new { cmd = "save", keep = true });
+    if (savedLookup.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Converted lookup table");
+    Open(lookupName, savedLookup.Payload);
+    if (NumericRun(RenderBlocks(), 3, 4)["t"]!.GetValue<string>() != expected)
+        throw new InvalidDataException("Stale lookup total");
+}
+Console.WriteLine("Recalculated Pages lookup keys, amounts and dependent totals");
+
 const string criteria = "Criteria.pages";
 Open(criteria);
 foreach (int? numberStart in new int?[] { 8, 0, null })
