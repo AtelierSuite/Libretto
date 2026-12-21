@@ -70,7 +70,9 @@ extension TableEditing {
                 }
             }
         }
+        let extendsHeader = target < table.rows.count && table.rows[target].isHeader && table.rows.prefix(target).allSatisfy(\.isHeader)
         table.rows.insert(row, at: target)
+        if extendsHeader { setHeader(in: &table, row: target, true) }
     }
 
     /// Deletes a row; a vertical merge it started carries on from the row after.

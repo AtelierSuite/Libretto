@@ -30,6 +30,17 @@ struct TableStructureTests {
         return (String(decoding: parts["word/document.xml"]!, as: UTF8.self), back)
     }
 
+    @Test func insertWithinRepeatingHeaders() throws {
+        var grid = table(3, 2)
+        TableEditing.setHeader(in: &grid, row: 0, true)
+        TableEditing.setHeader(in: &grid, row: 1, true)
+        TableEditing.insertRow(in: &grid, at: 0, below: true)
+        TableEditing.insertRow(in: &grid, at: 2, below: true)
+        let saved = try written(grid)
+        #expect(saved.reread.rows.map(\.isHeader) == [true, true, true, false, false])
+        #expect(texts(saved.reread) == [["00", "01"], ["", ""], ["10", "11"], ["", ""], ["20", "21"]])
+    }
+
     @Test("Rows and columns go in anywhere, and come out")
     func rowsAndColumns() {
         var table = table(2, 2)
