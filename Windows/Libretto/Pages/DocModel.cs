@@ -247,6 +247,7 @@ public sealed class Chart
     public List<string> BandRanges = new();
     public List<double[]> SurfaceMarks = new();
     public List<(double X, double Y, string Text)> SurfaceLabels = new();
+    public string[] XTickLabels = [], YTickLabels = [], SecondaryTickLabels = [];
     public double[] XTicks = [], YTicks = [], SecondaryTicks = [];
 
     public sealed class Series
@@ -281,6 +282,11 @@ public sealed class Chart
             Stacked = e.TryGetProperty("stacked", out var stacked) && stacked.ValueKind == JsonValueKind.True,
             Categories = e.GetProperty("cats").EnumerateArray().Select(name => name.GetString() ?? "").ToList(),
         };
+        string[] TickLabels(string key) => e.TryGetProperty(key, out var names)
+            ? names.EnumerateArray().Select(name => name.GetString() ?? "").ToArray() : [];
+        chart.XTickLabels = TickLabels("xTickLabels");
+        chart.YTickLabels = TickLabels("yTickLabels");
+        chart.SecondaryTickLabels = TickLabels("secondaryTickLabels");
         if (e.TryGetProperty("xTicks", out var xs) && e.TryGetProperty("yTicks", out var ys))
         {
             chart.XTicks = xs.EnumerateArray().Select(x => x.GetDouble()).ToArray();

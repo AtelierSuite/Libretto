@@ -821,12 +821,18 @@ private struct ChartDrawing {
         drawDataLabels(in: CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius), within: area)
     }
 
+    private func tickWidth(_ labels: [String], in area: CGRect) -> CGFloat {
+        let measured = labels.map { ($0 as NSString).size(withAttributes: [.font: labelFont]).width }.max() ?? 0
+        return max(26, min(area.width / 4, ceil(measured) + 2))
+    }
+
     private func drawMarkers(in area: CGRect) {
+        let tickWidth = tickWidth(chart.yTickLabels, in: area)
         guard chart.xTicks.count == 5, chart.yTicks.count == 5 else { return }
         let unit = min(area.width, area.height) / 12
         let padding = max(3, unit * (chart.series.flatMap(\.markers).map(\.size).max() ?? 0))
-        let plot = CGRect(x: area.minX + 30 + padding, y: area.minY + padding,
-                          width: area.width - 42 - 2 * padding, height: area.height - 16 - 2 * padding)
+        let plot = CGRect(x: area.minX + tickWidth + 4 + padding, y: area.minY + padding,
+                          width: area.width - tickWidth - 16 - 2 * padding, height: area.height - 16 - 2 * padding)
         guard plot.size.width > 0, plot.size.height > 0 else { return }
         let grid = PlatformBezierPath()
         for i in 0...4 {
@@ -836,8 +842,8 @@ private struct ChartDrawing {
             grid.addLine(to: CGPoint(x: x, y: plot.maxY))
             grid.move(to: CGPoint(x: plot.minX, y: y))
             grid.addLine(to: CGPoint(x: plot.maxX, y: y))
-            label(Self.format(chart.xTicks[i]), at: CGPoint(x: x, y: area.maxY - 12), width: plot.width / 4)
-            label(Self.format(chart.yTicks[i]), at: CGPoint(x: area.minX + 26, y: y - 5), alignment: .right, width: 26)
+            label(chart.xTickLabels.indices.contains(i) ? chart.xTickLabels[i] : Self.format(chart.xTicks[i]), at: CGPoint(x: x, y: area.maxY - 12), width: plot.width / 4)
+            label(chart.yTickLabels.indices.contains(i) ? chart.yTickLabels[i] : Self.format(chart.yTicks[i]), at: CGPoint(x: area.minX + tickWidth, y: y - 5), alignment: .right, width: tickWidth)
         }
         PlatformColor(white: 0.85, alpha: 1).setStroke()
         grid.lineWidth = 0.5
@@ -962,8 +968,12 @@ private struct ChartDrawing {
             : chart.series.flatMap(\.values).max() ?? 0
         let (top, step) = scale(for: maximum)
         let horizontal = chart.kind == .bar
-        let plot = CGRect(x: area.minX + (horizontal ? 50 : 28), y: area.minY + 4,
-                          width: area.width - (horizontal ? 54 : 32) - (chart.secondaryTicks.isEmpty ? 0 : 30), height: area.height - 18)
+        let primaryWidth = tickWidth(chart.yTickLabels, in: area)
+        let secondaryWidth = tickWidth(chart.secondaryTickLabels, in: area)
+        let left = horizontal ? 50 : primaryWidth + 2
+        let right = chart.secondaryTicks.isEmpty ? 0 : secondaryWidth + 4
+        let plot = CGRect(x: area.minX + left, y: area.minY + 4,
+                          width: area.width - left - right - 4, height: area.height - 18)
         guard plot.width > 0, plot.height > 0 else { return }
         // Gridlines and their values.
         PlatformColor(white: 0.85, alpha: 1).setStroke()
@@ -981,12 +991,12 @@ private struct ChartDrawing {
                 let x = plot.minX + plot.width * fraction
                 path.move(to: CGPoint(x: x, y: plot.minY))
                 path.addLine(to: CGPoint(x: x, y: plot.maxY))
-                label(tick(value, percent: chart.percentAxis), at: CGPoint(x: x, y: plot.maxY + 3))
+                label(chart.yTickLabels.indices.contains(index) ? chart.yTickLabels[index] : tick(value, percent: chart.percentAxis), at: CGPoint(x: x, y: plot.maxY + 3))
             } else {
                 let y = plot.maxY - plot.height * fraction
                 path.move(to: CGPoint(x: plot.minX, y: y))
                 path.addLine(to: CGPoint(x: plot.maxX, y: y))
-                label(tick(value, percent: chart.percentAxis), at: CGPoint(x: plot.minX - 3, y: y - 5), alignment: .right, width: 26)
+                label(chart.yTickLabels.indices.contains(index) ? chart.yTickLabels[index] : tick(value, percent: chart.percentAxis), at: CGPoint(x: plot.minX - 3, y: y - 5), alignment: .right, width: primaryWidth)
             }
             // Drawing a label leaves its own colour set, so the line's is set each time.
             PlatformColor(white: 0.85, alpha: 1).setStroke()
@@ -994,7 +1004,7 @@ private struct ChartDrawing {
             path.stroke()
             if chart.secondaryTicks.indices.contains(index) {
                 let y = plot.maxY - plot.height * fraction
-                label(tick(chart.secondaryTicks[index], percent: chart.secondaryPercentAxis), at: CGPoint(x: plot.maxX + 3, y: y - 5), alignment: .left, width: 26)
+                label(chart.secondaryTickLabels.indices.contains(index) ? chart.secondaryTickLabels[index] : tick(chart.secondaryTicks[index], percent: chart.secondaryPercentAxis), at: CGPoint(x: plot.maxX + 3, y: y - 5), alignment: .left, width: secondaryWidth)
             }
         }
         let band = (horizontal ? plot.height : plot.width) / CGFloat(count)

@@ -19,8 +19,16 @@ extension ChartSpec {
 }
 
 extension DrawingObjectReader {
+    static func tickLabels(_ ticks: [Double], axis: XMLElement?) -> [String] {
+        guard let pattern = axis?.firstChild(named: "numFmt")?.attribute("formatCode"),
+              pattern.contains("0") || pattern.contains("#") else { return [] }
+        return ticks.map { labelNumber($0, format: pattern) }
+    }
+
     private static func labelNumber(_ value: Double, format: String?, percentage: Bool = false) -> String {
-        let pattern = format?.split(separator: ";").first ?? ""
+        let sections = format?.split(separator: ";", omittingEmptySubsequences: false) ?? []
+        let negative = value < 0 && sections.count > 1 && !sections[1].isEmpty
+        let pattern = negative ? sections[1] : sections.first ?? ""
         let percent = percentage || pattern.contains("%")
         let scaled = percent ? value * 100 : value
         guard scaled.isFinite else { return "" }
@@ -28,13 +36,23 @@ extension DrawingObjectReader {
         if pattern.contains("0") || pattern.contains("#") {
             let places = pattern.firstIndex(of: ".").map { pattern[pattern.index(after: $0)...].prefix { $0 == "0" || $0 == "#" } } ?? ""
             let precision = min(10, places.count)
-            var text = String(format: "%." + String(precision) + "f", scaled)
+            var text = String(format: "%." + String(precision) + "f", abs(scaled))
             for digit in places.prefix(precision).reversed() {
                 guard digit == "#", text.last == "0" else { break }
                 text.removeLast()
             }
             if text.last == "." { text.removeLast() }
-            return text + suffix
+            if pattern.contains(",") {
+                var index = text.firstIndex(of: ".") ?? text.endIndex
+                while text.distance(from: text.startIndex, to: index) > 3 {
+                    index = text.index(index, offsetBy: -3)
+                    text.insert(",", at: index)
+                }
+            }
+            if let currency = pattern.first(where: { "$€£¥".contains($0) }) { text = String(currency) + text }
+            text += suffix
+            if negative && pattern.contains("(") && pattern.contains(")") { return "(" + text + ")" }
+            return scaled < 0 ? "-" + text : text
         }
         return String(format: percentage ? "%.0f" : "%.12g", scaled) + suffix
     }

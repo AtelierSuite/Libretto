@@ -392,6 +392,9 @@ struct WebRenderer {
                 }
                 if chart.percentAxis { described["percentAxis"] = true }
                 if chart.secondaryPercentAxis { described["secondaryPercentAxis"] = true }
+                if !chart.xTickLabels.isEmpty { described["xTickLabels"] = chart.xTickLabels }
+                if !chart.yTickLabels.isEmpty { described["yTickLabels"] = chart.yTickLabels }
+                if !chart.secondaryTickLabels.isEmpty { described["secondaryTickLabels"] = chart.secondaryTickLabels }
                 if !chart.secondaryTicks.isEmpty { described["secondaryTicks"] = chart.secondaryTicks }
                 if !chart.yTicks.isEmpty {
                     described["xTicks"] = chart.xTicks

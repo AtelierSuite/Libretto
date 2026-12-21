@@ -793,9 +793,12 @@ test("resolves point, series and chart data labels", () => {
     ["ValueLabels.docx", ["R1=10.00", "R1=-5.00", "R1=20.00", "R1=15.00", "R1=8.00"]],
   ]) {
     call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
-    const { labels } = render().blocks[1].r[0].chart;
+    const { labels, yTickLabels } = render().blocks[1].r[0].chart;
     assert.deepEqual(labels.map(item => item[0]), expected);
-    if (name === "ValueLabels.docx") assert.deepEqual(labels.map(item => item[4]), [-1, 1, -1, -1, -1]);
+    if (name === "ValueLabels.docx") {
+      assert.deepEqual(labels.map(item => item[4]), [-1, 1, -1, -1, -1]);
+      assert.deepEqual(yTickLabels, ["($5.00)", "$1.25", "$7.50", "$13.75", "$20.00"]);
+    }
   }
 });
 

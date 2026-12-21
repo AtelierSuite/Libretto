@@ -115,7 +115,10 @@ foreach (var (file, expected) in new[] {
 {
     Open(file);
     Reopen(file);
-    var dataLabels = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("labels");
+    var renderedChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
+    if (file == "ValueLabels.docx" && renderedChart.GetProperty("yTickLabels")[0].GetString() != "($5.00)")
+        throw new InvalidDataException("Negative currency tick lost its format");
+    var dataLabels = renderedChart.GetProperty("labels");
     if (!dataLabels.EnumerateArray().Select(item => item[0].GetString()).SequenceEqual(expected))
         throw new InvalidDataException($"Chart labels changed on reopen for {file}");
 }

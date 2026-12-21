@@ -1400,6 +1400,9 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
         case bottom = "b", top = "t", left = "l", right = "r"
     }
 
+    public var xTickLabels: [String] = []
+    public var yTickLabels: [String] = []
+    public var secondaryTickLabels: [String] = []
     public var xTicks: [Double] = []
     public var yTicks: [Double] = []
     public struct Candle: Equatable, Hashable, Sendable {

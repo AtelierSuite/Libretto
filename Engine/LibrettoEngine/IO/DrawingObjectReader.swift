@@ -687,6 +687,7 @@ public enum DrawingObjectReader: Sendable {
         } else if combinable.contains(chart.kind) || chart.kind == .bar {
             if hasLabels || !stockGroups.isEmpty || stacks.contains(where: { $0 != nil }) || sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||
                 secondary != nil || primary?.firstChild(named: "scaling") != nil ||
+                primary?.firstChild(named: "numFmt")?.attribute("formatCode")?.contains(where: { $0 == "0" || $0 == "#" }) == true ||
                 chart.series.contains(where: { $0.values.contains(where: { $0 < 0 }) }) {
                 scaleCategories(&chart, sources: sources, stacks: stacks, primary: primary, secondary: secondary)
             }
@@ -792,7 +793,13 @@ public enum DrawingObjectReader: Sendable {
                 let category = MarkerAxis(categories: count, offset: offset)
                 chart.series[i].segments = segments(sources[i], points: markers, x: category, y: axis, categories: true)
             }
-            if side { chart.secondaryTicks = axis.ticks } else { chart.yTicks = axis.ticks }
+            if side {
+                chart.secondaryTicks = axis.ticks
+                chart.secondaryTickLabels = tickLabels(axis.ticks, axis: secondary)
+            } else {
+                chart.yTicks = axis.ticks
+                chart.yTickLabels = tickLabels(axis.ticks, axis: primary)
+            }
             for i in indices {
                 chart.series[i].spans = chart.series[i].spans.map { pair in
                     pair.map { axis.position(min(axis.high, max(axis.low, $0))) ?? 0 }
@@ -957,6 +964,8 @@ public enum DrawingObjectReader: Sendable {
         let yAxis = MarkerAxis(axis(1), values: markers.map(\.y))
         chart.xTicks = xAxis.ticks
         chart.yTicks = yAxis.ticks
+        chart.xTickLabels = tickLabels(xAxis.ticks, axis: axis(0))
+        chart.yTickLabels = tickLabels(yAxis.ticks, axis: axis(1))
         let width = group.firstChild(named: "sizeRepresents")?.attribute("val") == "w"
         let scale = min(300, max(0, Double(group.firstChild(named: "bubbleScale")?.attribute("val") ?? "") ?? 100)) / 100
         let sources = group.children(named: "ser")

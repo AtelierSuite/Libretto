@@ -149,6 +149,15 @@ struct ChartDrawingTests {
         #expect(document.unsupportedFeatures.drawnDifferentlyFeatures.isEmpty)
     }
 
+    @Test func formattedAxis() throws {
+        let document = try chartDocument("""
+            <c:barChart><c:barDir val="col"/>\(series("Amounts", [-1000, 1000]))<c:axId val="1"/></c:barChart>
+            <c:valAx><c:axId val="1"/><c:numFmt formatCode="$#,##0.00;($#,##0.00)"/></c:valAx>
+            """)
+        let spec = try #require(chart(document)?.1)
+        #expect(spec.yTickLabels == ["($1,000.00)", "($500.00)", "$0.00", "$500.00", "$1,000.00"])
+    }
+
     @Test func stackedLabels() throws {
         let document = try chartDocument("""
             <c:barChart><c:barDir val="bar"/><c:grouping val="percentStacked"/>
