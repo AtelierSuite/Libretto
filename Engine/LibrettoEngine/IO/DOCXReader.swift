@@ -687,6 +687,7 @@ private final class ReadContext {
     private func image(from drawing: XMLElement) -> InlineImage? {
         guard let container = drawing.children.first(where: { $0.name == "inline" || $0.name == "anchor" }),
               firstDescendant(named: "txbx", in: container) == nil,
+              firstDescendant(named: "wgp", in: container) == nil,
               let blip = firstDescendant(named: "blip", in: container) else { return nil }
         let vector = firstDescendant(named: "svgBlip", in: blip)?.attribute("embed").flatMap { id -> String? in
             guard let data = drawings.part(data: id), data.count <= 16 * 1024 * 1024,

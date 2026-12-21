@@ -176,6 +176,21 @@ public enum ObjectRenderer: Sendable {
         context.saveGState()
         defer { context.restoreGState() }
         context.concatenate(turn(shape, in: rect))
+        if case .picture(_, let bytes) = shape.media, let image = PlatformImage(data: bytes) {
+            context.concatenate(mirror(shape, in: rect))
+            #if canImport(UIKit)
+            image.draw(in: rect)
+            #else
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            #endif
+            return
+        }
+        if case .chart(let chart) = shape.media {
+            context.concatenate(mirror(shape, in: rect))
+            context.translateBy(x: rect.minX, y: rect.minY)
+            ChartDrawing(chart: chart, bounds: CGRect(origin: .zero, size: rect.size)).draw()
+            return
+        }
         drawUnturned(shape, in: rect, context: context, scheme: scheme)
     }
 

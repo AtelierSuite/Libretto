@@ -611,7 +611,13 @@ public sealed partial class PageView : Grid
         foreach (var paragraph in paragraphs)
             if (paragraph.Bullet is Picture bullet) PictureFor(bullet);
         foreach (var run in paragraphs.SelectMany(paragraph => paragraph.Runs))
-            if (run.Picture is Picture picture) PictureFor(picture);
+            if (run.Picture is Picture picture)
+            {
+                PictureFor(picture);
+                if (picture.Shapes != null)
+                    foreach (var shape in picture.Shapes)
+                        if (shape.Media is Picture member) PictureFor(member);
+            }
         await Task.WhenAll(loading.Values.ToArray());
         loading.Clear();
     }

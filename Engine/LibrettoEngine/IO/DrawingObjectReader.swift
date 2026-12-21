@@ -94,7 +94,7 @@ public enum DrawingObjectReader: Sendable {
         case shapeURI?:
             return data.firstChild(named: "wsp").map { .shape(shape($0, text: text)) }
         case groupURI?:
-            return data.firstChild(named: "wgp").flatMap { group($0, text: text) }.map { .group($0) }
+            return data.firstChild(named: "wgp").flatMap { group($0, package: package, text: text) }.map { .group($0) }
         case chartURI?:
             guard let id = data.firstChild(named: "chart")?.attribute("id"), let chart = package.part(id) else { return nil }
             return self.chart(chart).map { .chart($0) }
@@ -202,7 +202,7 @@ public enum DrawingObjectReader: Sendable {
 
     /// A `wpg:wgp`'s shapes, those of the groups within it too, each framed in points
     /// from the group's corner by its children's offset and extent (`chOff`, `chExt`).
-    public static func group(_ wgp: XMLElement, text: TextReader? = nil) -> ShapeGroup? {
+    public static func group(_ wgp: XMLElement, package: Package? = nil, text: TextReader? = nil) -> ShapeGroup? {
         guard let transform = wgp.firstChild(named: "grpSpPr")?.firstChild(named: "xfrm") else { return nil }
         let (_, _, width, height) = frame(transform)
         guard width > 0, height > 0 else { return nil }
@@ -216,9 +216,20 @@ public enum DrawingObjectReader: Sendable {
             let start = shapes.count
             for child in group.children {
                 switch child.name {
-                case "wsp":
+                case "wsp", "pic", "graphicFrame":
                     var shape = shape(child, text: text)
-                    guard let transform = child.firstChild(named: "spPr")?.firstChild(named: "xfrm") else { continue }
+                    if child.name == "pic" {
+                        guard let id = child.firstDescendant(atPath: "blipFill/blip")?.attribute("embed"),
+                              let bytes = package?.part(data: id) else { continue }
+                        shape.media = .picture(id, bytes)
+                        shape.text = child.firstDescendant(atPath: "nvPicPr/cNvPr")?.attribute("descr") ?? ""
+                    } else if child.name == "graphicFrame" {
+                        guard let id = descendant("chart", in: child)?.attribute("id"),
+                              let part = package?.part(id), let spec = chart(part) else { continue }
+                        shape.media = .chart(spec)
+                        shape.text = spec.title ?? ""
+                    }
+                    guard let transform = child.firstDescendant(atPath: "spPr/xfrm") ?? child.firstChild(named: "xfrm") else { continue }
                     let (x, y, width, height) = frame(transform)
                     let placed = mapping.frame(x: x, y: y, width: width, height: height)
                     shape.frame = ShapeFrame(

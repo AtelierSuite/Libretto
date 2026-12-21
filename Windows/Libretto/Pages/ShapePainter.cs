@@ -106,7 +106,7 @@ static class ShapePainter
     }
 
     /// Draws a picture's shapes in a frame given in the session's own units.
-    public static void Draw(CanvasDrawingSession session, Picture picture, Rect frame, bool dark)
+    public static void Draw(CanvasDrawingSession session, Picture picture, Rect frame, bool dark, Action<CanvasDrawingSession, Picture, Rect> drawPicture)
     {
         if (picture.Shapes == null || picture.Width <= 0) return;
         var before = session.Transform;
@@ -129,7 +129,18 @@ static class ShapePainter
                 }
                 return;
             }
-            foreach (var (shape, rect) in Frames(picture, bounds)) DrawShape(session, shape, rect, dark, 1);
+            foreach (var (shape, rect) in Frames(picture, bounds))
+            {
+                if (shape.Media is not Picture member)
+                {
+                    DrawShape(session, shape, rect, dark, 1);
+                    continue;
+                }
+                var saved = session.Transform;
+                session.Transform = Mirror(shape, rect) * Turn(shape, rect) * saved;
+                drawPicture(session, member, rect);
+                session.Transform = saved;
+            }
         }
         finally
         {

@@ -316,6 +316,7 @@ public sealed class ShapeParagraph
 /// A shape, text box or line as the document describes it.
 public sealed class Shape
 {
+    public Picture? Media;
     public string Geometry = "rect", Text = "";
     public Color? Fill, Line, TextColor;
     public double FillAlpha = 1, LineAlpha = 1, LineWidth = 1, Rotation;
@@ -372,6 +373,7 @@ public sealed class Shape
     {
         var shape = new Shape
         {
+            Media = e.TryGetProperty("media", out var media) ? Picture.Parse(media) : null,
             Geometry = e.TryGetProperty("g", out var geometry) ? geometry.GetString() ?? "rect" : "rect",
             Text = e.TryGetProperty("text", out var text) ? text.GetString() ?? "" : "",
             FillAlpha = Number(e, "fa", 1), LineAlpha = Number(e, "la", 1), LineWidth = Number(e, "lw", 1), Rotation = Number(e, "rot"),

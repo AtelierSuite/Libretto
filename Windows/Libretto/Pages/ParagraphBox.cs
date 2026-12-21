@@ -1200,7 +1200,7 @@ sealed class TextPainter : ICanvasTextRenderer
     {
         if (picture.Shapes != null)
         {
-            ShapePainter.Draw(session, picture, rect, Dark);
+            ShapePainter.Draw(session, picture, rect, Dark, DrawPicture);
             return;
         }
         if (picture.Chart != null)

@@ -963,6 +963,11 @@ public struct ShapeGroup: Equatable, Hashable, Sendable {
 
 /// A DrawingML shape: its outline's form, fill and line, and its text.
 public struct ShapeSpec: Equatable, Hashable, Sendable {
+    public indirect enum Media: Equatable, Hashable, Sendable {
+        case picture(String, Data)
+        case chart(ChartSpec)
+    }
+    public var media: Media?
     /// `a:prstGeom`'s `prst`: `rect`, `roundRect`, `ellipse`, `triangle`, `rightArrow` and the rest.
     public var geometry = "rect"
     /// The preset outlines drawn as Word draws them; any other is drawn as a rectangle.

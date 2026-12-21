@@ -658,6 +658,20 @@ test("keeps Word drawing effects, group frames and linked text areas through edi
   }
 });
 
+test("keeps pictures and charts inside a group across edits", () => {
+  const name = "MixedGroup.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks } = render();
+  blocks[0].r[0].t = "Edited";
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const [picture, graph] = render().blocks[1].r[0].group.shapes;
+  assert.equal(picture.media.id, "dot");
+  assert.deepEqual(picture.frame, [0, 0, 100, 100]);
+  assert.deepEqual(graph.frame, [100, 0, 200, 200]);
+  assert.deepEqual(graph.media.chart.xTicks, [8, 6, 4, 2, 0]);
+});
+
 test("keeps chart descriptions and decorative flags through a save", () => {
   const name = "ChartDescriptions.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

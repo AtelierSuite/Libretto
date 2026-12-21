@@ -361,7 +361,19 @@ struct WebRenderer {
                 output["text"] = shapes.map(\.text).filter { !$0.isEmpty }.joined(separator: " · ")
             case .group(let group):
                 output["obj"] = "diagram"
-                output["group"] = ["w": group.width, "h": group.height, "shapes": group.shapes.map(Self.describe)] as [String: Any]
+                let members = group.shapes.map { shape in
+                    var member = Self.describe(shape)
+                    if let frame = shape.frame, let media = shape.media {
+                        var item = InlineImage(relationshipID: "", width: frame.width, height: frame.height)
+                        switch media {
+                        case .picture(let id, _): item.relationshipID = id
+                        case .chart(let chart): item.object = .chart(chart)
+                        }
+                        member["media"] = picture(item)
+                    }
+                    return member
+                }
+                output["group"] = ["w": group.width, "h": group.height, "shapes": members] as [String: Any]
                 output["text"] = group.shapes.map(\.text).filter { !$0.isEmpty }.joined(separator: " · ")
             }
         } else {
