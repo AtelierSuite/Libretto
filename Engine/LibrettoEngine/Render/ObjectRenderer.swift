@@ -995,6 +995,20 @@ private struct ChartDrawing {
                 PlatformBezierPath(ovalIn: CGRect(x: point.x - 2.5, y: point.y - 2.5, width: 5, height: 5)).fill()
             }
         }
+        let annotations = PlatformBezierPath()
+        func location(_ category: Double, _ value: Double) -> CGPoint {
+            horizontal ? CGPoint(x: plot.minX + plot.width * value, y: plot.minY + plot.height * category)
+                : CGPoint(x: plot.minX + plot.width * category, y: plot.maxY - plot.height * value)
+        }
+        for series in chart.series {
+            for segment in series.segments where segment.count == 4 {
+                annotations.move(to: location(segment[0], segment[1]))
+                annotations.addLine(to: location(segment[2], segment[3]))
+            }
+        }
+        PlatformColor(white: 0.2, alpha: 1).setStroke()
+        annotations.lineWidth = 1
+        annotations.stroke()
         PlatformColor.gray.setStroke()
         let axis = PlatformBezierPath()
         axis.move(to: CGPoint(x: plot.minX, y: plot.minY))

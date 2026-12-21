@@ -67,6 +67,44 @@ struct ChartDrawingTests {
         return nil
     }
 
+    @Test func categoryAnnotations() throws {
+        let extra = """
+            <c:errBars><c:errDir val="x"/><c:errValType val="stdDev"/><c:val val="1"/></c:errBars>
+            <c:trendline><c:trendlineType val="movingAvg"/><c:period val="2"/></c:trendline>
+            """
+        let document = try chartDocument("""
+            <c:barChart><c:barDir val="bar"/>\(series("Sample", [1, 2, 3], extra: extra))</c:barChart>
+            """)
+        let (image, spec) = try #require(chart(document))
+        let lines = try #require(spec.series.first?.segments)
+        try #require(lines.count == 4)
+        for (index, expected) in [(1, [0.5, 0.25, 0.5, 0.75]), (3, [0.5, 0.375, 2.5 / 3, 0.625])] {
+            #expect(lines[index].count == 4)
+            #expect(zip(lines[index], expected).allSatisfy { abs($0 - $1) < 1e-10 })
+        }
+        #expect(ImageStore().image(for: image, in: document.package) != nil)
+    }
+
+    @Test func trendFits() throws {
+        func samples(_ type: String, _ values: [Double], extra: String = "") throws -> [ChartTrend.Point] {
+            let xml = "<trendline><trendlineType val=\"\(type)\"/>\(extra)</trendline>"
+            let trend = try XMLLite.parse(Data(xml.utf8))
+            let points = values.enumerated().map { ChartSpec.Marker(index: $0, x: Double($0 + 1), y: $1, size: 1) }
+            return ChartTrend.samples(trend, points: points, domain: 0...5, curved: false)
+        }
+        for (type, values) in [("exp", [2, 4, 8]), ("power", [1, 4, 9]), ("poly", [1, 4, 9]),
+                               ("log", [0, log(2.0), log(3.0)])] {
+            let points = try samples(type, values)
+            let middle = try #require(points.first(where: { $0.x == 2 }))
+            #expect(abs(middle.y - values[1]) < 1e-8)
+        }
+        let forecast = try samples("linear", [3, 5, 7], extra: "<intercept val=\"1\"/><forward val=\"2\"/>")
+        let projected = try #require(forecast.last)
+        #expect(abs(projected.y - 11) < 1e-10)
+        #expect(try samples("poly", [1, 2], extra: "<order val=\"6\"/>").isEmpty)
+        #expect(try samples("exp", [-1, 0, 1]).isEmpty)
+    }
+
     @Test func signedSecondaryAxes() throws {
         let document = try chartDocument("""
             <c:barChart><c:barDir val="col"/><c:grouping val="stacked"/>

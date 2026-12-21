@@ -318,6 +318,19 @@ static class ChartPainter
                 }
                 foreach (var point in points) session.FillCircle(point, 2.5f, color);
             }
+            var annotation = Color.FromArgb(255, 51, 51, 51);
+            foreach (var series in chart.AllSeries)
+            {
+                foreach (var s in series.Segments)
+                {
+                    if (horizontal)
+                        Line(plot.X + plot.Width * s[1], plot.Y + plot.Height * s[0],
+                            plot.X + plot.Width * s[3], plot.Y + plot.Height * s[2], annotation, 1);
+                    else
+                        Line(plot.X + plot.Width * s[0], plot.Bottom - plot.Height * s[1],
+                            plot.X + plot.Width * s[2], plot.Bottom - plot.Height * s[3], annotation, 1);
+                }
+            }
             Line(plot.X, plot.Y, plot.X, plot.Bottom, Axis, 0.75f);
             Line(plot.X, plot.Bottom, plot.Right, plot.Bottom, Axis, 0.75f);
         }

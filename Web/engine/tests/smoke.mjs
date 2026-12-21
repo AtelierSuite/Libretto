@@ -706,6 +706,17 @@ test("keeps chart descriptions and decorative flags through a save", () => {
   assert.equal(decorative.r[0].alt, undefined);
 });
 
+test("draws custom error bars and a quadratic trend on columns after saving", () => {
+  const name = "ChartTrends.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const chart = render().blocks[1].r[0].chart;
+  assert.deepEqual(chart.yTicks, [0, 2.5, 5, 7.5, 10]);
+  const lines = chart.series[0].segments;
+  assert.ok([0.5, 0.2, 0.5, 0.5].every((v, i) => Math.abs(lines[1][i] - v) < 1e-10));
+  assert.ok(lines.slice(3).some(([x, y]) => Math.abs(x - 0.5) < 1e-8 && Math.abs(y - 0.4) < 1e-8));
+});
+
 test("keeps negative stacks independent of a secondary value axis", () => {
   const name = "SecondaryAxis.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

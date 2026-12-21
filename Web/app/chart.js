@@ -67,7 +67,7 @@ export function chartImage({ chart, w, h, alt, decorative }) {
   const size = Math.min(right - left, bottom - top);
   if (size <= 0) return null;
   const cx = (left + right) / 2, cy = (top + bottom) / 2;
-  const count = series.reduce((n, s) => Math.max(n, s.v.length), 0);
+  const count = series.reduce((n, s) => Math.max(n, s.v.length), cats.length);
   const grid = "#dadada";
   if (round) {
     const total = series[0].v.reduce((sum, v) => sum + Math.max(0, v), 0);
@@ -160,12 +160,12 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     });
     for (const [index, s] of bars.entries()) {
       const seriesColor = color(series.indexOf(s));
-      const width = band * 0.72 / (stacked ? 1 : bars.length);
+      const width = band * 0.7 / (stacked ? 1 : bars.length);
       s.v.forEach((v, j) => {
         const totals = v < 0 ? negative : positive;
         const start = stacked ? totals[j] : 0;
         totals[j] += v;
-        const a = pos(j) - band * 0.36 + (stacked ? 0 : width * index);
+        const a = pos(j) - band * 0.35 + (stacked ? 0 : width * index);
         const b = s.spans ? at(s.spans[j][0]) : value(start);
         const length = (s.spans ? at(s.spans[j][1]) : value(start + v)) - b;
         ctx.fillStyle = s.pc?.[j] ? "#" + s.pc[j] : seriesColor;
@@ -184,6 +184,12 @@ export function chartImage({ chart, w, h, alt, decorative }) {
         for (const p of points) dot(...p, 2, color(i));
       }
     });
+    const point = (category, value) => horizontal
+      ? [at(value), top + category * (bottom - top)]
+      : [left + category * (right - left), at(value)];
+    for (const s of series) {
+      for (const [a, b, c, d] of s.segments ?? []) path([point(a, b), point(c, d)], "#333", 1);
+    }
   }
   const image = document.createElement("img");
   image.src = canvas.toDataURL();

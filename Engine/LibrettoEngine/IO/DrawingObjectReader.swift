@@ -579,6 +579,7 @@ public enum DrawingObjectReader: Sendable {
             }
         }
         let primary = valueAxis(element) ?? axes.first
+        var sources: [XMLElement] = []
         var secondary: XMLElement?
         for (index, (group, groupKind)) in groups.enumerated() {
             if index > 0 && (!combinable.contains(chart.kind) || !combinable.contains(groupKind)) {
@@ -627,6 +628,7 @@ public enum DrawingObjectReader: Sendable {
                     read.pointColorsHex[index] = fill
                 }
                 read.secondary = separate
+                sources.append(series)
                 chart.series.append(read)
                 if chart.categories.isEmpty {
                     chart.categories = points(in: series.firstChild(named: "cat") ?? series.firstChild(named: "xVal"))
@@ -636,15 +638,19 @@ public enum DrawingObjectReader: Sendable {
         if kind == .scatter || kind == .bubble {
             normalizeMarkers(&chart, group: element, plot: plot)
         } else if combinable.contains(chart.kind) || chart.kind == .bar {
-            if secondary != nil || primary?.firstChild(named: "scaling") != nil ||
+            if sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||
+                secondary != nil || primary?.firstChild(named: "scaling") != nil ||
                 chart.series.contains(where: { $0.values.contains(where: { $0 < 0 }) }) {
-                scaleCategories(&chart, primary: primary, secondary: secondary)
+                scaleCategories(&chart, sources: sources, primary: primary, secondary: secondary)
             }
         }
         return chart.series.isEmpty ? nil : chart
     }
 
-    private static func scaleCategories(_ chart: inout ChartSpec, primary: XMLElement?, secondary: XMLElement?) {
+    private static func scaleCategories(_ chart: inout ChartSpec, sources: [XMLElement], primary: XMLElement?, secondary: XMLElement?) {
+        let count = max(chart.categories.count, chart.series.map(\.values.count).max() ?? 0)
+        guard count > 0 else { return }
+        let bars = chart.series.indices.filter { [.column, .bar].contains(chart.series[$0].kind ?? chart.kind) }
         for side in [false, true] {
             let indices = chart.series.indices.filter { chart.series[$0].secondary == side }
             guard !indices.isEmpty else { continue }
@@ -665,7 +671,30 @@ public enum DrawingObjectReader: Sendable {
                     return [base, end]
                 }
             }
+            var annotations: [Int: [ChartSpec.Marker]] = [:]
+            for i in indices {
+                let source = sources[i]
+                guard source.firstChild(named: "trendline") != nil || source.firstChild(named: "errBars") != nil else { continue }
+                let raw = points(in: source.firstChild(named: "val") ?? source.firstChild(named: "yVal"))
+                let markers: [ChartSpec.Marker] = raw.indices.compactMap { j in
+                    guard let value = Double(raw[j]), value.isFinite else { return nil }
+                    return .init(index: j, x: Double(j + 1), y: chart.series[i].spans[j][1], size: 1)
+                }
+                annotations[i] = markers
+                for bar in errorBars(source, points: markers, categories: true) {
+                    limits.append(bar.low)
+                    limits.append(bar.high)
+                }
+            }
             let axis = MarkerAxis(side ? secondary : primary, values: limits)
+            for (i, markers) in annotations {
+                var offset = 0.0
+                if !chart.isStacked, let order = bars.firstIndex(of: i) {
+                    offset = 0.7 * ((Double(order) + 0.5) / Double(bars.count) - 0.5)
+                }
+                let category = MarkerAxis(categories: count, offset: offset)
+                chart.series[i].segments = segments(sources[i], points: markers, x: category, y: axis, categories: true)
+            }
             if side { chart.secondaryTicks = axis.ticks } else { chart.yTicks = axis.ticks }
             for i in indices {
                 chart.series[i].spans = chart.series[i].spans.map { pair in
@@ -678,6 +707,13 @@ public enum DrawingObjectReader: Sendable {
     private struct MarkerAxis {
         let low, high: Double
         let logarithmic, reversed: Bool
+
+        init(categories: Int, offset: Double) {
+            low = 0.5 - offset
+            high = Double(categories) + low
+            logarithmic = false
+            reversed = false
+        }
 
         init(_ axis: XMLElement?, values: [Double]) {
             let scaling = axis?.firstChild(named: "scaling")
@@ -727,50 +763,83 @@ public enum DrawingObjectReader: Sendable {
         }
     }
 
-    private static func segments(_ source: XMLElement, points: [ChartSpec.Marker], x: MarkerAxis, y: MarkerAxis) -> [[Double]] {
+    private struct ErrorBar {
+        let horizontal: Bool
+        let low, high, position: Double
+    }
+
+    private static func errorBars(_ source: XMLElement, points: [ChartSpec.Marker], categories: Bool) -> [ErrorBar] {
+        var result: [ErrorBar] = []
+        for error in source.children(named: "errBars").prefix(2) {
+            let horizontal = !categories && error.firstChild(named: "errDir")?.attribute("val") == "x"
+            let direction = error.firstChild(named: "errBarType")?.attribute("val")
+            let kind = error.firstChild(named: "errValType")?.attribute("val")
+            let value = error.firstChild(named: "val")?.attribute("val").flatMap(Double.init) ?? 1
+            guard value.isFinite, value >= 0 else { continue }
+            let plus = self.points(in: error.firstChild(named: "plus"))
+            let minus = self.points(in: error.firstChild(named: "minus"))
+            var amount = value
+            if kind == "stdDev" || kind == "stdErr" {
+                guard points.count > 1 else { continue }
+                let count = Double(points.count)
+                let mean = points.reduce(0) { $0 + (horizontal ? $1.x : $1.y) / count }
+                var variance = 0.0
+                for point in points {
+                    let residual = (horizontal ? point.x : point.y) - mean
+                    variance += residual * residual / (count - 1)
+                }
+                amount = kind == "stdErr" ? sqrt(variance / count) : sqrt(variance) * value
+            } else if !["fixedVal", "percentage", "cust"].contains(kind ?? "") { continue }
+            for point in points {
+                let center = horizontal ? point.x : point.y
+                func delta(_ custom: [String]) -> Double {
+                    if kind == "cust" {
+                        guard custom.indices.contains(point.index), let n = Double(custom[point.index]), n.isFinite else { return 0 }
+                        return abs(n)
+                    }
+                    return kind == "percentage" ? abs(center) * amount / 100 : amount
+                }
+                let low = center - (direction == "plus" ? 0 : delta(minus))
+                let high = center + (direction == "minus" ? 0 : delta(plus))
+                guard low.isFinite, high.isFinite, low < high else { continue }
+                result.append(.init(horizontal: horizontal, low: low, high: high, position: horizontal ? point.y : point.x))
+            }
+        }
+        return result
+    }
+
+    private static func segments(_ source: XMLElement, points: [ChartSpec.Marker], x: MarkerAxis, y: MarkerAxis,
+                                 categories: Bool = false) -> [[Double]] {
         guard !points.isEmpty else { return [] }
         var result: [[Double]] = []
         func line(_ a: Double, _ b: Double, _ c: Double, _ d: Double) {
-            if let x1 = x.position(a), let y1 = y.position(b), let x2 = x.position(c), let y2 = y.position(d) {
+            guard a.isFinite, b.isFinite, c.isFinite, d.isFinite else { return }
+            var lower = 0.0, upper = 1.0
+            func clip(_ start: Double, _ end: Double, _ axis: MarkerAxis) -> Bool {
+                if start == end { return start >= axis.low && start <= axis.high }
+                let l = (axis.low - start) / (end - start)
+                let h = (axis.high - start) / (end - start)
+                lower = max(lower, min(l, h))
+                upper = min(upper, max(l, h))
+                return lower < upper
+            }
+            guard clip(a, c, x), clip(b, d, y) else { return }
+            func position(_ start: Double, _ end: Double, _ axis: MarkerAxis, _ t: Double) -> Double? {
+                let value = (1 - t) * start + t * end
+                return axis.position(max(axis.low, min(value, axis.high)))
+            }
+            if let x1 = position(a, c, x, lower), let y1 = position(b, d, y, lower),
+               let x2 = position(a, c, x, upper), let y2 = position(b, d, y, upper) {
                 result.append([x1, y1, x2, y2])
             }
         }
-        for error in source.children(named: "errBars").prefix(2) {
-            let horizontal = error.firstChild(named: "errDir")?.attribute("val") == "x"
-            let direction = error.firstChild(named: "errBarType")?.attribute("val")
-            let kind = error.firstChild(named: "errValType")?.attribute("val")
-            guard kind == "fixedVal" || kind == "percentage",
-                  let value = error.firstChild(named: "val")?.attribute("val").flatMap(Double.init), value.isFinite, value >= 0 else { continue }
-            let axis = horizontal ? x : y
-            for point in points {
-                let center = horizontal ? point.x : point.y
-                let delta = kind == "percentage" ? abs(center) * value / 100 : value
-                let lo = max(axis.low, center - (direction == "plus" ? 0 : delta))
-                let hi = min(axis.high, center + (direction == "minus" ? 0 : delta))
-                guard lo < hi else { continue }
-                if horizontal { line(lo, point.y, hi, point.y) } else { line(point.x, lo, point.x, hi) }
-            }
+        for bar in errorBars(source, points: points, categories: categories) {
+            if bar.horizontal { line(bar.low, bar.position, bar.high, bar.position) }
+            else { line(bar.position, bar.low, bar.position, bar.high) }
         }
-        guard !x.logarithmic, !y.logarithmic, points.count >= 2,
-              let trend = source.children(named: "trendline").first(where: { $0.firstChild(named: "trendlineType")?.attribute("val") == "linear" })
-        else { return result }
-        let count = Double(points.count)
-        let intercept = trend.firstChild(named: "intercept")?.attribute("val").flatMap(Double.init)
-        let mx = intercept == nil ? points.reduce(0) { $0 + $1.x / count } : 0
-        let my = intercept ?? points.reduce(0) { $0 + $1.y / count }
-        let variance = points.reduce(0.0) { $0 + ($1.x - mx) * ($1.x - mx) }
-        guard variance > 0 else { return result }
-        let slope = points.reduce(0.0) { $0 + ($1.x - mx) * ($1.y - my) } / variance
-        var start = max(x.low, points.map(\.x).min()!)
-        var end = min(x.high, points.map(\.x).max()!)
-        if slope != 0 {
-            let a = mx + (y.low - my) / slope, b = mx + (y.high - my) / slope
-            start = max(start, min(a, b))
-            end = min(end, max(a, b))
-        }
-        if start < end {
-            func clipped(_ value: Double) -> Double { min(y.high, max(y.low, my + slope * (value - mx))) }
-            if slope.isFinite && my.isFinite { line(start, clipped(start), end, clipped(end)) }
+        for trend in source.children(named: "trendline").prefix(8) {
+            let samples = ChartTrend.samples(trend, points: points, domain: x.low...x.high, curved: x.logarithmic || y.logarithmic)
+            for (a, b) in zip(samples, samples.dropFirst()) { line(a.x, a.y, b.x, b.y) }
         }
         return result
     }

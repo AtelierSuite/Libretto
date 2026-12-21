@@ -47,6 +47,14 @@ if (Call(new { cmd = "media", id = logo }).Payload is not { Length: > 0 } ||
     throw new InvalidDataException("Grouped picture or chart changed on reopen");
 Console.WriteLine("Grouped media retained its bytes, frame and chart scale");
 
+Open("ChartTrends.docx");
+Reopen("ChartTrends.docx");
+var trendChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
+var lines = trendChart.GetProperty("series")[0].GetProperty("segments");
+if (lines[1][1].GetDouble() != 0.2 || lines[1][3].GetDouble() != 0.5 ||
+    !lines.EnumerateArray().Skip(3).Any(line => Math.Abs(line[0].GetDouble() - 0.5) < 1e-8 && Math.Abs(line[1].GetDouble() - 0.4) < 1e-8))
+    throw new InvalidDataException("Column chart trend or custom error bars changed on reopen");
+
 Open("Matrix.docx");
 var equation = Call(new { cmd = "render" }).Result.GetProperty("blocks")[0].GetProperty("r")[0].GetProperty("math");
 var matrix = Libretto.Pages.EquationBox.Layout(equation, 16, 500, 500, (text, size, italic) => (text.Length * 8, 12, 4));
