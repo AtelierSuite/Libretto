@@ -861,6 +861,22 @@ test("uses the native chart intervals for automatic positive axes", () => {
   assert.deepEqual(automaticTicks(76), [0, 20, 40, 60, 80]);
 });
 
+test("preserves styled Word chart title paragraphs and manual placement", () => {
+  const name = "Heading.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { heading } = render().blocks[1].r[0].chart;
+  assert.deepEqual(heading.frame.map(Math.round), [24, 8, 162, 40]);
+  assert.equal(heading.inset, 45);
+  assert.equal(heading.fill, "F5F8FF");
+  assert.equal(heading.border, "89A3D8");
+  assert.deepEqual(heading.lines, [
+    ["Quarterly sales", 14, "254876", true, false, "Georgia"],
+    ["USD millions", 9, "873821", false, true, ""],
+  ]);
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(render().blocks[1].r[0].chart.heading, heading);
+});
+
 test("places Word legend overlays without renumbering hidden keys", () => {
   const name = "Legend.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

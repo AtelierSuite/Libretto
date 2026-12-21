@@ -147,8 +147,10 @@ struct DrawingTests {
         let (image, object) = try #require(object(document))
         var series = ChartSpec.Series(name: "2025", values: [4, 7.5, 2])
         series.barWidth = 0.7
-        #expect(object == .chart(ChartSpec(kind: .column, title: "Sales", categories: ["North", "South", "West"],
-                                           series: [series], legend: nil)))
+        var expected = ChartSpec(kind: .column, title: "Sales", categories: ["North", "South", "West"],
+                                 series: [series], legend: nil)
+        expected.headingLines = [.init(value: "Sales", font: .init(size: 11, color: "000000", bold: true))]
+        #expect(object == .chart(expected))
         let drawn = try #require(ImageStore().image(for: image, in: document.package))
         #expect(drawn.size == CGSize(width: 150, height: 100))
     }

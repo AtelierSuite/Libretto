@@ -473,6 +473,18 @@ struct WebRenderer {
                 if chart.categoriesOnTicks { described["categoriesOnTicks"] = true }
                 if chart.categoryLabelInterval != 1 { described["categoryLabelInterval"] = chart.categoryLabelInterval }
                 if let title = chart.title { described["title"] = title }
+                if let layout = chart.headingLayout(width: image.width, height: image.height) {
+                    var heading: [String: Any] = [
+                        "frame": [layout.x, layout.y, layout.width, layout.height], "inset": layout.inset,
+                        "lines": layout.lines.map { line -> [Any] in
+                            let font = line.font
+                            return [line.value, font.size, font.color, font.bold, font.italic, font.family]
+                        },
+                    ]
+                    if let fill = layout.fill { heading["fill"] = fill }
+                    if let border = layout.border { heading["border"] = border; heading["stroke"] = layout.borderWidth }
+                    described["heading"] = heading
+                }
                 let legendLayout = chart.legendLayout(width: image.width, height: image.height)
                 if let layout = chart.titleLayout(width: image.width, height: image.height, legendInset: legendLayout?.inset ?? 0) {
                     described["axisFrame"] = [layout.x, layout.y, layout.width, layout.height]

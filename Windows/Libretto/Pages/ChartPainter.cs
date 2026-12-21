@@ -77,13 +77,7 @@ static class ChartPainter
         {
             session.FillRectangle(bounds, White);
             var area = new Rect(bounds.X + 8, bounds.Y + 8, Math.Max(0, bounds.Width - 16), Math.Max(0, bounds.Height - 16));
-            if (chart.Title is { } title)
-            {
-                var size = Measure(title, 11, true);
-                using var format = Format(11, true);
-                session.DrawText(title, (float)(area.X + area.Width / 2 - size.Width / 2), (float)area.Y, Black, format);
-                area = new Rect(area.X, area.Y + size.Height + 6, area.Width, Math.Max(0, area.Height - size.Height - 6));
-            }
+            area = new Rect(area.X, area.Y + chart.HeadingInset, area.Width, Math.Max(0, area.Height - chart.HeadingInset));
             var round = chart.Kind is "pie" or "doughnut";
             var names = chart.Kind == "surface" ? chart.BandRanges : round ? chart.Categories : chart.AllSeries.Select(series => series.Name).ToList();
             var inset = chart.LegendInset;
@@ -115,6 +109,35 @@ static class ChartPainter
             else if (chart.Kind is "scatter" or "bubble") DrawMarkers(area);
             else DrawAxes(area);
             if (chart.LegendFrame.Length == 4) DrawLegend(names, round);
+            if (chart.HeadingFrame.Length == 4) DrawHeading();
+        }
+
+        void DrawHeading()
+        {
+            var frame = chart.HeadingFrame;
+            var box = new Rect(frame[0], frame[1], frame[2], frame[3]);
+            if (chart.HeadingFill is { } fill) session.FillRectangle(box, fill);
+            if (chart.HeadingBorder is { } border && chart.HeadingStroke > 0) session.DrawRectangle(box, border, chart.HeadingStroke);
+            var y = box.Y + (box.Height - chart.HeadingLines.Sum(line => Math.Ceiling(line.Size * 1.3))) / 2;
+            foreach (var line in chart.HeadingLines)
+            {
+                using var format = Format(line.Size, line.Bold);
+                if (line.Italic) format.FontStyle = FontStyle.Italic;
+                if (line.Family.Length > 0) format.FontFamily = line.Family;
+                using var layout = new CanvasTextLayout(session, line.Text, format, 0, 0);
+                var size = layout.LayoutBounds;
+                var height = Math.Ceiling(line.Size * 1.3);
+                var scale = Math.Min(1, Math.Max(1, box.Width - 6) / Math.Max(1, size.Width));
+                var saved = session.Transform;
+                try
+                {
+                    session.Transform = Matrix3x2.CreateScale((float)scale, 1)
+                        * Matrix3x2.CreateTranslation((float)(box.X + box.Width / 2), (float)(y + height / 2)) * saved;
+                    session.DrawText(line.Text, -(float)size.Width / 2, -(float)size.Height / 2, line.Ink, format);
+                }
+                finally { session.Transform = saved; }
+                y += height;
+            }
         }
 
         void DrawLegend(List<string> names, bool round)

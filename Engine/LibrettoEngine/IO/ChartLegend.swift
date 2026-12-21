@@ -18,7 +18,7 @@ extension ChartSpec {
 
     public func titleLayout(width: Double, height: Double, legendInset: Double) -> TitleLayout? {
         guard !axisTitles.isEmpty, width.isFinite, height.isFinite else { return nil }
-        var left = 8.0, right = width - 8, top = title == nil ? 8.0 : 28.0, bottom = height - 8
+        var left = 8.0, right = width - 8, top = 8 + (headingLayout(width: width, height: height)?.inset ?? 0), bottom = height - 8
         switch legend {
         case .left: left += legendInset
         case .right, .topRight: right -= legendInset
@@ -56,7 +56,7 @@ extension ChartSpec {
         return TitleLayout(x: left, y: top, width: right - left, height: bottom - top, labels: labels)
     }
 
-    public struct LegendText: Equatable, Hashable, Sendable {
+    public struct ChartText: Equatable, Hashable, Sendable {
         public internal(set) var size = 8.0
         public internal(set) var color = "444444"
         public internal(set) var family = ""
@@ -64,9 +64,9 @@ extension ChartSpec {
         public internal(set) var italic = false
     }
 
-    struct LegendStyle: Equatable, Hashable, Sendable {
-        var text = LegendText()
-        var overrides: [Int: LegendText] = [:]
+    struct LabelStyle: Equatable, Hashable, Sendable {
+        var text = ChartText()
+        var overrides: [Int: ChartText] = [:]
         var overlay = false
         var hidden: Set<Int> = []
         var values: [String: Double] = [:]
@@ -74,12 +74,62 @@ extension ChartSpec {
         var fill: String?
         var border: String?
         var borderWidth = 0.75
+
+        func dimension(_ key: String, _ size: String, extent: Double, origin: Double, length: Double) -> (Double, Double) {
+            let start = (edges.contains(key) ? 0 : origin) + (values[key] ?? 0) * extent
+            let position = max(0, min(extent, start))
+            let requested = values[size].map { $0 * extent - (edges.contains(size) ? position : 0) } ?? length
+            let span = min(extent, requested > 0 ? requested : length)
+            return (min(position, extent - span), span)
+        }
+    }
+
+    public struct HeadingLine: Hashable, Sendable {
+        public let value: String
+        public let font: ChartText
+    }
+
+    public struct HeadingLayout: Sendable {
+        public let x, y, width, height, inset: Double
+        public let lines: [HeadingLine]
+        public let fill, border: String?
+        public let borderWidth: Double
+    }
+
+    public func headingLayout(width: Double, height: Double) -> HeadingLayout? {
+        guard let title, !title.isEmpty, width.isFinite, height.isFinite, width > 16, height > 16 else { return nil }
+        let style = headingStyle
+        var lines = headingLines
+        if lines.isEmpty {
+            lines = title.components(separatedBy: .newlines).map { HeadingLine(value: $0, font: style.text) }
+        }
+        let naturalHeight = lines.reduce(0.0) { $0 + ceil($1.font.size * 1.3) }
+        let padding = style.fill != nil || style.border != nil ? 6.0 : 0
+        let naturalWidth = lines.map { line in
+            let units = line.value.prefix(256).reduce(0.0) { $0 + ($1.isASCII ? 0.7 : 1.1) }
+            return max(1, units * line.font.size + 12)
+        }.max() ?? width
+        let proposed = style.values["w"].map { $0 * width } ?? min(width - 16, naturalWidth)
+        let origin = (width - max(1, proposed)) / 2
+        let (x, w) = style.dimension("x", "w", extent: width, origin: origin, length: min(width - 16, naturalWidth))
+        let (y, h) = style.dimension("y", "h", extent: height, origin: 8, length: min(height - 16, naturalHeight + padding))
+        let scale = min(1, max(1, h - padding) / naturalHeight)
+        if scale < 1 {
+            lines = lines.map { line in
+                var font = line.font
+                font.size = max(1, font.size * scale)
+                return HeadingLine(value: line.value, font: font)
+            }
+        }
+        let inset = style.overlay ? 0 : min(height - 16, max(0, y + h - 3))
+        return HeadingLayout(x: x, y: y, width: w, height: h, inset: inset, lines: lines,
+                             fill: style.fill, border: style.border, borderWidth: style.borderWidth)
     }
 
     public struct LegendLayout: Sendable {
         public struct Entry: Sendable {
             public let index: Int
-            public let text: LegendText
+            public let text: ChartText
             public let x, y, width: Double
         }
         public let x, y, width, height: Double
@@ -96,7 +146,7 @@ extension ChartSpec {
         let visible = names.indices.filter { !style.hidden.contains($0) }
         guard !visible.isEmpty else { return nil }
         let horizontal = legend == .top || legend == .bottom
-        let top = title == nil ? 8.0 : 28.0
+        let top = 8 + (headingLayout(width: width, height: height)?.inset ?? 0)
         let available = height - top - 8
         let fonts = visible.map { style.overrides[$0] ?? style.text }
         let line = max(13, ceil((fonts.map(\.size).max() ?? 8) * 1.4))
@@ -117,15 +167,8 @@ extension ChartSpec {
         let defaultX = horizontal ? (width - naturalWidth) / 2 : legend == .left ? 8 : width - 8 - naturalWidth
         let defaultY = legend == .bottom ? height - 8 - naturalHeight :
             legend == .top || legend == .topRight ? top : top + (available - naturalHeight) / 2
-        func dimension(_ key: String, _ size: String, extent: Double, origin: Double, length: Double) -> (Double, Double) {
-            let start = (style.edges.contains(key) ? 0 : origin) + (style.values[key] ?? 0) * extent
-            let position = max(0, min(extent, start))
-            let requested = style.values[size].map { $0 * extent - (style.edges.contains(size) ? position : 0) } ?? length
-            let span = min(extent, requested > 0 ? requested : length)
-            return (min(position, extent - span), span)
-        }
-        let (x, w) = dimension("x", "w", extent: width, origin: defaultX, length: naturalWidth)
-        let (y, h) = dimension("y", "h", extent: height, origin: defaultY, length: naturalHeight)
+        let (x, w) = style.dimension("x", "w", extent: width, origin: defaultX, length: naturalWidth)
+        let (y, h) = style.dimension("y", "h", extent: height, origin: defaultY, length: naturalHeight)
         let contentWidth = w - padding * 2
         let contentHeight = h - padding * 2
         guard contentWidth >= 10, contentHeight >= 10 else { return nil }
@@ -161,27 +204,58 @@ extension ChartSpec {
 }
 
 extension DrawingObjectReader {
-    static func legendStyle(_ legend: XMLElement) -> ChartSpec.LegendStyle {
-        var style = ChartSpec.LegendStyle()
+    static func chartFont(_ run: XMLElement, inheriting base: ChartSpec.ChartText) -> ChartSpec.ChartText {
+        var font = base
+        if let size = run.attribute("sz").flatMap(UInt32.init), size > 0 {
+            font.size = min(72, max(4, Double(size) / 100))
+        }
+        if let bold = run.attribute("b") { font.bold = ["true", "1", "on"].contains(bold) }
+        if let italic = run.attribute("i") { font.italic = ["true", "1", "on"].contains(italic) }
+        if let ink = color(in: run.firstChild(named: "solidFill")) { font.color = ink }
+        if let family = run.firstChild(named: "latin")?.attribute("typeface"), !family.hasPrefix("+") {
+            font.family = family
+        }
+        return font
+    }
+
+    static func readHeading(_ title: XMLElement, into chart: inout ChartSpec) {
+        chart.headingStyle = labelStyle(title, base: chart.headingStyle)
+        guard let rich = title.firstDescendant(atPath: "tx/rich") else { return }
+        var base = chart.headingStyle.text
+        if let defaults = rich.firstDescendant(atPath: "lstStyle/lvl1pPr/defRPr") {
+            base = chartFont(defaults, inheriting: base)
+        }
+        for paragraph in rich.children(named: "p") {
+            let defaults = paragraph.firstDescendant(atPath: "pPr/defRPr").map { chartFont($0, inheriting: base) } ?? base
+            var font = defaults
+            var value = ""
+            for child in paragraph.children {
+                if child.name == "br" {
+                    chart.headingLines.append(.init(value: value, font: font))
+                    value = ""
+                    font = defaults
+                } else if let text = child.firstChild(named: "t") {
+                    if value.isEmpty, let run = child.firstChild(named: "rPr") { font = chartFont(run, inheriting: defaults) }
+                    value += text.text
+                }
+            }
+            chart.headingLines.append(.init(value: value, font: font))
+        }
+    }
+
+    static func labelStyle(_ legend: XMLElement, base: ChartSpec.LabelStyle = .init()) -> ChartSpec.LabelStyle {
+        var style = base
         func enabled(_ node: XMLElement?) -> Bool {
             guard let node else { return false }
             return !["0", "false", "off"].contains(node.attribute("val") ?? "1")
         }
         style.overlay = enabled(legend.firstChild(named: "overlay"))
-        func text(_ element: XMLElement, inheriting base: ChartSpec.LegendText) -> ChartSpec.LegendText {
+        func text(_ element: XMLElement, inheriting base: ChartSpec.ChartText) -> ChartSpec.ChartText {
             guard let properties = element.firstChild(named: "txPr") else { return base }
             var font = base
             for path in ["lstStyle/lvl1pPr/defRPr", "p/pPr/defRPr", "p/r/rPr"] {
                 guard let run = properties.firstDescendant(atPath: path) else { continue }
-                if let size = run.attribute("sz").flatMap(UInt32.init), size > 0 {
-                    font.size = min(72, max(4, Double(size) / 100))
-                }
-                if let bold = run.attribute("b") { font.bold = ["true", "1", "on"].contains(bold) }
-                if let italic = run.attribute("i") { font.italic = ["true", "1", "on"].contains(italic) }
-                if let ink = color(in: run.firstChild(named: "solidFill")) { font.color = ink }
-                if let family = run.firstChild(named: "latin")?.attribute("typeface"), !family.hasPrefix("+") {
-                    font.family = family
-                }
+                font = chartFont(run, inheriting: font)
             }
             return font
         }

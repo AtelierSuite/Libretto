@@ -162,11 +162,7 @@ export function chartImage(run, pictures) {
     paint(fill, grad, [x - radius, y - radius, radius * 2, radius * 2]);
   }
   let left = 8, top = 8, right = w - 8, bottom = h - 8;
-  if (chart.title) {
-    ctx.font = "bold 11px sans-serif";
-    label(chart.title, w / 2, top + 7, w - 16);
-    top += 20;
-  }
+  top += chart.heading?.inset ?? 0;
   ctx.font = "8px sans-serif";
   const names = chart.surface?.ranges ?? (round ? cats : series.map(s => s.n));
   const layout = chart.legendLayout;
@@ -460,6 +456,31 @@ export function chartImage(run, pictures) {
       ctx.textBaseline = "middle";
       ctx.fillStyle = "#" + colorHex;
       ctx.fillText(names[i], x + 10, center, Math.max(1, width - 10));
+    }
+  }
+  if (chart.heading) {
+    const { frame, lines, fill, border, stroke } = chart.heading;
+    const [x, y, width, height] = frame;
+    ctx.globalAlpha = 1;
+    if (fill) {
+      ctx.fillStyle = "#" + fill;
+      ctx.fillRect(...frame);
+    }
+    if (border && stroke > 0) {
+      ctx.strokeStyle = "#" + border;
+      ctx.lineWidth = stroke;
+      ctx.strokeRect(...frame);
+    }
+    let top = y + (height - lines.reduce((total, line) => total + Math.ceil(line[1] * 1.3), 0)) / 2;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const [text, size, ink, bold, italic, family] of lines) {
+      const face = family ? JSON.stringify(family) + ", sans-serif" : "sans-serif";
+      ctx.font = (italic ? "italic " : "") + (bold ? "bold " : "") + size + "px " + face;
+      ctx.fillStyle = "#" + ink;
+      const advance = Math.ceil(size * 1.3);
+      ctx.fillText(text, x + width / 2, top + advance / 2, Math.max(1, width - 6));
+      top += advance;
     }
   }
   const image = document.createElement("img");

@@ -615,7 +615,10 @@ public enum DrawingObjectReader: Sendable {
             let text = paragraphs.isEmpty ? descendants("v", in: tx).map(\.text).joined() : paragraphs.joined(separator: " ")
             return text.isEmpty ? nil : text
         }
-        chart.title = plot.parent?.firstChild(named: "title").flatMap(titleText)
+        if let title = plot.parent?.firstChild(named: "title") {
+            chart.title = titleText(title)
+            readHeading(title, into: &chart)
+        }
         for axis in plot.children where ["catAx", "dateAx", "valAx", "serAx"].contains(axis.name) {
             guard let title = axis.firstChild(named: "title"), let text = titleText(title),
                   let edge = axis.firstChild(named: "axPos")?.attribute("val"), ["l", "r", "t", "b"].contains(edge),
@@ -633,7 +636,7 @@ public enum DrawingObjectReader: Sendable {
         if let legend = descendant("legend", in: root) {
             let position = legend.firstChild(named: "legendPos")?.attribute("val") ?? "r"
             chart.legend = ChartSpec.LegendPosition(rawValue: position) ?? .bottom
-            chart.legendStyle = legendStyle(legend)
+            chart.legendStyle = labelStyle(legend)
         } else {
             chart.legend = nil
         }

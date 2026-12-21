@@ -727,12 +727,10 @@ private struct ChartDrawing {
         PlatformColor.white.setFill()
         PlatformGraphics.fill(bounds)
         var area = bounds.insetBy(dx: 8, dy: 8)
-        if let title = chart.title {
-            let attributes: [NSAttributedString.Key: Any] = [.font: PlatformFont.boldSystemFont(ofSize: 11), .foregroundColor: PlatformColor.black]
-            let size = (title as NSString).size(withAttributes: attributes)
-            (title as NSString).draw(at: CGPoint(x: area.midX - size.width / 2, y: area.minY), withAttributes: attributes)
-            area.origin.y += size.height + 6
-            area.size.height -= size.height + 6
+        let heading = chart.headingLayout(width: bounds.width, height: bounds.height)
+        if let heading {
+            area.origin.y += heading.inset
+            area.size.height = max(0, area.height - heading.inset)
         }
         let isRound = chart.kind == .pie || chart.kind == .doughnut
         let names = chart.surface?.ranges ?? (isRound ? chart.categories : chart.series.map(\.name))
@@ -772,6 +770,44 @@ private struct ChartDrawing {
             if chart.surface != nil { drawSurface(in: area) } else { drawAxes(in: area) }
         }
         if let legend { drawLegend(names, layout: legend, round: isRound) }
+        if let heading { drawHeading(heading) }
+    }
+
+    private func chartFont(_ text: ChartSpec.ChartText) -> PlatformFont {
+        var style = RunStyle()
+        style.fontName = text.family.isEmpty ? nil : text.family
+        style.fontSize = Int((text.size * 2).rounded())
+        style.isBold = text.bold
+        style.isItalic = text.italic
+        return Typography.font(for: style, styles: StyleSheet())
+    }
+
+    private func drawHeading(_ layout: ChartSpec.HeadingLayout) {
+        let box = PlatformBezierPath(rect: CGRect(x: layout.x, y: layout.y, width: layout.width, height: layout.height))
+        if let fill = layout.fill {
+            ObjectRenderer.color(fill).setFill()
+            box.fill()
+        }
+        if let border = layout.border, layout.borderWidth > 0 {
+            ObjectRenderer.color(border).setStroke()
+            box.lineWidth = layout.borderWidth
+            box.stroke()
+        }
+        var top = layout.y + (layout.height - layout.lines.reduce(0.0) { $0 + ceil($1.font.size * 1.3) }) / 2
+        for line in layout.lines {
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: chartFont(line.font), .foregroundColor: ObjectRenderer.color(line.font.color),
+            ]
+            let text = line.value as NSString
+            let size = text.size(withAttributes: attributes)
+            let advance = ceil(line.font.size * 1.3)
+            context.saveGState()
+            context.translateBy(x: layout.x + layout.width / 2, y: top + advance / 2)
+            context.scaleBy(x: min(1, max(1, layout.width - 6) / max(1, size.width)), y: 1)
+            text.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2), withAttributes: attributes)
+            context.restoreGState()
+            top += advance
+        }
     }
 
     private func legendColor(_ index: Int, round: Bool) -> PlatformColor {
@@ -798,12 +834,7 @@ private struct ChartDrawing {
             let rect = CGRect(x: entry.x, y: entry.y + (height - 7) / 2, width: 7, height: 7)
             let gradient = round ? chart.series.first?.gradient(at: index) : chart.kind != .surface ? chart.series[index].gradient : nil
             paint(PlatformBezierPath(rect: rect), gradient: gradient)
-            var style = RunStyle()
-            style.fontName = text.family.isEmpty ? nil : text.family
-            style.fontSize = Int((text.size * 2).rounded())
-            style.isBold = text.bold
-            style.isItalic = text.italic
-            let font = Typography.font(for: style, styles: StyleSheet())
+            let font = chartFont(text)
             let frame = CGRect(x: entry.x + 10, y: entry.y, width: max(1, entry.width - 10), height: height)
             (names[index] as NSString).draw(in: frame, withAttributes: [.font: font, .foregroundColor: ObjectRenderer.color(text.color)])
         }

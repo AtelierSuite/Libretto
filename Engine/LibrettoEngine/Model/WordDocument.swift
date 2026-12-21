@@ -1519,7 +1519,9 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
     }
 
     /// `nil` for a chart without one.
-    var legendStyle = LegendStyle()
+    var legendStyle = LabelStyle()
+    var headingStyle = LabelStyle(text: ChartText(size: 11, color: "000000", bold: true))
+    var headingLines: [HeadingLine] = []
     public var legend: LegendPosition? = .bottom
 
     public init(

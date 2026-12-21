@@ -242,6 +242,13 @@ var logChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetP
 if (logChart.GetProperty("xTickPositions")[0].GetDouble() != 0.25 || logChart.GetProperty("yTicks")[1].GetDouble() != 10)
     throw new InvalidDataException("Lost reversed and logarithmic tick positions");
 
+Open("Heading.docx");
+Reopen("Heading.docx");
+var chartHeading = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("heading");
+if (chartHeading.GetProperty("lines")[0][5].GetString() != "Georgia" || !chartHeading.GetProperty("lines")[1][4].GetBoolean() ||
+    Math.Abs(chartHeading.GetProperty("inset").GetDouble() - 45) > 0.001)
+    throw new InvalidDataException("Lost Word chart title style or position");
+
 Open("Legend.docx");
 Reopen("Legend.docx");
 var legendChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");

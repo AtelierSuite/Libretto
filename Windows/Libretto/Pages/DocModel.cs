@@ -298,6 +298,12 @@ public sealed class Chart
     public float LegendStroke;
     public sealed record LegendKey(int Index, double X, double Y, double Width, float Size, Color Ink, bool Bold, bool Italic, string Family);
     public List<LegendKey> LegendKeys = new();
+    public sealed record HeadingLine(string Text, float Size, Color Ink, bool Bold, bool Italic, string Family);
+    public List<HeadingLine> HeadingLines = new();
+    public double[] HeadingFrame = [];
+    public double HeadingInset;
+    public Color? HeadingFill, HeadingBorder;
+    public float HeadingStroke;
     public string? Title, Legend;
     public List<string> Categories = new();
     public List<Series> AllSeries = new();
@@ -338,6 +344,20 @@ public sealed class Chart
                 chart.AxisTitles.Add(new(item.GetProperty("text").GetString()!, item.GetProperty("x").GetSingle(),
                     item.GetProperty("y").GetSingle(), item.GetProperty("width").GetSingle(), item.GetProperty("size").GetSingle(),
                     item.GetProperty("rotation").GetSingle(), item.GetProperty("bold").GetBoolean(), Tone.Hex(item.GetProperty("color").GetString())));
+        if (e.TryGetProperty("heading", out var heading))
+        {
+            chart.HeadingFrame = heading.GetProperty("frame").EnumerateArray().Select(n => n.GetDouble()).ToArray();
+            chart.HeadingInset = heading.GetProperty("inset").GetDouble();
+            if (heading.TryGetProperty("fill", out var fill)) chart.HeadingFill = Tone.Hex(fill.GetString());
+            if (heading.TryGetProperty("border", out var strokeColor))
+            {
+                chart.HeadingBorder = Tone.Hex(strokeColor.GetString());
+                chart.HeadingStroke = heading.GetProperty("stroke").GetSingle();
+            }
+            foreach (var line in heading.GetProperty("lines").EnumerateArray())
+                chart.HeadingLines.Add(new(line[0].GetString() ?? "", line[1].GetSingle(), Tone.Hex(line[2].GetString()),
+                    line[3].GetBoolean(), line[4].GetBoolean(), line[5].GetString() ?? ""));
+        }
         chart.XTickPositions = Positions("xTickPositions");
         chart.YTickPositions = Positions("yTickPositions");
         chart.SecondaryTickPositions = Positions("secondaryTickPositions");
