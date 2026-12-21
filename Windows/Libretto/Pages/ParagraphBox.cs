@@ -1245,6 +1245,9 @@ sealed class TextPainter : ICanvasTextRenderer
             }
             void Paint(CanvasDrawingSession drawing)
             {
+                using var mask = picture.FrameStyle is { } styleShape && (styleShape.Outline != null || styleShape.Geometry != "rect")
+                    ? ShapePainter.FramePath(drawing, styleShape, rect) : null;
+                using var clip = mask != null ? drawing.CreateLayer(1, mask) : null;
                 if (picture.ColorMatrix is { Length: 20 } m)
                 {
                     using var adjusted = new ColorMatrixEffect
@@ -1267,7 +1270,8 @@ sealed class TextPainter : ICanvasTextRenderer
                     float width = (float)Math.Min(frame.LineWidth * ParagraphBox.PX, Math.Min(rect.Width, rect.Height) / 2);
                     using var style = new CanvasStrokeStyle();
                     if (frame.Dashes is { Length: > 0 } dashes) style.CustomDashStyle = dashes.Select(d => (float)d).ToArray();
-                    drawing.DrawRectangle(new Rect(rect.X + width / 2, rect.Y + width / 2,
+                    if (mask != null) drawing.DrawGeometry(mask, line, width * 2, style);
+                    else drawing.DrawRectangle(new Rect(rect.X + width / 2, rect.Y + width / 2,
                         rect.Width - width, rect.Height - width), line, width, style);
                 }
             }

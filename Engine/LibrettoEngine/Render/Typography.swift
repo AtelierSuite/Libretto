@@ -170,17 +170,28 @@ public final class ImageStore: @unchecked Sendable {
             context.rotate(by: angle)
             context.scaleBy(x: (picture.flipsHorizontally ? -1 : 1) * fit, y: (picture.flipsVertically ? -1 : 1) * fit)
             let frame = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
+            let mask = picture.pictureStyle.flatMap { style -> PlatformBezierPath? in
+                if let outline = style.outline { return ObjectRenderer.path(outline, in: frame) }
+                return style.geometry == "rect" ? nil : ObjectRenderer.path(style.geometry, in: frame)
+            }
+            context.saveGState()
+            mask?.addClip()
             #if canImport(UIKit)
             source.draw(in: frame)
             #else
             source.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             #endif
+            context.restoreGState()
             if let style = picture.pictureStyle, let hex = style.lineHex {
                 let width = min(style.lineWidth, min(frame.width, frame.height) / 2)
                 context.setLineWidth(width)
                 context.setStrokeColor(ObjectRenderer.color(hex).withAlphaComponent(style.lineAlpha).cgColor)
                 if let dashes = style.lineDashes { context.setLineDash(phase: 0, lengths: dashes.map { $0 * width }) }
-                context.stroke(frame.insetBy(dx: width / 2, dy: width / 2))
+                if mask != nil {
+                    ObjectRenderer.outlinePath(style, in: frame).stroke()
+                } else {
+                    context.stroke(frame.insetBy(dx: width / 2, dy: width / 2))
+                }
             }
             if picture.softEdge > 0 {
                 Self.soften(frame, radius: picture.softEdge, in: context)

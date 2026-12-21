@@ -33,7 +33,7 @@ function svg(tag, attributes) {
   return node;
 }
 
-function outline({ g, outline }, w, h) {
+export function outline({ g, outline }, w, h) {
   if (outline?.w > 0 && outline.h > 0) {
     const x = n => n * w / outline.w, y = n => n * h / outline.h;
     const d = outline.e.map(([op, a, b, c, d, e, f]) => {

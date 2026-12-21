@@ -309,7 +309,9 @@ public enum DrawingWriter: Sendable {
         if let alt = image.altText, alt != (properties.attribute("descr") ?? properties.attribute("title")) {
             properties.setAttribute("descr", alt)
         }
-        if image.clickLinkEdited { updateClick(properties, id: image.clickRelationshipID) }
+        if image.clickLinkEdited || (image.xml == nil && image.clickRelationshipID != nil) {
+            updateClick(properties, id: image.clickRelationshipID)
+        }
         updateDecorative(properties, image: image)
     }
 
@@ -386,7 +388,7 @@ public enum DrawingWriter: Sendable {
         } else if case .chart = image.object {
             made = #"<a:graphic><a:graphicData uri="\#(DrawingObjectReader.chartURI)"><c:chart xmlns:c="\#(DrawingObjectReader.chartURI)" r:id="\#(XMLLite.escape(image.relationshipID))"/></a:graphicData></a:graphic>"#
         } else {
-            made = pictureGraphic(relationshipID: image.relationshipID, id: fallbackID)
+            made = pictureGraphic(relationshipID: image.relationshipID, id: fallbackID, frame: image.pictureStyle)
         }
         var graphic = image.xml.flatMap { xml in xml.firstMatch(of: graphicPattern).map { String($0.output.0) } } ?? made
         graphic = resized(graphic, cx: cx, cy: cy, image: image)
@@ -477,7 +479,7 @@ public enum DrawingWriter: Sendable {
         guard let outline = shape.outline else {
             return "<a:prstGeom prst=\"\(XMLLite.escape(shape.geometry))\"><a:avLst/></a:prstGeom>"
         }
-        func emu(_ value: Double) -> Int { Int((value * 12_700).rounded()) }
+        func emu(_ value: Double) -> Int { Int(exactly: (value * 12_700).rounded()) ?? 0 }
         func point(_ point: ShapePoint) -> String { "<a:pt x=\"\(emu(point.x))\" y=\"\(emu(point.y))\"/>" }
         let path = outline.elements.map { element in
             switch element {
@@ -550,13 +552,13 @@ public enum DrawingWriter: Sendable {
     }
 
     /// A picture's graphic, for a picture inserted in Libretto.
-    public static func pictureGraphic(relationshipID: String, id: Int) -> String {
+    public static func pictureGraphic(relationshipID: String, id: Int, frame: ShapeSpec? = nil) -> String {
         """
         <a:graphic><a:graphicData uri="\(OOXML.pictureNamespace)"><pic:pic>\
         <pic:nvPicPr><pic:cNvPr id="\(id)" name="Picture \(id)"/><pic:cNvPicPr/></pic:nvPicPr>\
         <pic:blipFill><a:blip r:embed="\(relationshipID)"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
         <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm>\
-        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>
+        \(geometry(frame ?? ShapeSpec()))</pic:spPr></pic:pic></a:graphicData></a:graphic>
         """
     }
 

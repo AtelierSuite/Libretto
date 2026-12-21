@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import Libretto
@@ -93,6 +94,46 @@ struct PagesWriterTests {
         let digest = try #require(record.bytes(2)).map { String(format: "%02x", $0) }.joined()
         #expect(digest == (file == "Sample.pages" ? "a1423fe22f209b8b992c1db4472c89da99945bcc" : "e169c59d1bded07aa206b40379a5ea891c2eb2dd"))
         #expect(record.uint(18) == media.data.count)
+    }
+
+    @Test(arguments: ["MaskLayout.pages", "MaskSample.pages"])
+    func maskedPicture(_ file: String) throws {
+        var document = try PagesReader.document(from: Self.data(file))
+        let original = try #require(PagesWriter.pictures(document).values.first)
+        #expect(original.width == 90 && original.height == 30)
+        #expect(original.crop == ImageCrop(left: 0.125, top: 0.25, right: 0.125, bottom: 0.25))
+        #expect(original.pictureStyle?.outline?.elements.count == 5)
+        for i in document.body.indices {
+            guard case .paragraph(var paragraph) = document.body[i] else { continue }
+            for j in paragraph.inlines.indices where paragraph.inlines[j].content == .image(original) {
+                var picture = original
+                picture.width = 180
+                picture.height = 90
+                if picture.isFloating { picture.horizontalOffset = 101; picture.verticalOffset = 99 }
+                paragraph.inlines[j].content = .image(picture)
+            }
+            document.body[i] = .paragraph(paragraph)
+        }
+        #expect(!PagesWriter.hasUnsavableChanges(document))
+        let saved = try PagesReader.document(from: PagesWriter.data(for: document))
+        let word = try DOCXReader.document(from: DOCXWriter.data(from: saved))
+        for reopened in [saved, word] {
+            let picture = try #require(PagesWriter.pictures(reopened).values.first)
+            #expect(picture.width == 180 && picture.height == 90)
+            #expect(picture.crop == original.crop)
+            #expect(picture.pictureStyle?.outline?.elements.count == 5)
+            #expect(picture.clickRelationshipID != nil)
+            if original.isFloating { #expect(picture.horizontalOffset == 101 && picture.verticalOffset == 99) }
+            let bitmap = try #require(ImageStore().image(for: picture, in: reopened.package)?.cgImage)
+            var pixels = [UInt8](repeating: 0, count: 400)
+            try pixels.withUnsafeMutableBytes { buffer in
+                let context = try #require(CGContext(data: buffer.baseAddress, width: 10, height: 10, bitsPerComponent: 8,
+                                                     bytesPerRow: 40, space: CGColorSpaceCreateDeviceRGB(),
+                                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(bitmap, in: CGRect(x: 0, y: 0, width: 10, height: 10))
+            }
+            #expect(pixels[3] == 0 && pixels[399] == 0 && pixels[223] > 240)
+        }
     }
 
     @Test func sharedPictureData() throws {

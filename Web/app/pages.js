@@ -20,7 +20,7 @@
 
 import { chartImage } from "./chart.js";
 import { loadDocumentFonts } from "./fonts.js";
-import { drawObject } from "./drawing.js";
+import { drawObject, outline } from "./drawing.js";
 import { alignEquations, drawEquation, loadMathFont } from "./equation.js";
 
 const PT = 96 / 72;
@@ -591,7 +591,26 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     layer.style.transform = orientation;
     layer.append(image);
     const color = (hex, alpha = 1) => "#" + hex + Math.round(255 * alpha).toString(16).padStart(2, "0");
-    if (frame?.line) {
+    if (frame?.outline || (frame?.g && frame.g !== "rect")) {
+      const clip = document.createElementNS(this.filters.namespaceURI, "clipPath");
+      clip.id = "mask-" + crypto.randomUUID();
+      clip.setAttribute("clipPathUnits", "objectBoundingBox");
+      clip.append(outline(frame, 1, 1));
+      this.filters.append(clip);
+      layer.style.clipPath = `url(#${clip.id})`;
+      if (frame.line) {
+        const border = document.createElementNS(this.filters.namespaceURI, "svg");
+        border.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
+        border.setAttribute("viewBox", `0 0 ${run.w} ${run.h}`);
+        const path = outline(frame, run.w, run.h);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", color(frame.line, frame.la));
+        path.setAttribute("stroke-width", 2 * frame.lw);
+        if (frame.dash) path.setAttribute("stroke-dasharray", frame.dash.map(n => n * frame.lw).join(" "));
+        border.append(path);
+        layer.append(border);
+      }
+    } else if (frame?.line) {
       const border = document.createElement("span");
       border.style.cssText = "position:absolute;inset:0;pointer-events:none";
       border.style.border = `${frame.lw}pt ${frame.dash ? "dashed" : "solid"} ${color(frame.line, frame.la)}`;

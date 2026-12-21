@@ -206,8 +206,12 @@ static class ShapePainter
 
     static CanvasGeometry OutlinePath(ICanvasResourceCreator device, Shape shape, Rect rect)
     {
-        var inset = OutlineRect(shape, rect);
-        return shape.Outline != null ? OwnPath(device, shape, inset) : PresetPath(device, shape.Geometry, inset);
+        return FramePath(device, shape, OutlineRect(shape, rect));
+    }
+
+    internal static CanvasGeometry FramePath(ICanvasResourceCreator device, Shape shape, Rect rect)
+    {
+        return shape.Outline != null ? OwnPath(device, shape, rect) : PresetPath(device, shape.Geometry, rect);
     }
 
     static CanvasGeometry OwnPath(ICanvasResourceCreator device, Shape shape, Rect rect)

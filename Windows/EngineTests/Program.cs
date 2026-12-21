@@ -156,7 +156,7 @@ Fill("MappedName.docx", "Zoë & 小林", "By Zoë & 小林!");
 Fill("NestedInline.docx", "Zoë 🎼", "By Zoë 🎼!");
 Fill("LegacyDate.docx", "2024-02-29", "29/02/2024");
 
-const string picturePage = "Layout.pages";
+const string picturePage = "MaskLayout.pages";
 Open(picturePage, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + picturePage));
 JsonElement PictureField(string key) => Call(new { cmd = "info" }).Result.GetProperty("forms").EnumerateArray()
     .First(f => f.GetProperty("id").GetString()!.StartsWith("picture/") && f.GetProperty("id").GetString()!.EndsWith("/" + key));
@@ -172,6 +172,10 @@ Open(picturePage, pictureSave.Payload);
 var replacedImage = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
     .Where(b => b.TryGetProperty("r", out _)).SelectMany(b => b.GetProperty("r").EnumerateArray())
     .First(r => r.TryGetProperty("id", out var imageId) && imageId.GetString()!.StartsWith("rId"));
+if (!replacedImage.GetProperty("crop").EnumerateArray().Select(x => x.GetDouble()).SequenceEqual(new[] { .125, .25, .125, .25 }) ||
+    replacedImage.GetProperty("frameStyle").GetProperty("outline").GetProperty("e").GetArrayLength() != 5 ||
+    replacedImage.GetProperty("fx").GetDouble() != 87 || replacedImage.GetProperty("fy").GetDouble() != 123)
+    throw new InvalidDataException("Lost the mask or changed the cropped frame");
 var imageBytes = Call(new { cmd = "media", id = replacedImage.GetProperty("id").GetString() }).Payload;
 if (Convert.ToBase64String(imageBytes) != replacementPicture) throw new InvalidDataException("Lost replacement image");
 if (PictureField("alt").GetProperty("value").GetString() != "Blue 💧" ||

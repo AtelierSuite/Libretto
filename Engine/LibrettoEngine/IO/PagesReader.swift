@@ -95,7 +95,8 @@ public enum PagesReader: Sendable {
                     guard uses[id]?.count == 1, let path = archive.locations[id],
                           let picture = archive[id]?.message, let asset = picture.reference(11),
                           assets.contains(asset), references[path]?.contains(asset) == true,
-                          ![2, 5, 6, 8, 10, 12, 13, 14, 15, 16, 17].contains(where: picture.has) else { continue }
+                          !picture.has(5) || archive[picture.reference(5)]?.type == Types.mask,
+                          ![2, 6, 8, 10, 12, 13, 14, 15, 16, 17].contains(where: picture.has) else { continue }
                     body.replaceablePictures.insert(key)
                 }
             }
@@ -123,6 +124,7 @@ public enum PagesReader: Sendable {
         public static let listStyle: UInt32 = 2023
         public static let chart: UInt32 = 5021
         public static let image: UInt32 = 3005
+        public static let mask: UInt32 = 3006
         public static let group: UInt32 = 3008
         public static let shapeInfo: UInt32 = 2011
         public static let tableInfo: UInt32 = 6000
@@ -693,11 +695,10 @@ public struct PagesConverter {
         placed.isFloating = true
         placed.isHorizontalFromPage = true
         placed.verticalAnchor = .page
-        placed.horizontalOffset = geometry?.message(1)?.float(1) ?? 0
-        placed.verticalOffset = geometry?.message(1)?.float(2) ?? 0
+        placed.horizontalOffset += geometry?.message(1)?.float(1) ?? 0
+        placed.verticalOffset += geometry?.message(1)?.float(2) ?? 0
         placed.page = page
         (placed.wrap, placed.wrapSide, placed.wrapDistances) = Self.wrap(drawable?.message(3))
-        if object.type == PagesReader.Types.image { mask(&placed, by: object.message) }
         return [placed]
     }
 
@@ -764,15 +765,22 @@ public struct PagesConverter {
 
     /// A picture shown through a mask, cut to where the mask and the picture meet.
     private func mask(_ image: inout InlineImage, by message: ProtoMessage) {
-        guard let mask = archive[message.reference(5)]?.message.message(1)?.message(1),
-              let origin = mask.message(1), let size = mask.message(2),
+        guard let mask = archive[message.reference(5)], mask.type == PagesReader.Types.mask,
+              let geometry = mask.message.message(1)?.message(1), let size = geometry.message(2),
               image.width > 0, image.height > 0 else { return }
-        let x = origin.float(1) ?? 0
-        let y = origin.float(2) ?? 0
+        let x = geometry.message(1)?.float(1) ?? 0
+        let y = geometry.message(1)?.float(2) ?? 0
         let left = max(0, x), top = max(0, y)
         let right = min(image.width, x + (size.float(1) ?? image.width))
         let bottom = min(image.height, y + (size.float(2) ?? image.height))
-        guard right > left, bottom > top, left > 0 || top > 0 || right < image.width || bottom < image.height else { return }
+        guard right > left, bottom > top else { return }
+        let (preset, outline) = Self.outline(mask.message.message(2))
+        if preset != "rect" || outline != nil {
+            var style = ShapeSpec(geometry: preset, fillHex: nil, lineHex: nil, lineWidth: 0)
+            style.outline = outline
+            style.rotation = image.rotation
+            image.pictureStyle = style
+        }
         image.crop = ImageCrop(
             left: left / image.width, top: top / image.height,
             right: (image.width - right) / image.width, bottom: (image.height - bottom) / image.height
@@ -960,6 +968,7 @@ public struct PagesConverter {
                 .line(p(0, r)), .quadCurve(p(r, 0), control: p(0, 0)), .close,
             ]))
         case 1:
+            guard amount.isFinite else { return ("rect", nil) }
             let sides = Int(min(max(3, amount.rounded()), 64))
             let points = (0..<sides).map { index -> ShapePoint in
                 let angle = Double(index) * 2 * .pi / Double(sides) - .pi / 2
@@ -1534,6 +1543,7 @@ public struct PagesConverter {
             document.package.addedLinks[link] = address
             picture.clickRelationshipID = link
         }
+        mask(&picture, by: message)
         return picture
     }
 

@@ -1680,7 +1680,7 @@ test("updates dependent Pages formulas while protecting calculated cells", () =>
 
 test("replaces Pages pictures while retaining their frames and native format", () => {
   const value = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgmMYAAAEwAJd8UM2mAAAAAElFTkSuQmCC";
-  for (const name of ["Sample.pages", "FloatingObjects.pages", "Layout.pages"]) {
+  for (const name of ["Sample.pages", "FloatingObjects.pages", "Layout.pages", "MaskLayout.pages", "MaskSample.pages"]) {
     const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
     call("open", { name }, new Uint8Array(bytes));
     const field = call("info").result.forms.find(f => f.id.endsWith("/replace"));
@@ -1699,6 +1699,15 @@ test("replaces Pages pictures while retaining their frames and native format", (
     call("open", { name }, saved.payload);
     assert.equal(data(), value);
     assert.deepEqual([picture().w, picture().h], [before.w, before.h]);
+    if (name.startsWith("Mask")) {
+      assert.deepEqual([picture().w, picture().h], [90, 30]);
+      assert.deepEqual(picture().crop, [0.125, 0.25, 0.125, 0.25]);
+      assert.equal(picture().frameStyle.outline.e.length, 5);
+      if (name === "MaskLayout.pages") assert.deepEqual([picture().fx, picture().fy], [87, 123]);
+      call("open", { name: "mask.docx" }, call("save", { format: "docx", keep: true }).payload);
+      assert.deepEqual(picture().crop, before.crop);
+      assert.equal(picture().frameStyle.outline.e.length, 5);
+    }
   }
 });
 

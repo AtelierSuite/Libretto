@@ -633,14 +633,22 @@ private struct PagesBodyWriter {
                 pair.set(2, .fixed32(Float(y).bitPattern))
                 geometry.set(field, message: pair)
             }
-            if picture.width != was.width || picture.height != was.height {
-                setPair(2, picture.width, picture.height)
+            let resized = picture.width != was.width || picture.height != was.height
+            let crop = was.crop
+            let width = picture.width / (1 - crop.left - crop.right)
+            let height = picture.height / (1 - crop.top - crop.bottom)
+            if resized {
+                setPair(2, width, height)
+                if let mask = item.message.reference(5), archive[mask]?.type == PagesReader.Types.mask {
+                    try scaleMask(mask, x: picture.width / was.width, y: picture.height / was.height)
+                }
             }
             if picture.rotation != was.rotation {
                 geometry.set(4, .fixed32(Float(-picture.rotation).bitPattern))
             }
-            if was.isFloating && (picture.horizontalOffset != was.horizontalOffset || picture.verticalOffset != was.verticalOffset) {
-                setPair(1, picture.horizontalOffset, picture.verticalOffset)
+            let moved = picture.horizontalOffset != was.horizontalOffset || picture.verticalOffset != was.verticalOffset
+            if was.isFloating && (moved || (resized && !crop.isEmpty)) {
+                setPair(1, picture.horizontalOffset - width * crop.left, picture.verticalOffset - height * crop.top)
             }
             if geometry.encoded != before { drawable.set(1, message: geometry) }
             if picture.altText != was.altText {
@@ -673,6 +681,20 @@ private struct PagesBodyWriter {
             changed = true
         }
         return changed
+    }
+
+    private mutating func scaleMask(_ id: UInt64, x: Double, y: Double) throws {
+        guard x.isFinite, y.isFinite, x > 0, y > 0, var mask = archive[id]?.message,
+              var drawable = mask.message(1), var geometry = drawable.message(1) else { throw IWorkError.notAnIWorkDocument }
+        for key in [1, 2] {
+            guard var pair = geometry.message(key) else { continue }
+            if let a = pair.float(1) { pair.set(1, .fixed32(Float(a * x).bitPattern)) }
+            if let b = pair.float(2) { pair.set(2, .fixed32(Float(b * y).bitPattern)) }
+            geometry.set(key, message: pair)
+        }
+        drawable.set(1, message: geometry)
+        mask.set(1, message: drawable)
+        try replacePreservingReferences(id, mask)
     }
 
     private mutating func writeNotes() throws -> Bool {
