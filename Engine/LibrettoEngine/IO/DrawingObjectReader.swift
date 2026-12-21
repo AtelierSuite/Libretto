@@ -331,17 +331,77 @@ public enum DrawingObjectReader: Sendable {
         read(properties: properties, style: sp.firstChild(named: "style"), into: &shape)
         if let body = sp.firstChild(named: "txBody") {
             if let properties = body.firstChild(named: "bodyPr") { readBody(properties, into: &shape) }
-            shape.text = body.children(named: "p").map { paragraph in
-                descendants("t", in: paragraph).map(\.text).joined()
-            }.joined(separator: "\n")
-            for run in [descendant("defRPr", in: body), descendant("rPr", in: body)].compactMap({ $0 }) {
-                if let size = run.attribute("sz").flatMap(UInt32.init), size > 0 { shape.fontSize = Double(size) / 100 }
-                if let color = color(in: run.firstChild(named: "solidFill")) { shape.textColorHex = color }
-            }
+            let paragraphs = diagramParagraphs(body)
+            shape.paragraphs = paragraphs
+            shape.text = paragraphs.map(\.text).joined(separator: "\n")
+            if let size = paragraphs.first?.runs.first?.style.fontSize { shape.fontSize = Double(size) / 2 }
         }
         shape.textColorHex = shape.textColorHex ?? (shape.fillHex == nil ? "000000" : "FFFFFF")
         shape.originalText = shape.text
         return shape
+    }
+
+    private static func diagramParagraphs(_ body: XMLElement) -> [ShapeParagraph] {
+        func styled(_ properties: XMLElement?, over base: RunStyle) -> RunStyle {
+            guard let properties else { return base }
+            var style = base
+            if let value = properties.attribute("sz").flatMap(UInt32.init), (100...400000).contains(value) {
+                style.fontSize = Int((Double(value) / 50).rounded())
+            }
+            if let name = properties.firstChild(named: "latin")?.attribute("typeface"), !name.hasPrefix("+") {
+                style.fontName = name
+            }
+            if let ink = color(in: properties.firstChild(named: "solidFill")) { style.colorHex = ink }
+            if let bold = properties.attribute("b") { style.isBold = ["1", "true", "on"].contains(bold) }
+            if let italic = properties.attribute("i") { style.isItalic = ["1", "true", "on"].contains(italic) }
+            if let underline = properties.attribute("u") { style.underline = underline != "none" }
+            if let strike = properties.attribute("strike") { style.isStruckThrough = strike != "noStrike" }
+            if let caps = properties.attribute("cap") { style.allCaps = caps == "all" }
+            return style
+        }
+        let list = body.firstChild(named: "lstStyle")
+        return body.children(named: "p").map { paragraph in
+            let direct = paragraph.firstChild(named: "pPr")
+            let level = min(8, direct?.attribute("lvl").flatMap(UInt8.init) ?? 0)
+            let sources = [list?.firstChild(named: "defPPr"), list?.firstChild(named: "lvl\(level + 1)pPr"), direct].compactMap { $0 }
+            var defaults = RunStyle()
+            defaults.fontSize = 22
+            var result = ShapeParagraph(runs: [])
+            for source in sources {
+                defaults = styled(source.firstChild(named: "defRPr"), over: defaults)
+                switch source.attribute("algn") {
+                case "l": result.alignment = .leading
+                case "r": result.alignment = .trailing
+                case "ctr": result.alignment = .center
+                case "just", "justLow", "dist", "thaiDist": result.alignment = .justified
+                default: break
+                }
+                if let pct = source.firstDescendant(atPath: "lnSpc/spcPct")?.attribute("val").flatMap(UInt32.init) {
+                    result.lineHeightMultiple = min(10, max(0.1, Double(pct) / 100_000))
+                }
+            }
+            func space(_ name: String) -> Double {
+                guard let item = sources.reversed().compactMap({ $0.firstChild(named: name) }).first else { return 0 }
+                if let points = item.firstChild(named: "spcPts")?.attribute("val").flatMap(UInt32.init) {
+                    return Double(points) / 100
+                }
+                let percent = item.firstChild(named: "spcPct")?.attribute("val").flatMap(UInt32.init) ?? 0
+                return Double(percent) / 100_000 * Double(defaults.fontSize ?? 22) / 2
+            }
+            result.spaceBefore = space("spcBef")
+            result.spaceAfter = space("spcAft")
+            for child in paragraph.children {
+                let value: String
+                switch child.name {
+                case "br": value = "\n"
+                case "r", "fld": value = child.firstChild(named: "t")?.text ?? ""
+                default: continue
+                }
+                let style = styled(child.firstChild(named: "rPr"), over: defaults)
+                result.runs.append(ShapeRun(text: value, style: style))
+            }
+            return result
+        }
     }
 
     static func customOutline(_ properties: XMLElement) -> ShapeOutline? {

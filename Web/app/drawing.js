@@ -180,7 +180,7 @@ function textBox(shape, w, h, scale) {
   for (const p of shape.paras ?? [{ runs: [{ t: shape.text }] }]) {
     const paragraph = document.createElement("span");
     paragraph.style.flex = "none";
-    paragraph.style.marginBlock = pt(p.sb ?? 0) + " " + pt(p.sa ?? 0);
+    paragraph.style.marginBlock = pt((p.sb ?? 0) * scale) + " " + pt((p.sa ?? 0) * scale);
     paragraph.style.textAlign = p.al === "both" ? "justify" : p.al ?? (shape.tb ? "start" : "center");
     if (p.lh) paragraph.style.lineHeight = p.lh;
     for (const run of p.runs) {

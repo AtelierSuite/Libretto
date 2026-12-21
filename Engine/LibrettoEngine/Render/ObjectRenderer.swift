@@ -172,7 +172,7 @@ public enum ObjectRenderer: Sendable {
     }
 
     /// A shape in a frame, turned about its middle with its text, as its own transform says.
-    public static func draw(_ shape: ShapeSpec, in rect: CGRect, context: CGContext, scheme: ColorScheme = .light) {
+    public static func draw(_ shape: ShapeSpec, in rect: CGRect, context: CGContext, scheme: ColorScheme = .light, textScale: CGFloat = 1) {
         context.saveGState()
         defer { context.restoreGState() }
         context.concatenate(turn(shape, in: rect))
@@ -191,10 +191,10 @@ public enum ObjectRenderer: Sendable {
             ChartDrawing(chart: chart, context: context, bounds: CGRect(origin: .zero, size: rect.size)).draw()
             return
         }
-        drawUnturned(shape, in: rect, context: context, scheme: scheme)
+        drawUnturned(shape, in: rect, context: context, scheme: scheme, textScale: textScale)
     }
 
-    private static func drawUnturned(_ shape: ShapeSpec, in rect: CGRect, context: CGContext, scheme: ColorScheme) {
+    private static func drawUnturned(_ shape: ShapeSpec, in rect: CGRect, context: CGContext, scheme: ColorScheme, textScale: CGFloat = 1) {
         context.saveGState()
         if let glow = shape.glow {
             context.saveGState()
@@ -219,7 +219,7 @@ public enum ObjectRenderer: Sendable {
             context.concatenate(CGAffineTransform(translationX: rect.midX, y: rect.midY).rotated(by: .pi)
                 .translatedBy(x: -rect.midX, y: -rect.midY))
         }
-        drawText(shape, in: rect, context: context, scheme: scheme)
+        drawText(shape, in: rect, context: context, scheme: scheme, scale: textScale)
     }
 
     /// How a shape's outline and fill are mirrored about its middle.
@@ -451,17 +451,17 @@ public enum ObjectRenderer: Sendable {
     }
 
     /// A shape's text, in its own area, or its part of the text its linked boxes share.
-    private static func drawText(_ shape: ShapeSpec, in rect: CGRect, context: CGContext, scheme: ColorScheme) {
+    private static func drawText(_ shape: ShapeSpec, in rect: CGRect, context: CGContext, scheme: ColorScheme, scale: CGFloat) {
         let ink: PlatformColor = shape.fillHex == nil && scheme == .dark ? .white : .black
         let fallbackColor = color(shape.textColorHex, fallback: shape.isTextBox || shape.fillHex == nil ? ink : .white)
         let text: NSAttributedString
         if let paragraphs = shape.formattedParagraphs {
-            text = formattedText(paragraphs, color: fallbackColor, centred: !shape.isTextBox)
+            text = formattedText(paragraphs, color: fallbackColor, centred: !shape.isTextBox, scale: scale)
         } else {
             let style = NSMutableParagraphStyle()
             style.alignment = shape.isTextBox ? .natural : .center
             text = NSAttributedString(string: shape.text, attributes: [
-                .font: PlatformFont.systemFont(ofSize: shape.fontSize ?? 11), .foregroundColor: fallbackColor,
+                .font: PlatformFont.systemFont(ofSize: (shape.fontSize ?? 11) * scale), .foregroundColor: fallbackColor,
                 .paragraphStyle: style,
             ])
         }
@@ -520,7 +520,7 @@ public enum ObjectRenderer: Sendable {
     }
 
     /// A shape's text in the formatting each of its paragraphs and runs has.
-    public static func formattedText(_ paragraphs: [ShapeParagraph], color fallback: PlatformColor, centred: Bool) -> NSAttributedString {
+    public static func formattedText(_ paragraphs: [ShapeParagraph], color fallback: PlatformColor, centred: Bool, scale: CGFloat = 1) -> NSAttributedString {
         let text = NSMutableAttributedString()
         for (index, paragraph) in paragraphs.enumerated() {
             let style = NSMutableParagraphStyle()
@@ -531,8 +531,8 @@ public enum ObjectRenderer: Sendable {
             case .leading?: style.alignment = .left
             default: style.alignment = centred ? .center : .natural
             }
-            style.paragraphSpacingBefore = paragraph.spaceBefore
-            style.paragraphSpacing = paragraph.spaceAfter
+            style.paragraphSpacingBefore = paragraph.spaceBefore * scale
+            style.paragraphSpacing = paragraph.spaceAfter * scale
             if let multiple = paragraph.lineHeightMultiple { style.lineHeightMultiple = multiple }
             let runs = paragraph.runs.isEmpty ? [ShapeRun(text: "")] : paragraph.runs
             for (runIndex, run) in runs.enumerated() {
@@ -540,7 +540,7 @@ public enum ObjectRenderer: Sendable {
                 if runIndex == runs.count - 1, index < paragraphs.count - 1 { string += "\n" }
                 guard !string.isEmpty else { continue }
                 var attributes: [NSAttributedString.Key: Any] = [
-                    .font: Typography.font(for: run.style, styles: StyleSheet()),
+                    .font: Typography.font(for: run.style, styles: StyleSheet(), scale: scale),
                     .foregroundColor: run.style.colorHex.map { color($0) } ?? fallback,
                     .paragraphStyle: style,
                 ]
@@ -675,15 +675,13 @@ public enum ObjectRenderer: Sendable {
         let scale = min((bounds.width - padding * 2) / max(width, 1), (bounds.height - padding * 2) / max(height, 1))
         for shape in shapes {
             guard let frame = shape.frame else { continue }
-            var scaled = shape
-            scaled.fontSize = (shape.fontSize ?? 11) * scale
             var rect = CGRect(x: padding + frame.x * scale, y: padding + frame.y * scale,
                               width: frame.width * scale, height: frame.height * scale)
-            if isLine(scaled) {
-                let margin = scaled.lineWidth / 2 + 0.5
+            if isLine(shape) {
+                let margin = shape.lineWidth / 2 + 0.5
                 rect = rect.insetBy(dx: -margin, dy: -margin)
             }
-            draw(scaled, in: rect, context: context)
+            draw(shape, in: rect, context: context, textScale: scale)
         }
     }
 }

@@ -169,6 +169,27 @@ struct DrawingTests {
         #expect(series.segments == [[0, 0, 0, 0.25], [1, 0.75, 1, 1], [0, 0, 1, 1]])
     }
 
+    @Test func richDiagramLabel() throws {
+        let xml = """
+            <spTree><grpSpPr><xfrm><ext cx="2540000" cy="2540000"/></xfrm></grpSpPr>
+            <sp><spPr><xfrm><off x="0" y="0"/><ext cx="2540000" cy="1270000"/></xfrm></spPr>
+            <txBody><lstStyle><lvl2pPr algn="r"><defRPr sz="1400" b="1"/></lvl2pPr></lstStyle>
+            <p><pPr lvl="1"><spcBef><spcPts val="250"/></spcBef></pPr>
+            <r><t>Step </t></r><r><rPr b="0" i="1"/><t>1</t></r><br/><fld><t>Plan</t></fld></p>
+            </txBody></sp></spTree>
+            """
+        let group = try #require(DrawingObjectReader.group(XMLLite.parse(Data(xml.utf8))))
+        let paragraphs = try #require(group.shapes.first?.formattedParagraphs)
+        let label = try #require(paragraphs.first)
+        #expect(label.text == "Step 1\nPlan")
+        #expect(label.alignment == .trailing && label.spaceBefore == 2.5)
+        #expect(label.runs.map(\.style.isBold) == [true, false, true, true])
+        #expect(label.runs[1].style.isItalic == true)
+        let text = ObjectRenderer.formattedText(paragraphs, color: .black, centred: true, scale: 1.5)
+        let font = try #require(text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+        #expect(font.pointSize == 21)
+    }
+
     @Test func nestedDiagramTransform() throws {
         let xml = """
             <spTree><grpSpPr><xfrm><off x="900" y="200"/><ext cx="2540000" cy="2540000"/>

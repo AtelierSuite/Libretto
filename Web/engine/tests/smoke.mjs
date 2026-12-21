@@ -804,6 +804,24 @@ test("edits embedded Office content without changing shared cells or formula fie
   assert.deepEqual(fields().map(f => f.value), edits);
 });
 
+test("keeps SmartArt run overrides, spacing and soft breaks after a Word save", () => {
+  const name = "RichSmartArt.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const label = render().blocks[1].r[0].group.shapes[1];
+  assert.equal(label.text, "Step 1\nPlan\nDraft");
+  const [first, second] = label.paras;
+  assert.equal(first.al, "center");
+  assert.equal(first.sa, 2.5);
+  assert.deepEqual(first.runs, [
+    { t: "Step ", b: true, z: 13, f: "Georgia" },
+    { t: "1", i: true, c: "FFDC72", z: 13, f: "Georgia" },
+  ]);
+  assert.equal(second.runs[0].u, true);
+  assert.equal(second.runs[1].t, "\n");
+  assert.equal(second.runs[2].z, 9.5);
+});
+
 test("places mirrored SmartArt groups in their declared canvas after reopen", () => {
   const name = "SmartGroups.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

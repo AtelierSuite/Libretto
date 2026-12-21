@@ -447,14 +447,14 @@ static class ShapePainter
             session.Transform = Matrix3x2.CreateRotation(shape.Direction == "down" ? MathF.PI / 2 : -MathF.PI / 2) * Matrix3x2.CreateTranslation(middle) * saved;
             area = new Rect(-area.Height / 2, -area.Width / 2, area.Height, area.Width);
         }
-        var paragraphs = shape.Paragraphs ?? [new ShapeParagraph { Runs = [new ShapeRun { Text = shape.Text, Size = (shape.FontSize ?? 11) * scale }] }];
+        var paragraphs = shape.Paragraphs ?? [new ShapeParagraph { Runs = [new ShapeRun { Text = shape.Text, Size = shape.FontSize ?? 11 }] }];
         CanvasTextLayout Layout(ShapeParagraph paragraph, int skip, double width)
         {
             var text = string.Concat(paragraph.Runs.Select(run => run.Text));
             var first = paragraph.Runs.FirstOrDefault();
             using var format = new CanvasTextFormat
             {
-                FontFamily = first?.Family ?? "Segoe UI", FontSize = (float)(first?.Size ?? 11), WordWrapping = CanvasWordWrapping.Wrap,
+                FontFamily = first?.Family ?? "Segoe UI", FontSize = (float)((first?.Size ?? 11) * scale), WordWrapping = CanvasWordWrapping.Wrap,
                 HorizontalAlignment = (paragraph.Align ?? (shape.Paragraphs != null && shape.IsTextBox ? "left" : "center")) switch
                 {
                     "center" => CanvasHorizontalAlignment.Center, "right" => CanvasHorizontalAlignment.Right,
@@ -477,7 +477,7 @@ static class ShapePainter
                 var length = run.Text.Length - removed;
                 if (length == 0) continue;
                 if (run.Family != null) layout.SetFontFamily(at, length, run.Family);
-                layout.SetFontSize(at, length, (float)(run.Size ?? 11));
+                layout.SetFontSize(at, length, (float)((run.Size ?? 11) * scale));
                 if (run.Bold) layout.SetFontWeight(at, length, new FontWeight { Weight = 700 });
                 if (run.Italic) layout.SetFontStyle(at, length, FontStyle.Italic);
                 if (run.Underline) layout.SetUnderline(at, length, true);
@@ -506,7 +506,7 @@ static class ShapePainter
                     while (index < paragraphs.Count)
                     {
                         var paragraph = paragraphs[index];
-                        if (skip == 0) y += paragraph.Before;
+                        if (skip == 0) y += paragraph.Before * scale;
                         using var layout = Layout(paragraph, skip, box.Width);
                         double start = y;
                         foreach (var metric in layout.LineMetrics)
@@ -523,7 +523,7 @@ static class ShapePainter
                         if (skip < paragraph.Runs.Sum(run => run.Text.Length)) break;
                         index++;
                         skip = 0;
-                        y += paragraph.After;
+                        y += paragraph.After * scale;
                     }
                 }
                 return;
@@ -532,8 +532,10 @@ static class ShapePainter
             foreach (var paragraph in paragraphs)
             {
                 var layout = Layout(paragraph, 0, area.Width);
-                laid.Add((layout, (float)paragraph.Before, (float)paragraph.After));
-                height += (float)paragraph.Before + (float)layout.LayoutBounds.Height + (float)paragraph.After;
+                var before = (float)(paragraph.Before * scale);
+                var after = (float)(paragraph.After * scale);
+                laid.Add((layout, before, after));
+                height += before + (float)layout.LayoutBounds.Height + after;
             }
             if (laid.Count > 0) height -= laid[^1].After;
             var shown = Math.Min(height, (float)area.Height);

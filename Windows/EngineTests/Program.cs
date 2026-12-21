@@ -119,6 +119,14 @@ Call(new { cmd = "redo" });
 if (!Embedded(Reopen("EmbeddedOffice.docx")).Select(f => f.GetProperty("value").GetString()).SequenceEqual(answers))
     throw new InvalidDataException("Embedded Office edits changed on reopen");
 
+Open("RichSmartArt.docx");
+Reopen("RichSmartArt.docx");
+var richNode = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("group").GetProperty("shapes")[1];
+var richLines = richNode.GetProperty("paras");
+if (richNode.GetProperty("text").GetString() != "Step 1\nPlan\nDraft" || !richLines[0].GetProperty("runs")[0].GetProperty("b").GetBoolean() ||
+    richLines[0].GetProperty("runs")[1].GetProperty("c").GetString() != "FFDC72" || richLines[1].GetProperty("runs")[0].GetProperty("z").GetDouble() != 9.5)
+    throw new InvalidDataException("Lost SmartArt label styles or breaks");
+
 Open("SmartGroups.docx");
 Reopen("SmartGroups.docx");
 var smartCanvas = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("group");
