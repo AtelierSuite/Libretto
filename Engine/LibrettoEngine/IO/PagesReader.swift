@@ -633,7 +633,7 @@ public struct PagesConverter {
     /// A drawable placed on a page, as floating objects fixed to the page,
     /// where it sits on it and wrapped as Pages wraps it: a picture, or a
     /// shape or text box drawn with its text. What Libretto cannot draw,
-    /// such as tables, charts and groups, is noted as left out.
+    /// such as charts, is noted as left out.
     private mutating func floatingObjects(_ identifier: UInt64?, page: Int) -> [InlineImage] {
         guard let identifier, let object = archive[identifier] else { return [] }
         guard activeDrawables.count < 64, activeDrawables.insert(identifier).inserted else {
@@ -1403,10 +1403,15 @@ public struct PagesConverter {
     /// A `TSD.ImageArchive`, at the size it is shown.
     private mutating func image(_ message: ProtoMessage) -> InlineImage? {
         // The picture, or failing that, as a template may leave only that, its smaller copy.
-        guard let identifier = [message.reference(11), message.reference(12)].lazy.compactMap({ $0 })
-                .first(where: { archive.dataFile($0) != nil }),
-              let file = archive.dataFile(identifier),
-              let (data, fileExtension, contentType) = Self.wordImage(file.data) else { return nil }
+        for identifier in [message.reference(11), message.reference(12)].compactMap({ $0 }) {
+            guard let file = archive.dataFile(identifier), let image = Self.wordImage(file.data) else { continue }
+            return picture(message, identifier: identifier, image: image)
+        }
+        return nil
+    }
+
+    private mutating func picture(_ message: ProtoMessage, identifier: UInt64, image: (Data, String, String)) -> InlineImage {
+        let (data, fileExtension, contentType) = image
         let size = message.message(1)?.message(1)?.message(2)
         let natural = message.message(4) ?? message.message(9)
         let width = size?.float(1) ?? natural?.float(1) ?? 100
@@ -1439,6 +1444,8 @@ public struct PagesConverter {
         // Without ImageIO only what Word reads as it is: there is nothing to convert the rest with.
         if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return (data, "png", "image/png") }
         if data.starts(with: [0xFF, 0xD8, 0xFF]) { return (data, "jpeg", "image/jpeg") }
+        if data.starts(with: "GIF87a".utf8) || data.starts(with: "GIF89a".utf8) { return (data, "gif", "image/gif") }
+        if data.count >= 26, data.starts(with: "BM".utf8) { return (data, "bmp", "image/bmp") }
         return nil
         #endif
     }
