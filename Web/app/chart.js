@@ -30,6 +30,7 @@ export function chartImage({ chart, w, h, alt, decorative }) {
       ctx.fillStyle = fill;
       ctx.fill();
     }
+    if (!stroke) return;
     ctx.strokeStyle = stroke;
     ctx.lineWidth = width;
     ctx.stroke();
@@ -197,7 +198,7 @@ export function chartImage({ chart, w, h, alt, decorative }) {
       const points = s.v.map((v, j) => [pos(j), s.spans ? at(s.spans[j][1]) : value(v)]);
       if ((s.k ?? kind) === "area") {
         const lower = points.map(([x], j) => [x, s.spans ? at(s.spans[j][0]) : value(0)]);
-        path([...points, ...lower.reverse()], color(i), 1, color(i) + "99");
+        path([...points, ...lower.reverse()], null, 1, color(i) + "A6");
       } else {
         path(points, color(i), 1.5);
         for (const p of points) dot(...p, 2, color(i));
