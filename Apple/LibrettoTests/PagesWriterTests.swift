@@ -1241,6 +1241,28 @@ struct PagesSavingTests {
         #expect(saved.pageSetup.marginTop == 1800)
     }
 
+    @Test(arguments: ["Layout.pages", "TwoPages.pages", "Sample.pages"])
+    func nativePageDimensions(_ name: String) throws {
+        var document = try PagesReader.document(from: PagesWriterTests.data(name))
+        document.pageSetup.width = 14400
+        document.pageSetup.height = 17280
+        document.pageSetup.marginRight = 1800
+        document.pageSetup.marginBottom = 1620
+        #expect(!PagesWriter.hasUnsavableChanges(document))
+        let saved = try Self.saved(document)
+        #expect(saved.pageSetup.width == 14400)
+        #expect(saved.pageSetup.height == 17280)
+        #expect(saved.pageSetup.marginRight == 1800)
+        #expect(saved.pageSetup.marginBottom == 1620)
+        #expect(saved.textBoxFields.map(\.value) == document.textBoxFields.map(\.value))
+        document.pageSetup.gutter = 240
+        #expect(PagesWriter.hasUnsavableChanges(document))
+        #expect(throws: CocoaError.self) { try PagesWriter.files(for: document) }
+        document.pageSetup.gutter = 0
+        document.pageSetup.verticalAlignment = .center
+        #expect(PagesWriter.hasUnsavableChanges(document))
+    }
+
     @Test("New body text cannot overwrite a page layout document")
     func pageLayout() throws {
         var document = try PagesReader.document(from: PagesWriterTests.data("Layout.pages"))

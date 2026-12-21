@@ -426,6 +426,7 @@ foreach (var (placedName, left, top) in new[] { ("Placed09.pages", 144, 235.5), 
 }
 
 Open("LayoutTable.pages");
+Call(new { cmd = "pageSetup", width = 720, left = 90 });
 var layoutBlocks = RenderBlocks();
 NumericRun(layoutBlocks, 1, 1)["t"] = "100";
 Call(new { cmd = "edit", blocks = layoutBlocks });
@@ -434,6 +435,9 @@ if (savedLayout.Result.GetProperty("format").GetString() != "pages")
     throw new InvalidDataException("Converted a Pages layout with no text storage");
 Open("LayoutTable.pages", savedLayout.Payload);
 var layoutResult = RenderBlocks();
+var layoutSetup = Call(new { cmd = "info" }).Result.GetProperty("pageSetup");
+if (layoutSetup.GetProperty("width").GetDouble() != 720 || layoutSetup.GetProperty("left").GetDouble() != 90)
+    throw new InvalidDataException("Lost page dimensions when saving placed table");
 if (NumericRun(layoutResult, 3, 4)["t"]!.GetValue<string>() != "100198.5" ||
     layoutResult[1]!["position"]!["y"]!.GetValue<double>() != 177)
     throw new InvalidDataException("Placed table lost its total or position");

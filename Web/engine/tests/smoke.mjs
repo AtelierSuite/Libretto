@@ -1956,11 +1956,15 @@ test("saves a placed table without creating body text in a Pages layout", () => 
   const name = "LayoutTable.pages";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
   const anchor = render().blocks[1].position;
+  call("pageSetup", { width: 720, left: 90 });
   const save = () => {
     const saved = call("save", { keep: true });
     assert.equal(saved.result.format, "pages");
     call("open", { name }, saved.payload);
     assert.deepEqual(render().blocks[1].position, anchor);
+    const setup = call("info").result.pageSetup;
+    assert.equal(setup.width, 720);
+    assert.equal(setup.left, 90);
   };
   call("table", { cell: render().blocks[1].rows[1].c[1].id, op: "rowBelow" });
   save();
@@ -1971,6 +1975,19 @@ test("saves a placed table without creating body text in a Pages layout", () => 
   const table = render().blocks[1];
   assert.equal(table.rows.length, 5);
   assert.equal(table.rows[4].c[4].b[0].r[0].t, "100198.5");
+});
+
+test("keeps unsupported Pages setup edits in a Word copy", () => {
+  const name = "Criteria.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("pageSetup", { gutter: 20, vertical: "center" });
+  assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
+  const saved = call("save", { keep: true });
+  assert.equal(saved.result.format, "docx");
+  call("open", { name: "Copy.docx" }, saved.payload);
+  const setup = call("info").result.pageSetup;
+  assert.equal(setup.gutter, 20);
+  assert.equal(setup.vertical, "center");
 });
 
 test("preserves page-relative tables in Pages layout and Pages '09 body documents", () => {

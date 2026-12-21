@@ -23,6 +23,9 @@ public enum PagesWriter: Sendable {
         guard let source = document.pagesSource else { throw CocoaError(.fileWriteUnsupportedScheme) }
         let files = try source.files()
         guard let body = source.body else { return files }
+        if let original = body.original?.document, !canSaveSetup(document, over: original) {
+            throw CocoaError(.fileWriteUnsupportedScheme)
+        }
         if body.isPageLayout && hasUnsavableChanges(document) { throw CocoaError(.fileWriteUnsupportedScheme) }
         var writer = try PagesBodyWriter(files: files, document: document, body: body)
         return try writer.write()
@@ -337,6 +340,18 @@ public enum PagesWriter: Sendable {
         return result
     }
 
+    fileprivate static var setupFields: [(Int, WritableKeyPath<PageSetup, Int>)] {
+        [(30, \.width), (31, \.height), (32, \.marginLeft), (33, \.marginRight), (34, \.marginTop),
+         (35, \.marginBottom), (36, \.headerDistance), (37, \.footerDistance)]
+    }
+
+    private static func canSaveSetup(_ document: WordDocument, over original: WordDocument) -> Bool {
+        var setup = document.pageSetup
+        guard setup.width > 0, setup.height > 0, document.evenAndOddHeaders == original.evenAndOddHeaders else { return false }
+        for (_, key) in setupFields { setup[keyPath: key] = original.pageSetup[keyPath: key] }
+        return setup == original.pageSetup
+    }
+
     /// Whether a document has changes saving it as a Pages document would
     /// not keep: to its tables, new pictures or notes, headers and footers,
     /// sections or comments, or formatting Pages has no place for.
@@ -373,8 +388,9 @@ public enum PagesWriter: Sendable {
             }
             return result
         }
+        guard canSaveSetup(document, over: original) else { return true }
         if body.isPageLayout {
-            guard document.body.count == original.body.count, document.pageSetup == original.pageSetup,
+            guard document.body.count == original.body.count,
                   document.headerFooters == original.headerFooters, document.notes == original.notes,
                   document.comments == original.comments, document.editedProperties.isEmpty,
                   document.trackRevisions == original.trackRevisions else { return true }
@@ -394,15 +410,7 @@ public enum PagesWriter: Sendable {
             }
             return false
         }
-        let setup = document.pageSetup
-        let originalSetup = original.pageSetup
-        let pageChanges: [Bool] = [
-            document.pagesMarginChanges() == nil, document.evenAndOddHeaders != original.evenAndOddHeaders,
-            setup.headerFooters != originalSetup.headerFooters, setup.columns != originalSetup.columns,
-            setup.columnSpacing != originalSetup.columnSpacing, setup.start != originalSetup.start,
-            setup.pageNumberFormat != originalSetup.pageNumberFormat, setup.pageNumberStart != originalSetup.pageNumberStart,
-        ]
-        if pageChanges.contains(true) { return true }
+        if document.pagesMarginChanges() == nil { return true }
         let notes = Dictionary(original.notes.map { ($0.key, $0.text) }, uniquingKeysWith: { first, _ in first }) as [String: String]
         for note in document.notes where notes[note.key] != note.text {
             if note.kind != .footnote || body.notes[note.id] == nil || notes[note.key] == nil { return true }
@@ -698,7 +706,7 @@ private struct PagesBodyWriter {
     mutating func write() throws -> [String: Data] {
         let storage = archive[body.storage]?.message
         let written = body.isPageLayout ? storage : storage.map { writeStorage($0) }
-        let pageSetupChanged = body.isPageLayout ? false : try writePageSetup()
+        let pageSetupChanged = try writePageSetup()
         let boxesChanged = try writeTextBoxes()
         let notesChanged = try writeNotes()
         let picturesChanged = try writePictures()
@@ -1990,22 +1998,19 @@ private struct PagesBodyWriter {
 
     /// Writes the page's size and margins, if they changed.
     private mutating func writePageSetup() throws -> Bool {
-        guard let original = body.original?.document.pageSetup,
-              let (identifier, object) = archive.objects(ofType: PagesReader.Types.document).first.map({ ($0.identifier, $0.object) })
-        else { return false }
         let setup = document.pageSetup
-        let fields: [(Int, Int, Int)] = [
-            (30, setup.width, original.width), (31, setup.height, original.height),
-            (32, setup.marginLeft, original.marginLeft), (33, setup.marginRight, original.marginRight),
-            (34, setup.marginTop, original.marginTop), (35, setup.marginBottom, original.marginBottom),
-            (36, setup.headerDistance, original.headerDistance), (37, setup.footerDistance, original.footerDistance),
-        ]
-        guard fields.contains(where: { $0.1 != $0.2 }) else { return false }
-        var root = object.message
-        for (field, value, was) in fields where value != was {
-            root.set(field, .fixed32(Float(Double(value) / 20).bitPattern))
+        guard let original = body.original?.document.pageSetup, setup != original else { return false }
+        guard let entry = archive.objects(ofType: PagesReader.Types.document).first,
+              let path = archive.locations[entry.identifier] else { throw IWorkError.notAnIWorkDocument }
+        let identifier = entry.identifier
+        let resized = setup.width != original.width || setup.height != original.height
+        var root = entry.object.message
+        for (field, key) in PagesWriter.setupFields {
+            let value = setup[keyPath: key]
+            if value != original[keyPath: key] || (resized && field <= 31 && !root.has(field)) {
+                root.set(field, .fixed32(Float(Double(value) / 20).bitPattern))
+            }
         }
-        guard let path = archive.locations[identifier] else { return false }
         var file = try file(at: path)
         file.replace(identifier, with: root, references: file.references(identifier))
         archives[path] = file
