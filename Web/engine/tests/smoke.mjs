@@ -1445,6 +1445,18 @@ test("mirrors table edges without reordering stored cells", () => {
   assert.equal(ltr.rows[0].c[0].bd.l.w, 2);
 });
 
+test("uses the document font table after reopening without changing the requested faces", () => {
+  const name = "FontTable.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const { blocks, runStyles } = render();
+  const faces = blocks.map(p => runStyles[p.r[0].s].f);
+  assert.ok(faces[0].startsWith('"MissingBook575", "Times New Roman"'));
+  assert.ok(faces[1].startsWith('"MissingCode575", "Courier New"') && faces[1].endsWith("monospace"));
+  assert.ok(faces[2].startsWith('"MissingSerif575", "Times New Roman"') && faces[2].endsWith("serif"));
+  assert.ok(faces[3].startsWith('"Times", "Times New Roman"'));
+});
+
 test("round trips Word row splitting without splitting the stored cells", () => {
   for (const [name, keep] of [["FlowRows.docx", false], ["KeepRows.docx", true]]) {
     call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

@@ -29,6 +29,16 @@ public enum DOCXReader: Sendable {
         let colors = WordColors.palette(theme, mapping: settings?.firstChild(named: "clrSchemeMapping"))
         var styles = part(ofType: OOXML.stylesType).flatMap { try? XMLLite.parse($0) }
             .map { StyleReader.styleSheet(from: $0, linePitch: linePitch, colors: colors) } ?? StyleSheet()
+        if let data = part(ofType: OOXML.fontTableType), let table = try? XMLLite.parse(data) {
+            for font in table.children(named: "font") {
+                guard let name = font.attribute("name"), !name.isEmpty else { continue }
+                styles.fonts[name] = StyleSheet.FontInfo(
+                    alternate: font.firstChild(named: "altName")?.attribute("val"),
+                    family: font.firstChild(named: "family")?.attribute("val"),
+                    fixedPitch: font.firstChild(named: "pitch")?.attribute("val") == "fixed"
+                )
+            }
+        }
         styles.themeColors = colors
         styles.fixedAutomaticSpacing = PropertyReader.isOn(settings?.firstDescendant(atPath: "compat/doNotUseHTMLParagraphAutoSpacing")) == true
         styles.autoHyphenation = PropertyReader.isOn(settings?.firstChild(named: "autoHyphenation")) == true

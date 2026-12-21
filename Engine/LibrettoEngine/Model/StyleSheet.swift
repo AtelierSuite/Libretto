@@ -3,6 +3,22 @@ import Foundation
 /// The document's style definitions, from `word/styles.xml`.
 public struct StyleSheet: Equatable, Sendable {
     public var styles: [String: Style] = [:]
+    public struct FontInfo: Equatable, Sendable {
+        public let alternate: String?
+        public let family: String?
+        public let fixedPitch: Bool
+
+        public var fallback: String? {
+            if fixedPitch || family == "modern" { return "Courier New" }
+            switch family {
+            case "roman": return "Times New Roman"
+            case "swiss": return "Arial"
+            default: return nil
+            }
+        }
+    }
+
+    public var fonts: [String: FontInfo] = [:]
     public var themeColors: [String: String] = [:]
     public var collapsesParagraphSpacing = true
     public var fixedAutomaticSpacing = false

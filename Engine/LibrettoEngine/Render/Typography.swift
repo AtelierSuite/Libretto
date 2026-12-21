@@ -450,6 +450,7 @@ public enum Typography: Sendable {
 
     /// Office fonts iOS lacks, by what iOS has that looks most like them.
     private static let substitutes: [String: String] = [
+        "Times": "Times New Roman", "Arial CYR": "Arial",
         "Calibri": "Carlito", "Cambria": "Georgia", "Constantia": "Georgia", "Book Antiqua": "Palatino",
         "Garamond": "Baskerville", "Century": "Georgia", "Consolas": "Menlo", "Lucida Console": "Menlo",
         "MS Mincho": "Hiragino Mincho ProN", "ＭＳ 明朝": "Hiragino Mincho ProN", "Yu Mincho": "Hiragino Mincho ProN",
@@ -477,10 +478,14 @@ public enum Typography: Sendable {
 
     /// The installed family a font is drawn in: the font, or what stands in
     /// for it if it is not installed; `nil` for the system font.
-    public static func installedFamily(for requested: String?) -> String? {
+    public static func installedFamily(for requested: String?, styles: StyleSheet? = nil) -> String? {
         guard let requested, !requested.isEmpty else { return nil }
         if installedFamilies.contains(requested) { return requested }
-        return substitutes[requested].flatMap { installedFamilies.contains($0) ? $0 : nil }
+        let info = styles?.fonts[requested]
+        if let alternate = info?.alternate, !alternate.isEmpty, installedFamilies.contains(alternate) { return alternate }
+        if let family = substitutes[requested], installedFamilies.contains(family) { return family }
+        if let alternate = info?.alternate, let family = substitutes[alternate], installedFamilies.contains(family) { return family }
+        return info?.fallback.flatMap { installedFamilies.contains($0) ? $0 : nil }
     }
 
     /// The fonts a document's text is set in that are not installed, and
@@ -509,7 +514,7 @@ public enum Typography: Sendable {
         }
         return requested.filter { !installedFamilies.contains($0) }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            .map { FontSubstitution(requested: $0, replacement: installedFamily(for: $0)) }
+            .map { FontSubstitution(requested: $0, replacement: installedFamily(for: $0, styles: document.styles)) }
     }
 
     public static func font(for style: RunStyle, styles: StyleSheet, scale: CGFloat = 1) -> PlatformFont {
@@ -517,7 +522,7 @@ public enum Typography: Sendable {
         if style.verticalAlignment == .superscript || style.verticalAlignment == .subscript { size *= 0.65 }
 
         var descriptor: PlatformFontDescriptor
-        if let family = installedFamily(for: requestedFamily(style.fontName, styles: styles)) {
+        if let family = installedFamily(for: requestedFamily(style.fontName, styles: styles), styles: styles) {
             descriptor = PlatformFontDescriptor(fontAttributes: [.family: family])
         } else {
             descriptor = PlatformFont.systemFont(ofSize: size).fontDescriptor
@@ -546,7 +551,7 @@ public enum Typography: Sendable {
         #endif
         // Text the font has no letters for goes to the fonts named for its script before the system's.
         let others = [(style.eastAsianFontName, Script.eastAsian), (style.complexScriptFontName, .complex)]
-            .compactMap { installedFamily(for: requestedFamily($0.0, styles: styles, script: $0.1)) }
+            .compactMap { installedFamily(for: requestedFamily($0.0, styles: styles, script: $0.1), styles: styles) }
             .filter { $0 != font.familyName }
             .map { family -> PlatformFontDescriptor in
                 let plain = PlatformFontDescriptor(fontAttributes: [.family: family])

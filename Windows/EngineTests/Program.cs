@@ -36,6 +36,14 @@ void CheckText(string expected)
 }
 
 Call(new { cmd = "init", locale = "en-US" });
+Open("FontTable.docx");
+Reopen("FontTable.docx");
+var fontDoc = Call(new { cmd = "render" }).Result;
+var stacks = fontDoc.GetProperty("blocks").EnumerateArray()
+    .Select(p => fontDoc.GetProperty("runStyles")[p.GetProperty("r")[0].GetProperty("s").GetInt32()].GetProperty("f").GetString()!)
+    .ToArray();
+if (!stacks[0].StartsWith("\"MissingBook575\", \"Times New Roman\"") || !stacks[1].EndsWith("monospace") || !stacks[2].EndsWith("serif"))
+    throw new InvalidDataException("Document font substitutions changed after save");
 Open("ContextSpacing.docx");
 Reopen("ContextSpacing.docx");
 var spaced = Call(new { cmd = "render" }).Result.GetProperty("blocks");

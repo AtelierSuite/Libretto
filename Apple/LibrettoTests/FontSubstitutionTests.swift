@@ -49,6 +49,34 @@ struct FontSubstitutionTests {
         #expect(Typography.font(for: RunStyle(fontName: "Cambria"), styles: document.styles).familyName == "Georgia")
     }
 
+    @Test func documentFontTable() throws {
+        let body = """
+            <w:p><w:r><w:rPr><w:rFonts w:ascii="MissingBook575"/></w:rPr><w:t>Test</w:t></w:r></w:p>
+            """
+        var parts = Fixtures.parts(body: body)
+        let relationships = """
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rId7" Type="\(OOXML.fontTableType)" Target="fonts/office.xml"/>
+            </Relationships>
+            """
+        let fonts = """
+            <w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:font w:name="MissingBook575"><w:altName w:val="Times New Roman"/><w:family w:val="swiss"/></w:font>
+              <w:font w:name="MissingCode575"><w:pitch w:val="fixed"/></w:font>
+              <w:font w:name="MissingSerif575"><w:family w:val="roman"/></w:font>
+            </w:fonts>
+            """
+        parts["word/_rels/document.xml.rels"] = Data(relationships.utf8)
+        parts["word/fonts/office.xml"] = Data(fonts.utf8)
+        let document = try DOCXReader.document(fromParts: parts)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(Typography.fontSubstitutions(in: saved) == [FontSubstitution(requested: "MissingBook575", replacement: "Times New Roman")])
+        for (name, family) in [("MissingBook575", "Times New Roman"), ("MissingCode575", "Courier New"), ("MissingSerif575", "Times New Roman")] {
+            #expect(Typography.font(for: RunStyle(fontName: name), styles: saved.styles).familyName == family)
+        }
+        #expect(Typography.installedFamily(for: "MissingBook575") == nil)
+    }
+
     @Test("A document in installed fonts has nothing to report")
     func installed() {
         var document = WordDocument()

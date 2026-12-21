@@ -775,6 +775,7 @@ struct WebRenderer {
         "Calibri": ["Carlito"], "Cambria": ["Caladea", "Georgia"], "Constantia": ["Georgia"],
         "Book Antiqua": ["Palatino", "Palatino Linotype"], "Garamond": ["EB Garamond", "Baskerville"],
         "Century": ["Georgia"], "Consolas": ["Menlo", "Monaco"], "Lucida Console": ["Menlo", "Monaco"],
+        "Times": ["Times New Roman", "Liberation Serif"], "Arial CYR": ["Arial", "Liberation Sans"],
         "Times New Roman": ["Times", "Liberation Serif"], "Arial": ["Helvetica", "Liberation Sans"],
         "Courier New": ["Courier", "Liberation Mono"],
         "MS Mincho": ["Hiragino Mincho ProN", "Yu Mincho"], "ＭＳ 明朝": ["Hiragino Mincho ProN", "Yu Mincho"],
@@ -806,9 +807,22 @@ struct WebRenderer {
         if other == RunStyle.minorThemeFont { other = styles.minorEastAsianFont }
         if other == RunStyle.majorThemeFont { other = styles.majorEastAsianFont }
         let families = [family] + (other.map { $0.isEmpty || $0 == family ? [] : [$0] } ?? [])
-        let generic = Self.monospaced.contains(family) ? "monospace"
-            : Self.serif.contains(family) ? "serif" : "system-ui, sans-serif"
-        let stack = families.flatMap { [$0] + (Self.substitutes[$0] ?? []) }
+        let fallback = styles.fonts[family]?.fallback
+        let generic = Self.monospaced.contains(family) || fallback == "Courier New" ? "monospace"
+            : Self.serif.contains(family) || fallback == "Times New Roman" ? "serif" : "system-ui, sans-serif"
+        var names: [String] = []
+        for requested in families {
+            let info = styles.fonts[requested]
+            let preferred = [requested, info?.alternate].compactMap { $0 }.filter { !$0.isEmpty }
+            names += preferred
+            names += preferred.flatMap { Self.substitutes[$0] ?? [] }
+            if let family = info?.fallback, Self.substitutes[requested] == nil {
+                names.append(family)
+                names += Self.substitutes[family] ?? []
+            }
+        }
+        var seen: Set<String> = []
+        let stack = names.filter { seen.insert($0).inserted }
             .map { "\"\($0.replacingOccurrences(of: "\"", with: ""))\"" }
         return (stack + [generic]).joined(separator: ", ")
     }

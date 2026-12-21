@@ -27,6 +27,7 @@ public enum OOXML: Sendable {
     public static let officeDocumentType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
     public static let stylesType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"
     public static let numberingType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering"
+    public static let fontTableType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable"
     public static let themeType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme"
     public static let imageType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
     public static let headerType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header"
