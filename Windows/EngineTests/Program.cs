@@ -108,6 +108,18 @@ if (!nodes.Select(s => s.GetProperty("text").GetString()).SequenceEqual(new[] { 
     hierarchy.GetArrayLength() != 7 || nodes[0].GetProperty("frame")[1].GetDouble() >= nodes[1].GetProperty("frame")[1].GetDouble())
     throw new InvalidDataException("SmartArt parent, sibling order or connectors changed on reopen");
 
+foreach (var (file, expected) in new[] {
+    ("ChartLabels.docx", new[] { "A / 40%", "B / 25%", "C / 20%", "Other" }),
+    ("ValueLabels.docx", new[] { "R1=10.00", "R1=-5.00", "R1=20.00", "R1=15.00", "R1=8.00" })
+})
+{
+    Open(file);
+    Reopen(file);
+    var dataLabels = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("labels");
+    if (!dataLabels.EnumerateArray().Select(item => item[0].GetString()).SequenceEqual(expected))
+        throw new InvalidDataException($"Chart labels changed on reopen for {file}");
+}
+
 Open("Surface.docx");
 Reopen("Surface.docx");
 var surface = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("surface");

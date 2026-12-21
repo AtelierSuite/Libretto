@@ -70,6 +70,24 @@ export function chartImage({ chart, w, h, alt, decorative }) {
   const cx = (left + right) / 2, cy = (top + bottom) / 2;
   const count = series.reduce((n, s) => Math.max(n, s.v.length), cats.length);
   const grid = "#dadada";
+  function dataLabels(point, bounds = [left, top, right, bottom]) {
+    const [l, t, r, b] = bounds;
+    if (!chart.labels || r - l < 8 || b - t < 12) return;
+    ctx.globalAlpha = 1;
+    for (const [text, px, py, dx, dy] of chart.labels) {
+      const lines = text.split(/[\r\n]+/).filter(Boolean).slice(0, 4);
+      const width = Math.min(r - l, Math.ceil(Math.max(0, ...lines.map(line => ctx.measureText(line).width))) + 6);
+      const height = lines.length * 10 + 2;
+      const [x, y] = point(px, py);
+      const a = Math.max(l, Math.min(r - width, x + dx * (width / 2 + 2) - width / 2));
+      const z = Math.max(t, Math.min(b - height, y + dy * (height / 2 + 2) - height / 2));
+      ctx.fillStyle = "#ffffffe0";
+      ctx.fillRect(a, z, width, Math.min(height, b - t));
+      lines.forEach((line, i) => {
+        if (z + 10 * (i + 1) <= b) label(line, a + width / 2, z + 6 + 10 * i, width - 2);
+      });
+    }
+  }
   if (chart.surface) {
     const dx = Math.min(24, (right - left) * 0.12), dy = Math.min(17, (bottom - top) * 0.12);
     const point = (x, y) => [left + dx + x * (right - left - 2 * dx), top + dy + y * (bottom - top - 2 * dy)];
@@ -101,6 +119,7 @@ export function chartImage({ chart, w, h, alt, decorative }) {
       });
     }
     if (kind === "doughnut") dot(cx, cy, size / 2 * (radii?.[0] ?? 0.5), "white");
+    dataLabels((x, y) => [cx + (x - 0.5) * size, cy + (y - 0.5) * size]);
   } else if (kind === "bubble" || kind === "scatter") {
     if (!chart.xTicks || !chart.yTicks) return null;
     const unit = size / 12;
@@ -123,8 +142,9 @@ export function chartImage({ chart, w, h, alt, decorative }) {
         dot(x(a), y(b), kind === "scatter" ? 2.5 : radius * unit, s.pc?.[index] ? "#" + s.pc[index] : color(i));
       }
     });
+    dataLabels((a, b) => [x(a), y(1 - b)]);
   } else if (kind === "radar" && count) {
-    const high = series.reduce((max, s) => s.v.reduce((m, v) => Math.max(m, v), max), 1);
+    const high = chart.radarTop ?? series.reduce((max, s) => s.v.reduce((m, v) => Math.max(m, v), max), 1);
     function point(i, fraction) {
       const angle = i * 2 * Math.PI / count;
       const r = size * 0.36 * fraction;
@@ -139,6 +159,7 @@ export function chartImage({ chart, w, h, alt, decorative }) {
       const points = s.v.map((v, j) => point(j, Math.max(0, v) / high));
       if (points.length) path([...points, points[0]], color(i), 1.5);
     });
+    dataLabels((x, y) => [cx + (x - 0.5) * size * 0.72, cy + (y - 0.5) * size * 0.72]);
   } else if (count) {
     const horizontal = kind === "bar";
     const bars = series.filter(s => ["bar", "column"].includes(s.k ?? kind));
@@ -221,6 +242,7 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     for (const s of series) {
       for (const [a, b, c, d] of s.segments ?? []) path([point(a, b), point(c, d)], "#333", 1);
     }
+    dataLabels((x, y) => [left + x * (right - left), top + y * (bottom - top)]);
   }
   const image = document.createElement("img");
   image.src = canvas.toDataURL();

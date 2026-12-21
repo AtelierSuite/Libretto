@@ -159,6 +159,25 @@ static class ChartPainter
             }
         }
 
+        void DrawDataLabels(Rect plot, Rect area)
+        {
+            if (area.Width < 8 || area.Height < 12) return;
+            foreach (var item in chart.DataLabels)
+            {
+                var lines = item.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Take(4).ToArray();
+                if (lines.Length == 0) continue;
+                var width = Math.Min(area.Width, Math.Ceiling(lines.Max(line => Measure(line, 8).Width)) + 6);
+                var height = lines.Length * 10 + 2;
+                var x = plot.X + item.X * plot.Width + item.DX * (width / 2 + 2);
+                var y = plot.Y + item.Y * plot.Height + item.DY * (height / 2 + 2);
+                var left = Math.Max(area.X, Math.Min(area.Right - width, x - width / 2));
+                var top = Math.Max(area.Y, Math.Min(area.Bottom - height, y - height / 2));
+                session.FillRectangle(new Rect(left, top, width, Math.Min(height, area.Height)), Color.FromArgb(224, 255, 255, 255));
+                for (int i = 0; i < lines.Length && top + (i + 1) * 10 <= area.Bottom; i++)
+                    Label(lines[i], left + width / 2, top + i * 10 + 1, width: width - 2);
+            }
+        }
+
         void DrawMarkers(Rect area)
         {
             if (chart.XTicks.Length != 5 || chart.YTicks.Length != 5) return;
@@ -188,6 +207,7 @@ static class ChartPainter
                     session.FillCircle(center, chart.Kind == "scatter" ? 2.5f : (float)(unit * m.Size), color);
                 }
             }
+            DrawDataLabels(plot, area);
         }
 
         void DrawRadar(Rect area)
@@ -220,6 +240,7 @@ static class ChartPainter
                 using var path = Path(points, true);
                 session.DrawGeometry(path, SeriesColor(seriesIndex), 2);
             }
+            DrawDataLabels(new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2), area);
         }
 
         void DrawPie(Rect area)
@@ -248,6 +269,7 @@ static class ChartPainter
                 }
             }
             if (chart.Kind == "doughnut") session.FillCircle(center, rings ? outer * chart.Radii[0] : outer / 2, White);
+            DrawDataLabels(new Rect(center.X - outer, center.Y - outer, outer * 2, outer * 2), area);
         }
 
         CanvasGeometry Slice(Vector2 center, float radius, float start, float sweep)
@@ -387,6 +409,7 @@ static class ChartPainter
             }
             Line(plot.X, plot.Y, plot.X, plot.Bottom, Axis, 0.75f);
             Line(plot.X, plot.Bottom, plot.Right, plot.Bottom, Axis, 0.75f);
+            DrawDataLabels(plot, new Rect(plot.X, area.Y, plot.Width, plot.Bottom - area.Y));
         }
     }
 }

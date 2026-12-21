@@ -1410,6 +1410,7 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
         public let fill: String
     }
 
+    public var dataLabels: [DataLabel] = []
     public var surface: ChartSurface?
     public var candles: [Candle] = []
     public var secondaryTicks: [Double] = []

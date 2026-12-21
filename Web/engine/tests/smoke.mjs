@@ -787,6 +787,18 @@ test("draws custom error bars and a quadratic trend on columns after saving", ()
   assert.ok(lines.slice(3).some(([x, y]) => Math.abs(x - 0.5) < 1e-8 && Math.abs(y - 0.4) < 1e-8));
 });
 
+test("resolves point, series and chart data labels", () => {
+  for (const [name, expected] of [
+    ["ChartLabels.docx", ["A / 40%", "B / 25%", "C / 20%", "Other"]],
+    ["ValueLabels.docx", ["R1=10.00", "R1=-5.00", "R1=20.00", "R1=15.00", "R1=8.00"]],
+  ]) {
+    call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+    const { labels } = render().blocks[1].r[0].chart;
+    assert.deepEqual(labels.map(item => item[0]), expected);
+    if (name === "ValueLabels.docx") assert.deepEqual(labels.map(item => item[4]), [-1, 1, -1, -1, -1]);
+  }
+});
+
 test("projects surface chart value bands using the document palette", () => {
   const name = "Surface.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

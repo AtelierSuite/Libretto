@@ -136,6 +136,30 @@ struct ChartDrawingTests {
         #expect(counts.values.allSatisfy { $0 == 2 })
     }
 
+    @Test func pointLabels() throws {
+        let labels = """
+            <c:dLbls><c:dLbl><c:idx val="1"/><c:delete val="1"/></c:dLbl>
+            <c:dLbl><c:idx val="2"/><c:showCatName val="0"/><c:showPercent/></c:dLbl>
+            <c:numFmt formatCode="0.0%"/><c:showCatName/></c:dLbls>
+            """
+        let document = try chartDocument("<c:pieChart>\(series("Share", [2, 1, 1]))\(labels)</c:pieChart>")
+        let spec = try #require(chart(document)?.1)
+        #expect(spec.dataLabels.map(\.text) == ["Speed", "25.0%"])
+        #expect(spec.dataLabels[0].x > 0.5)
+        #expect(document.unsupportedFeatures.drawnDifferentlyFeatures.isEmpty)
+    }
+
+    @Test func stackedLabels() throws {
+        let document = try chartDocument("""
+            <c:barChart><c:barDir val="bar"/><c:grouping val="percentStacked"/>
+            \(series("First", [1]))\(series("Second", [3]))
+            <c:dLbls><c:showVal/></c:dLbls></c:barChart>
+            """)
+        let spec = try #require(chart(document)?.1)
+        #expect(spec.dataLabels.map(\.text) == ["1", "3"])
+        #expect(spec.dataLabels.map(\.x) == [0.125, 0.625])
+    }
+
     @Test func surfaceCharts() throws {
         for group in ["surfaceChart", "surface3DChart"] {
             for wire in [0, 1] {
@@ -315,7 +339,7 @@ struct ChartDrawingTests {
 
     @Test("What a chart has that is drawn more simply is noticed", arguments: [
         "<c:bar3DChart><c:barDir val=\"col\"/>SERIES</c:bar3DChart>",
-        "<c:barChart><c:barDir val=\"col\"/>SERIES<c:dLbls><c:showVal val=\"1\"/></c:dLbls></c:barChart>",
+        "<c:barChart><c:barDir val=\"col\"/>SERIES<c:dLbls><c:txPr/><c:showVal val=\"1\"/></c:dLbls></c:barChart>",
         "<c:bubbleChart>SERIES</c:bubbleChart>",
         "<c:lineChart>SERIES_TREND</c:lineChart>",
     ])

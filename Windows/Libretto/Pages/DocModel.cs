@@ -242,6 +242,7 @@ public sealed class Chart
     public readonly record struct Marker(int Index, double X, double Y, double Size);
     public readonly record struct Candle(int Index, double High, double Low, double Close, double? Open, double Width, Color Fill);
     public List<Candle> Candles = new();
+    public List<(string Text, double X, double Y, int DX, int DY)> DataLabels = new();
     public List<Color> BandColors = new();
     public List<string> BandRanges = new();
     public List<double[]> SurfaceMarks = new();
@@ -287,6 +288,10 @@ public sealed class Chart
         }
         if (e.TryGetProperty("secondaryTicks", out var ticks))
             chart.SecondaryTicks = ticks.EnumerateArray().Select(x => x.GetDouble()).ToArray();
+        if (e.TryGetProperty("labels", out var labels))
+            foreach (var item in labels.EnumerateArray())
+                chart.DataLabels.Add((item[0].GetString() ?? "", item[1].GetDouble(), item[2].GetDouble(),
+                    item[3].GetInt32(), item[4].GetInt32()));
         if (e.TryGetProperty("surface", out var surface))
         {
             foreach (var color in surface.GetProperty("colors").EnumerateArray()) chart.BandColors.Add(Tone.Hex(color.GetString()));

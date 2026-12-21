@@ -611,6 +611,7 @@ public enum DrawingObjectReader: Sendable {
         let primary = valueAxis(element) ?? axes.first
         var gaps: [Set<Int>] = []
         var sources: [XMLElement] = []
+        var labelGroups: [XMLElement?] = []
         var stacks: [(group: Int, percent: Bool)?] = []
         var secondary: XMLElement?
         for (index, (group, groupKind)) in groups.enumerated() {
@@ -668,6 +669,7 @@ public enum DrawingObjectReader: Sendable {
                     read.pointColorsHex[index] = fill
                 }
                 read.secondary = separate
+                labelGroups.append(group.firstChild(named: "dLbls"))
                 sources.append(series)
                 stacks.append(stacked ? (index, mode == "percentStacked") : nil)
                 chart.series.append(read)
@@ -676,13 +678,14 @@ public enum DrawingObjectReader: Sendable {
                 }
             }
         }
+        let hasLabels = labelGroups.contains { $0 != nil } || sources.contains { $0.firstChild(named: "dLbls") != nil }
         if kind == .surface {
             chart.surface = ChartSurface(chart: chart, group: element, axis: primary, view: descendant("view3D", in: root), missing: gaps)
             guard chart.surface != nil else { return nil }
         } else if kind == .scatter || kind == .bubble {
             normalizeMarkers(&chart, group: element, plot: plot)
         } else if combinable.contains(chart.kind) || chart.kind == .bar {
-            if !stockGroups.isEmpty || stacks.contains(where: { $0 != nil }) || sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||
+            if hasLabels || !stockGroups.isEmpty || stacks.contains(where: { $0 != nil }) || sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||
                 secondary != nil || primary?.firstChild(named: "scaling") != nil ||
                 chart.series.contains(where: { $0.values.contains(where: { $0 < 0 }) }) {
                 scaleCategories(&chart, sources: sources, stacks: stacks, primary: primary, secondary: secondary)
@@ -691,6 +694,7 @@ public enum DrawingObjectReader: Sendable {
         for (group, range) in stockGroups {
             chart.candles += candles(group, series: chart.series[range], sources: sources[range])
         }
+        if hasLabels { chart.dataLabels = chartLabels(chart, sources: sources, groups: labelGroups) }
         return chart.series.isEmpty ? nil : chart
     }
 
@@ -1079,9 +1083,13 @@ public enum DrawingObjectReader: Sendable {
                 }
             }
             for labels in descendants("dLbls", in: group) where labels.firstChild(named: "delete")?.attribute("val") != "1" {
-                let shown = ["showVal", "showPercent", "showCatName", "showSerName", "showBubbleSize"]
-                if shown.contains(where: { labels.firstChild(named: $0).map { ["1", "true"].contains($0.attribute("val") ?? "1") } ?? false }) {
+                if ["txPr", "spPr", "layout", "leaderLines", "extLst"].contains(where: { descendant($0, in: labels) != nil }) {
                     return true
+                }
+                for name in ["showLegendKey", "showLeaderLines"] {
+                    if descendants(name, in: labels).contains(where: { ["1", "true"].contains($0.attribute("val") ?? "1") }) {
+                        return true
+                    }
                 }
             }
         }
@@ -1102,7 +1110,7 @@ public enum DrawingObjectReader: Sendable {
     }
 
     /// A cache's points, in their order, gaps left empty.
-    private static func points(in element: XMLElement?) -> [String] {
+    static func points(in element: XMLElement?) -> [String] {
         guard let element, let cache = descendant("numCache", in: element) ?? descendant("strCache", in: element)
                 ?? element.firstChild(named: "numLit") ?? element.firstChild(named: "strLit") else { return [] }
         let count = cache.firstChild(named: "ptCount")?.attribute("val").flatMap(Int.init) ?? 0

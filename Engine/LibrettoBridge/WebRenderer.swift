@@ -371,6 +371,10 @@ struct WebRenderer {
                     },
                 ]
                 if chart.kind == .doughnut { described["radii"] = chart.ringRadii }
+                if !chart.dataLabels.isEmpty {
+                    described["labels"] = chart.dataLabels.map { [$0.text, $0.x, $0.y, $0.dx, $0.dy] as [Any] }
+                    if chart.kind == .radar { described["radarTop"] = chart.radarMaximum }
+                }
                 if let surface = chart.surface {
                     described["surface"] = [
                         "colors": surface.colors, "ranges": surface.ranges,

@@ -818,6 +818,7 @@ private struct ChartDrawing {
             path.lineWidth = 2
             path.stroke()
         }
+        drawDataLabels(in: CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius), within: area)
     }
 
     private func drawMarkers(in area: CGRect) {
@@ -858,6 +859,7 @@ private struct ChartDrawing {
                 PlatformBezierPath(ovalIn: CGRect(x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius)).fill()
             }
         }
+        drawDataLabels(in: plot, within: area)
     }
 
     private func drawPie(in area: CGRect) {
@@ -891,6 +893,26 @@ private struct ChartDrawing {
             }
         }
         if let hole = radii.first { clear(outer * hole) }
+        drawDataLabels(in: CGRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2), within: area)
+    }
+
+    private func drawDataLabels(in plot: CGRect, within area: CGRect) {
+        guard area.width > 8, area.height > 12 else { return }
+        for item in chart.dataLabels {
+            let lines = item.text.split(whereSeparator: \.isNewline).prefix(4).map(String.init)
+            let measured = lines.map { ($0 as NSString).size(withAttributes: [.font: labelFont]).width }.max() ?? 0
+            let width = min(area.width, ceil(measured) + 6)
+            let height = CGFloat(lines.count * 10 + 2)
+            let x = plot.minX + item.x * plot.width + CGFloat(item.dx) * (width / 2 + 2)
+            let y = plot.minY + item.y * plot.height + CGFloat(item.dy) * (height / 2 + 2)
+            let left = max(area.minX, min(area.maxX - width, x - width / 2))
+            let top = max(area.minY, min(area.maxY - height, y - height / 2))
+            PlatformColor(white: 1, alpha: 0.88).setFill()
+            PlatformGraphics.fill(CGRect(x: left, y: top, width: width, height: min(height, area.height)))
+            for (i, line) in lines.enumerated() where top + CGFloat(i * 10 + 10) <= area.maxY {
+                label(line, at: CGPoint(x: left + width / 2, y: top + CGFloat(i * 10 + 1)), width: width - 2)
+            }
+        }
     }
 
     /// A round number of steps from zero to past the largest value.
@@ -1084,6 +1106,7 @@ private struct ChartDrawing {
         axis.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
         axis.lineWidth = 0.75
         axis.stroke()
+        drawDataLabels(in: plot, within: CGRect(x: plot.minX, y: area.minY, width: plot.width, height: plot.maxY - area.minY))
     }
 
     private static func format(_ value: Double) -> String {

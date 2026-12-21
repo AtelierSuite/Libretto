@@ -1,0 +1,161 @@
+import Foundation
+
+extension ChartSpec {
+    public struct DataLabel: Equatable, Hashable, Sendable {
+        public let text: String
+        public let x, y: Double
+        public let dx, dy: Int
+    }
+
+    public var radarMaximum: Double {
+        let maximum = series.flatMap(\.values).max() ?? 0
+        guard maximum > 0, maximum.isFinite else { return 1 }
+        let rough = maximum / 5
+        let magnitude = pow(10, floor(log10(rough)))
+        let step = [1.0, 2, 2.5, 5, 10].map { $0 * magnitude }.first { $0 >= rough } ?? rough
+        let top = ceil(maximum / step) * step
+        return top.isFinite ? top : maximum
+    }
+}
+
+extension DrawingObjectReader {
+    private static func labelNumber(_ value: Double, format: String?, percentage: Bool = false) -> String {
+        let pattern = format?.split(separator: ";").first ?? ""
+        let percent = percentage || pattern.contains("%")
+        let scaled = percent ? value * 100 : value
+        guard scaled.isFinite else { return "" }
+        let suffix = percent ? "%" : ""
+        if pattern.contains("0") || pattern.contains("#") {
+            let places = pattern.firstIndex(of: ".").map { pattern[pattern.index(after: $0)...].prefix { $0 == "0" || $0 == "#" } } ?? ""
+            let precision = min(10, places.count)
+            var text = String(format: "%." + String(precision) + "f", scaled)
+            for digit in places.prefix(precision).reversed() {
+                guard digit == "#", text.last == "0" else { break }
+                text.removeLast()
+            }
+            if text.last == "." { text.removeLast() }
+            return text + suffix
+        }
+        return String(format: percentage ? "%.0f" : "%.12g", scaled) + suffix
+    }
+
+    static func chartLabels(_ chart: ChartSpec, sources: [XMLElement], groups: [XMLElement?]) -> [ChartSpec.DataLabel] {
+        guard chart.kind != .surface else { return [] }
+        let count = max(chart.categories.count, chart.series.map(\.values.count).max() ?? 0)
+        guard count > 0 else { return [] }
+        let bars = chart.series.indices.filter { [.column, .bar].contains(chart.series[$0].kind ?? chart.kind) }
+        let radii = chart.ringRadii
+        let radarTop = chart.kind == .radar ? chart.radarMaximum : 1
+        var labels: [ChartSpec.DataLabel] = []
+        for i in chart.series.indices {
+            let series = chart.series[i]
+            let kind = series.kind ?? chart.kind
+            let round = kind == .pie || kind == .doughnut
+            if kind == .pie && i > 0 { continue }
+            let source = sources[i]
+            let settings = [source.firstChild(named: "dLbls"), groups[i]].compactMap { $0 }
+            guard !settings.isEmpty else { continue }
+            let values = source.firstChild(named: "val") ?? source.firstChild(named: "yVal")
+            let raw = points(in: values)
+            let categories = points(in: source.firstChild(named: "cat") ?? source.firstChild(named: "xVal"))
+            let sizes = points(in: source.firstChild(named: "bubbleSize"))
+            let format = values.flatMap { descendant("formatCode", in: $0)?.text }
+            let overrides = settings.map { list -> [Int: XMLElement] in
+                var entries: [Int: XMLElement] = [:]
+                for point in list.children(named: "dLbl") {
+                    if let j = point.firstChild(named: "idx")?.attribute("val").flatMap(Int.init) { entries[j] = point }
+                }
+                return entries
+            }
+            let markers = Dictionary(series.markers.map { ($0.index, $0) }, uniquingKeysWith: { a, _ in a })
+            let largest = max(series.values.max() ?? 0, Double.leastNormalMagnitude)
+            let total = round ? series.values.reduce(0) { $0 + max(0, $1) / largest } : 0
+            var angle = -Double.pi / 2
+            for j in raw.indices {
+                guard labels.count < 512 else { return labels }
+                guard let value = Double(raw[j]), value.isFinite else { continue }
+                let options = overrides.compactMap { $0[j] } + settings
+                func property(_ name: String) -> XMLElement? {
+                    for level in options {
+                        if let child = level.firstChild(named: name) { return child }
+                    }
+                    return nil
+                }
+                func enabled(_ name: String) -> Bool {
+                    guard let element = property(name) else { return false }
+                    return !["0", "false", "off"].contains(element.attribute("val") ?? "1")
+                }
+                let position = property("dLblPos")?.attribute("val")
+                let fraction = total > 0 ? max(0, value) / largest / total : 0
+                let middle = angle + fraction * .pi
+                angle += fraction * 2 * .pi
+                if enabled("delete") { continue }
+                let numberFormat = property("numFmt")?.attribute("formatCode")
+                var parts: [String] = []
+                if let text = property("tx") {
+                    let runs = descendants("t", in: text)
+                    parts = [(runs.isEmpty ? descendants("v", in: text) : runs).map(\.text).joined()]
+                } else {
+                    if enabled("showSerName") { parts.append(series.name) }
+                    if enabled("showCatName") {
+                        if categories.indices.contains(j) { parts.append(categories[j]) }
+                        else if chart.categories.indices.contains(j) { parts.append(chart.categories[j]) }
+                    }
+                    if enabled("showVal") { parts.append(labelNumber(value, format: numberFormat ?? format)) }
+                    if round && enabled("showPercent") {
+                        parts.append(labelNumber(fraction, format: numberFormat, percentage: true))
+                    }
+                    if enabled("showBubbleSize"), sizes.indices.contains(j) { parts.append(sizes[j]) }
+                }
+                let separator = property("separator")?.text ?? ", "
+                let text = parts.filter { !$0.isEmpty }.joined(separator: separator)
+                guard !text.isEmpty else { continue }
+                var x = (Double(j) + 0.5) / Double(count), y = 0.0
+                var dx = 0, dy = 0
+                if round {
+                    guard fraction > 0 else { continue }
+                    let low = radii.isEmpty ? 0 : radii[i]
+                    let high = radii.isEmpty ? 1 : radii[i + 1]
+                    let distance = position == "outEnd" ? high * 1.08 : position == "inEnd" ? high * 0.85 :
+                        (low == 0 ? 0.62 : (low + high) / 2)
+                    x = 0.5 + cos(middle) * distance / 2
+                    y = 0.5 + sin(middle) * distance / 2
+                } else if kind == .bubble || kind == .scatter {
+                    guard let marker = markers[j] else { continue }
+                    x = marker.x
+                    y = 1 - marker.y
+                    if position == nil && kind == .scatter { dy = -1 }
+                } else if kind == .radar {
+                    let a = Double(j) / Double(count) * 2 * .pi
+                    x = 0.5 + sin(a) * max(0, value) / radarTop / 2
+                    y = 0.5 - cos(a) * max(0, value) / radarTop / 2
+                    if position == nil { dy = -1 }
+                } else {
+                    guard series.spans.indices.contains(j) else { continue }
+                    let span = series.spans[j]
+                    y = 1 - span[1]
+                    if let order = bars.firstIndex(of: i) {
+                        if !chart.isStacked { x += 0.7 * ((Double(order) + 0.5) / Double(bars.count) - 0.5) / Double(count) }
+                        let direction = span[1] >= span[0] ? 1 : -1
+                        switch position ?? (chart.isStacked ? "ctr" : "outEnd") {
+                        case "ctr": y = 1 - (span[0] + span[1]) / 2
+                        case "inBase": y = 1 - span[0]; dy = -direction
+                        case "inEnd": dy = direction
+                        default: dy = -direction
+                        }
+                        if chart.kind == .bar { (x, y, dx, dy) = (1 - y, x, -dy, 0) }
+                    } else if position == nil { dy = -1 }
+                }
+                switch position {
+                case "t": dy = -1
+                case "b": dy = 1
+                case "l": dx = -1
+                case "r": dx = 1
+                default: break
+                }
+                labels.append(.init(text: String(text.prefix(160)), x: x, y: y, dx: dx, dy: dy))
+            }
+        }
+        return labels
+    }
+}
