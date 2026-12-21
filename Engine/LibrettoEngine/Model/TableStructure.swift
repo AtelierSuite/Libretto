@@ -59,7 +59,18 @@ extension TableEditing {
         row.preservedPropertiesXML = model.preservedPropertiesXML.flatMap { trPr in
             DOCXPatcher.editing(trPr) { $0.children(named: "tblHeader").forEach($0.removeChild) }
         }
-        table.rows.insert(row, at: below ? index + 1 : index)
+        let target = below ? index + 1 : index
+        if target > 0, target < table.rows.count {
+            let next = table.rows[target]
+            let starts = gridStarts(of: next)
+            for (i, start) in gridStarts(of: row).enumerated() {
+                if let j = starts.firstIndex(of: start), next.cells[j].verticalMerge == .continue,
+                   row.cells[i].gridSpan == next.cells[j].gridSpan {
+                    setVerticalMerge(&row.cells[i], .continue)
+                }
+            }
+        }
+        table.rows.insert(row, at: target)
     }
 
     /// Deletes a row; a vertical merge it started carries on from the row after.
@@ -215,7 +226,8 @@ extension TableEditing {
 
     /// Whether a rectangle of cells can be merged: it covers whole cells only.
     public static func canMerge(_ table: Table, rows: ClosedRange<Int>, columns: ClosedRange<Int>) -> Bool {
-        guard rows.count > 1 || columns.count > 1, rows.upperBound < table.rows.count else { return false }
+        guard rows.lowerBound >= 0, columns.lowerBound >= 0, rows.upperBound < table.rows.count,
+              columns.upperBound < table.columnCount, rows.count > 1 || columns.count > 1 else { return false }
         for index in rows {
             let row = table.rows[index]
             let starts = gridStarts(of: row)
@@ -223,6 +235,10 @@ extension TableEditing {
                 let end = start + max(1, row.cells[cell].gridSpan) - 1
                 let overlaps = end >= columns.lowerBound && start <= columns.upperBound
                 if overlaps && (start < columns.lowerBound || end > columns.upperBound) { return false }
+                if overlaps && index == rows.lowerBound && row.cells[cell].verticalMerge == .continue { return false }
+                if overlaps && index == rows.upperBound && index + 1 < table.rows.count,
+                   let below = cellIndex(in: table.rows[index + 1], coveringColumn: start),
+                   table.rows[index + 1].cells[below].verticalMerge == .continue { return false }
             }
         }
         return true
@@ -237,6 +253,7 @@ extension TableEditing {
         case wrap, noWrap, fitText
         case rowAuto, rowMinimum, row24, row36, rowKeep, rowSplit
         case tableLeft, tableCenter, tableRight
+        case mergeCells, splitCell
 
         public static var title: String { String(localized: "Cells.Title", bundle: .engine) }
         public static var startLabel: String { String(localized: "Cells.Start", bundle: .engine) }
@@ -244,6 +261,8 @@ extension TableEditing {
 
         public var label: String {
             switch self {
+            case .mergeCells: return String(localized: "Cells.mergeCells", bundle: .engine)
+            case .splitCell: return String(localized: "Cells.splitCell", bundle: .engine)
             case .alignTop: return String(localized: "Cells.alignTop", bundle: .engine)
             case .alignCenter: return String(localized: "Cells.alignCenter", bundle: .engine)
             case .alignBottom: return String(localized: "Cells.alignBottom", bundle: .engine)
@@ -276,6 +295,16 @@ extension TableEditing {
         let columns = min(start.column, end.column)...max(start.column, end.column)
         let rows = min(start.row, end.row)...max(start.row, end.row)
         switch format {
+        case .mergeCells:
+            if canMerge(table, rows: rows, columns: columns) { merge(in: &table, rows: rows, columns: columns) }
+            return
+        case .splitCell:
+            var origin = start
+            while origin.row > 0, table.rows.indices.contains(origin.row),
+                  let i = cellIndex(in: table.rows[origin.row], coveringColumn: origin.column),
+                  table.rows[origin.row].cells[i].verticalMerge == .continue { origin.row -= 1 }
+            split(in: &table, at: origin)
+            return
         case .tableLeft, .tableCenter, .tableRight:
             let alignment: ParagraphAlignment = format == .tableLeft ? .leading : format == .tableCenter ? .center : .trailing
             let logical: ParagraphAlignment = alignment == .center ? .center
@@ -361,7 +390,7 @@ extension TableEditing {
                 properties.insertChild(child, at: properties.children.count)
             }
             switch format {
-            case .tableLeft, .tableCenter, .tableRight, .rowAuto, .rowMinimum, .row24, .row36, .rowKeep, .rowSplit: return
+            case .mergeCells, .splitCell, .tableLeft, .tableCenter, .tableRight, .rowAuto, .rowMinimum, .row24, .row36, .rowKeep, .rowSplit: return
             case .alignTop, .alignCenter, .alignBottom:
                 let alignment: TableCell.VerticalAlignment = format == .alignTop ? .top : format == .alignCenter ? .center : .bottom
                 replace("vAlign", .word("vAlign", ["val": alignment.rawValue]))

@@ -85,7 +85,7 @@ struct TablePanel: View {
 
                 Section("Table.Section.Cells") {
                     Menu(TableEditing.CellFormat.title) {
-                        ForEach(TableEditing.CellFormat.allCases, id: \.self) { format in
+                        ForEach(TableEditing.CellFormat.allCases.filter { $0 != .mergeCells && $0 != .splitCell }, id: \.self) { format in
                             Button(format.label) {
                                 edit { TableEditing.format(format, in: &$0, from: anchor, to: corner) }
                             }
