@@ -178,6 +178,7 @@ public sealed class Picture
     public string? Align, VerticalAnchor, Side;
     public double OffsetX, OffsetY;
     public bool FromPage;
+    public int? FixedPage;
     public double[] Distances = [0, 0, 9, 9];
     /// What text keeps clear of when it wraps to the picture's outline: left, top, right, bottom, in points from its corner.
     public double[][]? Bands;
@@ -214,6 +215,7 @@ public sealed class Picture
             OffsetX = r.TryGetProperty("fx", out var x) ? x.GetDouble() : 0,
             OffsetY = r.TryGetProperty("fy", out var y) ? y.GetDouble() : 0,
             FromPage = r.TryGetProperty("fp", out _),
+            FixedPage = r.TryGetProperty("fixedPage", out var fixedPage) ? fixedPage.GetInt32() : null,
         };
         if (r.TryGetProperty("crop", out var crop) && crop.GetArrayLength() == 4)
             picture.Crop = crop.EnumerateArray().Select(value => value.GetDouble()).ToArray();

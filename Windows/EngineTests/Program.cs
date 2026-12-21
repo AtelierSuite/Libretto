@@ -882,6 +882,12 @@ Reopen(arithmetic);
 if (NumericRun(RenderBlocks(), 4, 5)["t"]!.GetValue<string>() != "102098.5")
     throw new InvalidDataException("Moved Pages references point to the wrong input");
 
+Open("FloatingObjects.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/FloatingObjects.pages"));
+var fixedPages = Call(new { cmd = "render" }).Result.GetProperty("blocks")[0].GetProperty("r").EnumerateArray()
+    .Where(r => r.TryGetProperty("fixedPage", out _)).Select(r => r.GetProperty("fixedPage").GetInt32());
+if (!fixedPages.SequenceEqual(new[] { 0, 0, 0, 1 }))
+    throw new InvalidDataException("Lost page anchors for floating Pages drawings");
+
 const string pages = "TwoPages.pages";
 var boxes = Open(pages, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + pages)).GetProperty("forms");
 var box = boxes.EnumerateArray().Single(f => f.GetProperty("value").GetString() == "Second page box");

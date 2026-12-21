@@ -44,6 +44,7 @@ export class PageEditor extends EventTarget {
     this.language = language;
     this.zoom = 1;
     this.doc = null;
+    this.pageAnchors = new WeakMap();
     this.pictures = new Map(); // relationship ID → object URL
     this.dirty = new Set(); // top-level block elements the browser changed
     this.structureChanged = false;
@@ -413,6 +414,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         break;
       case "img":
         element = this.picture(run);
+        if (run.fixedPage !== undefined) {
+          this.pageAnchors.set(element, run);
+          element.dataset.fixedPage = run.fixedPage;
+          element.style.position = "absolute";
+          element.style.maxWidth = "none";
+          element.style.left = element.style.top = "0px";
+          if (run.wrap === "behindText") element.style.zIndex = "-1";
+        }
         break;
       case "tok":
         element = document.createElement("span");
@@ -500,7 +509,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   }
 
   wrapPicture(image, run) {
-    if (run.wrap && ["square", "tight", "through", "topAndBottom"].includes(run.wrap)) {
+    if (run.fixedPage === undefined && run.wrap && ["square", "tight", "through", "topAndBottom"].includes(run.wrap)) {
       image.classList.add(run.align === "right" ? "pages__picture--right" : run.align === "center" ? "pages__picture--centre" : "pages__picture--left");
     }
   }
@@ -1108,6 +1117,15 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     const pages = [];
     let section = 0;
     let column = 0, across = 0;
+    const positioned = [];
+    const anchored = [...this.flow.querySelectorAll("[data-fixed-page]")].filter(node => this.pageAnchors.has(node));
+    const wrapping = new Map();
+    for (const node of anchored) {
+      const run = this.pageAnchors.get(node);
+      if (["inFrontOfText", "behindText"].includes(run.wrap)) continue;
+      if (!wrapping.has(run.fixedPage)) wrapping.set(run.fixedPage, []);
+      wrapping.get(run.fixedPage).push(run);
+    }
     const newPage = () => {
       column = across = 0;
       const index = Math.min(section, sections.length - 1);
@@ -1125,7 +1143,6 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     const flowTop = area.top;
     let cursor = flowTop; // where the last block ended
     const headings = [];
-    const positioned = [];
     let pendingColumn = false;
     let shiftedColumns = false;
     blocks.forEach((element, index) => {
@@ -1356,6 +1373,48 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         };
         const obstacles = positioned.filter(rect => rect.page === page && rect.bottom > top && rect.top < top + height
           && rect.right > left && rect.left < left + availableWidth);
+        let wrapped = false;
+        if (wrapping.size && element.tagName === "P" && !setup.columns?.length && !setup.td && !obstacles.length) {
+          const origin = top;
+          const startPageIndex = pages.length - 1;
+          const bands = [];
+          let spacers = [];
+          while (area.bottom - area.top > 1) {
+            const current = pages.at(-1);
+            for (const run of wrapping.get(pages.length - 1) ?? []) {
+              const [above, below, before, after] = run.wd;
+              const start = current.top + (run.fy - above) * PT - origin;
+              const end = current.top + (run.fy + run.h + below) * PT - origin;
+              const left = (run.fx - before) * PT - current.left;
+              const right = availableWidth + current.left - (run.fx + run.w + after) * PT;
+              if (end <= 0 || (start >= height && !wrapped) || left >= availableWidth || right >= availableWidth) continue;
+              const full = run.wrap === "topAndBottom" || Math.max(left, right) < 24;
+              bands.push({ start: Math.max(0, start), end,
+                left: full ? availableWidth : left < right ? availableWidth - right : 0,
+                right: full ? availableWidth : left >= right ? availableWidth - left : 0 });
+            }
+            if (!bands.length) break;
+            for (const spacer of spacers) spacer.remove();
+            spacers = this.wrapBands(element, bands, availableWidth);
+            const previous = height;
+            height = heightOf(element);
+            if (origin + height <= area.bottom + 0.5) break;
+            if (!wrapped && origin > area.top + 0.5) {
+              for (const spacer of spacers) spacer.remove();
+              height = heightOf(element);
+              break;
+            }
+            if (wrapped && (height <= previous || height - previous >= setup.height + PAGE_GAP)) break;
+            wrapped = true;
+            current.split = true;
+            const gap = area.bottom - origin;
+            advance();
+            pages.at(-1).split = true;
+            bands.push({ start: gap, end: area.top - origin, left: availableWidth, right: availableWidth });
+          }
+          if (wrapped) paragraphPage = startPageIndex;
+          top = origin;
+        }
         if (obstacles.length && element.tagName === "P") {
           const start = Math.min(...obstacles.map(r => r.left));
           const end = Math.max(...obstacles.map(r => r.right));
@@ -1397,7 +1456,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         const overflow = top + height > area.bottom + 0.5;
         const oversized = height > area.bottom - area.top;
         const offsetRuns = setup.columns?.length || (setup.mirror && setup.left !== setup.right);
-        const split = overflow && element.tagName === "P" && !firstBreak
+        const split = !wrapped && overflow && element.tagName === "P" && !firstBreak
           && !obstacles.length && (oversized || (!element.dataset.kn && !element.dataset.kl))
           && (!offsetRuns || (setup.columns?.every(c => c.w === setup.columns[0].w) !== false
             && runs.every(run => run.tagName === "SPAN" && !run.hasAttribute(KIND) && !run.children.length)));
@@ -1414,7 +1473,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           element.style.paddingLeft = `${even ? outside : inside}pt`;
           element.style.paddingRight = `${even ? inside : outside}pt`;
         }
-        paragraphPage = pages.length - 1;
+        paragraphPage ??= pages.length - 1;
         const origin = top;
         const initialX = columnX() + pages.at(-1).left;
         let shift = 0;
@@ -1460,7 +1519,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
               advance();
               const offset = (run.getBoundingClientRect().top - element.getBoundingClientRect().top) / this.zoom;
               shift = top - origin - offset;
-            } else if (run.style && (shift || top !== origin || columnX() + pages.at(-1).left !== initialX)) {
+            } else if (run.style && !this.pageAnchors.has(run) && (shift || top !== origin || columnX() + pages.at(-1).left !== initialX)) {
               run.dataset.shifted = "1";
               run.style.position = "relative";
               run.style.top = `${shift}px`;
@@ -1532,6 +1591,15 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.sizer.style.width = `${widest * this.zoom}px`;
     this.sizer.style.height = `${height * this.zoom}px`;
     if (sections.some((setup) => setup.ln)) this.numberLines(blocks, pages, sections);
+    const columnRect = this.column.getBoundingClientRect();
+    for (const node of anchored) {
+      const run = this.pageAnchors.get(node);
+      const page = pages[run.fixedPage] ?? pages.at(-1);
+      if (!node.offsetParent) continue;
+      const parent = node.offsetParent.getBoundingClientRect();
+      node.style.left = `${(widest - page.width) / 2 + run.fx * PT + (columnRect.left - parent.left) / this.zoom}px`;
+      node.style.top = `${page.top + run.fy * PT + (columnRect.top - parent.top) / this.zoom}px`;
+    }
     this.drawPages(pages, sections, widest, headings);
     this.pageCount = pages.length;
     this.pageTops = pages.map((page) => page.top);
@@ -1624,6 +1692,33 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       }
       p.prepend(spacers);
     }
+  }
+
+  wrapBands(element, bands, width) {
+    // Paired floats let the text run on either side without splitting editable runs.
+    const stops = [...new Set([0, ...bands.flatMap(b => [b.start, b.end])])].sort((a, b) => a - b);
+    const height = stops.at(-1);
+    const extent = side => Math.max(0, ...bands.map(b => b[side] < width ? b[side] : 0));
+    const split = Math.floor(Math.max(extent("left"), Math.min(width / 2, width - extent("right"))));
+    return ["left", "right"].map(side => {
+      const span = side === "left" ? split : width - split;
+      const spacer = this.lineSpacer(height, 0);
+      const edge = side === "left" ? 0 : span;
+      const points = [`${edge}px 0`];
+      for (let i = 1; i < stops.length; i++) {
+        const from = stops[i - 1], to = stops[i];
+        const blocked = Math.max(0, ...bands.filter(b => b.start < to && b.end > from).map(b => b[side]));
+        const inset = Math.min(span, blocked);
+        const x = side === "left" ? inset : edge - inset;
+        points.push(`${x}px ${from}px`, `${x}px ${to}px`);
+      }
+      points.push(`${edge}px ${height}px`);
+      spacer.style.width = side === "left" ? `${split}px` : `calc(100% - ${split}px)`;
+      spacer.style.cssFloat = side;
+      spacer.style.shapeOutside = `polygon(${points.join(",")})`;
+      element.prepend(spacer);
+      return spacer;
+    });
   }
 
   lineSpacer(height, inset) {

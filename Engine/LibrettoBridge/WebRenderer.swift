@@ -556,6 +556,7 @@ struct WebRenderer {
             if let alignment = image.alignment { output["align"] = alignment.rawValue }
             output["fx"] = image.horizontalOffset
             output["fy"] = image.verticalOffset
+            if let page = image.page { output["fixedPage"] = min(Int(Int32.max), max(0, page)) }
             if image.isHorizontalFromPage { output["fp"] = true }
             output["fa"] = image.verticalAnchor.rawValue
             let distances = image.wrapDistances

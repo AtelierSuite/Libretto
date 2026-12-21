@@ -2335,6 +2335,15 @@ test("creates and clears a Pages crop and keeps it across Word export", () => {
   assert.deepEqual([picture().w, picture().fx], [before.w, before.fx]);
 });
 
+test("keeps Pages drawings on their assigned pages across a long paragraph", () => {
+  const name = "FloatingObjects.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url))));
+  const anchors = () => render().blocks.flatMap(b => b.r ?? []).filter(r => r.k === "img").map(r => r.fixedPage);
+  assert.deepEqual(anchors(), [0, 0, 0, 1]);
+  call("open", { name: "FloatingObjects.docx" }, call("save", { format: "docx", keep: true }).payload);
+  assert.deepEqual(anchors(), [0, 0, 0, 1]);
+});
+
 test("replaces Pages pictures while retaining their frames and native format", () => {
   const value = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgmMYAAAEwAJd8UM2mAAAAAElFTkSuQmCC";
   let samplePicture;

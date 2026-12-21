@@ -249,6 +249,9 @@ sealed class PageLayout
         areaTop = top + (float)setup.Top * PX;
         areaBottom = top + (float)(setup.Height - setup.Bottom) * PX - noteReserves.GetValueOrDefault(Pages.Count - 1);
         SetColumn(0);
+        if (fixedPictures.Remove(Pages.Count - 1, out var pictures))
+            foreach (var (paragraph, offset) in pictures)
+                PlaceFloat(paragraph, offset, cursor, false, areaX, areaWidth, true);
     }
 
     void NextColumn()
@@ -276,8 +279,24 @@ sealed class PageLayout
 
     static Block DisplayBlock(Block block) => block is Preserved { ShownTable: { } table } ? table : block;
 
+    readonly Dictionary<int, List<(Paragraph Paragraph, int Offset)>> fixedPictures = new();
+
     void LayoutPages()
     {
+        fixedPictures.Clear();
+        foreach (var paragraph in doc.Blocks.OfType<Paragraph>())
+        {
+            var offset = 0;
+            foreach (var run in paragraph.Runs)
+            {
+                if (run.Picture is { Floats: true, FixedPage: int target })
+                {
+                    if (!fixedPictures.TryGetValue(target, out var pictures)) fixedPictures[target] = pictures = new();
+                    pictures.Add((paragraph, offset));
+                }
+                offset += run.Length;
+            }
+        }
         Width = doc.Sections.Count == 0 ? 612 * PX : (float)doc.Sections.Max(setup => setup.Width) * PX;
         NewPage();
         for (var index = 0; index < doc.Blocks.Count; index++)
@@ -343,6 +362,9 @@ sealed class PageLayout
                     break;
             }
         }
+        foreach (var pictures in fixedPictures.Values)
+            foreach (var (paragraph, offset) in pictures)
+                PlaceFloat(paragraph, offset, cursor, false, areaX, areaWidth, false);
         Height = page.Top + page.Height + Gap;
         var counted = 0;
         for (var index = 0; index < Pages.Count; index++)
@@ -578,7 +600,7 @@ sealed class PageLayout
         var at = 0;
         foreach (var run in box.Paragraph.Runs)
         {
-            if (run.Picture is { Floats: true } floating) floats.Add((floating, at));
+            if (run.Picture is { Floats: true, FixedPage: null } floating) floats.Add((floating, at));
             at += run.Length;
         }
         var fresh = cursor <= areaTop + 0.5f;
@@ -609,8 +631,26 @@ sealed class PageLayout
         var line = 0;
         var count = box.LineCount;
         var origin = y;
-        var breaks = box.Spans.Where(s => s.Run.Kind == RunKind.Column && s.Start > box.Prefix)
+        int[] ColumnBreaks() => box.Spans.Where(s => s.Run.Kind == RunKind.Column && s.Start > box.Prefix)
             .Select(s => box.LineOf(s.Start + 1 - box.Prefix)).Where(n => n > 0).ToArray();
+        var breaks = ColumnBreaks();
+        void ContinueFlow()
+        {
+            NextColumn();
+            fresh = true;
+            var boundary = box.LineTop[line];
+            origin = areaTop - boundary;
+            if (!page.Floats.Any(f => f.Picture.FixedPage != null) || exclusions.Count == 0) return;
+            foreach (var (rect, _) in exclusions)
+            {
+                if (rect.Bottom <= areaTop) continue;
+                bands.Add(new Band(Math.Max(boundary, (float)rect.Top - origin), (float)rect.Bottom - origin,
+                    (float)rect.Left - areaX, (float)rect.Right - areaX));
+            }
+            box.Wrap(bands.ToArray());
+            count = box.LineCount;
+            breaks = ColumnBreaks();
+        }
         while (line < count)
         {
             var limit = breaks.FirstOrDefault(n => n > line, count);
@@ -632,9 +672,7 @@ sealed class PageLayout
                 }
                 else
                 {
-                    NextColumn();
-                    fresh = true;
-                    origin = areaTop - box.LineTop[line];
+                    ContinueFlow();
                     continue;
                 }
             }
@@ -648,9 +686,7 @@ sealed class PageLayout
             line += fit;
             if (line < count)
             {
-                NextColumn();
-                fresh = true;
-                origin = areaTop - box.LineTop[line];
+                ContinueFlow();
             }
         }
         cursor = origin + box.TextHeight + box.After;
