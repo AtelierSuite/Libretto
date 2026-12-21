@@ -48,6 +48,7 @@ public struct PagesBody: Sendable {
         let offsets: [Int: Int]
     }
 
+    var numberTables: [UUID: PagesNumbers] = [:]
     var stringCells: [UUID: StringCell] = [:]
     var cellStorage: [UUID: UInt64] = [:]
     var pictureObjects: [String: UInt64] = [:]

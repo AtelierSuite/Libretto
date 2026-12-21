@@ -100,6 +100,21 @@ Open(shared, nativeSave.Payload);
 var values = FirstRow(RenderBlocks()).Select(c => c!["b"]![0]!["r"]![0]!["t"]!.GetValue<string>());
 if (!values.SequenceEqual(new[] { "Shared", "別の値" })) throw new InvalidDataException("Shared cell edit affected another cell");
 
+const string numeric = "Formats.pages";
+Open(numeric, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + numeric));
+var numericBlocks = RenderBlocks();
+JsonNode NumericRun(JsonArray content, int row, int column) =>
+    content.First(b => b?["rows"] != null)!["rows"]![row]!["c"]![column]!["b"]![0]!["r"]![0]!;
+NumericRun(numericBlocks, 1, 1)["t"] = "-10.5";
+NumericRun(numericBlocks, 1, 3)["t"] = "50%";
+Call(new { cmd = "edit", blocks = numericBlocks });
+var numericSave = Call(new { cmd = "save", keep = true });
+if (numericSave.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Expected Pages number save");
+Open(numeric, numericSave.Payload);
+var updated = RenderBlocks();
+if (NumericRun(updated, 3, 3)["t"]!.GetValue<string>() != "62.5%" || NumericRun(updated, 3, 4)["t"]!.GetValue<string>() != "100088")
+    throw new InvalidDataException("Pages formula totals did not follow input changes");
+
 const string pages = "TwoPages.pages";
 Open(pages, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + pages));
 var converted = Call(new { cmd = "save", keep = true });

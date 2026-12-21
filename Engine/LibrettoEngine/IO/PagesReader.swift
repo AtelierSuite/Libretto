@@ -1583,6 +1583,8 @@ public struct PagesConverter {
         var cells = (0..<rowCount).map { row in
             (0..<columnCount).map { column in TableCell(blocks: [], shadingHex: regionFill(row: row, column: column)) }
         }
+        var numbers = PagesNumbers(locale: locale)
+        let formulas = dataList(store.reference(6))
         let tileStorage = store.message(3)
         let tileSize = Int(clamping: tileStorage?.optionalUInt(2) ?? 256)
         for tileEntry in tileStorage?.messages(1) ?? [] {
@@ -1607,6 +1609,16 @@ public struct PagesConverter {
                         cells[row][column] = cell(
                             value, lists: lists, regionFill: regionFills[region], regionTextStyle: regionTextStyles[region]
                         )
+                        if value.type == 2 || value.type == 10 {
+                            if isNew, let tileID = tileEntry.reference(2),
+                               CellValue.hasEmptyLegacyCell(rowInfo, column: column) {
+                                numbers.record(cells[row][column].id, at: .init(row: row, column: column),
+                                               tile: tileID, row: rowIndex, offset: offset * scale, bytes: bytes,
+                                               format: lists.numberFormat(value), formulas: formulas)
+                            } else {
+                                numbers.supported = false
+                            }
+                        }
                         if value.type == 3, let key = value.stringKey, let list = store.reference(4),
                            let tileID = tileEntry.reference(2), let entry = lists.strings[key], entry.uint(2) > 0,
                            let positions = CellValue.stringOffsets(rowInfo, column: column, key: key) {
@@ -1654,10 +1666,12 @@ public struct PagesConverter {
                 isHeader: row < headerRows
             )
         }
-        return Table(
+        let table = Table(
             rows: rows, gridColumns: grid,
             preservedPropertiesXML: nil, styleID: nil, hasBorders: true
         )
+        if numbers.supported && !numbers.cells.isEmpty { body.numberTables[table.id] = numbers }
+        return table
     }
 
     /// `w:tcPr` for a cell, since the writer gives a cell only its width
@@ -1721,6 +1735,12 @@ public struct PagesConverter {
         /// Number formats, for cells in the format since 2019 and before.
         var formats: [UInt64: ProtoMessage]
         var formatsBefore2019: [UInt64: ProtoMessage]
+
+        func numberFormat(_ value: CellValue) -> PagesNumberFormat? {
+            let formats = value.isNewStorage ? formats : formatsBefore2019
+            let keys = value.type == 10 ? [value.currencyFormatKey, value.numberFormatKey] : [value.numberFormatKey, value.currencyFormatKey]
+            return keys.lazy.compactMap { $0.flatMap { formats[$0]?.message(6) } }.first.map(PagesNumberFormat.init)
+        }
     }
 
     /// What a cell's storage holds.
@@ -1796,6 +1816,14 @@ public struct PagesConverter {
             }
         }
 
+        static func hasEmptyLegacyCell(_ row: ProtoMessage, column: Int) -> Bool {
+            guard let buffer = row.bytes(3) else { return true }
+            guard let offsets = row.bytes(4), let offset = read(offsets, 2, at: column * 2) else { return false }
+            if offset == 0xffff { return true }
+            let base = Int(offset) * (row.bool(8) == true ? 4 : 1)
+            return read(buffer, 4, at: base) == 4 && read(buffer, 8, at: base + 4) == 0
+        }
+
         static func stringOffsets(_ row: ProtoMessage, column: Int, key: UInt64) -> [Int: Int]? {
             var positions: [Int: Int] = [:]
             for field in [3, 6] where row.has(field) {
@@ -1855,9 +1883,7 @@ public struct PagesConverter {
             }
             text = nil
         case 2, 10:
-            let formats = value.isNewStorage ? lists.formats : lists.formatsBefore2019
-            let keys = value.type == 10 ? [value.currencyFormatKey, value.numberFormatKey] : [value.numberFormatKey, value.currencyFormatKey]
-            let format = keys.lazy.compactMap { $0.flatMap { formats[$0]?.message(6) } }.first.map(PagesNumberFormat.init)
+            let format = lists.numberFormat(value)
             text = (value.decimal ?? value.double).map { format?.text($0, locale: locale) ?? Self.numberText($0) }
         case 5:
             let formats = value.isNewStorage ? lists.formats : lists.formatsBefore2019

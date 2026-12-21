@@ -1532,6 +1532,28 @@ test("reports a malformed request rather than trapping", () => {
   assert.ok(response.error.includes("nonsense"));
 });
 
+test("updates dependent Pages formulas while protecting calculated cells", () => {
+  const name = "Formats.pages";
+  const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
+  call("open", { name }, new Uint8Array(bytes));
+  const { blocks } = render();
+  const rows = blocks.find(b => b.rows).rows;
+  rows[1].c[1].b[0].r[0].t = "-10.5";
+  rows[1].c[3].b[0].r[0].t = "50%";
+  call("edit", { blocks });
+  const saved = call("save", { keep: true });
+  assert.equal(saved.result.format, "pages");
+  call("open", { name }, saved.payload);
+  const reopened = render().blocks;
+  const result = reopened.find(b => b.rows).rows;
+  assert.equal(result[1].c[4].b[0].r[0].t, "1224");
+  assert.equal(result[3].c[3].b[0].r[0].t, "62.5%");
+  assert.equal(result[3].c[4].b[0].r[0].t, "100088");
+  result[3].c[4].b[0].r[0].t = "0";
+  call("edit", { blocks: reopened });
+  assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
+});
+
 test("detaches a shared Pages string when editing one cell", () => {
   const name = "SharedCells.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

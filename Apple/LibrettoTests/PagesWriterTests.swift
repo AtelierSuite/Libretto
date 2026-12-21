@@ -65,6 +65,53 @@ struct PagesWriterTests {
         #expect(try PagesReader.document(from: data).pagesSource != source)
     }
 
+    @Test func formulaReferenceLimit() throws {
+        let archive = try IWorkArchive(files: ZipArchive.entries(in: Self.data("Formats.pages")))
+        let store = try #require(archive.objects(ofType: 6001).first?.1.message.message(4))
+        let entries = try #require(archive[store.reference(6)]?.message.messages(3))
+        let formulas = Dictionary(uniqueKeysWithValues: entries.map { ($0.uint(1), $0) })
+        let tile = try #require(store.message(3)?.messages(1).first?.reference(2))
+        let row = try #require(archive[tile]?.message.messages(5).dropFirst().first)
+        let offsets = Array(try #require(row.bytes(7)))
+        let buffer = try #require(row.bytes(6))
+        let offset = Int(offsets[8]) | Int(offsets[9]) << 8
+        for limit in [1, 2] {
+            var numbers = PagesNumbers(locale: Locale(identifier: "en_US"), remainingReferences: limit)
+            numbers.record(UUID(), at: .init(row: 1, column: 4), tile: tile, row: 1, offset: offset,
+                           bytes: buffer.dropFirst(offset), format: nil, formulas: formulas)
+            #expect(numbers.supported == (limit == 2))
+            #expect(numbers.cells.count == (limit == 2 ? 1 : 0))
+        }
+    }
+
+    @Test func numericCells() throws {
+        var document = try PagesReader.document(from: Self.data("Formats.pages"))
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        guard case .table(var table) = document.body[index] else { Issue.record("Missing table"); return }
+        func set(_ row: Int, _ column: Int, _ text: String) {
+            guard case .paragraph(var paragraph) = table.rows[row].cells[column].blocks.first else { return }
+            paragraph.inlines[0].content = .text(text)
+            table.rows[row].cells[column].blocks = [.paragraph(paragraph)]
+            document.body[index] = .table(table)
+        }
+        set(1, 1, "-10.5")
+        set(2, 2, "$11.00")
+        set(1, 3, "50%")
+        try #require(!PagesWriter.hasUnsavableChanges(document))
+        let saved = try PagesReader.document(from: PagesWriter.data(for: document))
+        guard case .table(let result) = saved.body[index] else { Issue.record("Missing saved table"); return }
+        #expect(result.rows.dropFirst().map { $0.cells.map(\.plainText) } == [
+            ["A", "-10.5", "$1234.50", "50%", "1224"],
+            ["B", "98765", "$11.00", "12.5%", "98776"],
+            ["Total", "98754.5", "$1245.50", "62.5%", "100000"],
+        ])
+        set(1, 4, "99")
+        #expect(PagesWriter.hasUnsavableChanges(document))
+        set(1, 4, "2469")
+        set(1, 1, "7oops")
+        #expect(PagesWriter.hasUnsavableChanges(document))
+    }
+
     @Test func sharedStrings() throws {
         var document = try PagesReader.document(from: Self.data("SharedCells.pages"))
         let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })

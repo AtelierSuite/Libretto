@@ -72,12 +72,15 @@ public enum PagesWriter: Sendable {
 
     struct CellEdits {
         var rich: [UInt64: [Block]] = [:]
+        var numbers: [(PagesNumbers.Cell, [UInt8])] = []
         var strings: [(PagesBody.StringCell, String)] = []
     }
 
     static func cellEdits(_ table: Table, original: Table, body: PagesBody) -> CellEdits? {
         var edits = CellEdits()
         if table == original { return edits }
+        let numbers = body.numberTables[table.id]
+        var values: [PagesNumbers.Position: Decimal] = [:]
         var comparable = table
         guard table.rows.count == original.rows.count else { return nil }
         for row in table.rows.indices {
@@ -88,7 +91,7 @@ public enum PagesWriter: Sendable {
                 let cell = cells[column]
                 guard cell.verticalMerge != .continue, !cell.blocks.isEmpty else { return nil }
                 comparable.rows[row].cells[column].blocks = old[column].blocks
-                if let source = body.stringCells[cell.id] {
+                if body.stringCells[cell.id] != nil || numbers?.positions[cell.id] != nil {
                     guard cell.blocks.count == 1, case .paragraph(var paragraph) = cell.blocks[0],
                           case .paragraph(let before) = old[column].blocks.first, let run = before.inlines.first else { return nil }
                     var text = ""
@@ -101,7 +104,13 @@ public enum PagesWriter: Sendable {
                     paragraph.inlines = before.inlines
                     paragraph.id = before.id
                     guard paragraph == before else { return nil }
-                    edits.strings.append((source, text))
+                    if let source = body.stringCells[cell.id] {
+                        edits.strings.append((source, text))
+                    } else {
+                        guard let numbers, let position = numbers.positions[cell.id],
+                              let value = numbers.parse(text, at: position) else { return nil }
+                        values[position] = value
+                    }
                     continue
                 }
                 guard let storage = body.cellStorage[cell.id], edits.rich[storage] == nil else { return nil }
@@ -117,6 +126,10 @@ public enum PagesWriter: Sendable {
                 }
                 edits.rich[storage] = cell.blocks
             }
+        }
+        if !values.isEmpty {
+            guard let updates = numbers?.updates(values) else { return nil }
+            edits.numbers = updates
         }
         return comparable == original ? edits : nil
     }
@@ -446,14 +459,18 @@ private struct PagesBodyWriter {
     }
 
     private mutating func writeCells() throws -> Bool {
-        guard let original = body.original?.document, !body.cellStorage.isEmpty || !body.stringCells.isEmpty else { return false }
+        guard let original = body.original?.document, !body.cellStorage.isEmpty || !body.stringCells.isEmpty || !body.numberTables.isEmpty else { return false }
         var tables: [UUID: Table] = [:]
         for case .table(let table) in original.body { tables[table.id] = table }
         var changed = false
         var strings: [(PagesBody.StringCell, String)] = []
+        var patches: [UInt64: [CellPatch]] = [:]
         for case .table(let table) in document.body {
             guard let was = tables[table.id], let edits = PagesWriter.cellEdits(table, original: was, body: body) else { continue }
             strings += edits.strings
+            for (cell, bytes) in edits.numbers {
+                patches[cell.tile, default: []].append(CellPatch(row: cell.row, field: 6, offset: cell.offset, bytes: bytes))
+            }
             for id in edits.rich.keys.sorted() {
                 guard let storage = archive[id]?.message, let blocks = edits.rich[id] else { throw IWorkError.notAnIWorkDocument }
                 let written = writeStorage(storage, blocks: blocks)
@@ -462,12 +479,19 @@ private struct PagesBodyWriter {
                 changed = true
             }
         }
-        try writeStrings(strings)
-        return changed || !strings.isEmpty
+        try writeStrings(strings, patches: &patches)
+        try writeTiles(patches)
+        return changed || !strings.isEmpty || !patches.isEmpty
     }
 
-    private mutating func writeStrings(_ edits: [(PagesBody.StringCell, String)]) throws {
-        var tiles: [UInt64: [(PagesBody.StringCell, UInt64)]] = [:]
+    private struct CellPatch {
+        let row: Int
+        let field: Int
+        let offset: Int
+        let bytes: [UInt8]
+    }
+
+    private mutating func writeStrings(_ edits: [(PagesBody.StringCell, String)], patches: inout [UInt64: [CellPatch]]) throws {
         for (id, changes) in Dictionary(grouping: edits, by: { $0.0.list }) {
             guard var list = archive[id]?.message else { throw IWorkError.notAnIWorkDocument }
             var entries = list.messages(3)
@@ -492,7 +516,10 @@ private struct PagesBodyWriter {
                     entry.set(1, .varint(next))
                     entry.set(2, .varint(1))
                     entries.append(entry)
-                    tiles[cell.tile, default: []].append((cell, next))
+                    let bytes = (0..<4).map { UInt8(truncatingIfNeeded: next >> ($0 * 8)) }
+                    for (field, offset) in cell.offsets {
+                        patches[cell.tile, default: []].append(CellPatch(row: cell.row, field: field, offset: offset, bytes: bytes))
+                    }
                     next += 1
                     list.set(2, .varint(next))
                 }
@@ -500,18 +527,21 @@ private struct PagesBodyWriter {
             list.replace(3, withMessages: entries)
             try replacePreservingReferences(id, list)
         }
+    }
+
+    private mutating func writeTiles(_ tiles: [UInt64: [CellPatch]]) throws {
         for (id, changes) in tiles {
             guard var tile = archive[id]?.message else { throw IWorkError.notAnIWorkDocument }
             var rows = tile.messages(5)
-            for (index, cells) in Dictionary(grouping: changes, by: { $0.0.row }) {
+            for (index, cells) in Dictionary(grouping: changes, by: { $0.row }) {
                 guard rows.indices.contains(index) else { throw IWorkError.notAnIWorkDocument }
-                for field in [3, 6] {
-                    guard let original = rows[index].bytes(field) else { continue }
+                for (field, patches) in Dictionary(grouping: cells, by: { $0.field }) {
+                    guard let original = rows[index].bytes(field) else { throw IWorkError.notAnIWorkDocument }
                     var bytes = Array(original)
-                    for (cell, key) in cells {
-                        guard let offset = cell.offsets[field] else { continue }
-                        guard offset + 4 <= bytes.count else { throw IWorkError.notAnIWorkDocument }
-                        for i in 0..<4 { bytes[offset + i] = UInt8(truncatingIfNeeded: key >> (i * 8)) }
+                    for patch in patches {
+                        let end = patch.offset + patch.bytes.count
+                        guard end <= bytes.count else { throw IWorkError.notAnIWorkDocument }
+                        bytes.replaceSubrange(patch.offset..<end, with: patch.bytes)
                     }
                     rows[index].set(field, .bytes(bytes[...]))
                 }
