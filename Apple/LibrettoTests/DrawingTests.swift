@@ -169,6 +169,26 @@ struct DrawingTests {
         #expect(series.segments == [[0, 0, 0, 0.25], [1, 0.75, 1, 1], [0, 0, 1, 1]])
     }
 
+    @Test func nestedDiagramTransform() throws {
+        let xml = """
+            <spTree><grpSpPr><xfrm><off x="900" y="200"/><ext cx="2540000" cy="2540000"/>
+            <chOff x="100" y="100"/><chExt cx="400" cy="400"/></xfrm></grpSpPr>
+            <grpSp><grpSpPr><xfrm rot="5400000" flipH="1"><off x="200" y="200"/><ext cx="200" cy="200"/>
+            <chOff x="10" y="20"/><chExt cx="100" cy="100"/></xfrm></grpSpPr>
+            <sp><spPr><xfrm rot="600000"><off x="10" y="60"/><ext cx="20" cy="20"/></xfrm></spPr>
+            <txBody><bodyPr anchor="ctr"/><p><pPr><defRPr sz="1400"/></pPr><r><rPr lang="en-US"/>
+            <t>Start</t></r></p></txBody></sp></grpSp></spTree>
+            """
+        let group = try #require(DrawingObjectReader.group(XMLLite.parse(Data(xml.utf8))))
+        let node = try #require(group.shapes.first)
+        let frame = try #require(node.frame)
+        #expect(group.width == 200 && group.height == 200)
+        #expect(abs(frame.x - 90) < 0.001 && abs(frame.y - 130) < 0.001)
+        #expect(frame.width == 20 && frame.height == 20)
+        #expect(node.rotation == 80 && node.flipsHorizontally)
+        #expect(node.text == "Start" && node.fontSize == 14)
+    }
+
     @Test func routedConnectors() throws {
         for kind in ["bentConnector", "curvedConnector"] {
             for count in 2...5 {

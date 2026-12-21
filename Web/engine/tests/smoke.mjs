@@ -804,6 +804,18 @@ test("edits embedded Office content without changing shared cells or formula fie
   assert.deepEqual(fields().map(f => f.value), edits);
 });
 
+test("places mirrored SmartArt groups in their declared canvas after reopen", () => {
+  const name = "SmartGroups.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const { w, h, shapes } = render().blocks[1].r[0].group;
+  assert.deepEqual([w, h], [300, 200]);
+  assert.deepEqual(shapes.map(s => s.frame), [[105, 85, 90, 30], [200, 70, 80, 60], [20, 70, 80, 60]]);
+  assert.ok(shapes.every(s => s.fh));
+  assert.equal(shapes[1].fs, 14);
+  assert.equal(shapes[2].tc, "FFFFFF");
+});
+
 test("routes cached SmartArt elbows and curves through Word adjustments", () => {
   const name = "Connectors.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

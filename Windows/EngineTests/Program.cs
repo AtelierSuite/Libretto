@@ -119,6 +119,15 @@ Call(new { cmd = "redo" });
 if (!Embedded(Reopen("EmbeddedOffice.docx")).Select(f => f.GetProperty("value").GetString()).SequenceEqual(answers))
     throw new InvalidDataException("Embedded Office edits changed on reopen");
 
+Open("SmartGroups.docx");
+Reopen("SmartGroups.docx");
+var smartCanvas = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("group");
+var smartMembers = smartCanvas.GetProperty("shapes");
+if (smartCanvas.GetProperty("w").GetDouble() != 300 || smartCanvas.GetProperty("h").GetDouble() != 200 ||
+    !smartMembers[0].GetProperty("fh").GetBoolean() || smartMembers[1].GetProperty("frame")[0].GetDouble() != 200 ||
+    smartMembers[2].GetProperty("frame")[0].GetDouble() != 20 || smartMembers[1].GetProperty("fs").GetDouble() != 14)
+    throw new InvalidDataException("Lost mirrored SmartArt group placement");
+
 Open("Connectors.docx");
 Reopen("Connectors.docx");
 var routes = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("diagram");

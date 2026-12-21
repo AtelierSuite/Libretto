@@ -133,8 +133,10 @@ public enum DrawingObjectReader: Sendable {
             guard let ids = data.firstChild(named: "relIds"), let model = ids.attribute("dm"),
                   let dataPart = package.part(model) else { return nil }
             if let drawing = package.diagramDrawing(for: model, data: dataPart) {
-                let cached = diagramShapes(drawing).map(diagramShape)
-                if cached.contains(where: { $0.frame != nil }) { return .diagram(cached) }
+                let tree = descendant("spTree", in: drawing) ?? drawing
+                if let canvas = group(tree) { return .group(canvas) }
+                let cached = members(tree, mapping: GroupMapping(), centerX: 0, centerY: 0)
+                if !cached.isEmpty { return .diagram(cached) }
             }
             let layout = ids.attribute("lo").flatMap { package.part($0) }
             let colors = ids.attribute("cs").flatMap { package.part($0) }
@@ -252,13 +254,20 @@ public enum DrawingObjectReader: Sendable {
         let (x, y, _, _) = frame(transform)
         mapping.offsetX -= x
         mapping.offsetY -= y
+        let shapes = members(wgp, mapping: mapping, centerX: width / 25_400, centerY: height / 25_400,
+                             package: package, text: text)
+        return shapes.isEmpty ? nil : ShapeGroup(width: width / 12_700, height: height / 12_700, shapes: shapes)
+    }
+
+    private static func members(_ root: XMLElement, mapping: GroupMapping, centerX: Double, centerY: Double,
+                                package: Package? = nil, text: TextReader? = nil) -> [ShapeSpec] {
         var shapes: [ShapeSpec] = []
         func collect(_ group: XMLElement, _ mapping: GroupMapping, centerX: Double, centerY: Double) {
             let start = shapes.count
             for child in group.children {
                 switch child.name {
-                case "wsp", "pic", "graphicFrame":
-                    var shape = shape(child, text: text)
+                case "wsp", "pic", "graphicFrame", "sp", "cxnSp":
+                    var shape = ["sp", "cxnSp"].contains(child.name) ? diagramShape(child) : shape(child, text: text)
                     if child.name == "pic" {
                         guard let id = child.firstDescendant(atPath: "blipFill/blip")?.attribute("embed"),
                               let bytes = package?.part(data: id) else { continue }
@@ -305,8 +314,8 @@ public enum DrawingObjectReader: Sendable {
                 if flipY { shapes[index].flipsVertically.toggle() }
             }
         }
-        collect(wgp, mapping, centerX: width / 25_400, centerY: height / 25_400)
-        return shapes.isEmpty ? nil : ShapeGroup(width: width / 12_700, height: height / 12_700, shapes: shapes)
+        collect(root, mapping, centerX: centerX, centerY: centerY)
+        return shapes
     }
 
     private static func diagramShapes(_ drawing: XMLElement) -> [XMLElement] {
@@ -320,20 +329,14 @@ public enum DrawingObjectReader: Sendable {
         var shape = ShapeSpec()
         let properties = sp.firstChild(named: "spPr")
         read(properties: properties, style: sp.firstChild(named: "style"), into: &shape)
-        if let transform = properties?.firstChild(named: "xfrm"),
-           let offset = transform.firstChild(named: "off"), let extent = transform.firstChild(named: "ext") {
-            func points(_ element: XMLElement, _ name: String) -> Double { (Double(element.attribute(name) ?? "") ?? 0) / 12_700 }
-            shape.frame = ShapeFrame(
-                x: points(offset, "x"), y: points(offset, "y"), width: points(extent, "cx"), height: points(extent, "cy")
-            )
-        }
         if let body = sp.firstChild(named: "txBody") {
+            if let properties = body.firstChild(named: "bodyPr") { readBody(properties, into: &shape) }
             shape.text = body.children(named: "p").map { paragraph in
                 descendants("t", in: paragraph).map(\.text).joined()
             }.joined(separator: "\n")
-            if let run = descendant("rPr", in: body) {
-                shape.fontSize = run.attribute("sz").flatMap(Double.init).map { $0 / 100 }
-                shape.textColorHex = color(in: run.firstChild(named: "solidFill"))
+            for run in [descendant("defRPr", in: body), descendant("rPr", in: body)].compactMap({ $0 }) {
+                if let size = run.attribute("sz").flatMap(UInt32.init), size > 0 { shape.fontSize = Double(size) / 100 }
+                if let color = color(in: run.firstChild(named: "solidFill")) { shape.textColorHex = color }
             }
         }
         shape.textColorHex = shape.textColorHex ?? (shape.fillHex == nil ? "000000" : "FFFFFF")
