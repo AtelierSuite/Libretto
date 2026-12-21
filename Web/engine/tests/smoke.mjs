@@ -1594,6 +1594,29 @@ test("updates dependent Pages formulas while protecting calculated cells", () =>
   assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
 });
 
+test("edits a second-page text box without replacing the Pages body", () => {
+  const name = "TwoPages.pages";
+  const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
+  const { result } = call("open", { name }, new Uint8Array(bytes));
+  const field = result.forms.find(f => f.value === "Second page box");
+  call("fillForm", { id: field.id, value: "Revised 🎼" });
+  call("undo");
+  assert.equal(render().blocks[1].r[0].text, "Second page box");
+  call("redo");
+  const saved = call("save", { keep: true });
+  assert.equal(saved.result.format, "pages");
+  call("open", { name }, saved.payload);
+  const { blocks } = render();
+  assert.equal(blocks[0].r[0].text, "First page box");
+  assert.equal(blocks[0].r[1].k, "page");
+  assert.equal(blocks[1].r[0].text, "Revised 🎼");
+  assert.equal(blocks[1].r[0].fy, 72);
+  blocks.push({ k: "p", r: [{ k: "t", t: "New paragraph" }] });
+  call("edit", { blocks });
+  assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
+  assert.equal(call("save", { keep: true }).result.format, "docx");
+});
+
 test("detaches a shared Pages string when editing one cell", () => {
   const name = "SharedCells.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

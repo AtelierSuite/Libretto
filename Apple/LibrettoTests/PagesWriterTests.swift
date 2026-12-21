@@ -10,7 +10,7 @@ struct PagesWriterTests {
         try! Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/\(name)"))
     }
 
-    @Test(arguments: ["Sample.pages", "FloatingObjects.pages"])
+    @Test(arguments: ["Sample.pages", "FloatingObjects.pages", "Layout.pages"])
     func editPicture(_ file: String) throws {
         var document = try PagesReader.document(from: Self.data(file))
         let original = try #require(PagesWriter.pictures(document).values.first)
@@ -145,13 +145,66 @@ struct PagesWriterTests {
         }
     }
 
-    @Test("A page layout document, and one from Pages '09, keep their file but not where their text came from")
-    func unwritable() throws {
-        for name in ["Layout.pages", "Formats09.pages"] {
-            let document = try PagesReader.document(from: Self.data(name))
-            #expect(document.pagesSource != nil, "\(name)")
-            #expect(document.pagesSource?.body == nil, "\(name)")
+    @Test func shapeTextOffsets() throws {
+        func shape(_ text: String) -> ShapeSpec {
+            ShapeSpec(text: text + "\nB", paragraphs: [
+                ShapeParagraph(runs: [ShapeRun(text: text)]), ShapeParagraph(runs: [ShapeRun(text: "B")])
+            ])
         }
+        var storage = ProtoMessage()
+        storage.set(3, .bytes(Array("A\u{2029}B".utf8)[...]))
+        var style = ProtoMessage()
+        style.set(1, .varint(2))
+        style.set(2, message: .reference(77))
+        var table = ProtoMessage()
+        table.set(1, message: style)
+        storage.set(5, message: table)
+        let saved = try PagesTextBoxes.writing(shape("曲🎼"), over: shape("A"), storage: storage)
+        #expect(saved.strings(3) == ["曲🎼\u{2029}B"])
+        #expect(saved.message(5)?.message(1)?.uint(1) == 4)
+        #expect(saved.message(5)?.message(1)?.reference(2) == 77)
+        style.set(1, .varint(1))
+        table.set(1, message: style)
+        storage.set(5, message: table)
+        storage.set(3, .bytes(Array("AB\u{2029}B".utf8)[...]))
+        #expect(!PagesTextBoxes.supports(storage, shape: shape("AB")))
+    }
+
+    @Test func sharedShapeStorage() throws {
+        var document = try PagesReader.document(from: Self.data("TwoPages.pages"))
+        let field = try #require(document.textBoxFields.first)
+        document.body.append(document.body[0])
+        let edited = document.editInspectorField(field.id, value: "Ambiguous")
+        #expect(!edited)
+        #expect(PagesWriter.hasUnsavableChanges(document))
+    }
+
+    @Test func legacyPackage() throws {
+        let document = try PagesReader.document(from: Self.data("Formats09.pages"))
+        #expect(document.pagesSource != nil)
+        #expect(document.pagesSource?.body == nil)
+    }
+
+    @Test(arguments: ["TwoPages.pages", "Layout.pages", "FloatingObjects.pages"])
+    func editPlacedText(_ name: String) throws {
+        var document = try PagesReader.document(from: Self.data(name))
+        let fields = document.textBoxFields
+        let last = try #require(fields.last)
+        let storage = try #require(document.pagesSource?.body?.storage)
+        let before = try IWorkArchive(files: ZipArchive.entries(in: Self.data(name)))
+        let invalid = document.editInspectorField(last.id, value: "new\nparagraph")
+        #expect(!invalid)
+        let edited = document.editInspectorField(last.id, value: "第２章 🎼")
+        #expect(edited)
+        #expect(!PagesWriter.hasUnsavableChanges(document))
+        let data = try PagesWriter.data(for: document)
+        let after = try IWorkArchive(files: ZipArchive.entries(in: data))
+        if document.pagesSource?.body?.isPageLayout == true {
+            #expect(before[storage]?.message.encoded == after[storage]?.message.encoded)
+        }
+        let reopened = try PagesReader.document(from: data)
+        #expect(reopened.textBoxFields.map(\.value) == fields.dropLast().map(\.value) + ["第２章 🎼"])
+        #expect(reopened.textBoxFields.map(\.id) == fields.map(\.id))
     }
 }
 
@@ -328,11 +381,12 @@ struct PagesSavingTests {
         #expect(saved.pageSetup.marginTop == 1800)
     }
 
-    @Test("A page layout document is saved as it was read")
+    @Test("New body text cannot overwrite a page layout document")
     func pageLayout() throws {
         var document = try PagesReader.document(from: PagesWriterTests.data("Layout.pages"))
         document.body.append(.paragraph(Paragraph(text: "Not saved")))
-        #expect(try PagesWriter.files(for: document) == document.pagesSource!.files())
+        #expect(PagesWriter.hasUnsavableChanges(document))
+        #expect(throws: CocoaError.self) { try PagesWriter.files(for: document) }
     }
 
     @Test("Edits to tables, pictures and headers are told apart from those a Pages document keeps")

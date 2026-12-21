@@ -16,13 +16,14 @@ import Foundation
 /// Structural table changes, replacement pictures,
 /// and to headers and footers, are not written; `hasUnsavableChanges` tells
 /// whether a document has any. A document Libretto cannot write back, such
-/// as a page layout one, is saved as it was read.
+/// as one from Pages '09, is saved as it was read.
 public enum PagesWriter: Sendable {
     /// The package's files with the document's edits saved into them.
     public static func files(for document: WordDocument) throws -> [String: Data] {
         guard let source = document.pagesSource else { throw CocoaError(.fileWriteUnsupportedScheme) }
         let files = try source.files()
         guard let body = source.body else { return files }
+        if body.isPageLayout && hasUnsavableChanges(document) { throw CocoaError(.fileWriteUnsupportedScheme) }
         var writer = try PagesBodyWriter(files: files, document: document, body: body)
         return try writer.write()
     }
@@ -139,6 +140,44 @@ public enum PagesWriter: Sendable {
     /// sections or comments, or formatting Pages has no place for.
     public static func hasUnsavableChanges(_ document: WordDocument) -> Bool {
         guard let body = document.pagesSource?.body, let original = body.original?.document else { return false }
+        let boxes = original.pagesBoxes
+        let picturesBefore = pictures(original)
+        func normalized(_ image: InlineImage) -> InlineImage {
+            if let id = image.pagesTextStorage, let before = boxes[id] {
+                return PagesTextBoxes.normalized(image, original: before)
+            }
+            guard body.pictureObjects[image.relationshipID] != nil, let before = picturesBefore[image.relationshipID] else { return image }
+            var result = image
+            result.width = before.width
+            result.height = before.height
+            result.rotation = before.rotation
+            if before.isFloating {
+                result.horizontalOffset = before.horizontalOffset
+                result.verticalOffset = before.verticalOffset
+            }
+            return result
+        }
+        if body.isPageLayout {
+            guard document.body.count == original.body.count, document.pageSetup == original.pageSetup,
+                  document.headerFooters == original.headerFooters, document.notes == original.notes,
+                  document.comments == original.comments, document.editedProperties.isEmpty,
+                  document.trackRevisions == original.trackRevisions else { return true }
+            for (current, old) in zip(document.body, original.body) where current != old {
+                switch (current, old) {
+                case (.paragraph(var paragraph), .paragraph(let before)):
+                    for index in paragraph.inlines.indices {
+                        if case .image(let image) = paragraph.inlines[index].content {
+                            paragraph.inlines[index].content = .image(normalized(image))
+                        }
+                    }
+                    if paragraph != before { return true }
+                case (.table(let table), .table(let before)):
+                    if cellEdits(table, original: before, body: body) == nil { return true }
+                default: return true
+                }
+            }
+            return false
+        }
         let setup = document.pageSetup
         let originalSetup = original.pageSetup
         let pageChanges: [Bool] = [
@@ -154,10 +193,9 @@ public enum PagesWriter: Sendable {
         }
         // Comments can be taken away, but not added or changed.
         if document.comments.contains(where: { !original.comments.contains($0) }) { return true }
-        let originals = pictures(original)
         var originalBlocks: [UUID: Block] = [:]
         var images: [String: InlineImage] = [:]
-        // Shapes, and objects placed on the pages, stay in the Pages document as they are, not written back.
+        // Compare placed objects after accounting for the edits written separately.
         var kept: [InlineImage] = []
         var keptNow: [InlineImage] = []
         var revisions = Set<Revision>()
@@ -202,17 +240,9 @@ public enum PagesWriter: Sendable {
                         return true
                     }
                     switch inline.content {
-                    case .image(var image):
+                    case .image(let current):
+                        let image = normalized(current)
                         let id = image.relationshipID
-                        if body.pictureObjects[id] != nil, let was = originals[id] {
-                            image.width = was.width
-                            image.height = was.height
-                            image.rotation = was.rotation
-                            if was.isFloating {
-                                image.horizontalOffset = was.horizontalOffset
-                                image.verticalOffset = was.verticalOffset
-                            }
-                        }
                         if body.images[id] == nil { keptNow.append(image) }
                         else if images[id] != image { return true }
                     case .note(let reference):
@@ -446,16 +476,33 @@ private struct PagesBodyWriter {
     /// they were, if there are none to save.
     mutating func write() throws -> [String: Data] {
         guard let storage = archive[body.storage]?.message else { return files }
-        let written = writeStorage(storage)
-        let pageSetupChanged = try writePageSetup()
+        let written = body.isPageLayout ? storage : writeStorage(storage)
+        let pageSetupChanged = body.isPageLayout ? false : try writePageSetup()
+        let boxesChanged = try writeTextBoxes()
         let notesChanged = try writeNotes()
         let picturesChanged = try writePictures()
         let cellsChanged = try writeCells()
-        guard written.encoded != storage.encoded || pageSetupChanged || notesChanged || picturesChanged || cellsChanged else { return files }
-        try replace(body.storage, with: written, references: references(of: written, replacing: storage, id: body.storage))
+        guard written.encoded != storage.encoded || pageSetupChanged || notesChanged || picturesChanged || cellsChanged || boxesChanged else { return files }
+        if !body.isPageLayout {
+            try replace(body.storage, with: written, references: references(of: written, replacing: storage, id: body.storage))
+        }
         try registerMadeStyles()
         for (path, file) in archives { files[path] = file.data }
         return files.filter { !PagesWriter.isPreview($0.key) }
+    }
+
+    private mutating func writeTextBoxes() throws -> Bool {
+        guard let original = body.original?.document else { return false }
+        let originals = original.pagesBoxes
+        var changed = false
+        for (id, image) in document.pagesBoxes {
+            guard case .shape(let shape) = image.object, case .shape(let before) = originals[id]?.object,
+                  shape.text != before.text, let storage = archive[id]?.message else { continue }
+            let written = try PagesTextBoxes.writing(shape, over: before, storage: storage)
+            try replacePreservingReferences(id, written)
+            changed = true
+        }
+        return changed
     }
 
     private mutating func writeCells() throws -> Bool {

@@ -81,8 +81,9 @@ public enum PagesReader: Sendable {
         }
         var converter = PagesConverter(archive: archive)
         var document = converter.convert(root)
-        if !converter.isPageLayout, let storage = root.reference(4) {
+        if let storage = root.reference(4), archive[storage]?.type == Types.storage {
             var body = converter.body
+            body.isPageLayout = converter.isPageLayout
             body.storage = storage
             body.original = PagesOriginal(document)
             document.pagesSource = PagesSource(original: .files(archive.files), body: body)
@@ -647,6 +648,10 @@ public struct PagesConverter {
         case PagesReader.Types.shapeInfo:
             guard let shape = shape(object.message) else { return [] }
             placed = shape
+            if let id = object.message.reference(2), let storage = archive[id], case .shape(let spec) = shape.object,
+               PagesTextBoxes.supports(storage.message, shape: spec) {
+                placed.pagesTextStorage = id
+            }
         case PagesReader.Types.image:
             guard let image = image(object.message) else {
                 document.unsupportedFeatures.insert(.shapes)

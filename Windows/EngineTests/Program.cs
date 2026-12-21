@@ -143,10 +143,14 @@ if (NumericRun(updated, 3, 3)["t"]!.GetValue<string>() != "62.5%" || NumericRun(
     throw new InvalidDataException("Pages formula totals did not follow input changes");
 
 const string pages = "TwoPages.pages";
-Open(pages, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + pages));
-var converted = Call(new { cmd = "save", keep = true });
-if (converted.Result.GetProperty("format").GetString() != "docx")
-    throw new InvalidDataException("Page layout documents need a Word copy to save edits");
+var boxes = Open(pages, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + pages)).GetProperty("forms");
+var box = boxes.EnumerateArray().Single(f => f.GetProperty("value").GetString() == "Second page box");
+Call(new { cmd = "fillForm", id = box.GetProperty("id").GetString(), value = "Edited 🎼" });
+var layoutSave = Call(new { cmd = "save", keep = true });
+if (layoutSave.Result.GetProperty("format").GetString() != "pages")
+    throw new InvalidDataException("Text box edits should save in Pages format");
+Open(pages, layoutSave.Payload);
+var converted = Call(new { cmd = "save", format = "docx", keep = true });
 Open("TwoPages.docx", converted.Payload);
 var blocks = Call(new { cmd = "render" }).Result.GetProperty("blocks");
 var first = blocks[0].GetProperty("r");
@@ -154,7 +158,7 @@ var second = blocks[1].GetProperty("r");
 if (first[0].GetProperty("text").GetString() != "First page box" ||
     first[0].GetProperty("fy").GetDouble() != 300 ||
     first[1].GetProperty("k").GetString() != "page" ||
-    second[0].GetProperty("text").GetString() != "Second page box" ||
+    second[0].GetProperty("text").GetString() != "Edited 🎼" ||
     second[0].GetProperty("fy").GetDouble() != 72)
     throw new InvalidDataException("Page layout changed on reopen");
 Console.WriteLine("Both Pages text boxes retained their positions");

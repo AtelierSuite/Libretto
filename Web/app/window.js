@@ -869,10 +869,11 @@ export class DocumentWindow {
             ).join("")) + "</div>").join(""), false)
         + (info.protection ? section(info.protection, info.protectionAction
           ? `<button type="button" data-stop-protection>${escapeHTML(info.protectionAction)}</button>` : "") : "")
-        + ["Forms.Title", "Properties.Title", "Embedded.Title", "Pictures.Title", "Margins.Title"].map((heading) => {
+        + ["Forms.Title", "Properties.Title", "TextBoxes.Title", "Embedded.Title", "Pictures.Title", "Margins.Title"].map((heading) => {
           const entries = (info.forms ?? []).map((field, index) => ({ field, index }))
             .filter(({ field }) => (field.id.startsWith("property/") ? "Properties.Title"
               : field.id.startsWith("margin/") ? "Margins.Title"
+              : field.id.startsWith("box/") ? "TextBoxes.Title"
               : field.id.startsWith("embedded/") ? "Embedded.Title"
               : field.id.startsWith("picture/") ? "Pictures.Title" : "Forms.Title") === heading);
           if (!entries.length) return "";

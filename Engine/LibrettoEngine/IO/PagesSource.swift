@@ -11,7 +11,7 @@ public struct PagesSource: Equatable, Sendable {
 
     public var original: Original
     /// Where the body's content came from, if Libretto can write it back:
-    /// not for a page layout document, nor for one from Pages '09.
+    /// not for one from Pages '09.
     public var body: PagesBody?
     /// Told apart by identity, as what was read never changes.
     private let identity = UUID()
@@ -48,6 +48,7 @@ public struct PagesBody: Sendable {
         let offsets: [Int: Int]
     }
 
+    var isPageLayout = false
     var numberTables: [UUID: PagesNumbers] = [:]
     var stringCells: [UUID: StringCell] = [:]
     var cellStorage: [UUID: UInt64] = [:]

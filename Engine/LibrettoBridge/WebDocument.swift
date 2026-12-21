@@ -41,8 +41,7 @@ struct WebDocument {
     /// What Markdown being edited as rich text was made from.
     var markdownKept: MarkdownEditing.Kept?
 
-    /// Whether a Pages document can take its edits back. One from Pages '09, or
-    /// a page layout one, is only read, and saved as a Word document.
+    /// Whether every pending edit can be written back to the Pages package.
     var isSavablePages: Bool {
         format == .pages && document.pagesSource?.body != nil && !PagesWriter.hasUnsavableChanges(document)
     }

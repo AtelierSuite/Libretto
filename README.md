@@ -1,6 +1,8 @@
 # Libretto
 
-Word processor that opens and saves Word documents, Markdown, plain text, and source code, and opens Pages documents to share as Word documents.
+Libretto opens and saves Word documents, Markdown, plain text, and source code. It also opens Pages documents and can export them as Word files.
+
+In modern Pages documents, use **Text boxes and shapes** in the inspector to edit existing text. Supported edits save back to the Pages file, including in page layouts. Save a Word copy for Pages ’09 files or for changes such as adding body paragraphs to a fixed page layout.
 
 - **Libretto** is the iOS and iPadOS app, in `Apple/Libretto`.
 - **Libretto for Mac** is the native AppKit app, in `Apple/LibrettoMac`.

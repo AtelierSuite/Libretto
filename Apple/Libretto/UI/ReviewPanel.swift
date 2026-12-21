@@ -58,6 +58,14 @@ struct ReviewPanel: View {
                     }
                 }
             }
+            let boxes = document.textBoxFields
+            if !boxes.isEmpty {
+                Section {
+                    DisclosureGroup(WordDocument.textBoxesHeading) {
+                        ForEach(boxes) { field in answer(field).disabled(field.locked) }
+                    }
+                }
+            }
             let embedded = document.embeddedFields
             if !embedded.isEmpty {
                 Section {

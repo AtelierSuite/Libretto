@@ -170,7 +170,7 @@ enum EmbeddedOffice {
 
 extension WordDocument {
     public var inspectorFields: [WordFormField] {
-        formFields + propertyFields + embeddedFields + pictureFields + marginFields
+        formFields + propertyFields + textBoxFields + embeddedFields + pictureFields + marginFields
     }
 
     public static var embeddedHeading: String { String(localized: "Embedded.Title", bundle: .engine) }

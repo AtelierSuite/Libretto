@@ -985,6 +985,7 @@ private final class ReviewInspector: InspectorPane {
         var heading = ""
         for field in fields {
             let title = field.id.hasPrefix("margin/") ? WordDocument.marginsHeading
+                : field.id.hasPrefix("box/") ? WordDocument.textBoxesHeading
                 : field.id.hasPrefix("embedded/") ? WordDocument.embeddedHeading
                 : field.id.hasPrefix("picture/") ? WordDocument.picturesHeading
                 : field.id.hasPrefix("property/") ? WordDocument.propertiesHeading : WordFormField.heading
