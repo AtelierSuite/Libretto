@@ -18,6 +18,67 @@ public struct StyleSheet: Equatable, Sendable {
         }
     }
 
+    public struct MathDefaults: Hashable, Sendable {
+        var alignment: String?
+        var useParagraphAlignment = false
+        var integralLimits: String?
+        var otherLimits: String?
+        var smallFractions = false
+
+        public init() {}
+
+        init(_ settings: XMLElement) {
+            func value(_ key: String) -> String? { settings.firstChild(named: key)?.attribute("val") }
+            func limits(_ key: String) -> String? {
+                guard let raw = value(key), raw == "undOvr" || raw == "subSup" else { return nil }
+                return raw
+            }
+            useParagraphAlignment = PropertyReader.isOn(settings.firstChild(named: "dispDef")) == false
+            if let jc = value("defJc"), ["left", "right", "center", "centerGroup"].contains(jc) { alignment = jc }
+            integralLimits = limits("intLim")
+            otherLimits = limits("naryLim")
+            smallFractions = PropertyReader.isOn(settings.firstChild(named: "smallFrac")) == true
+        }
+
+        public func resolving(_ paragraph: ParagraphProperties) -> Self {
+            guard useParagraphAlignment else { return self }
+            var result = self
+            let rtl = paragraph.rightToLeft == true
+            switch paragraph.alignment ?? .leading {
+            case .center: result.alignment = "center"
+            case .trailing: result.alignment = rtl ? "left" : "right"
+            default: result.alignment = rtl ? "right" : "left"
+            }
+            return result
+        }
+
+        public func applyToDisplayTree(_ root: XMLElement) {
+            guard root.name == "oMathPara" else { return }
+            func supply(_ node: XMLElement, _ key: String, _ value: String?) {
+                guard let value else { return }
+                let name = node.name + "Pr"
+                let properties = node.firstChild(named: name) ?? XMLElement(name: name, attributes: [:])
+                guard properties.firstChild(named: key) == nil else { return }
+                if properties.parent == nil { node.insertChild(properties, at: 0) }
+                properties.insertChild(XMLElement(name: key, attributes: ["val": value]), at: 0)
+            }
+            supply(root, "jc", alignment)
+            guard integralLimits != nil || otherLimits != nil || smallFractions else { return }
+            var pending = root.children
+            while let node = pending.popLast() {
+                if node.name == "nary" {
+                    let symbol = node.firstDescendant(atPath: "naryPr/chr")?.attribute("val") ?? "∫"
+                    let integral = ("∫"..."∳").contains(symbol) || symbol == "⨌"
+                    supply(node, "limLoc", integral ? integralLimits : otherLimits)
+                } else if node.name == "f" && smallFractions {
+                    supply(node, "smallFrac", "1")
+                }
+                pending += node.children
+            }
+        }
+    }
+
+    public var mathDefaults = MathDefaults()
     public var fonts: [String: FontInfo] = [:]
     public var themeColors: [String: String] = [:]
     public var collapsesParagraphSpacing = true

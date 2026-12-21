@@ -40,6 +40,7 @@ public enum DOCXReader: Sendable {
             }
         }
         styles.themeColors = colors
+        if let math = settings?.firstChild(named: "mathPr") { styles.mathDefaults = .init(math) }
         styles.fixedAutomaticSpacing = PropertyReader.isOn(settings?.firstDescendant(atPath: "compat/doNotUseHTMLParagraphAutoSpacing")) == true
         styles.autoHyphenation = PropertyReader.isOn(settings?.firstChild(named: "autoHyphenation")) == true
         styles.doNotHyphenateCaps = PropertyReader.isOn(settings?.firstChild(named: "doNotHyphenateCaps")) == true

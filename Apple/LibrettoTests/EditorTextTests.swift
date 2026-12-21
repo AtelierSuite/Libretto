@@ -325,7 +325,7 @@ struct EditorTextTests {
         doc.body = [.paragraph(paragraph), .table(Table(rows: [row], gridColumns: [3000], hasBorders: false))]
         let items = MobileLayout(document: doc, scheme: .light).items
         try #require(items.count == 3)
-        guard case .image(_, let width, let label) = items[0].content,
+        guard case .image(_, let width, let label, .center) = items[0].content,
               case .paragraph(let text) = items[1].content, case .text(let name) = text.text.pieces.first,
               case .table(let table) = items[2].content,
               case .picture(let thumbnail, let description) = table.rows[0][0].pieces.first else {

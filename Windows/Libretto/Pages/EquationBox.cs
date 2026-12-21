@@ -184,7 +184,7 @@ sealed class EquationBox
                 case "r": return Run(node, Text(node), em);
                 case "f":
                 {
-                    float inner = em * (display ? 0.9f : 0.75f);
+                    float inner = em * (display && !On(node, "smallFrac") ? 0.9f : 0.75f);
                     var num = Part("num", inner);
                     var den = Part("den", inner);
                     if (Prop("type") == "lin") return Row([num, Glyph("/", em), den]);
@@ -210,7 +210,7 @@ sealed class EquationBox
                     var sub = On(node, "subHide") ? new EquationBox() : Part("sub", small);
                     var sup = On(node, "supHide") ? new EquationBox() : Part("sup", small);
                     var scripts = Math.Max(sub.Width, sup.Width);
-                    if (kind == "nary" && display && (Prop("limLoc") ?? ("∫∬∭∮∯∰".Contains(symbol) ? "subSup" : "undOvr")) == "undOvr")
+                    if (kind == "nary" && display && (Prop("limLoc") ?? ("∫∬∭∮∯∰∱∲∳⨌".Contains(symbol) ? "subSup" : "undOvr")) == "undOvr")
                     {
                         float w = Math.Max(scripts, main.Width);
                         result.Place(main, (w - main.Width) / 2, 0);

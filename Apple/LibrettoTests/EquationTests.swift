@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import UIKit
+import SwiftUI
 @testable import Libretto
 @testable import LibrettoEngine
 
@@ -57,6 +58,38 @@ struct EquationTests {
 
     private static let m = "xmlns:m=\"\(MathRenderer.namespace)\""
     private static let size: CGFloat = 20
+
+    @Test func documentMathDefaults() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let images = ImageStore()
+        for (name, expected) in [("MathDefaults", NSTextAlignment.right), ("MathParagraph", .left)] {
+            let url = root.appendingPathComponent("Web/engine/tests/\(name).docx")
+            let document = try DOCXReader.document(from: Data(contentsOf: url))
+            let context = RenderContext(document: document, scheme: .light, images: images)
+            let paragraphs = document.allParagraphs
+            try #require(paragraphs.count >= 3)
+            #expect(DocumentRenderer.paragraphStyle(paragraphs[1], context: context, label: nil).alignment == expected)
+            #expect(DocumentRenderer.paragraphStyle(paragraphs[2], context: context, label: nil).alignment == .center)
+            let items = MobileLayout(document: document, scheme: .light).items
+            let alignments = items.compactMap { item -> Alignment? in
+                if case .image(_, _, _, let alignment) = item.content { return alignment }
+                return nil
+            }
+            #expect(alignments == [expected == .right ? .trailing : .leading, .center])
+            let defaults = document.styles.mathDefaults
+            let fraction = "<m:oMath><m:f><m:num><m:r><m:t>abc</m:t></m:r></m:num><m:den><m:r><m:t>xyz</m:t></m:r></m:den></m:f></m:oMath>"
+            let display = "<m:oMathPara>\(fraction)</m:oMathPara>"
+            func width(_ xml: String, _ settings: StyleSheet.MathDefaults = .init()) throws -> CGFloat {
+                try #require(images.equation(xml, fontSize: 32, color: .black, defaults: settings)).image.size.width
+            }
+            #expect(try width(display, defaults) < width(display))
+            #expect(try width(fraction, defaults) == width(fraction))
+            let sum = "<m:oMathPara>\(LinearMath.omml("sum_(i=1)^n i"))</m:oMathPara>"
+            #expect(try width(sum, defaults) == width(sum))
+            let inherited = sum.replacingOccurrences(of: #"<m:limLoc m:val="undOvr"/>"#, with: "")
+            #expect(try width(inherited, defaults) > width(inherited))
+        }
+    }
     private static var axis: CGFloat { size * 0.27 }
 
     private func box(_ omml: String) throws -> MathRenderer.Box {

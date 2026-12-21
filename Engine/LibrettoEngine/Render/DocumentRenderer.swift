@@ -89,8 +89,6 @@ public enum DocumentRenderer: Sendable {
         return attributes
     }
 
-    /// A paragraph's style; one that holds a display equation (`m:oMathPara`) is set as Word sets it, centred
-    /// unless the equation says otherwise, whatever the paragraph's own alignment.
     static func paragraphStyle(_ paragraph: Paragraph, context: RenderContext, label: ListLabelBox?) -> NSParagraphStyle {
         var style = Typography.paragraphStyle(paragraph.properties, context: context, isListItem: label != nil)
         if let start = label?.textStart, let adjusted = style.mutableCopy() as? NSMutableParagraphStyle {
@@ -110,10 +108,11 @@ public enum DocumentRenderer: Sendable {
             adjusted.paragraphSpacing = max(adjusted.paragraphSpacing, reach)
             style = adjusted
         }
+        let defaults = context.styles.mathDefaults.resolving(context.styles.resolvedParagraphProperties(paragraph.properties))
         guard let alignment = MathRenderer.displayAlignment(of: paragraph.inlines.compactMap {
             if case .paragraphChild(let xml, _) = $0.content { return xml }
             return nil
-        }), let adjusted = style.mutableCopy() as? NSMutableParagraphStyle else { return style }
+        }, defaults: defaults), let adjusted = style.mutableCopy() as? NSMutableParagraphStyle else { return style }
         adjusted.alignment = alignment
         return adjusted
     }
@@ -176,7 +175,7 @@ public enum DocumentRenderer: Sendable {
                 string = TextCharacters.attachment
             case .paragraphChild(let xml, _) where MathRenderer.isEquation(xml):
                 // An equation stands in its line as its picture, sitting on the baseline.
-                attributes[.attachment] = equationAttachment(xml, attributes: attributes, context: context)
+                attributes[.attachment] = equationAttachment(xml, attributes: attributes, context: context, paragraph: paragraph.properties)
                 attributes[.librettoToken] = InlineBox(inline, display: TextCharacters.attachment)
                 string = TextCharacters.attachment
             case .paragraphChild(_, let display) where inline.combinedBrackets != nil || inline.rotatedCompression != nil:
@@ -403,12 +402,14 @@ public enum DocumentRenderer: Sendable {
     }
 
     public static func equationAttachment(
-        _ xml: String, attributes: [NSAttributedString.Key: Any], context: RenderContext
+        _ xml: String, attributes: [NSAttributedString.Key: Any], context: RenderContext, paragraph: ParagraphProperties? = nil
     ) -> NSTextAttachment {
         let font = attributes[.font] as? PlatformFont ?? .systemFont(ofSize: 11)
         let color = attributes[.foregroundColor] as? PlatformColor ?? context.defaultTextColor
         let attachment = NSTextAttachment()
-        guard let drawn = context.images.equation(xml, fontSize: font.pointSize, color: color, maxWidth: context.contentWidth) else { return attachment }
+        let defaults = paragraph.map { context.styles.mathDefaults.resolving(context.styles.resolvedParagraphProperties($0)) }
+            ?? context.styles.mathDefaults
+        guard let drawn = context.images.equation(xml, fontSize: font.pointSize, color: color, maxWidth: context.contentWidth, defaults: defaults) else { return attachment }
         attachment.image = drawn.image
         let scale = min(1, max(1, context.contentWidth) / max(1, drawn.image.size.width))
         attachment.bounds = CGRect(

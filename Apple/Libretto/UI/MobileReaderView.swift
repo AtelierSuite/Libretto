@@ -48,7 +48,7 @@ struct MobileItem: Identifiable {
     enum Content {
         case paragraph(MobileParagraph)
         case spacer
-        case image(UIImage, width: CGFloat, label: String? = nil)
+        case image(UIImage, width: CGFloat, label: String? = nil, alignment: Alignment = .center)
         case table(MobileTable)
         /// A footnote or endnote, after the text: its number and its text.
         case note(number: String, text: String)
@@ -160,10 +160,9 @@ struct MobileLayout {
                             lastWasSpacer = false
                         }
                     }
-                    // A display equation stands on its own, centred, as a picture does.
                     for (offset, inline) in paragraph.inlines.enumerated() {
-                        if let equation = builder.displayEquation(inline, paragraph: paragraph) {
-                            items.append(MobileItem(id: "\(id)-equation-\(offset)", content: .image(equation, width: equation.size.width)))
+                        if let (equation, alignment) = builder.displayEquation(inline, paragraph: paragraph) {
+                            items.append(MobileItem(id: "\(id)-equation-\(offset)", content: .image(equation, width: equation.size.width, alignment: alignment)))
                             lastWasSpacer = false
                         }
                     }
@@ -278,9 +277,12 @@ struct MobileTextBuilder {
     }
 
     /// A display equation's picture, for the reader to show on its own line.
-    func displayEquation(_ inline: Inline, paragraph: Paragraph) -> UIImage? {
-        guard case .paragraphChild(let xml, _) = inline.content, MathRenderer.displayAlignment(of: [xml]) != nil else { return nil }
-        return equation(xml, format: inline.format, paragraph: paragraph)?.image
+    func displayEquation(_ inline: Inline, paragraph: Paragraph) -> (UIImage, Alignment)? {
+        guard case .paragraphChild(let xml, _) = inline.content else { return nil }
+        let defaults = context.styles.mathDefaults.resolving(context.styles.resolvedParagraphProperties(paragraph.properties))
+        guard let alignment = MathRenderer.displayAlignment(of: [xml], defaults: defaults),
+              let image = equation(xml, format: inline.format, paragraph: paragraph)?.image else { return nil }
+        return (image, alignment == .left ? .leading : alignment == .right ? .trailing : .center)
     }
 
     private func equation(_ xml: String, format: RunFormat, paragraph: Paragraph) -> (image: UIImage, descent: CGFloat)? {
@@ -293,7 +295,8 @@ struct MobileTextBuilder {
         )
         let font = attributes[.font] as? UIFont ?? .preferredFont(forTextStyle: .body)
         let color = attributes[.foregroundColor] as? UIColor ?? .label
-        return context.images.equation(xml, fontSize: font.pointSize, color: color)
+        let defaults = context.styles.mathDefaults.resolving(context.styles.resolvedParagraphProperties(paragraph.properties))
+        return context.images.equation(xml, fontSize: font.pointSize, color: color, defaults: defaults)
     }
 
     /// A paragraph's text; its display equations are left to stand on their own unless `inCell`.
@@ -384,12 +387,12 @@ private struct MobileItemView: View {
             MobileParagraphView(paragraph: paragraph)
         case .spacer:
             Spacer().frame(height: 10)
-        case .image(let image, let width, let label):
+        case .image(let image, let width, let label, let alignment):
             Image(uiImage: image)
                 .resizable()
                 .scaledToFit()
                 .frame(maxWidth: width)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: alignment)
                 .padding(.vertical, 8)
                 .accessibilityLabel(label.map { Text($0) } ?? Text("Mobile.Picture"))
                 .accessibilityHidden(label == "")

@@ -208,6 +208,7 @@ struct WebRenderer {
                 var namespaces = DOCXPatcher.namespaceBindings(for: xml)
                 namespaces["m"] = LinearMath.namespace
                 if let root = XMLLite.fragment(xml, namespaces: namespaces) {
+                    styles.mathDefaults.resolving(resolved).applyToDisplayTree(root)
                     run["math"] = Self.math(root)
                 }
                 run["t"] = Self.display(of: inline, noteNumbers: noteNumbers)

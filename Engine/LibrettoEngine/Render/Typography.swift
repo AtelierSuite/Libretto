@@ -89,15 +89,16 @@ public final class ImageStore: @unchecked Sendable {
     private var equations: [String: (image: PlatformImage, descent: CGFloat)] = [:]
 
     /// An equation drawn at a size, in a colour.
-    public func equation(_ xml: String, fontSize: CGFloat, color: PlatformColor, maxWidth: CGFloat = .infinity) -> (image: PlatformImage, descent: CGFloat)? {
-        let key = "\(maxWidth):\(xml.hashValue):\(fontSize):\(color.hashValue)"
+    public func equation(_ xml: String, fontSize: CGFloat, color: PlatformColor, maxWidth: CGFloat = .infinity,
+                         defaults: StyleSheet.MathDefaults = .init()) -> (image: PlatformImage, descent: CGFloat)? {
+        let key = "\(defaults.hashValue):\(maxWidth):\(xml.hashValue):\(fontSize):\(color.hashValue)"
         lock.lock()
         if let cached = equations[key] {
             lock.unlock()
             return cached
         }
         lock.unlock()
-        guard let drawn = MathRenderer.image(forXML: xml, fontSize: fontSize, color: color, maxWidth: maxWidth) else { return nil }
+        guard let drawn = MathRenderer.image(forXML: xml, fontSize: fontSize, color: color, maxWidth: maxWidth, defaults: defaults) else { return nil }
         lock.lock()
         equations[key] = drawn
         lock.unlock()

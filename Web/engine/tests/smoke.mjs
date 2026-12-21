@@ -680,6 +680,27 @@ test("distinguishes inline and display sums and retains manual break properties"
   assert.deepEqual(breaks(saved), expected);
 });
 
+test("uses Word math defaults only for display equations and retains overrides through editing", () => {
+  for (const [name, align] of [["MathDefaults.docx", "right"], ["MathParagraph.docx", "left"]]) {
+    call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+    const { blocks } = render();
+    blocks[0].r[0].t = "Edited";
+    call("edit", { blocks });
+    call("open", { name }, call("save", { keep: true }).payload);
+    const saved = render().blocks;
+    assert.equal(saved[0].r[0].t, "Edited");
+    assert.equal(saved[0].r[1].math.c[0].p.limLoc, undefined);
+    assert.equal(saved[0].r[1].math.c[1].p?.smallFrac, undefined);
+    const display = saved[1].r[0].math, local = saved[2].r[0].math;
+    assert.equal(display.p.jc, align);
+    assert.equal(display.c[0].c[4].p.smallFrac, "1");
+    assert.equal(local.p.jc, "center");
+    const limits = eq => eq.c[0].c.filter(n => n.k === "nary").map(n => n.p.limLoc);
+    assert.deepEqual(limits(display), ["subSup", "undOvr"]);
+    assert.deepEqual(limits(local), ["undOvr", "subSup"]);
+  }
+});
+
 test("keeps Word drawing effects, group frames and linked text areas through editing", () => {
   const name = "shapes.docx";
   const fixture = new URL("../../../Apple/LibrettoTests/Resources/Rendering/" + name, import.meta.url);

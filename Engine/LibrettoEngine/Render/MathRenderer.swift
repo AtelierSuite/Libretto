@@ -17,9 +17,9 @@ public enum MathRenderer: Sendable {
     nonisolated(unsafe) private static let displayPattern = #/^<(?:[\w.\-]+:)?oMathPara\b/#
 
     /// How a paragraph's display equation lines up, if it holds one: as its `m:jc` says, centred by default.
-    public static func displayAlignment(of kept: [String]) -> NSTextAlignment? {
+    public static func displayAlignment(of kept: [String], defaults: StyleSheet.MathDefaults = .init()) -> NSTextAlignment? {
         guard let xml = kept.first(where: { $0.firstMatch(of: displayPattern) != nil }) else { return nil }
-        switch element(xml)?.firstChild(named: "oMathParaPr")?.firstChild(named: "jc")?.attribute("val") {
+        switch element(xml)?.firstChild(named: "oMathParaPr")?.firstChild(named: "jc")?.attribute("val") ?? defaults.alignment {
         case "left": return .left
         case "right": return .right
         default: return .center
@@ -77,15 +77,18 @@ public enum MathRenderer: Sendable {
     }
 
     /// An equation laid out, not yet drawn.
-    public static func box(forXML xml: String, fontSize: CGFloat, color: PlatformColor, maxWidth: CGFloat = .infinity) -> Box? {
+    public static func box(forXML xml: String, fontSize: CGFloat, color: PlatformColor, maxWidth: CGFloat = .infinity,
+                           defaults: StyleSheet.MathDefaults = .init()) -> Box? {
         guard let root = element(xml) else { return nil }
+        defaults.applyToDisplayTree(root)
         let layout = Layout(size: fontSize, color: color, inline: root.name != "oMathPara")
         return root.name == "oMathPara" ? layout.display(root, maxWidth: maxWidth) : layout.box(root)
     }
 
     /// An equation drawn: the picture, and how far it reaches below the baseline.
-    public static func image(forXML xml: String, fontSize: CGFloat, color: PlatformColor, maxWidth: CGFloat = .infinity) -> (image: PlatformImage, descent: CGFloat)? {
-        guard let box = box(forXML: xml, fontSize: fontSize, color: color, maxWidth: max(1, maxWidth - 2)) else { return nil }
+    public static func image(forXML xml: String, fontSize: CGFloat, color: PlatformColor, maxWidth: CGFloat = .infinity,
+                             defaults: StyleSheet.MathDefaults = .init()) -> (image: PlatformImage, descent: CGFloat)? {
+        guard let box = box(forXML: xml, fontSize: fontSize, color: color, maxWidth: max(1, maxWidth - 2), defaults: defaults) else { return nil }
         let pad: CGFloat = 1
         let size = CGSize(width: ceil(box.width) + pad * 2, height: ceil(box.ascent + box.descent) + pad * 2)
         let image = PlatformImage.drawn(size: size) { _ in
@@ -318,14 +321,14 @@ public enum MathRenderer: Sendable {
                     lines += group.map { .row([$0, .space(widest - $0.width)]) }
                 } else { lines += group }
             }
-            return stack(lines, centered: true)
+            return stack(lines, alignment: property(element, "oMathParaPr", "jc"))
         }
 
         public func box(_ element: XMLElement) -> Box {
             switch element.name {
             case "oMathPara":
                 let lines = element.children(named: "oMath").map(box)
-                return stack(lines, centered: true)
+                return stack(lines, alignment: property(element, "oMathParaPr", "jc"))
             case "oMath", "e", "num", "den", "sup", "sub", "deg", "fName", "lim":
                 return row(element)
             case "r":
@@ -416,7 +419,8 @@ public enum MathRenderer: Sendable {
 
         private func fraction(_ element: XMLElement) -> Box {
             let type = property(element, "fPr", "type")
-            let inner = Layout(size: size * (inline ? 0.75 : 0.9), color: color, inline: inline)
+            let small = inline || property(element, "fPr", "smallFrac") == "1"
+            let inner = Layout(size: size * (small ? 0.75 : 0.9), color: color, inline: inline)
             let numerator = inner.row(element.firstChild(named: "num"))
             let denominator = inner.row(element.firstChild(named: "den"))
             if type == "lin" {
@@ -445,7 +449,7 @@ public enum MathRenderer: Sendable {
         /// A skewed fraction, as Word draws it: the numerator raised and the denominator lowered, either side of a
         /// tall slash.
         private func skewed(_ element: XMLElement) -> Box {
-            let inner = Layout(size: size * 0.8, color: color, inline: inline)
+            let inner = Layout(size: size * (property(element, "fPr", "smallFrac") == "1" ? 0.75 : 0.8), color: color, inline: inline)
             let numerator = inner.row(element.firstChild(named: "num"))
             let denominator = inner.row(element.firstChild(named: "den"))
             let slash = Layout(size: size * 1.15, color: color).text("/")
@@ -827,7 +831,7 @@ public enum MathRenderer: Sendable {
         }
 
         /// Lines one above another, the first on the baseline.
-        private func stack(_ lines: [Box], centered: Bool) -> Box {
+        private func stack(_ lines: [Box], alignment: String?) -> Box {
             let lines = lines.map(strut)
             guard let first = lines.first else { return .empty }
             let width = lines.map(\.width).max() ?? 0
@@ -837,7 +841,9 @@ public enum MathRenderer: Sendable {
                 var y = origin.y
                 for (index, line) in lines.enumerated() {
                     if index > 0 { y += lines[index - 1].descent + leading + line.ascent }
-                    line.draw(CGPoint(x: origin.x + (centered ? (width - line.width) / 2 : 0), y: y))
+                    let space = width - line.width
+                    let offset = alignment == "left" ? 0 : alignment == "right" ? space : space / 2
+                    line.draw(CGPoint(x: origin.x + offset, y: y))
                 }
             }
         }

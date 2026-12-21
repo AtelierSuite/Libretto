@@ -73,6 +73,12 @@ function expression(node, display, normal = false) {
     case "r": return row(...textRun(runText(node), p, normal, !!node.glyphs));
     case "f": {
       const a = part("num"), b = part("den");
+      if (display && enabled(p.smallFrac)) {
+        for (const child of [a, b]) {
+          child.setAttribute("scriptlevel", "+1");
+          child.setAttribute("displaystyle", "false");
+        }
+      }
       if (p.type === "lin") return row(a, op("/"), b);
       if (p.type === "skw") return row(math("msup", [row(), a]), op("⁄"), math("msub", [row(), b]));
       return math("mfrac", [a, b], p.type === "noBar" ? { linethickness: 0 } : {});

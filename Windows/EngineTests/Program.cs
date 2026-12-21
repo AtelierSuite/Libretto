@@ -287,6 +287,21 @@ if (!mathLetters.Select(b => string.Concat(b.Marks.Select(m => m.Text))).Sequenc
     "ℂℍℕℙℚℝℤ𝕩𝟚", "ℬℰℱℋℒℐℳℛℯℊℴ", "ℭℌℑℜℨ𝔞𝔟𝔠", "𝘼𝙭𝟭𝞫", "𝚃𝚡𝟶𝟷", "𝐙𝛂𝛀𝟗", "𝒙𝝏𝜽", "a+b" }))
     throw new InvalidDataException("Wrong Office Math alphabet");
 
+foreach (var mathFile in new[] { "MathDefaults.docx", "MathParagraph.docx" })
+{
+    Open(mathFile);
+    Reopen(mathFile);
+    var mathBlocks = Call(new { cmd = "render" }).Result.GetProperty("blocks");
+    var displayMath = mathBlocks[1].GetProperty("r")[0].GetProperty("math");
+    var parts = displayMath.GetProperty("c")[0].GetProperty("c");
+    var defaultBox = Libretto.Pages.EquationBox.Layout(displayMath, 16, 500, 500, (text, size, italic) => (text.Length * size / 2, size, size / 4));
+    if (parts[0].GetProperty("p").GetProperty("limLoc").GetString() != "subSup" ||
+        parts[2].GetProperty("p").GetProperty("limLoc").GetString() != "undOvr" ||
+        !defaultBox.Marks.Any(m => m.Text.StartsWith("a") && m.Size == 12) ||
+        (defaultBox.Marks.Min(m => m.X) > 250) != (mathFile == "MathDefaults.docx"))
+        throw new InvalidDataException("Equation defaults did not survive reopening");
+}
+
 Open("EquationBorders.docx");
 var equationBoxes = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
     .Select(block => Libretto.Pages.EquationBox.Layout(block.GetProperty("r")[0].GetProperty("math"), 16, 500, 500,
