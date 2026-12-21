@@ -143,6 +143,15 @@ foreach (var (splitName, part, sum) in new[] { ("PieOfPie.docx", 3, "12%"), ("Ba
         throw new InvalidDataException($"Lost secondary plot in {splitName}");
 }
 
+Open("Legend.docx");
+Reopen("Legend.docx");
+var legendChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
+var legendLayout = legendChart.GetProperty("legendLayout");
+if (legendChart.GetProperty("legend").GetString() != "tr" || legendChart.GetProperty("series").GetArrayLength() != 3 ||
+    legendLayout.GetProperty("entries").GetArrayLength() != 2 || legendLayout.GetProperty("entries")[1][0].GetInt32() != 2 ||
+    legendLayout.GetProperty("inset").GetDouble() != 0 || Math.Abs(legendLayout.GetProperty("frame")[0].GetDouble() - 207) > 0.001)
+    throw new InvalidDataException("Lost Word legend placement or hidden entries");
+
 Open("Pie3D.docx");
 Reopen("Pie3D.docx");
 var pie = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");

@@ -86,48 +86,34 @@ static class ChartPainter
             }
             var round = chart.Kind is "pie" or "doughnut";
             var names = chart.Kind == "surface" ? chart.BandRanges : round ? chart.Categories : chart.AllSeries.Select(series => series.Name).ToList();
-            if (chart.Legend is { } position && names.Count > 0) area = DrawLegend(names, position, area, round);
+            var inset = chart.LegendInset;
+            if (chart.Legend is "l" or "r" or "tr")
+                area = new Rect(area.X + (chart.Legend == "l" ? inset : 0), area.Y, Math.Max(0, area.Width - inset), area.Height);
+            else if (chart.Legend is "b" or "t")
+                area = new Rect(area.X, area.Y + (chart.Legend == "t" ? inset : 0), area.Width, Math.Max(0, area.Height - inset));
             if (chart.Kind == "surface") DrawSurface(area);
             else if (round) DrawPie(area);
             else if (chart.Kind == "radar") DrawRadar(area);
             else if (chart.Kind is "scatter" or "bubble") DrawMarkers(area);
             else DrawAxes(area);
+            if (chart.LegendFrame.Length == 4) DrawLegend(names, round);
         }
 
-        /// The legend, in a row above or below the plot or a column beside it; what is left for the plot.
-        Rect DrawLegend(List<string> names, string position, Rect area, bool round)
+        void DrawLegend(List<string> names, bool round)
         {
-            var widths = names.Select(name => Measure(name, 8).Width + 16).ToList();
-            void Key(int index, double x, double y)
+            var frame = chart.LegendFrame;
+            var box = new Rect(frame[0], frame[1], frame[2], frame[3]);
+            if (chart.LegendFill is { } fill) session.FillRectangle(box, fill);
+            if (chart.LegendBorder is { } border && chart.LegendStroke > 0) session.DrawRectangle(box, border, chart.LegendStroke);
+            foreach (var (index, x, y, width) in chart.LegendKeys)
             {
                 var rect = new Rect(x, y + 2, 7, 7);
                 var style = round ? chart.AllSeries.FirstOrDefault()?.GradientAt(index) : chart.Kind == "surface" ? null : chart.AllSeries[index].Gradient;
                 using var brush = Gradient(style, rect);
                 if (brush != null) session.FillRectangle(rect, brush);
                 else session.FillRectangle(rect, chart.Kind == "surface" ? chart.BandColors[index] : round ? SliceColor(index) : SeriesColor(index));
-                using var format = Format(8);
-                session.DrawText(names[index], (float)x + 10, (float)y, Ink, format);
+                Label(names[index], x + 10, y, CanvasHorizontalAlignment.Left, Math.Max(1, width - 10));
             }
-            if (position is "b" or "t")
-            {
-                var y = position == "b" ? area.Bottom - 12 : area.Y;
-                var x = area.X + area.Width / 2 - widths.Sum() / 2;
-                for (var index = 0; index < names.Count; index++)
-                {
-                    Key(index, x, y);
-                    x += widths[index];
-                }
-                return new Rect(area.X, position == "t" ? area.Y + 18 : area.Y, area.Width, Math.Max(0, area.Height - 18));
-            }
-            var column = Math.Min(widths.Count > 0 ? widths.Max() : 0, area.Width / 3);
-            var left = position == "r" ? area.Right - column : area.X;
-            var top = area.Y + area.Height / 2 - names.Count * 13 / 2.0;
-            for (var index = 0; index < names.Count; index++)
-            {
-                Key(index, left, top);
-                top += 13;
-            }
-            return new Rect(position == "l" ? area.X + column + 6 : area.X, area.Y, Math.Max(0, area.Width - column - 6), area.Height);
         }
 
         /// A round number of steps from zero to past the largest value.

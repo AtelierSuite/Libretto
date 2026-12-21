@@ -1,0 +1,121 @@
+import Foundation
+
+extension ChartSpec {
+    struct LegendStyle: Equatable, Hashable, Sendable {
+        var overlay = false
+        var hidden: Set<Int> = []
+        var values: [String: Double] = [:]
+        var edges: Set<String> = []
+        var fill: String?
+        var border: String?
+        var borderWidth = 0.75
+    }
+
+    public struct LegendLayout: Sendable {
+        public struct Entry: Sendable {
+            public let index: Int
+            public let x, y, width: Double
+        }
+        public let x, y, width, height: Double
+        public let entries: [Entry]
+        public let inset: Double
+        public let fill, border: String?
+        public let borderWidth: Double
+    }
+
+    public func legendLayout(width: Double, height: Double) -> LegendLayout? {
+        guard let legend, width.isFinite, height.isFinite, width >= 40, height >= 40 else { return nil }
+        let names = surface?.ranges ?? (kind == .pie || kind == .doughnut ? categories : series.map(\.name))
+        let style = legendStyle
+        let visible = names.indices.filter { !style.hidden.contains($0) }
+        guard !visible.isEmpty else { return nil }
+        let horizontal = legend == .top || legend == .bottom
+        let top = title == nil ? 8.0 : 28.0
+        let available = height - top - 8
+        guard available >= 13 else { return nil }
+        let widths = visible.map { index in
+            names[index].prefix(256).reduce(16.0) { $0 + ($1.isASCII ? 5.2 : 8.5) }
+        }
+        let preferred = widths.max() ?? 16
+        let padding = style.fill != nil || style.border != nil ? 4.0 : 0.0
+        let maxWidth = width - 16
+        let total = widths.reduce(0, +)
+        let rowCount = ceil(total / (maxWidth - 2 * padding))
+        let columnCount = ceil(Double(visible.count) / max(1, floor((available - 2 * padding) / 13)))
+        let naturalWidth = min(maxWidth, (horizontal ? total : min(width / 3, preferred * columnCount)) + padding * 2)
+        let naturalHeight = min(horizontal ? max(13 + 2 * padding, available / 2) : available,
+                                (horizontal ? rowCount : Double(visible.count)) * 13 + padding * 2)
+        let defaultX = horizontal ? (width - naturalWidth) / 2 : legend == .left ? 8 : width - 8 - naturalWidth
+        let defaultY = legend == .bottom ? height - 8 - naturalHeight :
+            legend == .top || legend == .topRight ? top : top + (available - naturalHeight) / 2
+        func dimension(_ key: String, _ size: String, extent: Double, origin: Double, length: Double) -> (Double, Double) {
+            let start = (style.edges.contains(key) ? 0 : origin) + (style.values[key] ?? 0) * extent
+            let position = max(0, min(extent, start))
+            let requested = style.values[size].map { $0 * extent - (style.edges.contains(size) ? position : 0) } ?? length
+            let span = min(extent, requested > 0 ? requested : length)
+            return (min(position, extent - span), span)
+        }
+        let (x, w) = dimension("x", "w", extent: width, origin: defaultX, length: naturalWidth)
+        let (y, h) = dimension("y", "h", extent: height, origin: defaultY, length: naturalHeight)
+        let contentWidth = w - padding * 2
+        let contentHeight = h - padding * 2
+        guard contentWidth >= 10, contentHeight >= 10 else { return nil }
+        let rowLimit = max(1, Int(min(Double(visible.count), contentHeight / 13)))
+        let rows = horizontal ? min(rowLimit, max(1, Int(ceil(total / contentWidth)))) : rowLimit
+        let columns = (visible.count + rows - 1) / rows
+        let cell = contentWidth / Double(columns)
+        let originY = y + max(padding, (h - Double(rows) * 13) / 2)
+        var entries: [LegendLayout.Entry] = []
+        var cursor = x + padding
+        let factor = min(1, contentWidth / total)
+        for (i, index) in visible.enumerated() {
+            let row = horizontal ? i / columns : i % rows
+            let column = horizontal ? i % columns : i / rows
+            let single = horizontal && rows == 1
+            let span = single ? widths[i] * factor : cell
+            let left = single ? cursor : x + padding + Double(column) * cell
+            entries.append(.init(index: index, x: left, y: originY + Double(row) * 13, width: span))
+            cursor += span
+        }
+        let reserve: Double
+        switch legend {
+        case .top: reserve = y + h - top + 5
+        case .bottom: reserve = height - 8 - y + 5
+        case .left: reserve = x + w - 8 + 6
+        case .right, .topRight: reserve = width - 8 - x + 6
+        }
+        let inset = style.overlay ? 0 : max(0, min(reserve, (horizontal ? available : maxWidth) * 0.6))
+        return .init(x: x, y: y, width: w, height: h, entries: entries, inset: inset,
+                     fill: style.fill, border: style.border, borderWidth: style.borderWidth)
+    }
+}
+
+extension DrawingObjectReader {
+    static func legendStyle(_ legend: XMLElement) -> ChartSpec.LegendStyle {
+        var style = ChartSpec.LegendStyle()
+        func enabled(_ node: XMLElement?) -> Bool {
+            guard let node else { return false }
+            return !["0", "false", "off"].contains(node.attribute("val") ?? "1")
+        }
+        style.overlay = enabled(legend.firstChild(named: "overlay"))
+        for entry in legend.children(named: "legendEntry") where enabled(entry.firstChild(named: "delete")) {
+            if let index = entry.firstChild(named: "idx")?.attribute("val").flatMap(Int.init) { style.hidden.insert(index) }
+        }
+        if let manual = legend.firstDescendant(atPath: "layout/manualLayout") {
+            for key in ["x", "y", "w", "h"] {
+                guard let value = manual.firstChild(named: key)?.attribute("val").flatMap(Double.init),
+                      value.isFinite, (-1...1).contains(value) else { continue }
+                style.values[key] = value
+                if manual.firstChild(named: key + "Mode")?.attribute("val") == "edge" { style.edges.insert(key) }
+            }
+        }
+        let properties = legend.firstChild(named: "spPr")
+        style.fill = color(in: properties?.firstChild(named: "solidFill"))
+        let line = properties?.firstChild(named: "ln")
+        style.border = color(in: line?.firstChild(named: "solidFill"))
+        if let width = line?.attribute("w").flatMap(Double.init), width.isFinite {
+            style.borderWidth = min(10, max(0, width / 12700))
+        }
+        return style
+    }
+}

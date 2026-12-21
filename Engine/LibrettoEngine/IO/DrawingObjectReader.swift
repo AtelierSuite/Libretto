@@ -594,6 +594,7 @@ public enum DrawingObjectReader: Sendable {
         if let legend = descendant("legend", in: root) {
             let position = legend.firstChild(named: "legendPos")?.attribute("val") ?? "r"
             chart.legend = ChartSpec.LegendPosition(rawValue: position) ?? .bottom
+            chart.legendStyle = legendStyle(legend)
         } else {
             chart.legend = nil
         }
@@ -1114,11 +1115,8 @@ public enum DrawingObjectReader: Sendable {
                 }
             }
         }
-        // A legend in a corner, or laid over the plot.
-        if let legend = descendant("legend", in: root) {
-            if legend.firstChild(named: "legendPos")?.attribute("val") == "tr" { return true }
-            if legend.firstChild(named: "overlay")?.attribute("val") == "1" { return true }
-        }
+        if let legend = descendant("legend", in: root),
+           ["txPr", "gradFill", "pattFill", "effectLst"].contains(where: { descendant($0, in: legend) != nil }) { return true }
         return false
     }
 

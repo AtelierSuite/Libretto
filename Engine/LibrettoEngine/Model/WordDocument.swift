@@ -946,7 +946,7 @@ public struct InlineImage: Equatable, Sendable {
 ///   and column, line and area charts combined, from their cached values, with
 ///   their title, categories, solid series and slice colours, stacking and a
 ///   legend at a side. 3-D, data labels, gradient fills, trend lines, error bars,
-///   secondary axes, legends in a corner or over the plot, bubble and stock styling,
+///   secondary axes, bubble and stock styling,
 ///   and bar-of-pie charts are drawn more simply.
 /// - Groups include nested shapes, pictures and charts. Ink is omitted.
 /// - SmartArt uses the cached drawing or a grid of node labels.
@@ -1406,7 +1406,7 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
 
     /// Where the legend sits: `c:legendPos`'s values.
     public enum LegendPosition: String, Sendable {
-        case bottom = "b", top = "t", left = "l", right = "r"
+        case bottom = "b", top = "t", left = "l", right = "r", topRight = "tr"
     }
 
     public var xTickLabels: [String] = []
@@ -1444,6 +1444,7 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
     }
 
     /// `nil` for a chart without one.
+    var legendStyle = LegendStyle()
     public var legend: LegendPosition? = .bottom
 
     public init(

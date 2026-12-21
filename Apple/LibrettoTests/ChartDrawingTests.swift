@@ -67,6 +67,44 @@ struct ChartDrawingTests {
         return nil
     }
 
+    @Test func manualLegend() throws {
+        let plot = "<c:barChart>\(series("North", [1]))\(series("East", [2]))\(series("South", [3]))</c:barChart>"
+        func spec(_ layout: String, _ extra: String = "") throws -> ChartSpec {
+            let legend = """
+                <c:legend><c:legendPos val="tr"/><c:legendEntry><c:idx val="1"/><c:delete/></c:legendEntry>
+                <c:layout><c:manualLayout>\(layout)</c:manualLayout></c:layout>\(extra)</c:legend>
+                """
+            let document = try chartDocument(plot, legend: legend)
+            let (image, spec) = try #require(chart(document))
+            #expect(ImageStore().image(for: image, in: document.package) != nil)
+            return spec
+        }
+        let corner = try spec("")
+        #expect(corner.legend == .topRight)
+        let initial = try #require(corner.legendLayout(width: 400, height: 200))
+        #expect(initial.entries.map(\.index) == [0, 2])
+        #expect(initial.x + initial.width == 392)
+        #expect(initial.y == 8)
+        #expect(initial.inset > 0)
+        let shifted = try spec(#"<c:x val="-0.2"/><c:y val="0.1"/>"#, #"<c:overlay val="true"/>"#)
+        let relative = try #require(shifted.legendLayout(width: 400, height: 200))
+        #expect(relative.x == initial.x - 80)
+        #expect(relative.y == initial.y + 20)
+        #expect(relative.inset == 0)
+        let edges = try spec("""
+            <c:xMode val="edge"/><c:yMode val="edge"/><c:wMode val="edge"/><c:hMode val="edge"/>
+            <c:x val="0.6"/><c:y val="0.2"/><c:w val="0.9"/><c:h val="0.5"/>
+            """)
+        let box = try #require(edges.legendLayout(width: 400, height: 200))
+        #expect([box.x, box.y, box.width, box.height] == [240, 40, 120, 60])
+        let hidden = try spec("", """
+            <c:legendEntry><c:idx val="0"/><c:delete val="1"/></c:legendEntry>
+            <c:legendEntry><c:idx val="2"/><c:delete val="true"/></c:legendEntry>
+            """)
+        #expect(hidden.legendLayout(width: 400, height: 200) == nil)
+        #expect(hidden.series.count == 3)
+    }
+
     @Test func splitCharts() throws {
         for (mode, parameters, second) in [
             ("pos", #"<c:splitPos val="2"/>"#, [2, 3]),

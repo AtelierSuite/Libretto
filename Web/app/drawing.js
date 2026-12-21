@@ -202,7 +202,7 @@ function drawShape(shape, [x, y, w, h], scale) {
   frame.className = "pages__shape";
   Object.assign(frame.style, { left: pt(x), top: pt(y), width: pt(w), height: pt(h), transform: "rotate(" + (shape.rot ?? 0) + "deg)" });
   if (shape.media) {
-    const image = shape.media.chart ? chartImage({ ...shape.media, w, h }) : document.createElement("img");
+    const image = shape.media.chart ? chartImage(shape.media) : document.createElement("img");
     if (image) {
       if (shape.media.id) image.dataset.picture = shape.media.id;
       image.alt = shape.text || image.alt;

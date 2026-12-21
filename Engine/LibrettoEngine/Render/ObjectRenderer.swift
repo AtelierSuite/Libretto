@@ -732,8 +732,16 @@ private struct ChartDrawing {
         }
         let isRound = chart.kind == .pie || chart.kind == .doughnut
         let names = chart.surface?.ranges ?? (isRound ? chart.categories : chart.series.map(\.name))
-        if let position = chart.legend, !names.isEmpty {
-            area = drawLegend(names, at: position, in: area, round: isRound)
+        let legend = chart.legendLayout(width: bounds.width, height: bounds.height)
+        if let position = chart.legend, let legend {
+            switch position {
+            case .left, .right, .topRight:
+                area.size.width -= legend.inset
+                if position == .left { area.origin.x += legend.inset }
+            case .top, .bottom:
+                area.size.height -= legend.inset
+                if position == .top { area.origin.y += legend.inset }
+            }
         }
         switch chart.kind {
         case .pie, .doughnut: drawPie(in: area)
@@ -742,6 +750,7 @@ private struct ChartDrawing {
         case .bubble, .scatter: drawMarkers(in: area)
         default: drawAxes(in: area)
         }
+        if let legend { drawLegend(names, layout: legend, round: isRound) }
     }
 
     private var legendAttributes: [NSAttributedString.Key: Any] { [.font: labelFont, .foregroundColor: PlatformColor.darkGray] }
@@ -751,40 +760,25 @@ private struct ChartDrawing {
         return round ? sliceColor(index) : seriesColor(index)
     }
 
-    /// The legend, in a row above or below the plot or a column beside it; what is left for the plot.
-    private func drawLegend(_ names: [String], at position: ChartSpec.LegendPosition, in area: CGRect, round: Bool) -> CGRect {
-        let widths = names.map { ($0 as NSString).size(withAttributes: legendAttributes).width + 16 }
-        func key(_ index: Int, at point: CGPoint) {
+    private func drawLegend(_ names: [String], layout: ChartSpec.LegendLayout, round: Bool) {
+        let box = PlatformBezierPath(rect: CGRect(x: layout.x, y: layout.y, width: layout.width, height: layout.height))
+        if let fill = layout.fill {
+            ObjectRenderer.color(fill).setFill()
+            box.fill()
+        }
+        if let border = layout.border, layout.borderWidth > 0 {
+            ObjectRenderer.color(border).setStroke()
+            box.lineWidth = layout.borderWidth
+            box.stroke()
+        }
+        for entry in layout.entries {
+            let index = entry.index
             legendColor(index, round: round).setFill()
-            let rect = CGRect(x: point.x, y: point.y + 2, width: 7, height: 7)
+            let rect = CGRect(x: entry.x, y: entry.y + 2, width: 7, height: 7)
             let gradient = round ? chart.series.first?.gradient(at: index) : chart.surface == nil ? chart.series[index].gradient : nil
             paint(PlatformBezierPath(rect: rect), gradient: gradient)
-            (names[index] as NSString).draw(at: CGPoint(x: point.x + 10, y: point.y), withAttributes: legendAttributes)
-        }
-        switch position {
-        case .bottom, .top:
-            let y = position == .bottom ? area.maxY - 12 : area.minY
-            var x = area.midX - widths.reduce(0, +) / 2
-            for index in names.indices {
-                key(index, at: CGPoint(x: x, y: y))
-                x += widths[index]
-            }
-            var rest = area
-            rest.size.height -= 18
-            if position == .top { rest.origin.y += 18 }
-            return rest
-        case .left, .right:
-            let column = min(widths.max() ?? 0, area.width / 3)
-            let x = position == .right ? area.maxX - column : area.minX
-            var y = area.midY - CGFloat(names.count) * 13 / 2
-            for index in names.indices {
-                key(index, at: CGPoint(x: x, y: y))
-                y += 13
-            }
-            var rest = area
-            rest.size.width -= column + 6
-            if position == .left { rest.origin.x += column + 6 }
-            return rest
+            let frame = CGRect(x: entry.x + 10, y: entry.y, width: max(1, entry.width - 10), height: 11)
+            (names[index] as NSString).draw(in: frame, withAttributes: legendAttributes)
         }
     }
 

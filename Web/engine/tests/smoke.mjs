@@ -813,6 +813,23 @@ test("reads series and point gradients alongside solid overrides", () => {
   assert.equal(series.pc[3], "923583");
 });
 
+test("places Word legend overlays without renumbering hidden keys", () => {
+  const name = "Legend.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const chart = render().blocks[1].r[0].chart;
+  assert.equal(chart.legend, "tr");
+  assert.equal(chart.series.length, 3);
+  const layout = chart.legendLayout;
+  assert.deepEqual(layout.entries.map(key => key[0]), [0, 2]);
+  assert.deepEqual(layout.frame.map(Math.round), [207, 20, 75, 38]);
+  assert.equal(layout.inset, 0);
+  assert.equal(layout.fill, "F4F5F9");
+  assert.equal(layout.border, "777799");
+  const saved = call("save", { keep: true });
+  call("open", { name }, saved.payload);
+  assert.deepEqual(render().blocks[1].r[0].chart.legendLayout, layout);
+});
+
 test("keeps Word pie and bar splits with category colors and percentages", () => {
   for (const [name, indices, combined] of [
     ["PieOfPie.docx", [0, 1, 2, 5, 3, 4], "12%"],

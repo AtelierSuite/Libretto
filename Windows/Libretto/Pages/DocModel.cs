@@ -267,6 +267,11 @@ public sealed class Chart
     }
 
     public string Kind = "column";
+    public double[] LegendFrame = [];
+    public double LegendInset;
+    public Color? LegendFill, LegendBorder;
+    public float LegendStroke;
+    public List<(int Index, double X, double Y, double Width)> LegendKeys = new();
     public string? Title, Legend;
     public List<string> Categories = new();
     public List<Series> AllSeries = new();
@@ -304,6 +309,19 @@ public sealed class Chart
         }
         if (e.TryGetProperty("secondaryTicks", out var ticks))
             chart.SecondaryTicks = ticks.EnumerateArray().Select(x => x.GetDouble()).ToArray();
+        if (e.TryGetProperty("legendLayout", out var keys))
+        {
+            chart.LegendFrame = keys.GetProperty("frame").EnumerateArray().Select(n => n.GetDouble()).ToArray();
+            chart.LegendInset = keys.GetProperty("inset").GetDouble();
+            if (keys.TryGetProperty("fill", out var background)) chart.LegendFill = Tone.Hex(background.GetString());
+            if (keys.TryGetProperty("border", out var border))
+            {
+                chart.LegendBorder = Tone.Hex(border.GetString());
+                chart.LegendStroke = keys.GetProperty("stroke").GetSingle();
+            }
+            foreach (var key in keys.GetProperty("entries").EnumerateArray())
+                chart.LegendKeys.Add((key[0].GetInt32(), key[1].GetDouble(), key[2].GetDouble(), key[3].GetDouble()));
+        }
         if (e.TryGetProperty("labels", out var labels))
             foreach (var item in labels.EnumerateArray())
                 chart.DataLabels.Add((item[0].GetString() ?? "", item[1].GetDouble(), item[2].GetDouble(),

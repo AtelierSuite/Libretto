@@ -92,29 +92,12 @@ export function chartImage({ chart, w, h, alt, decorative }) {
   }
   ctx.font = "8px sans-serif";
   const names = chart.surface?.ranges ?? (round ? cats : series.map(s => s.n));
-  if (legend && names.length) {
-    const side = legend === "l" || legend === "r";
-    const widths = names.map(name => ctx.measureText(name).width + 16);
-    const column = Math.min((right - left) / 3, widths.reduce((a, b) => Math.max(a, b), 0));
-    const total = widths.reduce((a, b) => a + b, 0);
-    const fit = Math.min(1, (right - left) / total);
-    let x = side ? (legend === "r" ? right - column : left) : (left + right - total * fit) / 2;
-    const y = side ? Math.max(top, (top + bottom - names.length * 13) / 2) : legend === "b" ? bottom - 12 : top;
-    names.forEach((name, i) => {
-      const width = side ? column : widths[i] * fit;
-      const a = x, b = y + (side ? i * 13 : 0);
-      if (!side) x += width;
-      const ink = chart.surface ? "#" + chart.surface.colors[i] : round ? slice(i) : color(i);
-      const grad = round ? pointGradient(series[0], i) : series[i]?.grad;
-      ctx.beginPath();
-      ctx.rect(a, b + 2, 7, 7);
-      paint(ink, grad, [a, b + 2, 7, 7]);
-      label(name, a + 10, b + 5, width - 10, "left");
-    });
-    if (legend === "l") left += column + 6;
-    else if (legend === "r") right -= column + 6;
-    else if (legend === "t") top += 18;
-    else bottom -= 18;
+  const layout = chart.legendLayout;
+  if (layout) {
+    if (legend === "l") left += layout.inset;
+    else if (legend === "r" || legend === "tr") right -= layout.inset;
+    else if (legend === "t") top += layout.inset;
+    else bottom -= layout.inset;
   }
   const size = Math.min(right - left, bottom - top);
   if (size <= 0) return null;
@@ -324,6 +307,27 @@ export function chartImage({ chart, w, h, alt, decorative }) {
       for (const [a, b, c, d] of s.segments ?? []) path([point(a, b), point(c, d)], "#333", 1);
     }
     dataLabels((x, y) => [left + x * (right - left), top + y * (bottom - top)]);
+  }
+  if (layout) {
+    ctx.globalAlpha = 1;
+    ctx.font = "8px sans-serif";
+    if (layout.fill) {
+      ctx.fillStyle = "#" + layout.fill;
+      ctx.fillRect(...layout.frame);
+    }
+    if (layout.border && layout.stroke > 0) {
+      ctx.strokeStyle = "#" + layout.border;
+      ctx.lineWidth = layout.stroke;
+      ctx.strokeRect(...layout.frame);
+    }
+    for (const [i, x, y, width] of layout.entries) {
+      const ink = chart.surface ? "#" + chart.surface.colors[i] : round ? slice(i) : color(i);
+      const grad = round ? pointGradient(series[0], i) : chart.surface ? null : series[i]?.grad;
+      ctx.beginPath();
+      ctx.rect(x, y + 2, 7, 7);
+      paint(ink, grad, [x, y + 2, 7, 7]);
+      label(names[i], x + 10, y + 5, width - 10, "left");
+    }
   }
   const image = document.createElement("img");
   image.src = canvas.toDataURL();

@@ -414,7 +414,16 @@ struct WebRenderer {
                     described["yTicks"] = chart.yTicks
                 }
                 if let title = chart.title { described["title"] = title }
-                if let legend = chart.legend { described["legend"] = legend.rawValue }
+                if let legend = chart.legend, let layout = chart.legendLayout(width: image.width, height: image.height) {
+                    described["legend"] = legend.rawValue
+                    var info: [String: Any] = [
+                        "frame": [layout.x, layout.y, layout.width, layout.height], "inset": layout.inset,
+                        "entries": layout.entries.map { [Double($0.index), $0.x, $0.y, $0.width] },
+                    ]
+                    if let fill = layout.fill { info["fill"] = fill }
+                    if let border = layout.border { info["border"] = border; info["stroke"] = layout.borderWidth }
+                    described["legendLayout"] = info
+                }
                 output["chart"] = described
             case .diagram(let shapes):
                 output["obj"] = "diagram"
