@@ -64,7 +64,14 @@ public enum DrawingObjectReader: Sendable {
     /// A document's linked text boxes, by the `id` their `wps:txbx` and `wps:linkedTxbx` share:
     /// the text that runs through them, and each box's text area, by its place (`seq`) in the run.
     public static func textBoxChains(in root: XMLElement) -> [String: (content: XMLElement?, areas: [Int: ShapeFrame])] {
-        var chains: [String: (content: XMLElement?, areas: [Int: ShapeFrame])] = [:]
+        textBoxColumns(in: root, split: false).mapValues { ($0.content, $0.areas.compactMapValues { $0.first }) }
+    }
+
+    static func textBoxColumns(in root: XMLElement, split: Bool = true) -> [String: (content: XMLElement?, areas: [Int: [ShapeFrame]])] {
+        func textArea(of wsp: XMLElement) -> [ShapeFrame] {
+            DrawingObjectReader.textArea(of: wsp, split: split)
+        }
+        var chains: [String: (content: XMLElement?, areas: [Int: [ShapeFrame]])] = [:]
         for wsp in descendants("wsp", in: root) {
             if let box = wsp.firstChild(named: "txbx"), let id = box.attribute("id") {
                 chains[id, default: (nil, [:])].content = box.firstChild(named: "txbxContent")
@@ -78,7 +85,7 @@ public enum DrawingObjectReader: Sendable {
     }
 
     /// How large a shape's text area is, in points: its frame, or its drawing's, less its insets.
-    static func textArea(of wsp: XMLElement) -> ShapeFrame {
+    static func textArea(of wsp: XMLElement, split: Bool) -> [ShapeFrame] {
         var width = 0.0, height = 0.0
         if let transform = wsp.firstChild(named: "spPr")?.firstChild(named: "xfrm") {
             (_, _, width, height) = frame(transform)
@@ -95,10 +102,11 @@ public enum DrawingObjectReader: Sendable {
         var shape = ShapeSpec()
         if let body = wsp.firstChild(named: "bodyPr") { readBody(body, into: &shape) }
         let insets = shape.textInsets ?? .word
-        return ShapeFrame(
-            x: 0, y: 0, width: max(1, width / 12_700 - insets.left - insets.right),
-            height: max(1, height / 12_700 - insets.top - insets.bottom)
-        )
+        width = max(1, width / 12_700 - insets.left - insets.right)
+        height = max(1, height / 12_700 - insets.top - insets.bottom)
+        if shape.textDirection != .horizontal { swap(&width, &height) }
+        if !split { shape.textColumns = 1 }
+        return shape.columnFrames(width: width, height: height)
     }
 
     /// The object an `wp:inline` or `wp:anchor` holds, if it is one Libretto can draw;
@@ -153,12 +161,18 @@ public enum DrawingObjectReader: Sendable {
             }
         }
         if let body = wsp.firstChild(named: "bodyPr") { readBody(body, into: &shape) }
+        if shape.linkedText != nil || shape.textColumns > 1 { shape.textInsets = shape.textInsets ?? .word }
         shape.originalText = shape.text
         return shape
     }
 
     /// Where a shape's text sits, and how far in from its edges.
     static func readBody(_ body: XMLElement, into shape: inout ShapeSpec) {
+        if let count = body.attribute("numCol").flatMap(Int.init), (2...16).contains(count) {
+            shape.textColumns = count
+            shape.textColumnGap = Double(body.attribute("spcCol").flatMap(UInt32.init) ?? 0) / 12_700
+            shape.rightToLeftColumns = ["1", "true", "on"].contains(body.attribute("rtlCol") ?? "")
+        }
         shape.textAnchor = body.attribute("anchor").flatMap(ShapeSpec.TextAnchor.init(rawValue:))
         switch body.attribute("vert") {
         case "vert"?, "eaVert"?: shape.textDirection = .down

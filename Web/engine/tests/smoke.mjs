@@ -919,6 +919,20 @@ test("keeps negative stacks independent of a secondary value axis", () => {
   assert.deepEqual(chart.series[2].spans, [[1, 0.75], [1, 0.25]]);
 });
 
+test("flows a linked Word story through both right-to-left columns after editing", () => {
+  const name = "BoxColumns.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks } = render();
+  blocks[0].r[0].t = "Edited";
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const [first, last] = render().blocks[1].r.map(r => r.shape);
+  assert.equal(first.textColumns, 2);
+  assert.equal(first.rtlColumns, true);
+  assert.equal(first.columnGap, 11.6);
+  assert.deepEqual(last.previousBoxes.map(pair => pair.map(n => Math.round(10 * n))), [[920, 448], [920, 448]]);
+});
+
 test("keeps independent major intervals on reversed and secondary axes", () => {
   for (const name of ["Intervals.docx", "LogIntervals.docx"]) {
     call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

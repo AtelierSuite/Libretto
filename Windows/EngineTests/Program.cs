@@ -143,6 +143,15 @@ foreach (var (splitName, part, sum) in new[] { ("PieOfPie.docx", 3, "12%"), ("Ba
         throw new InvalidDataException($"Lost secondary plot in {splitName}");
 }
 
+Open("BoxColumns.docx");
+Reopen("BoxColumns.docx");
+var linkedRuns = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r");
+var firstBox = linkedRuns[0].GetProperty("shape");
+var priorColumns = linkedRuns[1].GetProperty("shape").GetProperty("previousBoxes");
+if (firstBox.GetProperty("textColumns").GetInt32() != 2 || !firstBox.GetProperty("rtlColumns").GetBoolean() ||
+    priorColumns.GetArrayLength() != 2 || Math.Abs(priorColumns[0][0].GetDouble() - 92) > 0.01)
+    throw new InvalidDataException("Lost linked column flow");
+
 Open("Intervals.docx");
 Reopen("Intervals.docx");
 var intervalChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");

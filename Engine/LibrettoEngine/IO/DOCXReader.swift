@@ -69,7 +69,7 @@ public enum DOCXReader: Sendable {
             namespaces: root.namespaceDeclarations, relationships: relationships, styles: styles,
             drawings: DrawingObjectReader.Package(parts: parts, relationships: relationships, documentPath: documentPath)
         )
-        context.textBoxChains = DrawingObjectReader.textBoxChains(in: root)
+        context.textBoxChains = DrawingObjectReader.textBoxColumns(in: root)
         context.gutterAtTop = PropertyReader.isOn(settings?.firstChild(named: "gutterAtTop")) == true
         context.mirrorMargins = PropertyReader.isOn(settings?.firstChild(named: "mirrorMargins")) == true
         context.linePitch = linePitch
@@ -229,7 +229,7 @@ private final class ReadContext {
     let drawings: DrawingObjectReader.Package
     private var colors: [String: String] { styles.themeColors }
     /// The document's linked text boxes, by the `id` they share.
-    var textBoxChains: [String: (content: XMLElement?, areas: [Int: ShapeFrame])] = [:]
+    var textBoxChains: [String: (content: XMLElement?, areas: [Int: [ShapeFrame]])] = [:]
     /// The document grid's line pitch, which spacing measured in lines counts in.
     var pageLeft = 0
     var gutterAtTop = false
@@ -809,7 +809,9 @@ private final class ReadContext {
         guard let id, let place, let chain = textBoxChains[id], let content = chain.content, chain.areas.count > 1 else { return nil }
         let order = chain.areas.keys.sorted()
         guard let index = order.firstIndex(of: place) else { return nil }
-        return (content, LinkedText(areas: order.compactMap { chain.areas[$0] }, index: index))
+        let columns = order.compactMap { chain.areas[$0] }
+        let start = columns.prefix(index).reduce(0) { $0 + $1.count }
+        return (content, LinkedText(areas: columns.flatMap { $0 }, index: start))
     }
 
     /// The picture an `mc:AlternateContent`'s fallback keeps of the object its choice holds, sized and

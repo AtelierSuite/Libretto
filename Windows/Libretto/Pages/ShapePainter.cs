@@ -479,13 +479,17 @@ static class ShapePainter
         var laid = new List<(CanvasTextLayout Layout, float Before, float After)>();
         try
         {
-            if (shape.PreviousBoxes is { } previous)
+            if (shape.PreviousBoxes != null || shape.TextColumns > 1)
             {
-                int index = 0, skip = 0;
-                for (int i = 0; i <= previous.Count; i++)
+                var previous = shape.PreviousBoxes ?? [];
+                int index = 0, skip = 0, count = shape.TextColumns;
+                double gap = Math.Min(shape.ColumnGap, Math.Max(0, (area.Width - count) / Math.Max(1, count - 1)));
+                double span = Math.Max(1, (area.Width - gap * (count - 1)) / count);
+                for (int i = -previous.Count; i < count; i++)
                 {
-                    bool current = i == previous.Count;
-                    var box = current ? (Width: area.Width, Height: area.Height) : previous[i];
+                    bool current = i >= 0;
+                    var box = current ? (Width: span, Height: area.Height) : previous[previous.Count + i];
+                    double left = area.X + (shape.RtlColumns ? count - i - 1 : i) * (span + gap);
                     double y = 0;
                     while (index < paragraphs.Count)
                     {
@@ -501,8 +505,8 @@ static class ShapePainter
                         }
                         if (current && y > start)
                         {
-                            using var clip = session.CreateLayer(1, new Rect(area.X, area.Y + start, box.Width, y - start));
-                            session.DrawTextLayout(layout, (float)area.X, (float)(area.Y + start), fallback);
+                            using var clip = session.CreateLayer(1, new Rect(left, area.Y + start, box.Width, y - start));
+                            session.DrawTextLayout(layout, (float)left, (float)(area.Y + start), fallback);
                         }
                         if (skip < paragraph.Runs.Sum(run => run.Text.Length)) break;
                         index++;

@@ -526,6 +526,11 @@ struct WebRenderer {
         if shape.textDirection != .horizontal { output["td"] = shape.textDirection.rawValue }
         if let anchor = shape.textAnchor { output["ta"] = anchor.rawValue }
         if let insets = shape.textInsets { output["ti"] = [insets.left, insets.top, insets.right, insets.bottom] }
+        if shape.textColumns > 1 {
+            output["textColumns"] = shape.textColumns
+            output["columnGap"] = shape.textColumnGap
+            output["rtlColumns"] = shape.rightToLeftColumns
+        }
         if let flow = shape.linkedText {
             output["previousBoxes"] = flow.areas.prefix(flow.index).map { [$0.width, $0.height] }
         }

@@ -1033,6 +1033,19 @@ public struct ShapeSpec: Equatable, Hashable, Sendable {
     /// The boxes the text runs through, when it is a text box linked to
     /// others: its `text` is all of theirs, and it shows its part of it.
     public var linkedText: LinkedText?
+    public var textColumns = 1
+    public var textColumnGap = 0.0
+    public var rightToLeftColumns = false
+
+    func columnFrames(width: Double, height: Double) -> [ShapeFrame] {
+        let count = min(16, max(1, textColumns))
+        let gap = min(textColumnGap, max(0, (width - Double(count)) / Double(max(1, count - 1))))
+        let span = max(1, (width - gap * Double(count - 1)) / Double(count))
+        return (0..<count).map { index in
+            let position = rightToLeftColumns ? count - index - 1 : index
+            return ShapeFrame(x: Double(position) * (span + gap), y: 0, width: span, height: height)
+        }
+    }
     /// Degrees clockwise it is turned about its middle, its text with it: `a:xfrm`'s `rot`.
     public var rotation: Double = 0
     /// Mirrored left to right, or top to bottom, before it is turned: `a:xfrm`'s `flipH`

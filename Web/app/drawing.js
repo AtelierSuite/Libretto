@@ -111,16 +111,23 @@ function arrow(root, path, end, head, ink) {
   path.setAttribute("marker-" + end, "url(#" + id + ")");
 }
 
-function flowText(box, previousBoxes, current) {
+function flowText(box, shape, width, height) {
+  const previous = shape.previousBoxes ?? [];
+  const count = shape.textColumns ?? 1;
+  const gap = Math.min(shape.columnGap ?? 0, Math.max(0, (width - count) / Math.max(1, count - 1)));
+  const span = Math.max(1, (width - gap * (count - 1)) / count);
   const probe = box.cloneNode(true);
   Object.assign(probe.style, { position: "fixed", transform: "none", visibility: "hidden", justifyContent: "flex-start" });
   document.body.append(probe);
+  box.replaceChildren();
+  Object.assign(box.style, { flexDirection: shape.rtlColumns ? "row-reverse" : "row", gap: pt(gap), justifyContent: "flex-start" });
   try {
-    for (const area of [...previousBoxes, current]) {
-      const [width, height] = area;
-      if (!probe.firstChild) break;
-      probe.style.width = pt(width);
-      probe.style.height = pt(height);
+    for (let i = -previous.length; i < count && probe.firstChild; i++) {
+      const [w, h] = i < 0 ? previous.at(i) : [span, height];
+      probe.style.width = pt(w);
+      probe.style.height = pt(h);
+      const column = document.createElement("span");
+      Object.assign(column.style, { display: "flex", flexDirection: "column", flex: "none", width: pt(w), overflow: "hidden" });
       const bottom = probe.getBoundingClientRect().bottom + 0.5;
       let overflow = probe.firstChild;
       while (overflow && overflow.getBoundingClientRect().bottom <= bottom) overflow = overflow.nextSibling;
@@ -142,17 +149,13 @@ function flowText(box, previousBoxes, current) {
           range.setEnd(text, lo);
           break;
         }
-        if (area === current) {
-          range.setStart(probe, 0);
-          box.replaceChildren(range.cloneContents());
-          return;
-        }
-        while (probe.firstChild !== overflow) probe.firstChild.remove();
-        range.deleteContents();
-        if (!probe.firstChild.textContent) probe.firstChild.remove();
-      } else if (area !== current) probe.replaceChildren();
+        range.setStart(probe, 0);
+        column.append(range.extractContents());
+        if (!overflow.textContent && !overflow.querySelector("br")) overflow.remove();
+        else if (column.lastChild?.textContent) overflow.style.marginBlockStart = "0";
+      } else column.append(...probe.childNodes);
+      if (i >= 0) box.append(column);
     }
-    box.replaceChildren(...probe.childNodes);
   } finally {
     probe.remove();
   }
@@ -193,7 +196,7 @@ function textBox(shape, w, h, scale) {
     if (!paragraph.textContent) paragraph.append(document.createElement("br"));
     box.append(paragraph);
   }
-  if (shape.previousBoxes) flowText(box, shape.previousBoxes, turn ? [height, width] : [width, height]);
+  if (shape.previousBoxes || shape.textColumns) flowText(box, shape, turn ? height : width, turn ? width : height);
   return box;
 }
 

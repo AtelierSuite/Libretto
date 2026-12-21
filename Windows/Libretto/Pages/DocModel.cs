@@ -444,6 +444,9 @@ public sealed class Shape
     public List<(char Kind, double[] Values)>? Outline;
     public List<ShapeParagraph>? Paragraphs;
     public List<(double Width, double Height)>? PreviousBoxes;
+    public int TextColumns = 1;
+    public double ColumnGap;
+    public bool RtlColumns;
 
     public bool IsLine => Outline == null && Geometry is "line" or "straightConnector1" or "bentConnector3" or "curvedConnector3";
 
@@ -492,6 +495,9 @@ public sealed class Shape
             RoundCaps = Flag(e, "caps"), IsTextBox = Flag(e, "tb"), FlipsHorizontally = Flag(e, "fh"), FlipsVertically = Flag(e, "fv"),
             Start = Head(e, "ls"), End = Head(e, "le"),
             FontSize = e.TryGetProperty("fs", out var size) ? size.GetDouble() : null,
+            TextColumns = (int)Number(e, "textColumns", 1),
+            ColumnGap = Number(e, "columnGap"),
+            RtlColumns = e.TryGetProperty("rtlColumns", out var rtl) && rtl.GetBoolean(),
             Direction = e.TryGetProperty("td", out var direction) ? direction.GetString() : null,
             Anchor = e.TryGetProperty("ta", out var anchor) ? anchor.GetString() : null,
         };

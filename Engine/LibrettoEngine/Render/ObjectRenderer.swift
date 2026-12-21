@@ -467,8 +467,8 @@ public enum ObjectRenderer: Sendable {
             context.rotate(by: shape.textDirection == .down ? .pi / 2 : -.pi / 2)
             area = CGRect(x: -area.height / 2, y: -area.width / 2, width: area.height, height: area.width)
         }
-        if let linked = shape.linkedText, linked.areas.indices.contains(linked.index) {
-            drawLinked(text, linked, in: area)
+        if shape.linkedText != nil || shape.textColumns > 1 {
+            drawLinked(text, shape, in: area)
             return
         }
         let height = ceil(text.boundingRect(with: CGSize(width: area.width, height: .greatestFiniteMagnitude),
@@ -486,20 +486,23 @@ public enum ObjectRenderer: Sendable {
 
     /// A linked text box's part of the text that runs through its boxes: what is left after the
     /// boxes before it are full, as much as fits in its own area, from the top.
-    private static func drawLinked(_ text: NSAttributedString, _ linked: LinkedText, in area: CGRect) {
+    private static func drawLinked(_ text: NSAttributedString, _ shape: ShapeSpec, in area: CGRect) {
         let storage = NSTextStorage(attributedString: text)
         let layout = NSLayoutManager()
         storage.addLayoutManager(layout)
-        for (index, frame) in linked.areas.enumerated() {
-            let size = index == linked.index ? area.size : CGSize(width: frame.width, height: frame.height)
-            let container = NSTextContainer(size: size)
+        let previous = shape.linkedText.map { Array($0.areas.prefix($0.index)) } ?? []
+        let columns = shape.columnFrames(width: area.width, height: area.height)
+        for frame in previous + columns {
+            let container = NSTextContainer(size: CGSize(width: frame.width, height: frame.height))
             container.lineFragmentPadding = 0
             layout.addTextContainer(container)
         }
-        let container = layout.textContainers[linked.index]
-        let glyphs = layout.glyphRange(for: container)
-        guard glyphs.length > 0 else { return }
-        layout.drawGlyphs(forGlyphRange: glyphs, at: area.origin)
+        for (index, column) in columns.enumerated() {
+            let glyphs = layout.glyphRange(for: layout.textContainers[previous.count + index])
+            if glyphs.length > 0 {
+                layout.drawGlyphs(forGlyphRange: glyphs, at: CGPoint(x: area.minX + column.x, y: area.minY))
+            }
+        }
     }
 
     /// Where a shape's text goes: in from its edges by the document's insets, else by Libretto's own from its outline.

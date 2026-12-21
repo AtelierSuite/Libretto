@@ -378,6 +378,35 @@ struct ShapeTests {
         #expect(!document.unsupportedFeatures.features.contains(.simplifiedObjects))
     }
 
+    @Test("Linked boxes flow through each column before continuing in the next shape")
+    func linkedColumns() throws {
+        let labels = Self.linkedBoxes(lines: 5).replacingOccurrences(of: " of the run", with: "")
+        let body = labels.replacingOccurrences(
+            of: "<w:p><w:r><w:rPr>", with: #"<w:p><w:pPr><w:spacing w:after="0" w:before="0" w:line="240"/></w:pPr><w:r><w:rPr>"#
+        ).replacingOccurrences(
+            of: "<wps:bodyPr ", with: #"<wps:bodyPr numCol="2" spcCol="127000" rtlCol="1" "#
+        )
+        let objects = Self.objects(try Self.document(body: body))
+        try #require(objects.count == 2)
+        guard case .shape(let second) = objects[1] else {
+            Issue.record("Missing linked shape")
+            return
+        }
+        #expect(second.linkedText?.index == 2)
+        #expect(second.linkedText?.areas.map(\.x) == [80, 0, 80, 0])
+        let size = CGSize(width: 150, height: 50)
+        let image = ObjectRenderer.image(for: objects[0], size: size)
+        for x in [0, 80] {
+            #expect(Self.darkPixels(Self.crop(image, CGRect(x: x, y: 0, width: 70, height: 50))) > 10)
+        }
+        #expect(Self.darkPixels(ObjectRenderer.image(for: objects[1], size: size)) == 0)
+        let turned = body.replacingOccurrences(of: "<wps:bodyPr ", with: #"<wps:bodyPr vert="vert270" "#)
+        let vertical = Self.objects(try Self.document(body: turned))
+        if case .shape(let next) = vertical[1] {
+            #expect(next.linkedText?.areas.first == ShapeFrame(x: 30, y: 0, width: 20, height: 150))
+        }
+    }
+
     @Test("Text that overflows the first linked box is drawn in the next, and only there")
     func drawsLinkedBoxes() throws {
         let shapes = Self.objects(try Self.document(body: Self.linkedBoxes(lines: 8)))
