@@ -67,6 +67,59 @@ struct ChartDrawingTests {
         return nil
     }
 
+    @Test func projectedPies() throws {
+        let offsets = """
+            <c:explosion val="10"/><c:dPt><c:idx val="0"/><c:explosion val="25%"/></c:dPt>
+            """
+        for kind in ["pieChart", "pie3DChart", "doughnutChart"] {
+            let rotation = kind == "pie3DChart" ? "" : "<c:firstSliceAng val=\"90\"/>"
+            let document = try chartDocument("""
+                <c:\(kind)>\(series("Sales", [1, 1], extra: offsets))
+                <c:dLbls><c:showPercent/></c:dLbls>\(rotation)</c:\(kind)>
+                """)
+            let (image, spec) = try #require(chart(document))
+            let faces = spec.pieFaces
+            let tops = faces.filter { $0.shade == 0 }
+            try #require(tops.count == 2)
+            #expect(faces.allSatisfy { $0.points.allSatisfy { (0...1).contains($0) } })
+            #expect(spec.dataLabels.map(\.text) == ["50%", "50%"])
+            if kind == "pie3DChart" {
+                #expect(faces.contains { $0.shade > 0 })
+                #expect(spec.dataLabels[0].x > 0.8)
+                #expect(spec.dataLabels[0].y < 0.5)
+            } else {
+                #expect(abs(spec.dataLabels[0].x - 0.5) < 0.001)
+                #expect(spec.dataLabels[0].y > 0.84)
+                #expect(abs(tops[0].points[1] - 0.6) < 0.001)
+                #expect(abs(tops[1].points[1] - 0.46) < 0.001)
+            }
+            #expect(ImageStore().image(for: image, in: document.package) != nil)
+        }
+    }
+
+    @Test func explodedInnerRing() throws {
+        let offsets = """
+            <c:explosion val="25"/><c:dPt><c:idx val="1"/><c:explosion val="0"/></c:dPt>
+            """
+        let document = try chartDocument("""
+            <c:doughnutChart>\(series("Inner", [1, 1], extra: offsets))\(series("Outer", [2, 1]))
+            <c:holeSize val="30"/></c:doughnutChart>
+            """)
+        let spec = try #require(chart(document)?.1)
+        let faces = spec.pieFaces
+        try #require(faces.count == 4)
+        func distances(_ face: ChartSpec.PieFace) -> [Double] {
+            stride(from: 0, to: face.points.count, by: 2).map { i in
+                hypot(face.points[i] - 0.5, face.points[i + 1] - 0.5)
+            }
+        }
+        let inner = try #require(distances(faces[0]).max())
+        let outer = try #require(distances(faces[2]).min())
+        #expect(inner <= outer + 0.0001)
+        #expect(abs(inner - 0.36) < 0.0001)
+        #expect(abs((distances(faces[1]).max() ?? 0) - 0.26) < 0.0001)
+    }
+
     @Test func concentricDoughnuts() throws {
         func render(_ outer: [Double]) throws -> Data {
             let document = try chartDocument("""

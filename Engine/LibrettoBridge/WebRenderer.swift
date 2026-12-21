@@ -375,6 +375,11 @@ struct WebRenderer {
                     },
                 ]
                 if chart.kind == .doughnut { described["radii"] = chart.ringRadii }
+                let faces = chart.pieFaces
+                if !faces.isEmpty {
+                    if faces.contains(where: { $0.shade > 0 }) { described["pieShading"] = Self.describe(ChartSpec.pieShading) }
+                    described["pieFaces"] = faces.map { [Double($0.ring), Double($0.index), $0.shade] + $0.points }
+                }
                 if !chart.dataLabels.isEmpty {
                     described["labels"] = chart.dataLabels.map { [$0.text, $0.x, $0.y, $0.dx, $0.dy] as [Any] }
                     if chart.kind == .radar { described["radarTop"] = chart.radarMaximum }

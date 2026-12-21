@@ -270,6 +270,36 @@ static class ChartPainter
         {
             var outer = (float)Math.Min(area.Width, area.Height) / 2;
             var center = new Vector2((float)(area.X + area.Width / 2), (float)(area.Y + area.Height / 2));
+            if (chart.PieFaces.Count > 0)
+            {
+                var plot = new Rect(center.X - outer, center.Y - outer, outer * 2, outer * 2);
+                foreach (var face in chart.PieFaces)
+                {
+                    var data = chart.AllSeries[(int)face[0]];
+                    var pointIndex = (int)face[1];
+                    var ink = data.PointColors.TryGetValue(pointIndex, out var color) ? color : Palette[pointIndex % Palette.Length];
+                    var points = new List<Vector2>();
+                    for (int i = 3; i < face.Length; i += 2)
+                        points.Add(new Vector2((float)(plot.X + face[i] * plot.Width), (float)(plot.Y + face[i + 1] * plot.Height)));
+                    using var path = Path(points, true);
+                    if (face[2] > 0)
+                    {
+                        session.FillGeometry(path, ink);
+                        using var shade = Gradient(face.Length > 11 ? chart.PieShading : null, plot);
+                        if (shade != null) session.FillGeometry(path, shade);
+                        else session.FillGeometry(path, Color.FromArgb((byte)(face[2] * 255), 0, 0, 0));
+                    }
+                    else
+                    {
+                        using var fill = Gradient(data.GradientAt(pointIndex), plot);
+                        if (fill != null) session.FillGeometry(path, fill);
+                        else session.FillGeometry(path, ink);
+                        session.DrawGeometry(path, White, 1);
+                    }
+                }
+                DrawDataLabels(plot, area);
+                return;
+            }
             var rings = chart.Kind == "doughnut" && chart.Radii.Length == chart.AllSeries.Count + 1;
             var count = rings ? chart.AllSeries.Count : Math.Min(1, chart.AllSeries.Count);
             for (var ring = count - 1; ring >= 0; ring--)

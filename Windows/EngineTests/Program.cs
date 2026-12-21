@@ -131,6 +131,14 @@ if (gradientSeries.GetProperty("grad").GetProperty("lin")[0].GetDouble() != 90 |
     gradientSeries.GetProperty("pc").GetProperty("3").GetString() != "923583")
     throw new InvalidDataException("Chart series gradient or point override lost on reopen");
 
+Open("Pie3D.docx");
+Reopen("Pie3D.docx");
+var pie = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
+var pieFaces = pie.GetProperty("pieFaces").EnumerateArray().ToArray();
+if (pieFaces.Count(face => face[2].GetDouble() == 0) != 5 || !pieFaces.Any(face => face[2].GetDouble() > 0) ||
+    pie.GetProperty("labels")[1][0].GetString() != "30%" || pie.GetProperty("labels")[1][2].GetDouble() <= 0.6)
+    throw new InvalidDataException("Lost the projected pie or exploded slice label on reopen");
+
 Open("Surface.docx");
 Reopen("Surface.docx");
 var surface = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("surface");

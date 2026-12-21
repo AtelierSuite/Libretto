@@ -813,6 +813,22 @@ test("reads series and point gradients alongside solid overrides", () => {
   assert.equal(series.pc[3], "923583");
 });
 
+test("projects tilted, rotated and exploded Word pie slices with their labels", () => {
+  const name = "Pie3D.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const chart = render().blocks[1].r[0].chart;
+  const tops = chart.pieFaces.filter(face => !face[2]);
+  assert.equal(tops.length, 5);
+  assert.ok(chart.pieFaces.some(face => face[2] > 0));
+  assert.ok(chart.pieFaces.every(face => face.slice(3).every(n => n >= 0 && n <= 1)));
+  assert.equal(chart.series[0].pc[1], "CE421D");
+  assert.deepEqual(chart.labels.map(label => label[0]), ["15%", "30%", "20%", "25%", "10%"]);
+  assert.ok(chart.labels[1][1] > 0.59 && chart.labels[1][2] > 0.6);
+  const saved = call("save", { keep: true });
+  call("open", { name }, saved.payload);
+  assert.deepEqual(render().blocks[1].r[0].chart.pieFaces, chart.pieFaces);
+});
+
 test("projects surface chart value bands using the document palette", () => {
   const name = "Surface.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

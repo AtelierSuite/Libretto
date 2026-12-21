@@ -86,9 +86,9 @@ extension DrawingObjectReader {
                 return entries
             }
             let markers = Dictionary(series.markers.map { ($0.index, $0) }, uniquingKeysWith: { a, _ in a })
-            let largest = max(series.values.max() ?? 0, Double.leastNormalMagnitude)
-            let total = round ? series.values.reduce(0) { $0 + max(0, $1) / largest } : 0
-            var angle = -Double.pi / 2
+            let largest = series.values.reduce(0.0) { max($0, abs($1)) }
+            let total = round && largest > 0 ? series.values.reduce(0) { $0 + abs($1) / largest } : 0
+            var angle = chart.pieProjection?.angle ?? -Double.pi / 2
             for j in raw.indices {
                 guard labels.count < 512 else { return labels }
                 guard let value = Double(raw[j]), value.isFinite else { continue }
@@ -104,7 +104,7 @@ extension DrawingObjectReader {
                     return !["0", "false", "off"].contains(element.attribute("val") ?? "1")
                 }
                 let position = property("dLblPos")?.attribute("val")
-                let fraction = total > 0 ? max(0, value) / largest / total : 0
+                let fraction = total > 0 ? abs(value) / largest / total : 0
                 let middle = angle + fraction * .pi
                 angle += fraction * 2 * .pi
                 if enabled("delete") { continue }
@@ -136,8 +136,11 @@ extension DrawingObjectReader {
                     let high = radii.isEmpty ? 1 : radii[i + 1]
                     let distance = position == "outEnd" ? high * 1.08 : position == "inEnd" ? high * 0.85 :
                         (low == 0 ? 0.62 : (low + high) / 2)
-                    x = 0.5 + cos(middle) * distance / 2
-                    y = 0.5 + sin(middle) * distance / 2
+                    let projection = chart.pieProjection ?? ChartSpec.PieProjection()
+                    let gap = projection.ringGaps.isEmpty ? 0 : projection.ringGaps[i]
+                    let point = projection.point(middle, distance: distance + gap, offset: series.pieOffset(j), middle: middle)
+                    x = point[0]
+                    y = point[1]
                 } else if kind == .bubble || kind == .scatter {
                     guard let marker = markers[j] else { continue }
                     x = marker.x

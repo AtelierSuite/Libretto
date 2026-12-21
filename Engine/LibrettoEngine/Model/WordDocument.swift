@@ -1386,6 +1386,10 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
         public var pointColorsHex: [Int: String] = [:]
         public var gradient: ShapeGradient?
         public var pointGradients: [Int: ShapeGradient] = [:]
+        var explosion = 0.0
+        var explosions: [Int: Double] = [:]
+
+        func pieOffset(_ index: Int) -> Double { explosions[index] ?? explosion }
 
         func gradient(at index: Int) -> ShapeGradient? {
             pointGradients[index] ?? (pointColorsHex[index] == nil ? gradient : nil)
@@ -1429,6 +1433,7 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
     public var isStacked = false
     public var percentAxis = false
     public var secondaryPercentAxis = false
+    var pieProjection: PieProjection?
     public var holeSize = 50
 
     public var ringRadii: [Double] {

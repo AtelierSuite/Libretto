@@ -153,6 +153,25 @@ export function chartImage({ chart, w, h, alt, decorative }) {
       else path([...points, points[0]], ink, 0.4, ink);
     }
     for (const [x, y, text] of chart.surface.labels) label(text, ...point(x, y), 44);
+  } else if (chart.pieFaces) {
+    const point = (x, y) => [cx + (x - 0.5) * size, cy + (y - 0.5) * size];
+    for (const face of chart.pieFaces) {
+      const [ring, index, shade] = face;
+      const ink = slice(index, ring);
+      ctx.beginPath();
+      ctx.moveTo(...point(face[3], face[4]));
+      for (let i = 5; i < face.length; i += 2) ctx.lineTo(...point(face[i], face[i + 1]));
+      ctx.closePath();
+      paint(ink, shade ? null : pointGradient(series[ring], index), [cx - size / 2, cy - size / 2, size, size]);
+      if (shade) {
+        paint(`rgba(0,0,0,${shade})`, face.length > 11 ? chart.pieShading : null, [cx - size / 2, cy - size / 2, size, size]);
+      } else {
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "white";
+        ctx.stroke();
+      }
+    }
+    dataLabels(point);
   } else if (round) {
     const radii = chart.radii;
     for (let ring = radii ? series.length - 1 : 0; ring >= 0; ring--) {

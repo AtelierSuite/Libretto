@@ -271,6 +271,8 @@ public sealed class Chart
     public List<string> Categories = new();
     public List<Series> AllSeries = new();
     public bool Stacked, PercentAxis, SecondaryPercentAxis;
+    public Shape? PieShading;
+    public List<double[]> PieFaces = new();
     public float[] Radii = [];
 
     public static Chart Parse(JsonElement e)
@@ -302,6 +304,14 @@ public sealed class Chart
             foreach (var item in labels.EnumerateArray())
                 chart.DataLabels.Add((item[0].GetString() ?? "", item[1].GetDouble(), item[2].GetDouble(),
                     item[3].GetInt32(), item[4].GetInt32()));
+        if (e.TryGetProperty("pieShading", out var shading))
+        {
+            chart.PieShading = new Shape();
+            chart.PieShading.ReadGradient(shading);
+        }
+        if (e.TryGetProperty("pieFaces", out var faces))
+            foreach (var face in faces.EnumerateArray())
+                chart.PieFaces.Add(face.EnumerateArray().Select(n => n.GetDouble()).ToArray());
         if (e.TryGetProperty("surface", out var surface))
         {
             foreach (var color in surface.GetProperty("colors").EnumerateArray()) chart.BandColors.Add(Tone.Hex(color.GetString()));

@@ -683,6 +683,9 @@ public enum DrawingObjectReader: Sendable {
                 }
             }
         }
+        if kind == .pie || kind == .doughnut {
+            projectPie(&chart, group: element, view: descendant("view3D", in: root))
+        }
         let hasLabels = labelGroups.contains { $0 != nil } || sources.contains { $0.firstChild(named: "dLbls") != nil }
         if kind == .surface {
             chart.surface = ChartSurface(chart: chart, group: element, axis: primary, view: descendant("view3D", in: root), missing: gaps)

@@ -894,6 +894,33 @@ private struct ChartDrawing {
         let radii = chart.ringRadii
         let outer = min(area.width, area.height) / 2
         let center = CGPoint(x: area.midX, y: area.midY)
+        let faces = chart.pieFaces
+        if !faces.isEmpty {
+            let plot = CGRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2)
+            for face in faces {
+                let series = chart.series[face.ring]
+                let color = ObjectRenderer.color(series.pointColorsHex[face.index] ?? Self.palette[face.index % Self.palette.count])
+                let path = PlatformBezierPath()
+                for i in stride(from: 0, to: face.points.count, by: 2) {
+                    let p = CGPoint(x: plot.minX + plot.width * face.points[i], y: plot.minY + plot.height * face.points[i + 1])
+                    if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                }
+                path.close()
+                color.setFill()
+                if face.shade > 0 {
+                    path.fill()
+                    PlatformColor.black.withAlphaComponent(face.shade).setFill()
+                    paint(path, gradient: face.points.count > 8 ? ChartSpec.pieShading : nil, in: plot)
+                } else {
+                    paint(path, gradient: series.gradient(at: face.index), in: plot)
+                    PlatformColor.white.setStroke()
+                    path.lineWidth = 1
+                    path.stroke()
+                }
+            }
+            drawDataLabels(in: plot, within: area)
+            return
+        }
         func clear(_ radius: CGFloat) {
             PlatformColor.white.setFill()
             PlatformBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)).fill()
