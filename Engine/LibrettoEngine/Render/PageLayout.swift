@@ -174,6 +174,9 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     public init(geometry: PageGeometry) {
         self.geometry = geometry
         super.init()
+        #if os(macOS)
+        usesFontLeading = false
+        #endif
         delegate = self
         allowsNonContiguousLayout = false
     }
