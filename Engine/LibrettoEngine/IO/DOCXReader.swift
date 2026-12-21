@@ -148,6 +148,7 @@ public enum DOCXReader: Sendable {
                 }
             }
         }
+        document.package.embeddedPreviews = context.embeddedPreviews
         document.trailingXML = trailing
         document.protection = protection
         document.trackRevisions = tracksRevisions || protection?.mode == .trackedChanges
@@ -210,6 +211,7 @@ private final class ReadContext {
     let relationships: [String: DocumentPackage.Relationship]
     let styles: StyleSheet
     /// What charts and diagrams are read from.
+    var embeddedPreviews: [String: Data] = [:]
     let drawings: DrawingObjectReader.Package
     private var colors: [String: String] { styles.themeColors }
     /// The document's linked text boxes, by the `id` they share.
@@ -634,7 +636,9 @@ private final class ReadContext {
             case "pict", "object":
                 // An old-style shape or an embedded object, drawn as the picture it keeps of itself, if any.
                 report.insert(child.name == "object" ? .embeddedObjects : .shapes)
-                if var picture = vmlPicture(in: child, sizedLike: nil) {
+                let ole = child.firstChild(named: "OLEObject")
+                if var picture = vmlPicture(in: child, sizedLike: nil) ?? embeddedPreview(child, ole: ole) {
+                    picture.altText = picture.altText ?? ole?.attribute("ProgID")
                     picture.xml = serialize(child)
                     add(.image(picture))
                 } else {
@@ -835,6 +839,21 @@ private final class ReadContext {
         var picture = InlineImage(relationshipID: id, width: width, height: height)
         picture.isStandIn = true
         return picture
+    }
+
+    private func embeddedPreview(_ element: XMLElement, ole: XMLElement?) -> InlineImage? {
+        guard let id = ole?.attribute("id"), let link = relationships[id], !link.isExternal,
+              link.type.hasSuffix("/package"), let data = drawings.part(data: id) else { return nil }
+        let key = "@preview/" + id
+        if embeddedPreviews[key] == nil {
+            guard let preview = ZipArchive.officeThumbnail(data) else { return nil }
+            embeddedPreviews[key] = preview
+        }
+        let width = element.attribute("dxaOrig").flatMap(UInt16.init).map(Double.init) ?? 2880
+        let height = element.attribute("dyaOrig").flatMap(UInt16.init).map(Double.init) ?? 2160
+        var image = InlineImage(relationshipID: key, width: max(1, width / 20), height: max(1, height / 20))
+        image.isStandIn = true
+        return image
     }
 
     func pictureBullet(_ element: XMLElement) -> InlineImage? {

@@ -2721,6 +2721,7 @@ extension WordDocument {
 
 /// The parts of the original file, keyed by their path in the ZIP.
 public struct DocumentPackage: Equatable, Sendable {
+    var embeddedPreviews: [String: Data] = [:]
     public var parts: [String: Data]
     /// The main document part, usually `word/document.xml`.
     public var documentPath: String
@@ -2781,6 +2782,7 @@ public struct DocumentPackage: Equatable, Sendable {
 
     /// The bytes of the part a relationship of the main part points at.
     public func data(forRelationship id: String) -> Data? {
+        if let preview = embeddedPreviews[id] { return preview }
         if let added = addedMedia[id] { return added.data }
         guard let relationship = relationships[id], !relationship.isExternal else { return nil }
         return parts[DOCXPaths.resolve(relationship.target, relativeTo: documentPath)]

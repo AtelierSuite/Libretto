@@ -198,6 +198,19 @@ struct FallbackPictureTests {
         #expect(document.unsupportedFeatures.drawnDifferentlyFeatures.isEmpty)
     }
 
+    @Test func embeddedPackagePreview() throws {
+        let bytes = try ZipArchive.archive(entries: [("docProps/thumbnail.png", Self.png)])
+        let doc = try document(
+            body: #"<w:p><w:r><w:object w:dxaOrig="1440"><o:OLEObject Type="Embed" ProgID="Excel.Sheet.12" r:id="sheet"/></w:object></w:r></w:p>"#,
+            extra: ["word/embeddings/book.xlsx": bytes],
+            relationships: #"<Relationship Id="sheet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="embeddings/book.xlsx"/>"#
+        )
+        let preview = try #require(images(doc).first)
+        #expect(preview.width == 72 && preview.isStandIn)
+        #expect(doc.package.data(forRelationship: preview.relationshipID) == Self.png)
+        #expect(try Fixtures.written(doc)["word/embeddings/book.xlsx"] == bytes)
+    }
+
     @Test("An embedded object is drawn from its preview when that is a picture every platform draws", arguments: [true, false])
     func embeddedObjectPreview(isPNG: Bool) throws {
         let body = """
