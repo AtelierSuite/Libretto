@@ -480,6 +480,16 @@ struct PagesTests {
         #expect(xml.contains("<wp:positionH relativeFrom=\"page\"><wp:posOffset>4826000</wp:posOffset></wp:positionH>"))
         #expect(xml.contains("<wp:wrapSquare wrapText=\"largest\"/>"))
         #expect(xml.contains("Text box on the page"))
+        let copy = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(copy.allParagraphs.flatMap(Self.objects).map(\.page) == [0, 0, 0, 1])
+
+        var split = document
+        var paragraph = paragraphs[0]
+        paragraph.inlines.append(Inline(.pageBreak))
+        split.body = [.paragraph(paragraph), .paragraph(Paragraph())]
+        let anchored = try DOCXReader.document(from: DOCXWriter.data(from: split))
+        #expect(anchored.allParagraphs.map { Self.objects($0).count } == [3, 1])
+        #expect(Self.objects(anchored.allParagraphs[1]).first.flatMap(Self.shape)?.text == "Second page box")
     }
 
     @Test func singleColumnSlices() throws {

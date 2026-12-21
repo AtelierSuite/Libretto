@@ -66,6 +66,39 @@ public enum DOCXWriter: Sendable {
 
     // MARK: - Main part
 
+    private static func anchoringDrawings(in blocks: [Block]) -> [Block] {
+        guard blocks.contains(where: { block in
+            guard case .paragraph(let paragraph) = block else { return false }
+            return paragraph.inlines.contains { if case .image(let image) = $0.content { image.page != nil } else { false } }
+        }) else { return blocks }
+        let starts = PagesConverter.pageStarts(in: blocks)
+        guard starts.count > 1 else { return blocks }
+        var targets = [Int: Int]()
+        var page = 0
+        for (index, block) in blocks.enumerated() {
+            while page + 1 < starts.count, starts[page + 1] <= index { page += 1 }
+            if case .paragraph = block, targets[page] == nil { targets[page] = index }
+        }
+        var result = blocks
+        var moved = [Int: [Inline]]()
+        for (index, block) in blocks.enumerated() {
+            guard case .paragraph(var paragraph) = block else { continue }
+            paragraph.inlines.removeAll { inline in
+                guard case .image(let image) = inline.content, let page = image.page,
+                      let target = targets[page], target != index else { return false }
+                moved[target, default: []].append(inline)
+                return true
+            }
+            result[index] = .paragraph(paragraph)
+        }
+        for (index, drawings) in moved {
+            guard case .paragraph(var paragraph) = result[index] else { continue }
+            paragraph.inlines.insert(contentsOf: drawings, at: 0)
+            result[index] = .paragraph(paragraph)
+        }
+        return result
+    }
+
     public static func documentXML(_ document: WordDocument) -> String {
         var output = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         var attributes = document.package.rootAttributesXML
@@ -75,7 +108,7 @@ public enum DOCXWriter: Sendable {
             attributes += " xmlns:\(prefix)=\"\(uri)\""
         }
         output += "<w:document\(attributes)><w:body>"
-        let body = FieldBalancer.balanced(document.body)
+        let body = FieldBalancer.balanced(anchoringDrawings(in: document.body))
         var writer = BodyWriter()
         for block in body { writer.write(block) }
         output += writer.output
@@ -313,6 +346,17 @@ public enum DrawingWriter: Sendable {
             updateClick(properties, id: image.clickRelationshipID)
         }
         updateDecorative(properties, image: image)
+        if let page = image.page, image.xml == nil {
+            let list = properties.firstChild(named: "extLst")
+            let xml = """
+                <a:ext uri="{377167CA-DC20-4CB4-A408-22BCA39FAD33}">\
+                <lib:fixedPage xmlns:lib="urn:atelier:libretto:drawing" val="\(page)"/></a:ext>
+                """
+            let parent = list ?? properties
+            if let node = XMLLite.fragment(list == nil ? "<a:extLst>\(xml)</a:extLst>" : xml, namespaces: OOXML.standardNamespaces) {
+                parent.insertChild(node, at: parent.children.count)
+            }
+        }
     }
 
     private static func updateClick(_ properties: XMLElement, id: String?) {

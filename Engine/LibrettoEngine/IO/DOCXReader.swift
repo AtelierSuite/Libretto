@@ -1784,6 +1784,11 @@ public enum DrawingReader: Sendable {
     }
 
     public static func readPlacement(of anchor: XMLElement, into image: inout InlineImage) {
+        if let list = anchor.firstDescendant(atPath: "docPr/extLst"),
+           let item = list.children.first(where: { $0.attribute("uri") == "{377167CA-DC20-4CB4-A408-22BCA39FAD33}" }),
+           let page = item.firstChild(named: "fixedPage")?.attribute("val").flatMap(Int.init), page >= 0 {
+            image.page = page
+        }
         image.stackingOrder = anchor.attribute("relativeHeight").flatMap(UInt32.init) ?? 0
         image.layoutInCell = !["0", "false", "off"].contains(anchor.attribute("layoutInCell") ?? "")
         image.allowsOverlap = !["0", "false", "off"].contains(anchor.attribute("allowOverlap") ?? "")
