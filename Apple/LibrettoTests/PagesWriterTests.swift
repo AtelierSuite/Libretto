@@ -437,6 +437,96 @@ struct PagesWriterTests {
         #expect(try PagesReader.document(from: data).pagesSource != source)
     }
 
+    @Test func moveFormulaCells() throws {
+        var document = try PagesReader.document(from: Self.data("Arithmetic.pages"))
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        func save(_ edit: (inout Table) -> Void) throws -> Table {
+            guard case .table(var table) = document.body[index] else { throw IWorkError.notAnIWorkDocument }
+            edit(&table)
+            document.body[index] = .table(table)
+            try #require(!PagesWriter.hasUnsavableChanges(document))
+            document = try PagesReader.document(from: PagesWriter.data(for: document))
+            guard case .table(let saved) = document.body[index] else { throw IWorkError.notAnIWorkDocument }
+            return saved
+        }
+        let expanded = try save { table in
+            TableEditing.insertRow(in: &table, at: 1, below: true)
+            TableEditing.setText("50", row: 2, cell: 1, in: &table)
+            TableEditing.insertColumn(in: &table, at: 1, after: true)
+        }
+        #expect(expanded.rows[4].cells[1].plainText == "100049.5")
+        let edited = try save { table in
+            TableEditing.setText("100", row: 1, cell: 1, in: &table)
+            TableEditing.setText("75", row: 2, cell: 3, in: &table)
+        }
+        #expect(edited.rows[4].cells[1].plainText == "98915")
+        #expect(edited.rows[4].cells[3].plainText == "$1408.50")
+        #expect(edited.rows[4].cells[5].plainText == "102467.5")
+        var smaller = try save { table in
+            TableEditing.deleteColumn(in: &table, at: 2)
+            TableEditing.deleteRow(in: &table, at: 2)
+        }
+        #expect(smaller.rows[3].cells[1].plainText == "98865")
+        #expect(smaller.rows[3].cells[2].plainText == "$1333.50")
+        TableEditing.deleteRow(in: &smaller, at: 1)
+        document.body[index] = .table(smaller)
+        #expect(PagesWriter.hasUnsavableChanges(document))
+    }
+
+    @Test func trimAbsoluteFormulaRange() throws {
+        func reference(_ column: UInt64) -> ProtoMessage {
+            var node = ProtoMessage(), x = ProtoMessage(), y = ProtoMessage()
+            node.set(1, .varint(36))
+            x.set(1, .varint(column * 2))
+            x.set(2, .varint(1))
+            y.set(1, .varint(0))
+            node.set(26, message: x)
+            node.set(27, message: y)
+            return node
+        }
+        var colon = ProtoMessage()
+        colon.set(1, .varint(29))
+        let nodes = [reference(0), reference(3), colon]
+        let moved = try #require(PagesNumbers.Formula.relocated(nodes, from: .init(row: 0, column: 4),
+            to: .init(row: 1, column: 5), rows: [0: 1], columns: [1: 1, 2: 4, 4: 5]))
+        #expect(moved[0].message(26)?.uint(1) == 2)
+        #expect(moved[1].message(26)?.uint(1) == 8)
+        #expect(moved[1].message(27)?.uint(1) == 0)
+        #expect(PagesNumbers.Formula.relocated(nodes, from: .init(row: 0, column: 4),
+            to: .init(row: 0, column: 0), rows: [0: 0], columns: [4: 0]) == nil)
+    }
+
+    @Test func splitMovedFormula() throws {
+        var numbers = PagesNumbers(locale: Locale(identifier: "en_US"))
+        var node = ProtoMessage(), column = ProtoMessage(), row = ProtoMessage()
+        node.set(1, .varint(36))
+        column.set(1, .varint(1))
+        row.set(1, .varint(0))
+        node.set(26, message: column)
+        node.set(27, message: row)
+        var array = ProtoMessage(), formula = ProtoMessage(), entry = ProtoMessage()
+        array.set(1, message: node)
+        formula.set(1, message: array)
+        entry.set(2, .varint(2))
+        entry.set(5, message: formula)
+        numbers.definitions[1] = entry
+        var budget = 100
+        for c in 0...2 {
+            let p = PagesNumbers.Position(row: 0, column: c)
+            let ref = c == 0 ? nil : PagesNumbers.Formula([node], at: p, budget: &budget)
+            numbers.cells[p] = .init(tile: 1, row: 0, offset: c * 32, value: 5, format: nil, formula: ref, formulaKey: c == 0 ? nil : 1)
+        }
+        let moved = try #require(numbers.relocate(rows: [0], columns: [0, nil, 1, 2], changes: [.init(row: 0, column: 0): 9], additions: [:]))
+        numbers.definitions[1]?.set(2, .varint(3))
+        #expect(numbers.relocate(rows: [0], columns: [0, nil, 1, 2], changes: [:], additions: [:]) == nil)
+        #expect(moved.entries.count == 2)
+        #expect(moved.keys.first?.0.offset == 64)
+        #expect(moved.keys.first?.1 == 2)
+        #expect(moved.values.count == 3)
+        #expect(moved.entries[1]?.message(5)?.message(1)?.message(1)?.message(26)?.uint(1) == 3)
+        #expect(moved.entries[2]?.message(5)?.message(1)?.message(1)?.message(26)?.uint(1) == 1)
+    }
+
     @Test func arithmeticArchive() throws {
         let input = Self.data("Arithmetic.pages")
         var document = try PagesReader.document(from: input)

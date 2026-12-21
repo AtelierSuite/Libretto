@@ -78,18 +78,22 @@ public enum PagesWriter: Sendable {
         let widths: [Int]
         let headerRows: Int
         var headerOnly = false
+        var formulas: PagesNumbers.Relocation?
+        var additions: [PagesNumbers.Position: Decimal] = [:]
+        var converted: Set<PagesNumbers.Position> = []
         var strings: [UUID: String] = [:]
         var fills: [UUID: UInt64] = [:]
     }
 
     struct CellEdits {
         var grid: GridEdit?
+        var inputs: [PagesNumbers.Position: Decimal] = [:]
         var rich: [UInt64: [Block]] = [:]
         var numbers: [(PagesNumbers.Cell, [UInt8])] = []
         var strings: [(PagesBody.StringCell, String)] = []
     }
 
-    static func cellEdits(_ table: Table, original: Table, body: PagesBody) -> CellEdits? {
+    static func cellEdits(_ table: Table, original: Table, body: PagesBody, projected: Bool = false) -> CellEdits? {
         var edits = CellEdits()
         if table == original { return edits }
         if table.gridColumns != original.gridColumns || table.rows.map(\.id) != original.rows.map(\.id)
@@ -123,6 +127,10 @@ public enum PagesWriter: Sendable {
                     paragraph.id = before.id
                     guard paragraph == before else { return nil }
                     if let source = body.stringCells[cell.id] {
+                        if !projected, old[column].plainText.isEmpty, numbers?.definitions.isEmpty == false, body.resizableTables[table.id] != nil,
+                           PagesNumbers.insertedNumber(text) != nil {
+                            return gridEdits(table, original: original, body: body)
+                        }
                         edits.strings.append((source, text))
                     } else {
                         guard let numbers, let position = numbers.positions[cell.id],
@@ -147,6 +155,7 @@ public enum PagesWriter: Sendable {
         }
         if !values.isEmpty {
             guard let updates = numbers?.updates(values) else { return nil }
+            edits.inputs = values
             edits.numbers = updates
         }
         return comparable == original ? edits : nil
@@ -172,6 +181,7 @@ public enum PagesWriter: Sendable {
               !table.rows.dropFirst(headers).contains(where: \.isHeader) else { return nil }
         var edit = GridEdit(model: id, rows: rows, columns: columns, widths: table.gridColumns, headerRows: headers)
         edit.headerOnly = table.gridColumns == original.gridColumns && rows.count == original.rows.count && !rows.contains(nil) && !columns.contains(nil)
+        let calculated = body.numberTables[table.id]?.definitions.isEmpty == false
         var projected = table
         projected.rows = original.rows
         projected.gridColumns = original.gridColumns
@@ -184,6 +194,24 @@ public enum PagesWriter: Sendable {
                     guard cell.id == before.id else { return nil }
                     var copy = cell
                     copy.preservedPropertiesXML = before.preservedPropertiesXML
+                    if calculated, body.stringCells[cell.id] != nil, before.plainText.isEmpty,
+                       let value = PagesNumbers.insertedNumber(cell.plainText) {
+                        guard cell.blocks.count == 1, case .paragraph(var paragraph) = cell.blocks[0],
+                              case .paragraph(let original) = before.blocks.first, let run = original.inlines.first,
+                              paragraph.inlines.allSatisfy({ inline in
+                                  guard case .text = inline.content else { return false }
+                                  var check = inline
+                                  check.content = run.content
+                                  return check == run
+                              }) else { return nil }
+                        paragraph.id = original.id
+                        paragraph.inlines = original.inlines
+                        guard paragraph == original else { return nil }
+                        edit.headerOnly = false
+                        edit.additions[.init(row: r, column: c)] = value
+                        edit.converted.insert(.init(row: i, column: j))
+                        copy.blocks = before.blocks
+                    }
                     kept.cells[j] = copy
                 } else {
                     guard cell.blocks.count == 1, case .paragraph(var paragraph) = cell.blocks[0] else { return nil }
@@ -205,7 +233,11 @@ public enum PagesWriter: Sendable {
                     plain.shadingHex = cell.shadingHex
                     plain.preservedPropertiesXML = cell.preservedPropertiesXML
                     guard paragraph == empty, cell == plain else { return nil }
-                    edit.strings[cell.id] = text
+                    if calculated, let value = PagesNumbers.insertedNumber(text) {
+                        edit.additions[.init(row: r, column: c)] = value
+                    } else {
+                        edit.strings[cell.id] = text
+                    }
                 }
             }
             let previous = rows[r].map { original.rows[$0] } ?? TableRow(id: kept.id, cells: [])
@@ -216,7 +248,12 @@ public enum PagesWriter: Sendable {
             if let i = rows[r] { projected.rows[i] = kept }
             else if kept != previous { return nil }
         }
-        guard var result = cellEdits(projected, original: original, body: body) else { return nil }
+        guard var result = cellEdits(projected, original: original, body: body, projected: true) else { return nil }
+        if !edit.headerOnly, let numbers = body.numberTables[table.id], !numbers.definitions.isEmpty {
+            guard let moved = numbers.relocate(rows: rows, columns: columns, changes: result.inputs, additions: edit.additions) else { return nil }
+            edit.formulas = moved
+            result.numbers = moved.values
+        }
         result.grid = edit
         return result
     }
@@ -617,7 +654,14 @@ private struct PagesBodyWriter {
         var grids: [(PagesWriter.GridEdit, Table)] = []
         for case .table(let table) in document.body {
             guard let was = tables[table.id], let edits = PagesWriter.cellEdits(table, original: was, body: body) else { continue }
-            if let grid = edits.grid { grids.append((grid, table)) }
+            if let grid = edits.grid {
+                grids.append((grid, table))
+                for (cell, key) in grid.formulas?.keys ?? [] {
+                    var buffer = ProtoWriter()
+                    buffer.littleEndian(key, count: 4)
+                    patches[cell.tile, default: []].append(CellPatch(row: cell.row, field: 6, offset: cell.keyOffset, bytes: buffer.bytes))
+                }
+            }
             strings += edits.strings
             for (cell, bytes) in edits.numbers {
                 patches[cell.tile, default: []].append(CellPatch(row: cell.row, field: 6, offset: cell.offset, bytes: bytes))
@@ -1975,6 +2019,13 @@ extension PagesBodyWriter {
                 return
             }
         }
+        if let moved = grid.formulas, let id = store.reference(6) {
+            var list = try current(id)
+            let keys = moved.entries.keys.sorted()
+            list.replace(3, withMessages: keys.compactMap { moved.entries[$0] })
+            list.set(2, .varint(max(list.uint(2), (keys.last ?? 0) + 1)))
+            try replacePreservingReferences(id, list)
+        }
         var tile = try current(tileID)
         let source = tile.messages(5)
         var strings = try current(stringsID)
@@ -1998,8 +2049,10 @@ extension PagesBodyWriter {
                 return key - 1
             }
             let styles = cells.map { grid.fills[$0.id] }
+            let numbers = cells.indices.map { grid.additions[.init(row: index, column: $0)] }
+            let columns = previous == nil ? Array<Int?>(repeating: nil, count: cells.count) : grid.columns
             for field in [3, 6] where row.has(field) {
-                try Self.rebuildRow(&row, field: field, columns: grid.columns, keys: keys, styles: styles)
+                try Self.rebuildRow(&row, field: field, columns: columns, keys: keys, styles: styles, numbers: numbers)
             }
             rows.append(row)
         }
@@ -2052,7 +2105,7 @@ extension PagesBodyWriter {
         }
     }
 
-    private static func rebuildRow(_ row: inout ProtoMessage, field: Int, columns: [Int?], keys: [UInt64?], styles: [UInt64?]) throws {
+    private static func rebuildRow(_ row: inout ProtoMessage, field: Int, columns: [Int?], keys: [UInt64?], styles: [UInt64?], numbers: [Decimal?]) throws {
         guard let data = row.bytes(field), let offsets = row.bytes(field + 1) else { throw IWorkError.notAnIWorkDocument }
         let old = Array(data), positions = Array(offsets)
         var ranges: [Int: Range<Int>] = [:]
@@ -2069,7 +2122,24 @@ extension PagesBodyWriter {
         var count = 0
         for (i, column) in columns.enumerated() {
             let start = bytes.count
-            if let key = keys[i] {
+            if let value = numbers[i], let encoded = PagesNumbers.encode(value) {
+                if field == 3 {
+                    bytes += [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                } else if let column, let range = ranges[column], range.count >= 16, old[range.lowerBound + 1] == 3,
+                          old[range.lowerBound + 8] & 31 == 8 {
+                    var record = Array(old[range])
+                    record[1] = 2
+                    record[8] = (record[8] & ~8) | 1
+                    record.replaceSubrange(12..<16, with: encoded)
+                    bytes += record
+                } else {
+                    bytes += [5, 2, 0, 0, 0, 0, 0, 0, styles[i] == nil ? 1 : 33, 0, 0, 0]
+                    bytes += encoded
+                    if let style = styles[i] {
+                        for n in 0..<4 { bytes.append(UInt8(truncatingIfNeeded: style >> (8 * n))) }
+                    }
+                }
+            } else if let key = keys[i] {
                 if field == 3 {
                     bytes += [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
                 } else {
@@ -2218,7 +2288,7 @@ extension PagesBodyWriter {
     private mutating func releaseCells(in rows: [ProtoMessage], grid: PagesWriter.GridEdit, store: ProtoMessage, oldWidth: Int) throws {
         let retainedRows = Set(grid.rows.compactMap { $0 })
         let retainedColumns = Set(grid.columns.compactMap { $0 })
-        guard retainedRows.count < rows.count || retainedColumns.count < oldWidth else { return }
+        guard !grid.converted.isEmpty || retainedRows.count < rows.count || retainedColumns.count < oldWidth else { return }
         var used: [Int: [UInt64: UInt64]] = [:]
         var dropped: [Int: [UInt64: UInt64]] = [:]
         for (r, row) in rows.enumerated() {
@@ -2233,7 +2303,7 @@ extension PagesBodyWriter {
                 let kept = retainedRows.contains(r) && retainedColumns.contains(c)
                 for (field, key) in [(4, cell.stringKey), (17, cell.richKey), (5, cell.styleKey), (5, cell.textStyleKey)] {
                     guard let key else { continue }
-                    if kept { used[field, default: [:]][key, default: 0] += 1 }
+                    if kept && !(field == 4 && grid.converted.contains(.init(row: r, column: c))) { used[field, default: [:]][key, default: 0] += 1 }
                     else { dropped[field, default: [:]][key, default: 0] += 1 }
                 }
             }

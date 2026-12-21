@@ -1818,6 +1818,35 @@ test("retains native Pages footer fields when editing their labels", () => {
   }
 });
 
+test("moves Pages formula ranges and refuses to delete a direct dependency", () => {
+  const name = "Arithmetic.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL("../../../Apple/LibrettoTests/Resources/Arithmetic.pages", import.meta.url))));
+  const rows = blocks => blocks.find(b => b.rows).rows;
+  const run = (blocks, r, c) => rows(blocks)[r].c[c].b[0].r[0];
+  const save = () => {
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+  };
+  for (const op of ["rowBelow", "columnAfter"]) {
+    call("table", { cell: rows(render().blocks)[1].c[1].id, op });
+    save();
+  }
+  const { blocks } = render();
+  run(blocks, 1, 1).t = "100";
+  run(blocks, 2, 1).t = "50";
+  call("edit", { blocks });
+  save();
+  assert.equal(run(render().blocks, 4, 1).t, "98915");
+  assert.equal(run(render().blocks, 4, 5).t, "102467.5");
+  call("table", { cell: rows(render().blocks)[2].c[1].id, op: "deleteRow" });
+  save();
+  assert.equal(run(render().blocks, 3, 1).t, "98865");
+  call("table", { cell: rows(render().blocks)[1].c[1].id, op: "deleteRow" });
+  assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
+  assert.equal(call("save", { keep: true }).result.format, "docx");
+});
+
 test("recalculates a Pages expression and dependent total across repeated saves", () => {
   const name = "Arithmetic.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

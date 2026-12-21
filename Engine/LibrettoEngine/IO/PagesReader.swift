@@ -1713,6 +1713,7 @@ public struct PagesConverter {
         }
         var numbers = PagesNumbers(locale: locale)
         let formulas = dataList(store.reference(6))
+        numbers.nextFormulaKey = archive[store.reference(6)]?.message.uint(2) ?? 1
         let tileStorage = store.message(3)
         let tileSize = Int(clamping: tileStorage?.optionalUInt(2) ?? 256)
         for tileEntry in tileStorage?.messages(1) ?? [] {
@@ -1747,6 +1748,7 @@ public struct PagesConverter {
                                 numbers.supported = false
                             }
                         }
+                        if value.type == 3 || value.type == 9 { numbers.nonnumeric.insert(.init(row: row, column: column)) }
                         if value.type == 3, let key = value.stringKey, let list = store.reference(4),
                            let tileID = tileEntry.reference(2), let entry = lists.strings[key], entry.uint(2) > 0,
                            let positions = CellValue.stringOffsets(rowInfo, column: column, key: key) {
@@ -1807,7 +1809,8 @@ public struct PagesConverter {
            }), store.message(1)?.messages(2).count == 1,
            archive[store.message(1)?.reference(2)]?.message.messages(2).count == rowCount,
            archive[store.reference(2)]?.message.messages(2).count == columnCount,
-           archive[store.reference(4)] != nil, formulas.isEmpty, !store.has(13),
+           archive[store.reference(4)] != nil, !store.has(13),
+           formulas.isEmpty || (numbers.supported && numbers.definitions.count == formulas.count),
            headerRows <= 5, headerRows < rowCount,
            ![10, 11, 14, 15, 40].contains(where: { model.message.uint($0) != 0 }),
            !model.message.has(85), !covered.joined().contains(true),

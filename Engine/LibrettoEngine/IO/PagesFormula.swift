@@ -84,7 +84,7 @@ extension PagesNumbers {
             }
         }
 
-        func value(_ lookup: (Position) -> Decimal?) -> Decimal? {
+        func value(skipping nonnumeric: Set<Position> = [], _ lookup: (Position) -> Decimal?) -> Decimal? {
             var stack: [[Decimal]] = []
             for token in tokens {
                 switch token {
@@ -94,7 +94,7 @@ extension PagesNumbers {
                     stack.append([value])
                 case .range(let cells):
                     var values: [Decimal] = []
-                    for position in cells {
+                    for position in cells where !nonnumeric.contains(position) {
                         guard let value = lookup(position) else { return nil }
                         values.append(value)
                     }
@@ -169,5 +169,53 @@ extension PagesNumbers {
             default: return nil
             }
         }
+    }
+}
+
+extension PagesNumbers.Formula {
+    static func relocated(_ nodes: [ProtoMessage], from old: PagesNumbers.Position, to new: PagesNumbers.Position,
+                          rows: [Int: Int], columns: [Int: Int]) -> [ProtoMessage]? {
+        var result = nodes
+        func span(_ first: Int, _ last: Int, _ map: [Int: Int]) -> (Int, Int)? {
+            guard first >= 0, first <= last, last - first < 4096 else { return nil }
+            let kept = (first...last).compactMap { map[$0] }
+            guard let a = kept.first, let b = kept.last else { return nil }
+            return (a, b)
+        }
+        for index in nodes.indices {
+            switch nodes[index].uint(1) {
+            case 36:
+                let end = index + 2 < nodes.count && nodes[index + 2].uint(1) == 29 ? index + 1 : index
+                if index + 1 < nodes.count && nodes[index + 1].uint(1) == 29 { continue }
+                guard end == index || nodes[end].uint(1) == 36 else { return nil }
+                for (field, before, after, map) in [(26, old.column, new.column, columns), (27, old.row, new.row, rows)] {
+                    guard let first = coordinate(nodes[index].message(field), before),
+                          let last = coordinate(nodes[end].message(field), before),
+                          let moved = span(first, last, map) else { return nil }
+                    for i in index...end {
+                        guard var reference = nodes[i].message(field) else { return nil }
+                        let value = (i == index ? moved.0 : moved.1) - (reference.uint(2) == 0 ? after : 0)
+                        reference.set(1, .varint(UInt64(value < 0 ? -2 * value - 1 : 2 * value)))
+                        result[i].set(field, message: reference)
+                    }
+                }
+            case 67:
+                guard var range = nodes[index].message(40) else { return nil }
+                for (field, before, after, map) in [(1, old.column, new.column, columns), (2, old.row, new.row, rows)] {
+                    let key = range.has(field) ? field : field + 2
+                    guard var pair = range.message(key), let (first, last) = bounds(range, field, before),
+                          let moved = span(first, last, map) else { return nil }
+                    let base = key == field ? after : 0
+                    pair.set(1, .varint(UInt64(bitPattern: Int64(moved.0 - base))))
+                    if pair.has(2) || moved.0 != moved.1 {
+                        pair.set(2, .varint(UInt64(bitPattern: Int64(moved.1 - base))))
+                    }
+                    range.set(key, message: pair)
+                }
+                result[index].set(40, message: range)
+            default: break
+            }
+        }
+        return result
     }
 }

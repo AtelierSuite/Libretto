@@ -13,11 +13,16 @@ struct PagesNumbers: Sendable {
         var value: Decimal
         var format: PagesNumberFormat?
         var formula: Formula?
+        var formulaKey: UInt64?
+        var keyOffset = 0
     }
 
     var locale: Locale
     var cells: [Position: Cell] = [:]
     var positions: [UUID: Position] = [:]
+    var nextFormulaKey: UInt64 = 1
+    var definitions: [UInt64: ProtoMessage] = [:]
+    var nonnumeric: Set<Position> = []
     var supported = true
     private(set) var remainingNodes = 250_000
     var remainingReferences = 250_000
@@ -30,8 +35,10 @@ struct PagesNumbers: Sendable {
         guard flags & 1 == 1, flags & ~0x7261 == 0,
               let value = Self.decode(bytes.dropFirst(12).prefix(16)) else { supported = false; return }
         var formula: Formula?
+        var formulaKey: UInt64?
+        let keyOffset = 28 + (flags & 0x60).nonzeroBitCount * 4
         if flags & 0x200 != 0 {
-            let keyBytes = bytes.dropFirst(28 + (flags & 0x60).nonzeroBitCount * 4).prefix(4)
+            let keyBytes = bytes.dropFirst(keyOffset).prefix(4)
             let key = keyBytes.reversed().reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
             guard keyBytes.count == 4, let archive = formulas[key]?.message(5)?.message(1),
                   archive.fields.count <= min(remainingNodes, 1024),
@@ -41,12 +48,15 @@ struct PagesNumbers: Sendable {
             }
             remainingNodes -= archive.fields.count
             formula = expression
+            formulaKey = key
+            definitions[key] = formulas[key]
         }
-        cells[position] = Cell(tile: tile, row: row, offset: offset + 12, value: value, format: format, formula: formula)
+        cells[position] = Cell(tile: tile, row: row, offset: offset + 12, value: value, format: format, formula: formula,
+                               formulaKey: formulaKey, keyOffset: offset + keyOffset)
         positions[id] = position
     }
 
-    func updates(_ changes: [Position: Decimal]) -> [(Cell, [UInt8])]? {
+    func updates(_ changes: [Position: Decimal], validateCache: Bool = true) -> [(Cell, [UInt8])]? {
         guard supported else { return nil }
         var values = changes
         var visiting: Set<Position> = []
@@ -56,8 +66,8 @@ struct PagesNumbers: Sendable {
             guard let formula = cell.formula else { return cell.value }
             guard visiting.count < 128, visiting.insert(position).inserted else { return nil }
             defer { visiting.remove(position) }
-            guard formula.value({ cells[$0]?.value }) == cell.value,
-                  let after = formula.value(calculate) else { return nil }
+            if validateCache && formula.value(skipping: nonnumeric, { cells[$0]?.value }) != cell.value { return nil }
+            guard let after = formula.value(skipping: nonnumeric, calculate) else { return nil }
             values[position] = after
             return after
         }
@@ -101,7 +111,14 @@ struct PagesNumbers: Sendable {
         return Decimal(string: sign + String(coefficient) + "e" + String(exponent), locale: Locale(identifier: "en_US_POSIX"))
     }
 
-    private static func encode(_ value: Decimal) -> [UInt8]? {
+    static func insertedNumber(_ text: String) -> Decimal? {
+        guard text.utf8.count <= 40, let value = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")),
+              value.description == text, let number = Double(text), number.isFinite,
+              PagesConverter.numberText(number) == text, encode(value) != nil else { return nil }
+        return value
+    }
+
+    static func encode(_ value: Decimal) -> [UInt8]? {
         let parts = value.description.split(separator: ".", omittingEmptySubsequences: false)
         let digits = parts.joined().drop(while: { $0 == "-" || $0 == "0" })
         guard digits.count <= 34, let coefficient = UInt128(digits.isEmpty ? "0" : String(digits)) else { return nil }
@@ -109,5 +126,86 @@ struct PagesNumbers: Sendable {
         var bits = coefficient | (UInt128(exponent) << 113)
         if value < 0 { bits |= UInt128(1) << 127 }
         return (0..<16).map { UInt8(truncatingIfNeeded: bits >> (8 * $0)) }
+    }
+}
+
+extension PagesNumbers {
+    struct Relocation {
+        var entries: [UInt64: ProtoMessage] = [:]
+        var keys: [(Cell, UInt64)] = []
+        var values: [(Cell, [UInt8])] = []
+    }
+
+    func relocate(rows: [Int?], columns: [Int?], changes: [Position: Decimal], additions: [Position: Decimal]) -> Relocation? {
+        var usage: [UInt64: UInt64] = [:]
+        for cell in cells.values {
+            if let key = cell.formulaKey { usage[key, default: 0] += 1 }
+        }
+        guard definitions.allSatisfy({ usage[$0.key] == $0.value.uint(2) }),
+              updates([:]) != nil else { return nil }
+        func inverse(_ order: [Int?]) -> [Int: Int] {
+            var map: [Int: Int] = [:]
+            for (index, old) in order.enumerated() {
+                if let old { map[old] = index }
+            }
+            return map
+        }
+        let rowMap = inverse(rows), columnMap = inverse(columns)
+        func move(_ position: Position) -> Position? {
+            guard let row = rowMap[position.row], let column = columnMap[position.column] else { return nil }
+            return Position(row: row, column: column)
+        }
+        var moved = PagesNumbers(locale: locale)
+        moved.nonnumeric = Set(nonnumeric.compactMap(move))
+        for row in rows.indices {
+            for column in columns.indices where rows[row] == nil || columns[column] == nil {
+                moved.nonnumeric.insert(Position(row: row, column: column))
+            }
+        }
+
+        for (position, value) in additions {
+            moved.nonnumeric.remove(position)
+            moved.cells[position] = Cell(tile: 0, row: 0, offset: 0, value: value, format: nil, formula: nil)
+        }
+        var result = Relocation()
+        var variants: [UInt64: [[UInt8]: UInt64]] = [:]
+        guard let largest = definitions.keys.max(), largest < UInt32.max else { return nil }
+        var next = max(nextFormulaKey, largest + 1)
+        var inputs: [Position: Decimal] = [:]
+        var budget = 250_000
+        for old in cells.keys.sorted(by: { ($0.row, $0.column) < ($1.row, $1.column) }) {
+            guard let new = move(old), var cell = cells[old] else { continue }
+            inputs[new] = changes[old]
+            if let key = cell.formulaKey {
+                guard var entry = definitions[key], var formula = entry.message(5), var array = formula.message(1),
+                      let nodes = Formula.relocated(array.messages(1), from: old, to: new, rows: rowMap, columns: columnMap),
+                      let expression = Formula(nodes, at: new, budget: &budget) else { return nil }
+                cell.formula = expression
+                array.replace(1, withMessages: nodes)
+                formula.set(1, message: array)
+                let bytes = formula.encoded
+                let assigned: UInt64
+                if let existing = variants[key]?[bytes] {
+                    assigned = existing
+                } else {
+                    if variants[key] == nil { assigned = key }
+                    else {
+                        guard next < UInt32.max else { return nil }
+                        assigned = next
+                        next += 1
+                    }
+                    variants[key, default: [:]][bytes] = assigned
+                }
+                entry.set(1, .varint(assigned))
+                entry.set(2, .varint((result.entries[assigned]?.uint(2) ?? 0) + 1))
+                entry.set(5, message: formula)
+                result.entries[assigned] = entry
+                if assigned != key { result.keys.append((cell, assigned)) }
+            }
+            moved.cells[new] = cell
+        }
+        guard let recalculated = moved.updates(inputs, validateCache: false) else { return nil }
+        result.values = recalculated
+        return result
     }
 }

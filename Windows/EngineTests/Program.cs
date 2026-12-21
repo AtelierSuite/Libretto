@@ -318,6 +318,20 @@ var totals = RenderBlocks();
 if (NumericRun(totals, 1, 4)["t"]!.GetValue<string>() != "3603.5" || NumericRun(totals, 3, 4)["t"]!.GetValue<string>() != "102467.5")
     throw new InvalidDataException("Dependent Pages totals are stale");
 Console.WriteLine("Recalculated the Pages expression and its dependent total");
+foreach (var operation in new[] { "rowBelow", "columnAfter" })
+{
+    var target = NativeRows()[1].GetProperty("c")[1].GetProperty("id").GetString();
+    Call(new { cmd = "table", cell = target, op = operation });
+    var moved = Call(new { cmd = "save", keep = true });
+    if (moved.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Converted a moved Pages formula");
+    Open(arithmetic, moved.Payload);
+}
+var resized = RenderBlocks();
+NumericRun(resized, 1, 1)["t"] = "2000";
+Call(new { cmd = "edit", blocks = resized });
+Reopen(arithmetic);
+if (NumericRun(RenderBlocks(), 4, 5)["t"]!.GetValue<string>() != "102098.5")
+    throw new InvalidDataException("Moved Pages references point to the wrong input");
 
 const string pages = "TwoPages.pages";
 var boxes = Open(pages, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + pages)).GetProperty("forms");
