@@ -814,8 +814,7 @@ public enum DrawingObjectReader: Sendable {
         return false
     }
 
-    /// A group's shapes drawn more simply, and what it holds that is not drawn: pictures, charts,
-    /// ink.
+    /// Prefer a cached preview for groups with effects or mixed media.
     static func isSimplified(group: XMLElement) -> Bool {
         for child in group.children {
             switch child.name {

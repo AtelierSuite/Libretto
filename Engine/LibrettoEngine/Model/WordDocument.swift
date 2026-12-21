@@ -922,7 +922,7 @@ public struct InlineImage: Equatable, Sendable {
 ///   into the next. Gradients out to a rectangle or the shape's own path
 ///   (drawn as circular ones), other patterns (drawn as their two colours
 ///   mixed), picture fills, stretched or skewed shadows, inner shadows and
-///   other effects, 3-D, stacked text and free-form outlines are drawn more
+///   other effects, 3-D, stacked text and complex free-form outlines are drawn more
 ///   simply.
 /// - Charts: column, bar, line, area, pie, doughnut, scatter, bubble and radar charts,
 ///   and column, line and area charts combined, from their cached values, with
@@ -930,10 +930,8 @@ public struct InlineImage: Equatable, Sendable {
 ///   legend at a side. 3-D, data labels, gradient fills, trend lines, error bars,
 ///   secondary axes, legends in a corner or over the plot, bubble styling, stock and
 ///   bar-of-pie charts (drawn as line and pie charts) are drawn more simply.
-/// - Groups: their shapes, groups within them too, as shapes are drawn, each
-///   where the group sets it. A group turned or flipped as a whole is drawn
-///   unturned, and pictures, charts and ink in a group are left out.
-/// - SmartArt: the shapes Word last laid the diagram out as, as shapes are drawn.
+/// - Groups include nested shapes, pictures and charts. Ink is omitted.
+/// - SmartArt uses the cached drawing or a grid of node labels.
 ///
 /// Where the document keeps a picture of such an object, that picture is
 /// drawn instead (`InlineImage.isStandIn`). Otherwise the open notice says
