@@ -10,6 +10,29 @@ struct PagesWriterTests {
         try! Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/\(name)"))
     }
 
+    @Test(arguments: ["Sample.pages", "FloatingObjects.pages"])
+    func editPicture(_ file: String) throws {
+        var document = try PagesReader.document(from: Self.data(file))
+        let original = try #require(PagesWriter.pictures(document).values.first)
+        for i in document.body.indices {
+            guard case .paragraph(var paragraph) = document.body[i] else { continue }
+            for j in paragraph.inlines.indices where paragraph.inlines[j].content == .image(original) {
+                var picture = original
+                picture.width = 83
+                picture.height = 57
+                picture.rotation = 33
+                if picture.isFloating { picture.horizontalOffset = 121 }
+                paragraph.inlines[j].content = .image(picture)
+            }
+            document.body[i] = .paragraph(paragraph)
+        }
+        #expect(!PagesWriter.hasUnsavableChanges(document))
+        let saved = try PagesReader.document(from: PagesWriter.data(for: document))
+        let result = try #require(PagesWriter.pictures(saved).values.first)
+        #expect(result.width == 83 && result.height == 57 && result.rotation == 33)
+        if original.isFloating { #expect(result.horizontalOffset == 121) }
+    }
+
     @Test func editFootnote() throws {
         var document = try PagesReader.document(from: Self.data("Sample.pages"))
         try #require(document.notes.count == 1)

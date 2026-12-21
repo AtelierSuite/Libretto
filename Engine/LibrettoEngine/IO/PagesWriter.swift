@@ -13,7 +13,7 @@ import Foundation
 /// formatting takes a style Pages already has, or a variation of one made
 /// for it, as Pages itself makes them.
 ///
-/// Edits to what is set in the body, such as tables and pictures,
+/// Changes to tables, replacement pictures,
 /// and to headers and footers, are not written; `hasUnsavableChanges` tells
 /// whether a document has any. A document Libretto cannot write back, such
 /// as a page layout one, is saved as it was read.
@@ -59,8 +59,19 @@ public enum PagesWriter: Sendable {
         return FileWrapper(directoryWithFileWrappers: children)
     }
 
+    static func pictures(_ document: WordDocument) -> [String: InlineImage] {
+        var result: [String: InlineImage] = [:]
+        for block in document.body {
+            guard case .paragraph(let paragraph) = block else { continue }
+            for inline in paragraph.inlines {
+                if case .image(let image) = inline.content, image.object == nil { result[image.relationshipID] = image }
+            }
+        }
+        return result
+    }
+
     /// Whether a document has changes saving it as a Pages document would
-    /// not keep: to its tables, pictures, notes, headers and footers,
+    /// not keep: to its tables, new pictures or notes, headers and footers,
     /// sections or comments, or formatting Pages has no place for.
     public static func hasUnsavableChanges(_ document: WordDocument) -> Bool {
         guard let body = document.pagesSource?.body, let original = body.original?.document else { return false }
@@ -79,6 +90,7 @@ public enum PagesWriter: Sendable {
         }
         // Comments can be taken away, but not added or changed.
         if document.comments.contains(where: { !original.comments.contains($0) }) { return true }
+        let originals = pictures(original)
         var originalBlocks: [UUID: Block] = [:]
         var images: [String: InlineImage] = [:]
         // Shapes, and objects placed on the pages, stay in the Pages document as they are, not written back.
@@ -125,10 +137,19 @@ public enum PagesWriter: Sendable {
                         return true
                     }
                     switch inline.content {
-                    case .image(let image) where body.images[image.relationshipID] == nil:
-                        keptNow.append(image)
-                    case .image(let image):
-                        if images[image.relationshipID] != image { return true }
+                    case .image(var image):
+                        let id = image.relationshipID
+                        if body.pictureObjects[id] != nil, let was = originals[id] {
+                            image.width = was.width
+                            image.height = was.height
+                            image.rotation = was.rotation
+                            if was.isFloating {
+                                image.horizontalOffset = was.horizontalOffset
+                                image.verticalOffset = was.verticalOffset
+                            }
+                        }
+                        if body.images[id] == nil { keptNow.append(image) }
+                        else if images[id] != image { return true }
                     case .note(let reference):
                         if body.notes[reference.id] == nil { return true }
                     default:
@@ -363,11 +384,48 @@ private struct PagesBodyWriter {
         let written = writeStorage(storage)
         let pageSetupChanged = try writePageSetup()
         let notesChanged = try writeNotes()
-        guard written.encoded != storage.encoded || pageSetupChanged || notesChanged else { return files }
+        let picturesChanged = try writePictures()
+        guard written.encoded != storage.encoded || pageSetupChanged || notesChanged || picturesChanged else { return files }
         try replace(body.storage, with: written, references: references(of: written, replacing: storage))
         try registerMadeStyles()
         for (path, file) in archives { files[path] = file.data }
         return files.filter { !PagesWriter.isPreview($0.key) }
+    }
+
+    private mutating func writePictures() throws -> Bool {
+        guard let original = body.original?.document, !body.pictureObjects.isEmpty else { return false }
+        let originals = PagesWriter.pictures(original)
+        var changed = false
+        for (key, picture) in PagesWriter.pictures(document) {
+            guard let id = body.pictureObjects[key], let was = originals[key],
+                  let item = archive[id], item.type == PagesReader.Types.image, let path = archive.locations[id],
+                  var drawable = item.message.message(1) else { continue }
+            var geometry = drawable.message(1) ?? ProtoMessage()
+            let before = geometry.encoded
+            func setPair(_ field: Int, _ x: Double, _ y: Double) {
+                var pair = geometry.message(field) ?? ProtoMessage()
+                pair.set(1, .fixed32(Float(x).bitPattern))
+                pair.set(2, .fixed32(Float(y).bitPattern))
+                geometry.set(field, message: pair)
+            }
+            if picture.width != was.width || picture.height != was.height {
+                setPair(2, picture.width, picture.height)
+            }
+            if picture.rotation != was.rotation {
+                geometry.set(4, .fixed32(Float(-picture.rotation).bitPattern))
+            }
+            if was.isFloating && (picture.horizontalOffset != was.horizontalOffset || picture.verticalOffset != was.verticalOffset) {
+                setPair(1, picture.horizontalOffset, picture.verticalOffset)
+            }
+            guard geometry.encoded != before else { continue }
+            var message = item.message
+            drawable.set(1, message: geometry)
+            message.set(1, message: drawable)
+            let references = try file(at: path).references(id)
+            try replace(id, with: message, references: references)
+            changed = true
+        }
+        return changed
     }
 
     private mutating func writeNotes() throws -> Bool {

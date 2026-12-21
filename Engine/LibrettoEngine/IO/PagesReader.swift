@@ -653,6 +653,7 @@ public struct PagesConverter {
                 return []
             }
             placed = image
+            if activeDrawables.count == 1 { body.pictureObjects[image.relationshipID] = identifier }
         case PagesReader.Types.chart:
             guard let graph = chart(object.message) else {
                 document.unsupportedFeatures.insert(.shapes)
@@ -1110,7 +1111,10 @@ public struct PagesConverter {
                     switch attachment(attachmentID) {
                     case .image(let image):
                         // A shape is kept where it is in the Pages text, as it is not written back.
-                        if recording, let attachmentID, image.object == nil { body.images[image.relationshipID] = attachmentID }
+                        if recording, let attachmentID, image.object == nil {
+                            body.images[image.relationshipID] = attachmentID
+                            body.pictureObjects[image.relationshipID] = archive[attachmentID]?.message.reference(1)
+                        }
                         paragraph.inlines.append(Inline(.image(image), format: format, revision: revision))
                     case .table(let table):
                         if recording, let attachmentID { body.tables[table.id] = attachmentID }
