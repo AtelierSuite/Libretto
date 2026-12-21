@@ -1005,6 +1005,40 @@ struct PagesWriterTests {
         #expect(PagesWriter.hasUnsavableChanges(document))
     }
 
+    @Test func layoutWithoutBodyStorage() throws {
+        var files = try ZipArchive.entries(in: Self.data("TwoPages.pages"))
+        let archive = try IWorkArchive(files: files)
+        let root = try #require(archive.objects(ofType: PagesReader.Types.document).first)
+        let path = try #require(archive.locations[root.identifier])
+        var file = try IWorkArchiveFile(files[path]!, name: path)
+        var message = root.object.message
+        let refs = file.references(root.identifier).filter { $0 != message.reference(4) }
+        message.remove(4)
+        file.replace(root.identifier, with: message, references: refs)
+        files[path] = file.data
+        var document = try PagesReader.document(fromFiles: files)
+        let body = try #require(document.pagesSource?.body)
+        #expect(body.isPageLayout && body.storage == nil)
+        #expect(try PagesWriter.files(for: document) == files)
+        let box = try #require(document.textBoxFields.last)
+        let changed = document.editInspectorField(box.id, value: "Revised heading")
+        try #require(changed)
+        let saved = try PagesWriter.data(for: document)
+        let after = try IWorkArchive(files: ZipArchive.entries(in: saved))
+        #expect(after[root.identifier]?.message.has(4) == false)
+        let reopened = try PagesReader.document(from: saved)
+        #expect(reopened.textBoxFields.last?.value == "Revised heading")
+        document.body.append(.paragraph(Paragraph()))
+        #expect(PagesWriter.hasUnsavableChanges(document))
+        #expect(throws: CocoaError.self) { try PagesWriter.data(for: document) }
+
+        message.set(4, message: .reference(UInt64.max))
+        file.replace(root.identifier, with: message, references: refs)
+        files[path] = file.data
+        let broken = try PagesReader.document(fromFiles: files)
+        #expect(broken.pagesSource?.body == nil)
+    }
+
     @Test func legacyPackage() throws {
         let document = try PagesReader.document(from: Self.data("Formats09.pages"))
         #expect(document.pagesSource != nil)

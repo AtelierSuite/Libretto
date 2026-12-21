@@ -81,7 +81,8 @@ public enum PagesReader: Sendable {
         }
         var converter = PagesConverter(archive: archive)
         var document = converter.convert(root)
-        if let storage = root.reference(4), archive[storage]?.type == Types.storage {
+        let storage = root.reference(4)
+        if archive[storage]?.type == Types.storage || (converter.isPageLayout && !root.has(4)) {
             var body = converter.body
             if let metadata = archive.objects(ofType: 11006).first?.object.message {
                 let assets = Set(metadata.messages(4).map { $0.uint(1) })

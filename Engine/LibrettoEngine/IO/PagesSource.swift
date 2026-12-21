@@ -36,8 +36,8 @@ public struct PagesSource: Equatable, Sendable {
 
 /// Where a Pages document's body text, and what is set in it, came from.
 public struct PagesBody: Sendable {
-    /// The body's `TSWP.StorageArchive`.
-    public var storage: UInt64 = 0
+    // Page-layout documents can consist entirely of placed objects.
+    public var storage: UInt64?
     /// The attachment each picture came from, by its relationship ID.
     public var images: [String: UInt64] = [:]
     struct StringCell: Sendable {

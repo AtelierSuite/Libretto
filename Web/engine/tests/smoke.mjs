@@ -1952,6 +1952,27 @@ test("moves Pages formula ranges and refuses to delete a direct dependency", () 
   assert.equal(call("save", { keep: true }).result.format, "docx");
 });
 
+test("saves a placed table without creating body text in a Pages layout", () => {
+  const name = "LayoutTable.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const anchor = render().blocks[1].position;
+  const save = () => {
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+    assert.deepEqual(render().blocks[1].position, anchor);
+  };
+  call("table", { cell: render().blocks[1].rows[1].c[1].id, op: "rowBelow" });
+  save();
+  const { blocks } = render();
+  blocks[1].rows[1].c[1].b[0].r[0].t = "100";
+  call("edit", { blocks });
+  save();
+  const table = render().blocks[1];
+  assert.equal(table.rows.length, 5);
+  assert.equal(table.rows[4].c[4].b[0].r[0].t, "100198.5");
+});
+
 test("preserves page-relative tables in Pages layout and Pages '09 body documents", () => {
   for (const [name, x, y] of [["Placed09.pages", 144, 235.5], ["LayoutTable.pages", 99, 177]]) {
     call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

@@ -678,10 +678,15 @@ private struct PagesBodyWriter {
         self.body = body
         archive = try IWorkArchive(files: files)
         converter = PagesConverter(archive: archive)
-        guard let storage = archive[body.storage], storage.type == PagesReader.Types.storage else {
-            throw IWorkError.notAnIWorkDocument
+        if let id = body.storage {
+            guard let storage = archive[id], storage.type == PagesReader.Types.storage else {
+                throw IWorkError.notAnIWorkDocument
+            }
+            stylesheet = storage.message.reference(2)
+        } else {
+            guard body.isPageLayout else { throw IWorkError.notAnIWorkDocument }
+            stylesheet = nil
         }
-        stylesheet = storage.message.reference(2)
         let metadata = archive.objects(ofType: Self.packageMetadataType).first?.object.message.uint(1) ?? 0
         lastIdentifier = max(metadata, archive.objects.keys.max() ?? 0)
     }
@@ -691,8 +696,8 @@ private struct PagesBodyWriter {
     /// The package's files with the document's edits saved into them; as
     /// they were, if there are none to save.
     mutating func write() throws -> [String: Data] {
-        guard let storage = archive[body.storage]?.message else { return files }
-        let written = body.isPageLayout ? storage : writeStorage(storage)
+        let storage = archive[body.storage]?.message
+        let written = body.isPageLayout ? storage : storage.map { writeStorage($0) }
         let pageSetupChanged = body.isPageLayout ? false : try writePageSetup()
         let boxesChanged = try writeTextBoxes()
         let notesChanged = try writeNotes()
@@ -700,9 +705,9 @@ private struct PagesBodyWriter {
         let cellsChanged = try writeCells()
         let margins = document.pagesMarginChanges() ?? [:]
         for (id, storage) in margins { try replacePreservingReferences(id, storage) }
-        guard written.encoded != storage.encoded || pageSetupChanged || notesChanged || picturesChanged || cellsChanged || boxesChanged || !margins.isEmpty else { return files }
-        if !body.isPageLayout {
-            try replace(body.storage, with: written, references: references(of: written, replacing: storage, id: body.storage))
+        guard written?.encoded != storage?.encoded || pageSetupChanged || notesChanged || picturesChanged || cellsChanged || boxesChanged || !margins.isEmpty else { return files }
+        if !body.isPageLayout, let id = body.storage, let storage, let written {
+            try replace(id, with: written, references: references(of: written, replacing: storage, id: id))
         }
         try registerMadeStyles()
         for (path, file) in archives { files[path] = file.data }
@@ -1961,7 +1966,7 @@ private struct PagesBodyWriter {
               let metadataPath = archive.locations[identifier],
               var metadata = try file(at: metadataPath).message(identifier) else { return }
         metadata.set(1, .varint(lastIdentifier))
-        let bodyPath = archive.locations[body.storage]
+        let bodyPath = body.storage.flatMap { archive.locations[$0] }
         func componentPath(_ component: ProtoMessage) -> String? {
             (component.string(3) ?? component.string(2)).map { "Index/\($0).iwa" }
         }
