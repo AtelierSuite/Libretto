@@ -258,7 +258,7 @@ public enum ObjectRenderer: Sendable {
 
     /// The preset outlines drawn as a line from corner to corner, with heads at their ends if they have any.
     static func isLine(_ shape: ShapeSpec) -> Bool {
-        shape.outline == nil && ["line", "straightConnector1", "bentConnector3", "curvedConnector3"].contains(shape.geometry)
+        shape.connectorDirections != nil || (shape.outline == nil && ["line", "straightConnector1"].contains(shape.geometry))
     }
 
     /// How far a line stops short of its end so it doesn't show past the head there.
@@ -326,7 +326,12 @@ public enum ObjectRenderer: Sendable {
         let start = CGPoint(x: inset.minX, y: inset.minY), end = CGPoint(x: inset.maxX, y: inset.maxY)
         let span = hypot(end.x - start.x, end.y - start.y)
         let direction = span > 0 ? CGPoint(x: (end.x - start.x) / span, y: (end.y - start.y) / span) : CGPoint(x: 1, y: 0)
-        if heads {
+        var firstDirection = direction
+        var lastDirection = direction
+        if let route = shape.connectorDirections, route.count == 2 {
+            firstDirection = CGPoint(x: route[0].x, y: route[0].y)
+            lastDirection = CGPoint(x: route[1].x, y: route[1].y)
+        } else if heads {
             let width = max(0.5, CGFloat(shape.lineWidth))
             let back = min(span / 2, shortfall(of: shape.lineStart, lineWidth: width))
             let forward = min(span / 2, shortfall(of: shape.lineEnd, lineWidth: width))
@@ -364,9 +369,9 @@ public enum ObjectRenderer: Sendable {
                 ink.setStroke()
                 let width = path.lineWidth
                 if let head = shape.lineStart {
-                    draw(head, at: start, direction: CGPoint(x: -direction.x, y: -direction.y), lineWidth: width)
+                    draw(head, at: start, direction: CGPoint(x: -firstDirection.x, y: -firstDirection.y), lineWidth: width)
                 }
-                if let head = shape.lineEnd { draw(head, at: end, direction: direction, lineWidth: width) }
+                if let head = shape.lineEnd { draw(head, at: end, direction: lastDirection, lineWidth: width) }
             }
         }
     }
@@ -662,12 +667,18 @@ public enum ObjectRenderer: Sendable {
         let frames = shapes.compactMap(\.frame)
         let width = frames.map { $0.x + $0.width }.max() ?? 1
         let height = frames.map { $0.y + $0.height }.max() ?? 1
-        let scale = min(bounds.width / max(width, 1), bounds.height / max(height, 1))
+        let reach = shapes.filter(isLine).map { shape in
+            let heads = [shape.lineStart, shape.lineEnd].compactMap { $0 }
+            return (heads.map { max($0.width, $0.length) }.max() ?? 0) * shape.lineWidth / 2
+        }.max() ?? 0
+        let padding = min(reach, min(bounds.width, bounds.height) / 4)
+        let scale = min((bounds.width - padding * 2) / max(width, 1), (bounds.height - padding * 2) / max(height, 1))
         for shape in shapes {
             guard let frame = shape.frame else { continue }
             var scaled = shape
             scaled.fontSize = (shape.fontSize ?? 11) * scale
-            var rect = CGRect(x: frame.x * scale, y: frame.y * scale, width: frame.width * scale, height: frame.height * scale)
+            var rect = CGRect(x: padding + frame.x * scale, y: padding + frame.y * scale,
+                              width: frame.width * scale, height: frame.height * scale)
             if isLine(scaled) {
                 let margin = scaled.lineWidth / 2 + 0.5
                 rect = rect.insetBy(dx: -margin, dy: -margin)

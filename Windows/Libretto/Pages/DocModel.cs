@@ -533,7 +533,8 @@ public sealed class Shape
     public double ColumnGap;
     public bool RtlColumns;
 
-    public bool IsLine => Outline == null && Geometry is "line" or "straightConnector1" or "bentConnector3" or "curvedConnector3";
+    public float[]? Directions;
+    public bool IsLine => Directions != null || Outline == null && Geometry is "line" or "straightConnector1";
 
     static Color? Hex(JsonElement e, string key, double alpha = 1)
     {
@@ -613,6 +614,8 @@ public sealed class Shape
             shape.GlowRadius = Number(glow, "r");
             shape.GlowColor = Hex(glow, "c", Number(glow, "a", 1)) ?? default;
         }
+        if (e.TryGetProperty("directions", out var directions) && directions.GetArrayLength() == 4)
+            shape.Directions = directions.EnumerateArray().Select(n => n.GetSingle()).ToArray();
         if (e.TryGetProperty("outline", out var outline))
         {
             shape.OutlineWidth = Number(outline, "w");

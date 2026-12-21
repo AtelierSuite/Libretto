@@ -630,6 +630,9 @@ struct WebRenderer {
             ] as [String: Any]
         }
         if let glow = shape.glow { output["glow"] = ["r": glow.radius, "c": glow.colorHex, "a": glow.alpha] as [String: Any] }
+        if let directions = shape.connectorDirections {
+            output["directions"] = directions.flatMap { [$0.x, $0.y] }
+        }
         if let outline = shape.outline {
             output["outline"] = [
                 "w": outline.width, "h": outline.height,

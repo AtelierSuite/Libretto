@@ -992,7 +992,8 @@ public struct ShapeSpec: Equatable, Hashable, Sendable {
         "donut", "cloud", "wedgeEllipseCallout", "triangle", "flowChartExtract", "rtTriangle", "diamond",
         "flowChartDecision", "parallelogram", "flowChartInputOutput", "trapezoid", "pentagon", "homePlate", "hexagon",
         "octagon", "chevron", "rightArrow", "leftArrow", "upArrow", "downArrow", "plus", "mathPlus", "star5", "line",
-        "straightConnector1", "bentConnector3", "curvedConnector3", "flowChartProcess",
+        "straightConnector1", "bentConnector2", "bentConnector3", "bentConnector4", "bentConnector5",
+        "curvedConnector2", "curvedConnector3", "curvedConnector4", "curvedConnector5", "flowChartProcess",
     ]
     /// Six-digit RGB, or `nil` for none.
     public var fillHex: String? = "4472C4"
@@ -1024,6 +1025,7 @@ public struct ShapeSpec: Equatable, Hashable, Sendable {
     public var paragraphs: [ShapeParagraph]?
     /// An outline of its own, drawn in place of the preset geometry's.
     public var outline: ShapeOutline?
+    public var connectorDirections: [ShapePoint]?
     /// Where the text sits up and down: `wps:bodyPr`'s `anchor`. `nil` for
     /// Libretto's own: a text box's from the top, a shape's in its middle.
     public var textAnchor: TextAnchor?

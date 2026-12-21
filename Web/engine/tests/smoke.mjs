@@ -804,6 +804,17 @@ test("edits embedded Office content without changing shared cells or formula fie
   assert.deepEqual(fields().map(f => f.value), edits);
 });
 
+test("routes cached SmartArt elbows and curves through Word adjustments", () => {
+  const name = "Connectors.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const [elbow, curve, down] = render().blocks[1].r[0].diagram;
+  assert.deepEqual(elbow.outline.e, [["M", 0, 0], ["L", 0.25, 0], ["L", 0.25, 1], ["L", 1, 1]]);
+  assert.deepEqual(curve.outline.e.map(e => e[0]), ["M", "Q", "Q", "Q", "Q"]);
+  assert.deepEqual(down.directions, [1, 0, 0, 1]);
+  assert.equal(down.outline.e[2][2], 0.6);
+});
+
 test("places SmartArt parents above ordered children and keeps the diagram after save", () => {
   const name = "SmartHierarchy.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

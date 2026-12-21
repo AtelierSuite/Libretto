@@ -119,6 +119,14 @@ Call(new { cmd = "redo" });
 if (!Embedded(Reopen("EmbeddedOffice.docx")).Select(f => f.GetProperty("value").GetString()).SequenceEqual(answers))
     throw new InvalidDataException("Embedded Office edits changed on reopen");
 
+Open("Connectors.docx");
+Reopen("Connectors.docx");
+var routes = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("diagram");
+if (routes[0].GetProperty("outline").GetProperty("e")[1][1].GetDouble() != 0.25 ||
+    routes[1].GetProperty("outline").GetProperty("e")[1][0].GetString() != "Q" ||
+    routes[2].GetProperty("directions")[3].GetDouble() != 1)
+    throw new InvalidDataException("SmartArt lost routed connectors");
+
 Open("SmartHierarchy.docx");
 Reopen("SmartHierarchy.docx");
 var hierarchy = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("diagram");

@@ -169,6 +169,26 @@ struct DrawingTests {
         #expect(series.segments == [[0, 0, 0, 0.25], [1, 0.75, 1, 1], [0, 0, 1, 1]])
     }
 
+    @Test func routedConnectors() throws {
+        for kind in ["bentConnector", "curvedConnector"] {
+            for count in 2...5 {
+                let xml = """
+                    <spPr><prstGeom prst="\(kind)\(count)"><avLst><gd name="adj1" fmla="val -25000"/>
+                    <gd name="adj2" fmla="val 60000"/><gd name="adj3" fmla="val 75000"/></avLst></prstGeom>
+                    <ln><tailEnd type="triangle"/></ln></spPr>
+                    """
+                var shape = ShapeSpec()
+                DrawingObjectReader.read(properties: try XMLLite.parse(Data(xml.utf8)), style: nil, into: &shape)
+                let route = try #require(shape.connectorDirections)
+                #expect(route.first == ShapePoint(x: count == 2 ? 1 : -1, y: 0))
+                let vertical = count == 2 || count == 4
+                #expect(route.last == ShapePoint(x: vertical ? 0 : 1, y: vertical ? 1 : 0))
+                #expect(shape.fillHex == nil && shape.lineEnd != nil)
+                #expect(shape.outline?.elements.count == (kind == "bentConnector" ? count + 1 : count))
+            }
+        }
+    }
+
     @Test func diagramRelationships() throws {
         let data = """
         <dataModel><ptLst>

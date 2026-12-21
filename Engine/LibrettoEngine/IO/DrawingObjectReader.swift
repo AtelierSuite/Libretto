@@ -382,6 +382,52 @@ public enum DrawingObjectReader: Sendable {
     }
 
     /// Fill and line, from the shape's own properties, else its style's theme references.
+    private static func routeConnector(_ geometry: XMLElement, into shape: inout ShapeSpec) {
+        let curved = shape.geometry.hasPrefix("curvedConnector")
+        let prefix = curved ? "curvedConnector" : "bentConnector"
+        guard shape.geometry.hasPrefix(prefix), let count = Int(shape.geometry.dropFirst(prefix.count)),
+              (2...5).contains(count) else { return }
+        var adjustments = [0.5, 0.5, 0.5]
+        for guide in geometry.firstChild(named: "avLst")?.children(named: "gd") ?? [] {
+            guard let name = guide.attribute("name"), name.hasPrefix("adj"),
+                  let index = Int(name.dropFirst(3)), (1...3).contains(index),
+                  let formula = guide.attribute("fmla"), formula.hasPrefix("val "),
+                  let value = Double(formula.dropFirst(4)), value.isFinite else { continue }
+            adjustments[index - 1] = min(100, max(-100, value / 100_000))
+        }
+        let x = count == 2 ? 1 : adjustments[0]
+        let y = count <= 3 ? 1 : adjustments[1]
+        var points = [ShapePoint(x: 0, y: 0), ShapePoint(x: x, y: 0), ShapePoint(x: x, y: y)]
+        if count == 5 {
+            points.append(.init(x: adjustments[2], y: y))
+            points.append(.init(x: adjustments[2], y: 1))
+        } else if count == 4 {
+            points.append(.init(x: 1, y: y))
+        }
+        if count > 2 { points.append(.init(x: 1, y: 1)) }
+        points = points.reduce(into: [ShapePoint]()) { if $0.last != $1 { $0.append($1) } }
+        func direction(_ a: ShapePoint, _ b: ShapePoint) -> ShapePoint {
+            let length = hypot(b.x - a.x, b.y - a.y)
+            return ShapePoint(x: (b.x - a.x) / length, y: (b.y - a.y) / length)
+        }
+        let last = points.count - 1
+        shape.connectorDirections = [direction(points[0], points[1]), direction(points[last - 1], points[last])]
+        var elements: [ShapeOutline.Element] = [.move(points[0])]
+        if curved && last > 1 {
+            for i in 1..<last {
+                let corner = points[i], next = points[i + 1]
+                let end = i + 1 == last ? next : ShapePoint(x: (corner.x + next.x) / 2, y: (corner.y + next.y) / 2)
+                elements.append(.quadCurve(end, control: corner))
+            }
+        } else {
+            elements += points.dropFirst().map(ShapeOutline.Element.line)
+        }
+        shape.outline = ShapeOutline(width: 1, height: 1, elements: elements)
+        shape.fillHex = nil
+        shape.gradient = nil
+        shape.pattern = nil
+    }
+
     static func read(properties: XMLElement?, style: XMLElement?, into shape: inout ShapeSpec) {
         shape.outline = properties.flatMap(customOutline)
         shape.geometry = properties?.firstChild(named: "prstGeom")?.attribute("prst") ?? "rect"
@@ -426,6 +472,7 @@ public enum DrawingObjectReader: Sendable {
         } else if let reference = style?.firstChild(named: "lnRef") {
             shape.lineHex = color(in: reference)
         }
+        if let preset = properties?.firstChild(named: "prstGeom") { routeConnector(preset, into: &shape) }
         if let font = style?.firstChild(named: "fontRef") { shape.textColorHex = color(in: font) }
         if let effects = properties?.firstChild(named: "effectLst") {
             if let shadow = effects.firstChild(named: "outerShdw") {

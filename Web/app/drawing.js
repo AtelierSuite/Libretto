@@ -23,7 +23,8 @@ const aliases = {
   flowChartConnector: "ellipse", wedgeEllipseCallout: "ellipse", cloud: "ellipse",
   flowChartExtract: "triangle", flowChartDecision: "diamond", flowChartInputOutput: "parallelogram", mathPlus: "plus",
 };
-const lines = new Set(["line", "straightConnector1", "bentConnector3", "curvedConnector3"]);
+const lines = new Set(["line", "straightConnector1", "bentConnector2", "bentConnector3", "bentConnector4",
+  "bentConnector5", "curvedConnector2", "curvedConnector3", "curvedConnector4", "curvedConnector5"]);
 const color = hex => /^[0-9a-f]{6}$/i.test(hex) ? "#" + hex : "currentColor";
 const pt = value => value + "pt";
 
@@ -267,11 +268,14 @@ export function drawObject(box, run) {
     const width = group?.w ?? shapes.reduce((m, s) => Math.max(m, s.frame[0] + s.frame[2]), 1);
     const height = group?.h ?? shapes.reduce((m, s) => Math.max(m, s.frame[1] + s.frame[3]), 1);
     if (!(width > 0 && height > 0)) return false;
-    const scale = Math.min(w / width, h / height);
+    const reach = group ? 0 : shapes.reduce((margin, shape) => Math.max(margin,
+      Math.max(shape.ls?.w ?? 0, shape.ls?.l ?? 0, shape.le?.w ?? 0, shape.le?.l ?? 0) * (shape.lw ?? 1) / 2), 0);
+    const padding = Math.min(reach, w / 4, h / 4);
+    const scale = Math.min((w - 2 * padding) / width, (h - 2 * padding) / height);
     const sx = group ? w / width : scale, sy = group ? h / height : scale;
     for (const s of shapes) {
       const [x, y, width, height] = s.frame;
-      box.append(drawShape(s, [x * sx, y * sy, width * sx, height * sy], group ? 1 : scale));
+      box.append(drawShape(s, [padding + x * sx, padding + y * sy, width * sx, height * sy], group ? 1 : scale));
     }
   }
   box.classList.add("pages__drawing");

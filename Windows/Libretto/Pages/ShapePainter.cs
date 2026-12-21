@@ -121,10 +121,15 @@ static class ShapePainter
                 if (frames.Count == 0) return;
                 var width = frames.Max(shape => shape.Frame![0] + shape.Frame[2]);
                 var height = frames.Max(shape => shape.Frame![1] + shape.Frame[3]);
-                var scale = Math.Min(bounds.Width / Math.Max(width, 1), bounds.Height / Math.Max(height, 1));
+                var reach = frames.Where(shape => shape.IsLine).Select(shape =>
+                    Math.Max(Math.Max(shape.Start?.Width ?? 0, shape.Start?.Length ?? 0),
+                             Math.Max(shape.End?.Width ?? 0, shape.End?.Length ?? 0)) * shape.LineWidth / 2).DefaultIfEmpty().Max();
+                var padding = Math.Min(reach, Math.Min(bounds.Width, bounds.Height) / 4);
+                var scale = Math.Min((bounds.Width - 2 * padding) / Math.Max(width, 1), (bounds.Height - 2 * padding) / Math.Max(height, 1));
                 foreach (var shape in frames)
                 {
-                    var rect = new Rect(shape.Frame![0] * scale, shape.Frame[1] * scale, shape.Frame[2] * scale, shape.Frame[3] * scale);
+                    var rect = new Rect(padding + shape.Frame![0] * scale, padding + shape.Frame[1] * scale,
+                                        shape.Frame[2] * scale, shape.Frame[3] * scale);
                     if (shape.IsLine) rect = Grown(rect, shape.LineWidth / 2 + 0.5);
                     DrawShape(session, shape, rect, dark, scale);
                 }
@@ -344,7 +349,14 @@ static class ShapePainter
         var direction = span > 0 ? (end - start) / span : new Vector2(1, 0);
         var width = (float)Math.Max(0.5, shape.LineWidth);
         CanvasGeometry? shortened = null;
-        if (heads)
+        var firstDirection = direction;
+        var lastDirection = direction;
+        if (shape.Directions is [var sx, var sy, var ex, var ey])
+        {
+            firstDirection = new Vector2(sx, sy);
+            lastDirection = new Vector2(ex, ey);
+        }
+        else if (heads)
         {
             var back = Math.Min(span / 2, Shortfall(shape.Start, width));
             var forward = Math.Min(span / 2, Shortfall(shape.End, width));
@@ -385,8 +397,8 @@ static class ShapePainter
             if (shape.Dashes is { Length: > 0 } dashes) style.CustomDashStyle = dashes.Select(dash => (float)dash).ToArray();
             session.DrawGeometry(path, line, width, style);
             if (!heads) return;
-            if (shape.Start is { } first) DrawHead(session, first, start, -direction, width, line);
-            if (shape.End is { } last) DrawHead(session, last, end, direction, width, line);
+            if (shape.Start is { } first) DrawHead(session, first, start, -firstDirection, width, line);
+            if (shape.End is { } last) DrawHead(session, last, end, lastDirection, width, line);
         }
         finally
         {
