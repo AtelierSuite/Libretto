@@ -28,6 +28,14 @@ public struct CellAppearance: Equatable, Sendable {
         }
     }
 
+    public func paragraphDefaults(_ defaults: ParagraphProperties, first: Bool, last: Bool) -> ParagraphProperties {
+        var base = defaults
+        // The document's inter-paragraph spacing is not extra padding at the cell edges.
+        if first { base.spacingBefore = nil }
+        if last { base.spacingAfter = nil }
+        return base.merged(with: condition.paragraphProperties)
+    }
+
     public init(fillHex: String? = nil, condition: TableCondition = TableCondition()) {
         self.fillHex = fillHex
         self.condition = condition

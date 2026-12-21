@@ -110,7 +110,9 @@ struct WebRenderer {
         if let cell {
             // A table style's formatting sits above the document's defaults and below its styles.
             styles.defaultRunStyle = styles.defaultRunStyle.merged(with: cell.condition.runStyle)
-            styles.defaultParagraphProperties = styles.defaultParagraphProperties.merged(with: cell.condition.paragraphProperties)
+            styles.defaultParagraphProperties = cell.paragraphDefaults(
+                styles.defaultParagraphProperties, first: index == 0, last: index == blocks.count - 1
+            )
         }
         let direct = paragraph.properties
         var resolved = styles.resolvedParagraphProperties(direct)

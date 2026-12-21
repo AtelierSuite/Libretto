@@ -107,7 +107,8 @@ public enum TableRenderer: Sendable {
 
         typealias Cell = (
             frame: CGRect, text: NSAttributedString?, textHeight: CGFloat, fill: PlatformColor?, continues: Bool,
-            appearance: CellAppearance, direction: ShapeSpec.TextDirection, lineWidth: CGFloat?, fit: Bool
+            appearance: CellAppearance, direction: ShapeSpec.TextDirection, lineWidth: CGFloat?, fit: Bool,
+            before: CGFloat, after: CGFloat
         )
         var overflow: [Int: [[CellSlice]]] = [:]
         var measured = table.rows.enumerated().map { rowIndex, row -> (cells: [Cell], height: CGFloat, gap: CGFloat) in
@@ -124,7 +125,8 @@ public enum TableRenderer: Sendable {
                 let width = max(1, bounds.width - gap)
                 column += span
                 let continues = cell.verticalMerge == .continue
-                let text = continues ? nil : cellText(cell, context: TableStyling.context(context, for: appearance))
+                var before: CGFloat = 0, after: CGFloat = 0
+                let text = continues ? nil : cellText(cell, context: context, appearance: appearance, before: &before, after: &after)
                 var textHeight: CGFloat = 0
                 var lineWidth: CGFloat?
                 if let text {
@@ -142,11 +144,12 @@ public enum TableRenderer: Sendable {
                         options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
                     )
                     let padding = text.emphasisPadding(in: NSRange(location: 0, length: text.length))
-                    textHeight = ceil(bounds.height) + padding.above + padding.below
+                    textHeight = ceil(bounds.height) + padding.above + padding.below + before + after
                     height = max(height, (vertical ? ceil(bounds.width) : textHeight) + margins.top + margins.bottom)
                 }
                 let fill = appearance.fillHex.flatMap { AdaptiveColor.platformColor(hex: $0, for: context.scheme, isText: false) }
-                cells.append((CGRect(x: x, y: 0, width: width, height: 0), text, textHeight, fill, continues, appearance, cell.textDirection, lineWidth, cell.fitText))
+                cells.append((CGRect(x: x, y: 0, width: width, height: 0), text, textHeight, fill, continues, appearance,
+                              cell.textDirection, lineWidth, cell.fitText, before, after))
             }
             height += gap
             if let twips = row.height {
@@ -161,7 +164,8 @@ public enum TableRenderer: Sendable {
                     let margins = cell.appearance.margins
                     let padding = text.emphasisPadding(in: NSRange(location: 0, length: text.length))
                     let width = cell.lineWidth ?? max(1, cell.frame.width - margins.left - margins.right)
-                    let available = max(1, limit - gap - margins.top - margins.bottom - padding.above - padding.below)
+                    let available = max(1, limit - gap - margins.top - margins.bottom - padding.above - padding.below
+                                        - cell.before - cell.after)
                     return slices(text, size: CGSize(width: width, height: available))
                 }
                 if parts.contains(where: { $0.count > 1 }) {
@@ -206,7 +210,9 @@ public enum TableRenderer: Sendable {
                     let piece = pieces[part]
                     let range = piece.manager.characterRange(forGlyphRange: piece.glyphs, actualGlyphRange: nil)
                     let padding = piece.storage.emphasisPadding(in: range)
-                    cells[index].textHeight = piece.height + padding.above + padding.below
+                    if part > 0 { cells[index].before = 0 }
+                    if part + 1 < pieces.count { cells[index].after = 0 }
+                    cells[index].textHeight = piece.height + padding.above + padding.below + cells[index].before + cells[index].after
                     height = max(height, cells[index].textHeight + margins.top + margins.bottom + gap)
                 }
             }
@@ -262,7 +268,8 @@ public enum TableRenderer: Sendable {
                         let range = piece.map { $0.manager.characterRange(forGlyphRange: $0.glyphs, actualGlyphRange: nil) }
                             ?? NSRange(location: 0, length: text.length)
                         let padding = text.emphasisPadding(in: range)
-                        textFrame.origin.y += padding.above
+                        textFrame.origin.y += padding.above + cell.before
+                        textFrame.size.height = max(0, textFrame.height - cell.before)
                         var bordered = false
                         text.enumerateAttribute(.librettoCharacterBorder, in: range) { value, _, stop in
                             if value != nil { bordered = true; stop.pointee = true }
@@ -358,6 +365,15 @@ public enum TableRenderer: Sendable {
 
     /// A cell's paragraphs as text, styled as they would be in the body.
     public static func cellText(_ cell: TableCell, context: RenderContext) -> NSAttributedString {
+        var before: CGFloat = 0, after: CGFloat = 0
+        return cellText(cell, context: context, appearance: nil, before: &before, after: &after)
+    }
+
+    private static func cellText(
+        _ cell: TableCell, context base: RenderContext, appearance: CellAppearance?, before: inout CGFloat, after: inout CGFloat
+    ) -> NSAttributedString {
+        var context = appearance.map { TableStyling.context(base, for: $0) } ?? base
+        let separateEdges = appearance != nil && cell.textDirection == .horizontal
         let output = NSMutableAttributedString()
         var labeler = ListLabeler(context: context)
         for (index, block) in cell.blocks.enumerated() {
@@ -365,6 +381,11 @@ public enum TableRenderer: Sendable {
             case .paragraph(let paragraph):
                 let label = labeler.label(for: paragraph.properties)
                 let isLast = index == cell.blocks.count - 1
+                if let appearance {
+                    context.styles.defaultParagraphProperties = appearance.paragraphDefaults(
+                        base.styles.defaultParagraphProperties, first: index == 0, last: isLast
+                    )
+                }
                 var (text, _) = DocumentRenderer.render(paragraph, label: label, context: context, withMark: !isLast)
                 if let label, !label.text.isEmpty {
                     let prefixed = NSMutableAttributedString(
@@ -378,11 +399,22 @@ public enum TableRenderer: Sendable {
                 let padding = text.emphasisPadding(in: range)
                 let resolved = context.styles.resolvedParagraphProperties(paragraph.properties)
                 let omit = context.styles.contextualSpacing(resolved, in: cell.blocks, at: index)
-                if text.length > 0, padding.above + padding.below > 0 || omit.before || omit.after,
+                let first = separateEdges && index == 0
+                let last = separateEdges && isLast
+                if text.length > 0, padding.above + padding.below > 0 || omit.before || omit.after || first || last,
                    let style = (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
                     as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
                     if omit.before { style.paragraphSpacingBefore = 0 }
                     if omit.after { style.paragraphSpacing = 0 }
+                    // Text drawing omits the spacing outside the first and last paragraphs.
+                    if first {
+                        before = style.paragraphSpacingBefore
+                        style.paragraphSpacingBefore = 0
+                    }
+                    if last {
+                        after = style.paragraphSpacing
+                        style.paragraphSpacing = 0
+                    }
                     style.lineSpacing += padding.above + padding.below
                     let spaced = NSMutableAttributedString(attributedString: text)
                     spaced.addAttribute(.paragraphStyle, value: style, range: range)

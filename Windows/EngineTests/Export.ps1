@@ -28,7 +28,7 @@ try {
     }
     foreach ($name in 'Web/engine/tests/TallRow.docx', 'Web/engine/tests/PageLayout.docx', 'Apple/LibrettoTests/Resources/TwoPages.pages',
                       'Apple/LibrettoTests/Resources/Equations.docx', 'Web/engine/tests/EquationBreaks.docx',
-                      'Web/engine/tests/MixedGroup.docx', 'Web/engine/tests/Matrix.docx') {
+                      'Web/engine/tests/MixedGroup.docx', 'Web/engine/tests/Matrix.docx', 'Web/engine/tests/CellParagraphSpacing.docx') {
         $source = (Resolve-Path $name).Path
         [IO.File]::WriteAllText($destination, 'original')
         if ((Invoke-LibrettoExport $source) -ne 0) { throw "Export failed for $name" }
@@ -37,10 +37,11 @@ try {
             ![Text.Encoding]::ASCII.GetString($bytes, $bytes.Length - 64, 64).Contains('%%EOF')) {
             throw "Invalid PDF for $name"
         }
-        if ($name.EndsWith('TallRow.docx')) {
+        if ($name.EndsWith('TallRow.docx') -or $name.EndsWith('CellParagraphSpacing.docx')) {
             $pages = [regex]::Matches([Text.Encoding]::ASCII.GetString($bytes), '/Type\s*/Page\b').Count
-            if ($pages -lt 3) { throw "Oversized row exported only $pages pages" }
-            Write-Host "Oversized row exported $pages pages"
+            if ($name.EndsWith('CellParagraphSpacing.docx') -and $pages -ne 4) { throw "Expected 4 pages, got $pages" }
+            if ($pages -lt 3) { throw "$name exported only $pages pages" }
+            Write-Host "$name exported $pages pages"
         }
         Write-Host "$name exported $($bytes.Length) bytes"
     }

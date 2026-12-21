@@ -23,6 +23,25 @@ struct TableStyleTests {
         #expect(b.paragraphSpacingBefore == 0 && b.paragraphSpacing == 18)
     }
 
+    @Test func outerParagraphSpacing() throws {
+        let context = RenderContext(document: WordDocument(), scheme: .light, images: ImageStore())
+        func height(before: Int, after: Int, exact: Bool = false) throws -> CGFloat {
+            var text = Paragraph(text: "Record")
+            text.properties.spacingBefore = before
+            text.properties.spacingAfter = after
+            var row = TableRow(cells: [TableCell(blocks: [.paragraph(text)])])
+            if exact {
+                row.isHeightExact = true
+                row.height = 600
+            }
+            let table = Table(rows: [row], gridColumns: [4000], hasBorders: false)
+            return try #require(TableRenderer.rowImages(table, context: context).first?.image.size.height)
+        }
+        let base = try height(before: 0, after: 0)
+        #expect(try height(before: 80, after: 240) == base + 16)
+        #expect(try height(before: 80, after: 240, exact: true) == height(before: 0, after: 0, exact: true))
+    }
+
     @Test func oversizedRow() throws {
         var document = WordDocument()
         let paragraphs = (1...140).map { Block.paragraph(Paragraph(text: "Line \($0) — 日本語")) }

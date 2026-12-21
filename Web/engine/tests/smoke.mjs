@@ -1445,6 +1445,18 @@ test("mirrors table edges without reordering stored cells", () => {
   assert.equal(ltr.rows[0].c[0].bd.l.w, 2);
 });
 
+test("keeps explicit cell paragraph spacing without padding cells with body defaults", () => {
+  for (const [file, before, after] of [
+    ["CellParagraphSpacing.docx", 4, 12],
+    ["../../../Apple/LibrettoTests/Resources/Rendering/table.docx", 0, 0],
+  ]) {
+    call("open", { name: basename(file) }, new Uint8Array(readFileSync(new URL(file, import.meta.url))));
+    const table = render().blocks.find(b => b.rows);
+    const style = table.rows[0].c[0].b[0].s;
+    assert.deepEqual([style.sb, style.sa], [before, after]);
+  }
+});
+
 test("keeps spaced cell borders independent and honors zero row spacing", () => {
   const name = "CellSpacing.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

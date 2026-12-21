@@ -747,7 +747,7 @@ sealed class PageLayout
                         });
                         if (natural > inner) shape.LineWidths[cell] = inner = MathF.Ceiling(natural);
                     }
-                    measured = MathF.Ceiling(MeasureBlocks(cell.Blocks, inner, true));
+                    measured = MathF.Ceiling(MeasureBlocks(cell.Blocks, inner));
                 }
                 shape.ContentHeights[cell] = measured;
                 height = Math.Max(height, measured + (pad[0] + pad[2]) * PX);
@@ -767,7 +767,7 @@ sealed class PageLayout
         return width;
     }
 
-    float MeasureBlocks(List<Block> blocks, float width, bool tight = false)
+    float MeasureBlocks(List<Block> blocks, float width)
     {
         float height = 0, floor = 0;
         foreach (var block in blocks)
@@ -787,7 +787,6 @@ sealed class PageLayout
                 case Table table: height += Measure(table, width).RowHeights.Sum(); break;
             }
         }
-        if (tight && blocks.Count > 0 && blocks[^1] is Paragraph last) height -= Ensure(last, width).After;
         return Math.Max(height, floor);
     }
 
@@ -911,7 +910,7 @@ sealed class PageLayout
                     }
                     starts[i] = 0;
                     boxes.Dequeue();
-                    if (boxes.Count > 0) top += box.After;
+                    top += Math.Min(box.After, Math.Max(0, bottom - top));
                 }
                 height = Math.Max(height, top - cursor + gap / 2 + cell.Padding[2] * PX);
             }
@@ -973,7 +972,7 @@ sealed class PageLayout
                 {
                     var extent = Math.Max(24, cellHeight - (pad[0] + pad[2]) * PX);
                     var breadth = width - (pad[1] + pad[3]) * PX;
-                    var extra = Math.Max(0, breadth - MeasureBlocks(cell.Blocks, extent, true));
+                    var extra = Math.Max(0, breadth - MeasureBlocks(cell.Blocks, extent));
                     var inset = cell.Vertical switch { "center" => extra / 2, "bottom" => extra, _ => 0 };
                     var left = cellX + pad[3] * PX;
                     var top = y + pad[0] * PX;
