@@ -1470,6 +1470,8 @@ public struct PagesConverter {
         case 3, 14: kind = "lineChart"
         case 4, 8, 15, 19: kind = "areaChart"
         case 5, 16: kind = "pieChart"
+        case 9, 23: kind = "scatterChart"
+        case 22, 24: kind = "bubbleChart"
         default: return nil
         }
         let bars = [2, 7, 13, 18, 21].contains(type)
@@ -1477,35 +1479,57 @@ public struct PagesConverter {
         let pie = kind == "pieChart"
         var xml = #"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:\#(kind)>"#
         if kind == "barChart" { xml += #"<c:barDir val="\#(bars ? "bar" : "col")"/>"# }
-        if !pie {
+        let bubble = kind == "bubbleChart"
+        let numeric = bubble || kind == "scatterChart"
+        if kind == "scatterChart" {
+            xml += #"<c:scatterStyle val="marker"/>"#
+        } else if !numeric && !pie {
             let grouping = stacked ? "stacked" : (kind == "barChart" ? "clustered" : "standard")
             xml += #"<c:grouping val="\#(grouping)"/>"#
         }
         if pie { xml += #"<c:varyColors val="1"/>"# }
-        var categories = #"<c:cat><c:strLit><c:ptCount val="\#(length)"/>"#
-        for j in 0..<length {
-            let label = labels.indices.contains(j) ? labels[j] : String(j + 1)
-            categories += #"<c:pt idx="\#(j)"><c:v>\#(XMLLite.escape(label))</c:v></c:pt>"#
+        var categories = ""
+        if !numeric {
+            categories = #"<c:cat><c:strLit><c:ptCount val="\#(length)"/>"#
+            for j in 0..<length {
+                let label = labels.indices.contains(j) ? labels[j] : String(j + 1)
+                categories += #"<c:pt idx="\#(j)"><c:v>\#(XMLLite.escape(label))</c:v></c:pt>"#
+            }
+            categories += "</c:strLit></c:cat>"
+            guard count <= 8_000_000 / categories.utf8.count else { return nil }
         }
-        categories += "</c:strLit></c:cat>"
-        guard count <= 8_000_000 / max(1, categories.utf8.count) else { return nil }
-        for i in 0..<count {
-            let name = names.indices.contains(i) ? names[i] : String(i + 1)
-            xml += #"<c:ser><c:idx val="\#(i)"/><c:order val="\#(i)"/><c:tx><c:v>\#(XMLLite.escape(name))</c:v></c:tx>"#
-            xml += categories + #"<c:val><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="\#(length)"/>"#
+        func values(_ tag: String, at i: Int) -> String {
+            var result = #"<c:\#(tag)><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="\#(length)"/>"#
             for j in 0..<length {
                 let row = rows[byColumn ? j : i], column = byColumn ? i : j
                 if row.indices.contains(column), let value = row[column], value.isFinite {
-                    xml += #"<c:pt idx="\#(j)"><c:v>\#(value)</c:v></c:pt>"#
+                    result += #"<c:pt idx="\#(j)"><c:v>\#(value)</c:v></c:pt>"#
                 }
             }
-            xml += "</c:numLit></c:val></c:ser>"
+            return result + "</c:numLit></c:\(tag)>"
+        }
+        let separateX = numeric && chart.uint(2) == 1
+        let step = (separateX ? 1 : 0) + (bubble ? 2 : 1)
+        let seriesCount = (count - (numeric && !separateX ? 1 : 0)) / step
+        guard seriesCount > 0 else { return nil }
+        for i in 0..<seriesCount {
+            let y = i * step + (numeric ? 1 : 0)
+            let name = names.indices.contains(y) ? names[y] : String(i + 1)
+            xml += #"<c:ser><c:idx val="\#(i)"/><c:order val="\#(i)"/><c:tx><c:v>\#(XMLLite.escape(name))</c:v></c:tx>"#
+            if numeric {
+                xml += values("xVal", at: separateX ? y - 1 : 0)
+                xml += values("yVal", at: y)
+                if bubble { xml += values("bubbleSize", at: y + 1) }
+            } else {
+                xml += categories + values("val", at: y)
+            }
+            xml += "</c:ser>"
         }
         if stacked && kind == "barChart" { xml += #"<c:overlap val="100"/>"# }
         if !pie { xml += #"<c:axId val="1"/><c:axId val="2"/>"# }
         xml += "</c:\(kind)>"
         if !pie {
-            for (tag, id, pos, other) in [("catAx", 1, bars ? "l" : "b", 2), ("valAx", 2, bars ? "b" : "l", 1)] {
+            for (tag, id, pos, other) in [(numeric ? "valAx" : "catAx", 1, bars ? "l" : "b", 2), ("valAx", 2, bars ? "b" : "l", 1)] {
                 xml += #"<c:\#(tag)><c:axId val="\#(id)"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#
                 xml += #"<c:axPos val="\#(pos)"/><c:crossAx val="\#(other)"/></c:\#(tag)>"#
             }

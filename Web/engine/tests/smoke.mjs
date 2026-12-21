@@ -780,6 +780,22 @@ test("resolves reversed and logarithmic axes by ID and clips hidden points", () 
   assert.deepEqual(chart.series[0].markers, [[2, 1, 0.25, 1], [3, 0.25, 0.5, 2 / 3]]);
 });
 
+test("keeps Pages scatter gaps and independent bubble coordinates on Word export", () => {
+  const name = "Plot.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL("../../../Apple/LibrettoTests/Resources/Plot.pages", import.meta.url))));
+  const check = () => {
+    const charts = render().blocks.flatMap(b => b.r ?? []).map(r => r.chart).filter(Boolean);
+    const scatter = charts.find(c => c.kind === "scatter");
+    const bubble = charts.find(c => c.kind === "bubble");
+    assert.deepEqual(scatter.series[0].markers.map(m => m.slice(0, 2)), [[0, 0], [2, 1]]);
+    assert.deepEqual(bubble.series[1].markers.map(m => m[1]), [0, 1]);
+    assert.deepEqual(bubble.series[0].markers.map(m => m[3]), [Math.sqrt(0.2), Math.sqrt(0.4)]);
+  };
+  check();
+  call("open", { name: "Plot.docx" }, call("save", { format: "docx", keep: true }).payload);
+  check();
+});
+
 test("preserves sparse bubble positions and relative areas through a text edit", () => {
   const name = "Bubble.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

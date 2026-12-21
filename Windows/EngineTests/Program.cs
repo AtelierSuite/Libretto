@@ -156,6 +156,16 @@ Fill("MappedName.docx", "Zoë & 小林", "By Zoë & 小林!");
 Fill("NestedInline.docx", "Zoë 🎼", "By Zoë 🎼!");
 Fill("LegacyDate.docx", "2024-02-29", "29/02/2024");
 
+Open("Plot.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Plot.pages"));
+var plots = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
+    .Where(block => block.TryGetProperty("r", out _)).SelectMany(block => block.GetProperty("r").EnumerateArray())
+    .Where(run => run.TryGetProperty("chart", out _)).Select(run => run.GetProperty("chart"))
+    .ToDictionary(chart => chart.GetProperty("kind").GetString()!, chart => chart.GetProperty("series"));
+if (plots["scatter"][0].GetProperty("markers")[1][0].GetInt32() != 2 ||
+    plots["bubble"][1].GetProperty("markers")[0][1].GetDouble() != 0 ||
+    plots["bubble"][0].GetProperty("markers")[1][3].GetDouble() != Math.Sqrt(0.4))
+    throw new InvalidDataException("Lost Pages scatter points or bubble sizes");
+
 JsonElement FirstPicture() => Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
     .Where(b => b.TryGetProperty("r", out _)).SelectMany(b => b.GetProperty("r").EnumerateArray())
     .First(r => r.TryGetProperty("id", out var imageId) && imageId.GetString()!.StartsWith("rId"));

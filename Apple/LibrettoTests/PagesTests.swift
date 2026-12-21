@@ -482,6 +482,33 @@ struct PagesTests {
         #expect(xml.contains("Text box on the page"))
     }
 
+    @Test func numericPageCharts() throws {
+        let original = try PagesReader.document(from: PagesWriterTests.data("Plot.pages"))
+        let word = try DOCXWriter.data(from: original)
+        let parts = try ZipArchive.entries(in: word)
+        let charts = parts.filter { $0.key.hasPrefix("word/charts/") }.values
+        #expect(charts.count == 2)
+        for bytes in charts {
+            let xml = String(decoding: bytes, as: UTF8.self)
+            #expect(xml.components(separatedBy: "<c:valAx>").count == 3)
+            #expect(!xml.contains("<c:catAx>"))
+        }
+        for document in [original, try DOCXReader.document(from: word)] {
+            let plots = document.allParagraphs.flatMap(\.inlines).compactMap { run -> ChartSpec? in
+                guard case .image(let image) = run.content, case .chart(let plot) = image.object else { return nil }
+                return plot
+            }
+            let scatter = try #require(plots.first { $0.kind == .scatter })
+            try #require(scatter.series.map(\.name) == ["North", "South"])
+            #expect(scatter.series[0].markers.map(\.index) == [0, 2])
+            #expect(scatter.series[0].markers.map(\.x) == [0, 1])
+            let bubble = try #require(plots.first { $0.kind == .bubble })
+            try #require(bubble.series.map(\.name) == ["East", "West"])
+            #expect(bubble.series[1].markers.map(\.x) == [0, 1])
+            #expect(bubble.series[0].markers.map(\.size) == [sqrt(0.2), sqrt(0.4)])
+        }
+    }
+
     @Test func pageChartExport() throws {
         var grid = ProtoMessage()
         for name in ["Q1", "Q2"] { grid.append(1, .bytes(Array(name.utf8)[...])) }
