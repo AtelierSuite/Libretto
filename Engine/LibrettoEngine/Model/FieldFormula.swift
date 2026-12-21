@@ -4,14 +4,18 @@ struct FieldFormula {
     private var input: Substring
     private let bookmarks: [String: String]
 
-    private init(_ expression: String, bookmarks: [String: String]) {
+    typealias Reference = (String, String?, Bool) -> [Double]?
+    private let reference: Reference?
+
+    private init(_ expression: String, bookmarks: [String: String], reference: Reference?) {
+        self.reference = reference
         input = expression[...]
         self.bookmarks = bookmarks
     }
 
-    static func evaluate(_ expression: String, bookmarks: [String: String]) -> String? {
+    static func evaluate(_ expression: String, bookmarks: [String: String], reference: Reference? = nil) -> String? {
         guard expression.utf8.count <= 4096 else { return nil }
-        var parser = FieldFormula(expression, bookmarks: bookmarks)
+        var parser = FieldFormula(expression, bookmarks: bookmarks, reference: reference)
         guard let result = parser.expression(depth: 0), result.isFinite else { return nil }
         parser.spaces()
         guard parser.input.isEmpty else { return nil }
@@ -67,6 +71,26 @@ struct FieldFormula {
         }
     }
 
+    private mutating func aggregateReference() -> [Double]? {
+        guard let reference else { return nil }
+        spaces()
+        let start = input.prefix { $0.isLetter || $0.isNumber }
+        guard start.first?.isLetter == true else { return nil }
+        input = input.dropFirst(start.count)
+        var end: String?
+        if take(":") {
+            spaces()
+            let last = input.prefix { $0.isLetter || $0.isNumber }
+            guard !last.isEmpty else { return nil }
+            end = String(last)
+            input = input.dropFirst(last.count)
+        }
+        spaces()
+        guard input.first == "," || input.first == ";" || input.first == ")" else { return nil }
+        guard end != nil || bookmarks[String(start)] == nil else { return nil }
+        return reference(String(start), end, true)
+    }
+
     private mutating func primary(depth: Int) -> Double? {
         let negative = take("-")
         if !negative { _ = take("+") }
@@ -88,11 +112,18 @@ struct FieldFormula {
                     let defined = bookmarks[String(key)] != nil
                     return (defined ? (negative ? -1.0 : 1.0) : 0) / (take("%") ? 100 : 1)
                 }
+                let aggregate = ["SUM", "AVERAGE", "COUNT", "PRODUCT", "MIN", "MAX"].contains(name.uppercased())
                 var values: [Double] = []
                 repeat {
-                    guard let argument = expression(depth: depth + 1) else { return nil }
-                    values.append(argument)
-                } while take(",")
+                    let saved = input
+                    if aggregate, let group = aggregateReference() {
+                        values.append(contentsOf: group)
+                    } else {
+                        input = saved
+                        guard let argument = expression(depth: depth + 1) else { return nil }
+                        values.append(argument)
+                    }
+                } while take(",") || take(";")
                 guard take(")") else { return nil }
                 switch name.uppercased() {
                 case "IF" where values.count == 3: value = values[0] != 0 ? values[1] : values[2]
@@ -104,7 +135,7 @@ struct FieldFormula {
                 case "SIGN" where values.count == 1: value = values[0] == 0 ? 0 : values[0] > 0 ? 1 : -1
                 case "SUM": value = values.reduce(0, +)
                 case "AVERAGE": value = values.reduce(0, +) / Double(values.count)
-                case "PRODUCT": value = values.reduce(1, *)
+                case "PRODUCT": value = values.isEmpty ? 0 : values.reduce(1, *)
                 case "MIN": value = values.min() ?? 0
                 case "MAX": value = values.max() ?? 0
                 case "COUNT": value = Double(values.count)
@@ -116,8 +147,13 @@ struct FieldFormula {
                 default: return nil
                 }
             } else {
-                guard let raw = bookmarks[name], let number = Double(raw) else { return nil }
-                value = number
+                if let raw = bookmarks[name], let number = Double(raw) {
+                    value = number
+                } else if let cells = reference?(name, nil, false), cells.count == 1 {
+                    value = cells[0]
+                } else {
+                    return nil
+                }
             }
         } else {
             let raw = input.prefix { $0.isNumber || $0 == "." }
@@ -179,5 +215,135 @@ extension Fields {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.positiveFormat = pattern
         return formatter.string(from: NSNumber(value: index == 1 ? abs(number) : number))
+    }
+}
+
+final class TableFormulas {
+    private let table: Table
+    private let bookmarks: [String: String]
+    private let columns: Int
+    private lazy var starts = table.rows.map(TableEditing.gridStarts)
+    private enum Value { case number(Double), text, invalid }
+    private var cache: [UUID: Value] = [:]
+    private var depth = 0
+    private var remaining = 1_000_000
+
+    init(_ table: Table, bookmarks: [String: String]) {
+        self.table = table
+        self.bookmarks = bookmarks
+        columns = table.columnCount
+    }
+
+    func reference(row: Int, cell: Int) -> FieldFormula.Reference {
+        { [self] first, last, aggregate in
+            values(first.uppercased(), last?.uppercased(), row: row, cell: cell, aggregate: aggregate)
+        }
+    }
+
+    private func address(_ name: String) -> (Int, Int)? {
+        let letters = name.prefix(while: { $0.isLetter })
+        let suffix = name.dropFirst(letters.count)
+        if letters == "R", let c = suffix.firstIndex(of: "C"),
+           let row = Int(suffix[..<c]), let col = Int(suffix[suffix.index(after: c)...]),
+           row > 0, row <= table.rows.count, col > 0, col <= columns { return (row - 1, col - 1) }
+        guard !letters.isEmpty, letters.count <= 6, let row = Int(suffix), row > 0, row <= table.rows.count else { return nil }
+        var col = 0
+        for letter in letters.utf8 {
+            guard (65...90).contains(letter) else { return nil }
+            col = col * 26 + Int(letter - 64)
+        }
+        return col <= columns ? (row - 1, col - 1) : nil
+    }
+
+    private func values(_ name: String, _ end: String?, row: Int, cell: Int, aggregate: Bool) -> [Double]? {
+        let column = starts[row][cell]
+        var rows = table.rows.indices
+        var cols = 0..<columns
+        let directional = ["ABOVE", "BELOW", "LEFT", "RIGHT"].contains(name)
+        if let end {
+            guard let (r, c) = address(name), let (s, d) = address(end) else { return nil }
+            rows = min(r, s)..<(max(r, s) + 1)
+            cols = min(c, d)..<(max(c, d) + 1)
+        } else if aggregate && (directional || name == "R" || name == "C") {
+            switch name {
+            case "ABOVE", "BELOW", "C":
+                cols = column..<(column + 1)
+                if name == "ABOVE" { rows = 0..<row }
+                if name == "BELOW" { rows = (row + 1)..<table.rows.count }
+            default:
+                rows = row..<(row + 1)
+                if name == "LEFT" { cols = 0..<column }
+                if name == "RIGHT" { cols = (column + 1)..<columns }
+            }
+        } else if let (r, c) = address(name) {
+            rows = r..<(r + 1)
+            cols = c..<(c + 1)
+        } else { return nil }
+
+        var numbers: [Double] = []
+        for r in rows {
+            let source = table.rows[r]
+            if (name == "ABOVE" || name == "BELOW") && source.isHeader { continue }
+            for i in source.cells.indices {
+                guard remaining > 0 else { return nil }
+                remaining -= 1
+                let left = starts[r][i]
+                if left >= cols.upperBound { break }
+                if left + max(1, source.cells[i].gridSpan) <= cols.lowerBound || (row == r && cell == i) { continue }
+                if source.cells[i].verticalMerge == .continue { continue }
+                switch value(row: r, cell: i) {
+                case .number(let number): numbers.append(number)
+                case .text: continue
+                case .invalid: return nil
+                }
+            }
+        }
+        return numbers
+    }
+
+    private func value(row: Int, cell: Int) -> Value {
+        let item = table.rows[row].cells[cell]
+        if let cached = cache[item.id] { return cached }
+        guard depth < 24 else { return .invalid }
+        depth += 1
+        defer { depth -= 1 }
+        // Mark active cells invalid so a cycle keeps its original Word results.
+        cache[item.id] = .invalid
+        if item.blocks.count == 1, case .paragraph(let paragraph) = item.blocks[0],
+           let field = Fields.fields(in: paragraph.inlines).first, field.code.trimmed.hasPrefix("="),
+           !Fields.isLocked(paragraph.inlines[field.begin]) {
+            let words = Fields.words(field.code)
+            let body = words.prefix { !$0.hasPrefix("\\") }.joined(separator: " ").dropFirst()
+            guard let result = FieldFormula.evaluate(String(body), bookmarks: bookmarks, reference: reference(row: row, cell: cell)),
+                  let number = Double(result) else { return .invalid }
+            cache[item.id] = .number(number)
+            return .number(number)
+        }
+        var text = item.plainText.trimmed
+        let parenthesized = text.hasPrefix("(") && text.hasSuffix(")") && text.count > 2
+        if parenthesized { text = String(text.dropFirst().dropLast()).trimmed }
+        let percent = text.hasSuffix("%")
+        if percent { text.removeLast(); text = text.trimmed }
+        var sign = parenthesized ? -1.0 : 1.0
+        if !parenthesized, text.hasPrefix("-") || text.hasPrefix("+") {
+            if text.removeFirst() == "-" { sign = -1.0 }
+            text = text.trimmed
+        }
+        if text.first?.unicodeScalars.first?.properties.generalCategory == .currencySymbol {
+            text.removeFirst()
+            text = text.trimmed
+        }
+        if !parenthesized, sign == 1.0, text.hasPrefix("-") || text.hasPrefix("+") {
+            if text.removeFirst() == "-" { sign = -1.0 }
+            text = text.trimmed
+        }
+        if text.contains(","), text.wholeMatch(of: #/\d{1,3}(,\d{3})+(\.\d+)?/#) != nil {
+            text = text.replacingOccurrences(of: ",", with: "")
+        }
+        let result = Double(text).flatMap {
+            $0.isFinite && $0 >= 0 ? Value.number(sign * $0 / (percent ? 100 : 1)) : nil
+        } ?? .text
+        cache[item.id] = result
+        return result
     }
 }

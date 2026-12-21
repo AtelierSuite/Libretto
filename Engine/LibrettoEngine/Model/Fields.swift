@@ -25,6 +25,7 @@ public struct FieldEnvironment {
     public var pageNumberText: String?
     public var sectionPageCount: Int?
     var marginTemplate = false
+    var tableReference: FieldFormula.Reference?
 
     public init(
         pageOfParagraph: @escaping (Paragraph.ID) -> Int? = { _ in nil },
@@ -246,7 +247,7 @@ public enum Fields: Sendable {
         var sequences: [String: Int] = [:]
         // A paragraph that carries a section's setup ends that section.
         var section = 1
-        func update(_ blocks: [Block]) -> [Block] {
+        func update(_ blocks: [Block], environment: FieldEnvironment) -> [Block] {
             let contents = Set(TableOfContents.spans(in: blocks).flatMap { Array($0.range) })
             return blocks.enumerated().map { index, block in
                 switch block {
@@ -297,9 +298,12 @@ public enum Fields: Sendable {
                     }
                     return .paragraph(paragraph)
                 case .table(var table):
+                    let formulas = TableFormulas(table, bookmarks: bookmarks)
                     for row in table.rows.indices {
                         for cell in table.rows[row].cells.indices {
-                            table.rows[row].cells[cell].blocks = update(table.rows[row].cells[cell].blocks)
+                            var local = environment
+                            local.tableReference = formulas.reference(row: row, cell: cell)
+                            table.rows[row].cells[cell].blocks = update(table.rows[row].cells[cell].blocks, environment: local)
                         }
                     }
                     return .table(table)
@@ -308,7 +312,7 @@ public enum Fields: Sendable {
                 }
             }
         }
-        return update(blocks)
+        return update(blocks, environment: environment)
     }
 
     /// Whether a field's begin is marked `w:fldLock`, which keeps its result as it is.
@@ -356,7 +360,7 @@ public enum Fields: Sendable {
         let format = value(after: "\\*")
         if type.hasPrefix("=") {
             let expression = words.prefix { !$0.hasPrefix("\\") }.joined(separator: " ").dropFirst()
-            return FieldFormula.evaluate(String(expression), bookmarks: bookmarks)
+            return FieldFormula.evaluate(String(expression), bookmarks: bookmarks, reference: environment.tableReference)
         }
         switch type {
         case "IF":
