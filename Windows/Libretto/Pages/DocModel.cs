@@ -266,6 +266,8 @@ public sealed class Chart
     {
         public PointSymbol? Symbol;
         public Dictionary<int, PointSymbol> Symbols = new();
+        public double? BarWidth;
+        public double BarOffset;
         public bool HideLine;
         public List<double[]>? LinePath;
         public HashSet<int> Missing = new();
@@ -296,6 +298,8 @@ public sealed class Chart
     public List<string> Categories = new();
     public List<Series> AllSeries = new();
     public bool Stacked, PercentAxis, SecondaryPercentAxis;
+    public bool ReversedCategories, CategoriesOnTicks;
+    public int CategoryLabelInterval = 1;
     public double PieAspect = 1;
     public List<double[]> PieLines = new();
     public Color PieLineColor;
@@ -314,6 +318,9 @@ public sealed class Chart
             Radii = e.TryGetProperty("radii", out var radii) ? radii.EnumerateArray().Select(r => r.GetSingle()).ToArray() : [],
             PercentAxis = e.TryGetProperty("percentAxis", out var percent) && percent.GetBoolean(),
             SecondaryPercentAxis = e.TryGetProperty("secondaryPercentAxis", out var secondaryPercent) && secondaryPercent.GetBoolean(),
+            ReversedCategories = e.TryGetProperty("reversedCategories", out var reversed) && reversed.GetBoolean(),
+            CategoriesOnTicks = e.TryGetProperty("categoriesOnTicks", out var onTicks) && onTicks.GetBoolean(),
+            CategoryLabelInterval = e.TryGetProperty("categoryLabelInterval", out var interval) ? interval.GetInt32() : 1,
             Stacked = e.TryGetProperty("stacked", out var stacked) && stacked.ValueKind == JsonValueKind.True,
             Categories = e.GetProperty("cats").EnumerateArray().Select(name => name.GetString() ?? "").ToList(),
         };
@@ -422,6 +429,11 @@ public sealed class Chart
             if (item.TryGetProperty("segments", out var segments))
                 foreach (var s in segments.EnumerateArray())
                     series.Segments.Add([s[0].GetDouble(), s[1].GetDouble(), s[2].GetDouble(), s[3].GetDouble()]);
+            if (item.TryGetProperty("barWidth", out var barWidth))
+            {
+                series.BarWidth = barWidth.GetDouble();
+                series.BarOffset = item.GetProperty("barOffset").GetDouble();
+            }
             if (item.TryGetProperty("linePath", out var linePath))
                 series.LinePath = linePath.EnumerateArray().Select(cmd => cmd.EnumerateArray().Select(n => n.GetDouble()).ToArray()).ToList();
             if (item.TryGetProperty("missing", out var missing))

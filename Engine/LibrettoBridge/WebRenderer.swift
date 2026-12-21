@@ -357,6 +357,10 @@ struct WebRenderer {
                     "kind": chart.kind.rawValue, "cats": chart.categories, "stacked": chart.isStacked,
                     "series": chart.series.map { series -> [String: Any] in
                         var described: [String: Any] = ["n": series.name, "v": series.values]
+                        if let width = series.barWidth {
+                            described["barWidth"] = width
+                            described["barOffset"] = series.barOffset
+                        }
                         if !series.spans.isEmpty { described["spans"] = series.spans }
                         if let path = series.linePath { described["linePath"] = path }
                         if !series.missing.isEmpty { described["missing"] = series.missing.sorted() }
@@ -438,6 +442,9 @@ struct WebRenderer {
                     described["xTicks"] = chart.xTicks
                     described["yTicks"] = chart.yTicks
                 }
+                if chart.reversedCategories { described["reversedCategories"] = true }
+                if chart.categoriesOnTicks { described["categoriesOnTicks"] = true }
+                if chart.categoryLabelInterval != 1 { described["categoryLabelInterval"] = chart.categoryLabelInterval }
                 if let title = chart.title { described["title"] = title }
                 let legendLayout = chart.legendLayout(width: image.width, height: image.height)
                 if let layout = chart.titleLayout(width: image.width, height: image.height, legendInset: legendLayout?.inset ?? 0) {

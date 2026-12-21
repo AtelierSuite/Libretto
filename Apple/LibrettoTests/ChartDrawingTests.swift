@@ -67,6 +67,31 @@ struct ChartDrawingTests {
         return nil
     }
 
+    @Test func categoryDirectionAndSpacing() throws {
+        func read(_ direction: String, _ orientation: String) throws -> ChartSpec {
+            let document = try chartDocument("""
+                <c:barChart><c:barDir val="\(direction)"/><c:grouping val="clustered"/>
+                \(series("A", [1, 2]))\(series("B", [3, 4]))
+                <c:dLbls><c:showVal val="1"/></c:dLbls><c:gapWidth val="50%"/><c:overlap val="50"/>
+                <c:axId val="1"/><c:axId val="2"/></c:barChart>
+                <c:catAx><c:axId val="1"/><c:scaling><c:orientation val="\(orientation)"/></c:scaling>
+                <c:tickLblPos val="none"/></c:catAx>
+                """)
+            let (image, spec) = try #require(chart(document))
+            #expect(ImageStore().image(for: image, in: document.package) != nil)
+            return spec
+        }
+        let columns = try read("col", "maxMin")
+        #expect(columns.categoryLabelInterval == 0)
+        #expect(columns.series.first?.barWidth == 0.5)
+        #expect(columns.series.map(\.barOffset) == [-0.125, 0.125])
+        #expect(columns.dataLabels.map(\.x) == [0.8125, 0.3125, 0.6875, 0.1875])
+        let bars = try read("bar", "minMax")
+        #expect(bars.dataLabels.map(\.y) == columns.dataLabels.map(\.x))
+        let reversed = try read("bar", "maxMin")
+        #expect(reversed.dataLabels.first?.y == 0.1875)
+    }
+
     @Test func axisTitles() throws {
         let plot = """
             <c:lineChart>\(series("Sales", [1, 2]))</c:lineChart>

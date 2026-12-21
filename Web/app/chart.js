@@ -355,9 +355,13 @@ export function chartImage(run, pictures) {
     negative.fill(0);
     left += horizontal ? 46 : primaryWidth + 2;
     if (chart.secondaryTicks?.length) right -= secondaryWidth + 4;
+    else if (chart.categoriesOnTicks) right -= Math.min(20, (right - left) / 8);
     bottom -= 15;
     const band = (horizontal ? bottom - top : right - left) / count;
-    const pos = i => (horizontal ? top : left) + band * (i + 0.5);
+    const pos = (i, offset = 0) => {
+      const slot = chart.categoriesOnTicks && count > 1 ? i * count / (count - 1) : i + 0.5 + offset;
+      return (horizontal ? top : left) + band * (chart.reversedCategories ? count - slot : slot);
+    };
     const value = v => horizontal ? left + (right - left) * (v - low) / (high - low) : bottom - (bottom - top) * (v - low) / (high - low);
     const at = t => horizontal ? left + (right - left) * t : bottom - (bottom - top) * t;
     const tick = (value, percent) => percent ? number.format(value * 100) + "%" : number.format(value);
@@ -370,18 +374,21 @@ export function chartImage(run, pictures) {
       if (horizontal) label(chart.yTickLabels?.[i] ?? tick(v, chart.percentAxis), p, bottom + 8, 28);
       else label(chart.yTickLabels?.[i] ?? tick(v, chart.percentAxis), left - 3, p, primaryWidth, "right");
     }
+    const interval = chart.categoryLabelInterval ?? 1;
     cats.slice(0, count).forEach((name, i) => {
+      if (!interval || i % interval) return;
       if (horizontal) label(name, left - 3, pos(i), 43, "right");
       else label(name, pos(i), bottom + 8, band);
     });
     for (const [index, s] of bars.entries()) {
       const seriesColor = color(series.indexOf(s));
-      const width = band * 0.7 / (stacked ? 1 : bars.length);
+      const width = band * (s.barWidth ?? 0.7 / (stacked ? 1 : bars.length));
+      const offset = s.barOffset ?? (stacked ? 0 : 0.7 * ((index + 0.5) / bars.length - 0.5));
       s.v.forEach((v, j) => {
         const totals = v < 0 ? negative : positive;
         const start = stacked ? totals[j] : 0;
         totals[j] += v;
-        const a = pos(j) - band * 0.35 + (stacked ? 0 : width * index);
+        const a = pos(j, offset) - width / 2;
         const b = s.spans ? at(s.spans[j][0]) : value(start);
         const length = (s.spans ? at(s.spans[j][1]) : value(start + v)) - b;
         const startEdge = Math.min(b, b + length);

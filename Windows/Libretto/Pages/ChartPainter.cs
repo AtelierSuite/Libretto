@@ -422,7 +422,8 @@ static class ChartPainter
             var primaryWidth = TickWidth(chart.YTickLabels, area);
             var secondaryWidth = TickWidth(chart.SecondaryTickLabels, area);
             var leftMargin = horizontal ? 50 : primaryWidth + 2;
-            var rightMargin = chart.SecondaryTicks.Length > 0 ? secondaryWidth + 4 : 0;
+            var rightMargin = chart.SecondaryTicks.Length > 0 ? secondaryWidth + 4 :
+                chart.CategoriesOnTicks ? Math.Min(20, area.Width / 8) : 0;
             var plot = new Rect(area.X + leftMargin, area.Y + 4, Math.Max(1, area.Width - leftMargin - rightMargin - 4), Math.Max(1, area.Height - 18));
             string Tick(double value, bool percent) => percent ? Number(value * 100) + "%" : Number(value);
             var ticks = chart.YTicks;
@@ -451,26 +452,33 @@ static class ChartPainter
                 }
             }
             var band = (horizontal ? plot.Height : plot.Width) / count;
-            for (var index = 0; index < count && index < chart.Categories.Count; index++)
+            double Position(int index, double offset = 0)
             {
-                if (horizontal) Label(chart.Categories[index], plot.X - 3, plot.Y + band * (index + 0.5) - 5, CanvasHorizontalAlignment.Right, 46);
-                else Label(chart.Categories[index], plot.X + band * (index + 0.5), plot.Bottom + 3, CanvasHorizontalAlignment.Center, band);
+                var slot = chart.CategoriesOnTicks && count > 1 ? (double)index * count / (count - 1) : index + 0.5 + offset;
+                return band * (chart.ReversedCategories ? count - slot : slot);
+            }
+            for (var index = 0; chart.CategoryLabelInterval > 0 && index < count && index < chart.Categories.Count; index += chart.CategoryLabelInterval)
+            {
+                if (horizontal) Label(chart.Categories[index], plot.X - 3, plot.Y + Position(index) - 5, CanvasHorizontalAlignment.Right, 46);
+                else Label(chart.Categories[index], plot.X + Position(index), plot.Bottom + 3, CanvasHorizontalAlignment.Center, band);
             }
             double At(double value) => value / top;
             // Columns first, then areas and lines over them, as a combined chart draws them.
             var columns = Enumerable.Range(0, chart.AllSeries.Count).Where(index => KindOf(index) is "column" or "bar").ToList();
             if (columns.Count > 0)
             {
-                var barWidth = band * 0.7 / Math.Max(1, chart.Stacked ? 1 : columns.Count);
+                var defaultWidth = 0.7 / Math.Max(1, chart.Stacked ? 1 : columns.Count);
                 var stacks = new double[count];
                 for (var order = 0; order < columns.Count; order++)
                 {
                     var series = chart.AllSeries[columns[order]];
+                    var barWidth = band * (series.BarWidth ?? defaultWidth);
+                    var offset = series.BarWidth != null ? series.BarOffset : chart.Stacked ? 0 : (order + 0.5) * defaultWidth - 0.35;
                     for (var index = 0; index < series.Values.Length && index < count; index++)
                     {
                         var value = Math.Max(0, series.Values[index]);
                         var from = chart.Stacked ? stacks[index] : 0;
-                        var start = band * index + band * 0.15 + (chart.Stacked ? 0 : order * barWidth);
+                        var start = Position(index, offset) - barWidth / 2;
                         var (a, b) = index < series.Spans.Count ? series.Spans[index] : (At(from), At(from + value));
                         var length = Math.Abs(b - a);
                         var rect = horizontal
@@ -485,7 +493,7 @@ static class ChartPainter
             }
             foreach (var candle in chart.Candles)
             {
-                var x = plot.X + band * (candle.Index + 0.5);
+                var x = plot.X + Position(candle.Index);
                 var width = band * candle.Width;
                 var close = plot.Bottom - plot.Height * candle.Close;
                 var ink = Color.FromArgb(255, 51, 51, 51);
@@ -508,7 +516,7 @@ static class ChartPainter
                 var points = series.Values.Select((value, index) =>
                 {
                     var fraction = index < series.Spans.Count ? series.Spans[index].End : At(value);
-                    return new Vector2((float)(plot.X + band * (index + 0.5)), (float)(plot.Bottom - plot.Height * fraction));
+                    return new Vector2((float)(plot.X + Position(index)), (float)(plot.Bottom - plot.Height * fraction));
                 }).ToList();
                 if (points.Count == 0) continue;
                 var color = SeriesColor(seriesIndex);

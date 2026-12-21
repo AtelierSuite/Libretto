@@ -1429,6 +1429,8 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
     public struct Series: Equatable, Hashable, Sendable {
         public var symbol: PointSymbol?
         public var pointSymbols: [Int: PointSymbol] = [:]
+        public var barWidth: Double?
+        public var barOffset = 0.0
         public var hideLine = false
         public var smooth = false
         public var missing: Set<Int> = []
@@ -1492,6 +1494,15 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
     public var kind: Kind = .column
     public var title: String?
     public var axisTitles: [AxisTitle] = []
+    public var reversedCategories = false
+    public var categoriesOnTicks = false
+    public var categoryLabelInterval = 1
+
+    func categoryPosition(_ index: Int, count: Int, offset: Double = 0) -> Double {
+        let fraction = categoriesOnTicks && count > 1 ? Double(index) / Double(count - 1)
+            : (Double(index) + 0.5 + offset) / Double(max(1, count))
+        return reversedCategories ? 1 - fraction : fraction
+    }
     public var categories: [String] = []
     public var series: [Series] = []
     public var isStacked = false

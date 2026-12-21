@@ -1123,7 +1123,7 @@ private struct ChartDrawing {
         let primaryWidth = tickWidth(chart.yTickLabels, in: area)
         let secondaryWidth = tickWidth(chart.secondaryTickLabels, in: area)
         let left = horizontal ? 50 : primaryWidth + 2
-        let right = chart.secondaryTicks.isEmpty ? 0 : secondaryWidth + 4
+        let right = chart.secondaryTicks.isEmpty ? (chart.categoriesOnTicks ? min(20, area.width / 8) : 0) : secondaryWidth + 4
         let plot = CGRect(x: area.minX + left, y: area.minY + 4,
                           width: area.width - left - right - 4, height: area.height - 18)
         guard plot.width > 0, plot.height > 0 else { return }
@@ -1162,12 +1162,16 @@ private struct ChartDrawing {
             label(text, at: CGPoint(x: plot.maxX + 3, y: y - 5), alignment: .left, width: secondaryWidth)
         }
         let band = (horizontal ? plot.height : plot.width) / CGFloat(count)
-        for index in 0..<count where index < chart.categories.count {
+        func center(_ index: Int, offset: Double = 0) -> CGFloat {
+            chart.categoryPosition(index, count: count, offset: offset) * (horizontal ? plot.height : plot.width)
+        }
+        let interval = chart.categoryLabelInterval
+        for index in 0..<count where index < chart.categories.count && interval > 0 && index.isMultiple(of: interval) {
             if horizontal {
-                label(chart.categories[index], at: CGPoint(x: plot.minX - 3, y: plot.minY + band * (CGFloat(index) + 0.5) - 5),
+                label(chart.categories[index], at: CGPoint(x: plot.minX - 3, y: plot.minY + center(index) - 5),
                       alignment: .right, width: 46)
             } else {
-                label(chart.categories[index], at: CGPoint(x: plot.minX + band * (CGFloat(index) + 0.5), y: plot.maxY + 3),
+                label(chart.categories[index], at: CGPoint(x: plot.minX + center(index), y: plot.maxY + 3),
                       width: band)
             }
         }
@@ -1176,15 +1180,16 @@ private struct ChartDrawing {
         let columns = chart.series.indices.filter { kind(of: $0) == .column || kind(of: $0) == .bar }
         if !columns.isEmpty {
             let seriesCount = CGFloat(chart.isStacked ? 1 : columns.count)
-            let barWidth = band * 0.7 / max(1, seriesCount)
+            let defaultWidth = 0.7 / max(1, seriesCount)
             var stacks = Array(repeating: 0.0, count: count)
             for (order, seriesIndex) in columns.enumerated() {
                 let series = chart.series[seriesIndex]
+                let barWidth = band * (series.barWidth ?? defaultWidth)
+                let offset = series.barWidth != nil ? series.barOffset : chart.isStacked ? 0 : (Double(order) + 0.5) * defaultWidth - 0.35
                 for (index, value) in series.values.enumerated() where index < count {
                     (series.pointColorsHex[index].map { ObjectRenderer.color($0) } ?? seriesColor(seriesIndex)).setFill()
                     let base = chart.isStacked ? stacks[index] : 0
-                    let offset = chart.isStacked ? 0 : CGFloat(order) * barWidth
-                    let start = band * CGFloat(index) + band * 0.15 + offset
+                    let start = center(index, offset: offset) - barWidth / 2
                     let span = series.spans.indices.contains(index) ? series.spans[index] : [position(base), position(base + value)]
                     let length = abs(span[1] - span[0])
                     let rect = horizontal
@@ -1202,7 +1207,7 @@ private struct ChartDrawing {
             }
         }
         for candle in chart.candles {
-            let x = plot.minX + band * (Double(candle.index) + 0.5)
+            let x = plot.minX + center(candle.index)
             let width = band * candle.width
             let close = plot.maxY - plot.height * candle.close
             let wick = PlatformBezierPath()
@@ -1228,7 +1233,7 @@ private struct ChartDrawing {
             let kind = kind(of: seriesIndex)
             let points = series.values.enumerated().map { index, value in
                 let fraction = series.spans.indices.contains(index) ? series.spans[index][1] : position(value)
-                return CGPoint(x: plot.minX + band * (CGFloat(index) + 0.5), y: plot.maxY - plot.height * fraction)
+                return CGPoint(x: plot.minX + center(index), y: plot.maxY - plot.height * fraction)
             }
             guard let first = points.first else { continue }
             let path = PlatformBezierPath()

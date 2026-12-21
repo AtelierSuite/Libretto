@@ -933,6 +933,30 @@ test("flows a linked Word story through both right-to-left columns after editing
   assert.deepEqual(last.previousBoxes.map(pair => pair.map(n => Math.round(10 * n))), [[920, 448], [920, 448]]);
 });
 
+test("aligns reversed categories, labels, curves and error bars through editing", () => {
+  for (const name of ["ReversedBars.docx", "OnTicks.docx"]) {
+    call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+    const { blocks } = render();
+    blocks[0].r[0].t = "Edited";
+    call("edit", { blocks });
+    call("open", { name }, call("save", { keep: true }).payload);
+    const chart = render().blocks[1].r[0].chart;
+    assert.equal(chart.reversedCategories, true);
+    assert.deepEqual(chart.cats, ["North", "East", "South", "West", "Central"]);
+    const first = chart.series[0];
+    assert.equal(first.segments[0][0], chart.labels[0][1]);
+    if (name === "ReversedBars.docx") {
+      assert.equal(first.barWidth, 0.25);
+      assert.deepEqual(chart.series.map(s => s.barOffset), [-0.1875, 0.1875]);
+      assert.equal(chart.labels[0][1], 0.9375);
+    } else {
+      assert.equal(chart.categoriesOnTicks, true);
+      assert.equal(chart.categoryLabelInterval, 2);
+      assert.deepEqual(first.linePath.map(v => v.at(-2)), [1, 0.75, 0.5, 0.25, 0]);
+    }
+  }
+});
+
 test("keeps cached chart headings separate from rich primary and secondary axis titles", () => {
   for (const name of ["AxisTitles.docx", "AxisUnits.docx"]) {
     call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

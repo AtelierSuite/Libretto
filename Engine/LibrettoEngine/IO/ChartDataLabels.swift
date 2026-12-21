@@ -61,7 +61,6 @@ extension DrawingObjectReader {
         guard chart.kind != .surface else { return [] }
         let count = max(chart.categories.count, chart.series.map(\.values.count).max() ?? 0)
         guard count > 0 else { return [] }
-        let bars = chart.series.indices.filter { [.column, .bar].contains(chart.series[$0].kind ?? chart.kind) }
         let radii = chart.ringRadii
         let radarTop = chart.kind == .radar ? chart.radarMaximum : 1
         var labels: [ChartSpec.DataLabel] = []
@@ -129,7 +128,7 @@ extension DrawingObjectReader {
                 let separator = property("separator")?.text ?? ", "
                 let text = parts.filter { !$0.isEmpty }.joined(separator: separator)
                 guard !text.isEmpty else { continue }
-                var x = (Double(j) + 0.5) / Double(count), y = 0.0
+                var x = chart.categoryPosition(j, count: count, offset: series.barOffset), y = 0.0
                 var dx = 0, dy = 0
                 if let split = chart.pieSplit {
                     guard let center = split.centers[j] else { continue }
@@ -160,8 +159,7 @@ extension DrawingObjectReader {
                     guard series.spans.indices.contains(j) else { continue }
                     let span = series.spans[j]
                     y = 1 - span[1]
-                    if let order = bars.firstIndex(of: i) {
-                        if !chart.isStacked { x += 0.7 * ((Double(order) + 0.5) / Double(bars.count) - 0.5) / Double(count) }
+                    if kind == .column || kind == .bar {
                         let direction = span[1] >= span[0] ? 1 : -1
                         switch position ?? (chart.isStacked ? "ctr" : "outEnd") {
                         case "ctr": y = 1 - (span[0] + span[1]) / 2

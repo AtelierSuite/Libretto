@@ -649,6 +649,22 @@ public enum DrawingObjectReader: Sendable {
             }
         }
         let primary = valueAxis(element) ?? axes.first
+        let categoryAxes = plot.children.filter { $0.name == "catAx" || $0.name == "dateAx" }
+        let ids = element.children(named: "axId").compactMap { $0.attribute("val") }
+        if let category = categoryAxes.first(where: { axis in
+            axis.firstChild(named: "axId")?.attribute("val").map(ids.contains) == true
+        }) ?? categoryAxes.first {
+            let reversed = category.firstDescendant(atPath: "scaling/orientation")?.attribute("val") == "maxMin"
+            chart.reversedCategories = reversed != (chart.kind == .bar)
+            if let interval = category.firstChild(named: "tickLblSkip")?.attribute("val").flatMap(Int.init),
+               (1...1_048_576).contains(interval) { chart.categoryLabelInterval = interval }
+            if category.firstChild(named: "tickLblPos")?.attribute("val") == "none" ||
+                category.firstChild(named: "delete").map({ !["0", "false", "off"].contains($0.attribute("val") ?? "1") }) == true {
+                chart.categoryLabelInterval = 0
+            }
+        }
+        chart.categoriesOnTicks = groups.allSatisfy { $0.1 == .line || $0.1 == .area } &&
+            primary?.firstChild(named: "crossBetween")?.attribute("val") == "midCat"
         let blanks = descendant("dispBlanksAs", in: root)?.attribute("val") ?? "gap"
         var gaps: [Set<Int>] = []
         var sources: [XMLElement] = []
@@ -669,7 +685,16 @@ public enum DrawingObjectReader: Sendable {
             let mode = group.firstChild(named: "grouping")?.attribute("val")
             let stacked = mode == "stacked" || mode == "percentStacked"
             if groupKind == .column { chart.isStacked = stacked }
-            for series in group.children(named: "ser") {
+            let members = group.children(named: "ser")
+            func ratio(_ key: String, range: ClosedRange<Int>) -> Double? {
+                guard let raw = group.firstChild(named: key)?.attribute("val"),
+                      let value = Int(raw.trimmingCharacters(in: CharacterSet(charactersIn: "%"))),
+                      range.contains(value) else { return nil }
+                return Double(value) / 100
+            }
+            let gap = ratio("gapWidth", range: 0...500)
+            let overlap = ratio("overlap", range: -100...100)
+            for (order, series) in members.enumerated() {
                 let name = series.firstChild(named: "tx").map { descendants("v", in: $0).map(\.text).joined() } ?? ""
                 let raw = points(in: series.firstChild(named: "val") ?? series.firstChild(named: "yVal"))
                 if groupKind == .surface { gaps.append(Set(raw.indices.filter { Double(raw[$0])?.isFinite != true })) }
@@ -682,6 +707,14 @@ public enum DrawingObjectReader: Sendable {
                 var read = ChartSpec.Series(
                     name: name, values: values, colorHex: seriesColor, kind: index > 0 && groupKind != chart.kind ? groupKind : nil
                 )
+                if groupKind == .column || groupKind == .bar {
+                    let steps = Double(members.count - 1)
+                    let spacing = 1 - (overlap ?? (stacked ? 1 : 0))
+                    let extent = 1 + steps * spacing
+                    let width = gap.map { 1 / (extent + $0) } ?? (0.7 / extent)
+                    read.barWidth = width
+                    read.barOffset = (Double(order) - steps / 2) * spacing * width
+                }
                 if [.line, .radar, .scatter].contains(groupKind) {
                     let scatter = group.firstChild(named: "scatterStyle")?.attribute("val") ?? "marker"
                     let radar = group.firstChild(named: "radarStyle")?.attribute("val")
@@ -771,7 +804,7 @@ public enum DrawingObjectReader: Sendable {
                     guard !series.hideLine, series.smooth || !series.missing.isEmpty else { continue }
                     let points: [ChartSpec.Marker] = series.spans.indices.compactMap { j in
                         guard !series.missing.contains(j) else { return nil }
-                        return .init(index: j, x: (Double(j) + 0.5) / Double(count), y: series.spans[j][1], size: 0)
+                        return .init(index: j, x: chart.categoryPosition(j, count: count), y: series.spans[j][1], size: 0)
                     }
                     chart.series[i].linePath = linePath(points, smooth: series.smooth, span: blanks == "span")
                 }
@@ -811,7 +844,6 @@ public enum DrawingObjectReader: Sendable {
                                         primary: XMLElement?, secondary: XMLElement?) {
         let count = max(chart.categories.count, chart.series.map(\.values.count).max() ?? 0)
         guard count > 0 else { return }
-        let bars = chart.series.indices.filter { [.column, .bar].contains(chart.series[$0].kind ?? chart.kind) }
         for side in [false, true] {
             let indices = chart.series.indices.filter { chart.series[$0].secondary == side }
             guard !indices.isEmpty else { continue }
@@ -871,11 +903,8 @@ public enum DrawingObjectReader: Sendable {
             }
             let axis = MarkerAxis(side ? secondary : primary, values: limits)
             for (i, markers) in annotations {
-                var offset = 0.0
-                if !chart.isStacked, let order = bars.firstIndex(of: i) {
-                    offset = 0.7 * ((Double(order) + 0.5) / Double(bars.count) - 0.5)
-                }
-                let category = MarkerAxis(categories: count, offset: offset)
+                let category = MarkerAxis(categories: count, offset: chart.series[i].barOffset,
+                                          onTicks: chart.categoriesOnTicks, reversed: chart.reversedCategories)
                 chart.series[i].segments = segments(sources[i], points: markers, x: category, y: axis, categories: true)
             }
             if side {
@@ -900,11 +929,11 @@ public enum DrawingObjectReader: Sendable {
         let logarithmic, reversed: Bool
         let base, unit: Double?
 
-        init(categories: Int, offset: Double) {
-            low = 0.5 - offset
-            high = Double(categories) + low
+        init(categories: Int, offset: Double, onTicks: Bool, reversed: Bool) {
+            low = onTicks && categories > 1 ? 1 : 0.5 - offset
+            high = onTicks && categories > 1 ? Double(categories) : Double(categories) + low
             logarithmic = false
-            reversed = false
+            self.reversed = reversed
             base = nil
             unit = nil
         }

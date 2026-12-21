@@ -152,6 +152,18 @@ if (firstBox.GetProperty("textColumns").GetInt32() != 2 || !firstBox.GetProperty
     priorColumns.GetArrayLength() != 2 || Math.Abs(priorColumns[0][0].GetDouble() - 92) > 0.01)
     throw new InvalidDataException("Lost linked column flow");
 
+foreach (var name in new[] { "ReversedBars.docx", "OnTicks.docx" })
+{
+    Open(name);
+    Reopen(name);
+    var data = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
+    var firstSeries = data.GetProperty("series")[0];
+    var start = name == "OnTicks.docx" ? 1 : 0.9375;
+    if (!data.GetProperty("reversedCategories").GetBoolean() || data.GetProperty("labels")[0][1].GetDouble() != start ||
+        firstSeries.GetProperty("segments")[0][0].GetDouble() != start)
+        throw new InvalidDataException("Reversed categories separated annotations from values");
+}
+
 foreach (var name in new[] { "AxisTitles.docx", "AxisUnits.docx" })
 {
     Open(name);

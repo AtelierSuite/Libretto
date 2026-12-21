@@ -145,8 +145,10 @@ struct DrawingTests {
             relationships: "<Relationship Id=\"rIdChart\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart\" Target=\"charts/chart1.xml\"/>"
         ))
         let (image, object) = try #require(object(document))
+        var series = ChartSpec.Series(name: "2025", values: [4, 7.5, 2])
+        series.barWidth = 0.7
         #expect(object == .chart(ChartSpec(kind: .column, title: "Sales", categories: ["North", "South", "West"],
-                                           series: [ChartSpec.Series(name: "2025", values: [4, 7.5, 2])], legend: nil)))
+                                           series: [series], legend: nil)))
         let drawn = try #require(ImageStore().image(for: image, in: document.package))
         #expect(drawn.size == CGSize(width: 150, height: 100))
     }
