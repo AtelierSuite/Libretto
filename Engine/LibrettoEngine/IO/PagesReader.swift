@@ -104,6 +104,7 @@ public enum PagesReader: Sendable {
         public static let characterStyle: UInt32 = 2021
         public static let paragraphStyle: UInt32 = 2022
         public static let listStyle: UInt32 = 2023
+        public static let chart: UInt32 = 5021
         public static let image: UInt32 = 3005
         public static let group: UInt32 = 3008
         public static let shapeInfo: UInt32 = 2011
@@ -652,6 +653,12 @@ public struct PagesConverter {
                 return []
             }
             placed = image
+        case PagesReader.Types.chart:
+            guard let graph = chart(object.message) else {
+                document.unsupportedFeatures.insert(.shapes)
+                return []
+            }
+            placed = graph
         case PagesReader.Types.group:
             return groupObjects(object.message, page: page)
         default:
@@ -1387,6 +1394,8 @@ public struct PagesConverter {
         switch drawable.type {
         case PagesReader.Types.image:
             if let image = image(drawable.message) { return .image(image) }
+        case PagesReader.Types.chart:
+            if let graph = chart(drawable.message) { return .image(graph) }
         case PagesReader.Types.tableInfo:
             if let table = table(drawable.message) { return .table(table) }
         case PagesReader.Types.shapeInfo:
@@ -1398,6 +1407,74 @@ public struct PagesConverter {
         }
         document.unsupportedFeatures.insert(.shapes)
         return nil
+    }
+
+    mutating func chart(_ message: ProtoMessage) -> InlineImage? {
+        guard let chart = message.message(10000), let grid = chart.message(7) else { return nil }
+        let rows = grid.messages(3).map { $0.messages(1).map { $0.float(1) ?? $0.float(2) } }
+        let width = rows.map(\.count).max() ?? 0
+        guard width > 0, rows.count <= 100_000 / width else { return nil }
+        let byColumn = chart.uint(5) == 2
+        let names = grid.strings(byColumn ? 2 : 1)
+        let labels = grid.strings(byColumn ? 1 : 2)
+        let count = byColumn ? width : rows.count
+        let length = byColumn ? rows.count : width
+        let type = chart.uint(1)
+        let kind: String
+        switch type {
+        case 1, 2, 6, 7, 12, 13, 17, 18, 20, 21: kind = "barChart"
+        case 3, 14: kind = "lineChart"
+        case 4, 8, 15, 19: kind = "areaChart"
+        case 5, 16: kind = "pieChart"
+        default: return nil
+        }
+        let bars = [2, 7, 13, 18, 21].contains(type)
+        let stacked = [6, 7, 8, 17, 18, 19].contains(type)
+        let pie = kind == "pieChart"
+        var xml = #"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:\#(kind)>"#
+        if kind == "barChart" { xml += #"<c:barDir val="\#(bars ? "bar" : "col")"/>"# }
+        if !pie {
+            let grouping = stacked ? "stacked" : (kind == "barChart" ? "clustered" : "standard")
+            xml += #"<c:grouping val="\#(grouping)"/>"#
+        }
+        if pie { xml += #"<c:varyColors val="1"/>"# }
+        var categories = #"<c:cat><c:strLit><c:ptCount val="\#(length)"/>"#
+        for j in 0..<length {
+            let label = labels.indices.contains(j) ? labels[j] : String(j + 1)
+            categories += #"<c:pt idx="\#(j)"><c:v>\#(XMLLite.escape(label))</c:v></c:pt>"#
+        }
+        categories += "</c:strLit></c:cat>"
+        guard count <= 8_000_000 / max(1, categories.utf8.count) else { return nil }
+        for i in 0..<count {
+            let name = names.indices.contains(i) ? names[i] : String(i + 1)
+            xml += #"<c:ser><c:idx val="\#(i)"/><c:order val="\#(i)"/><c:tx><c:v>\#(XMLLite.escape(name))</c:v></c:tx>"#
+            xml += categories + #"<c:val><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="\#(length)"/>"#
+            for j in 0..<length {
+                let row = rows[byColumn ? j : i], column = byColumn ? i : j
+                if row.indices.contains(column), let value = row[column], value.isFinite {
+                    xml += #"<c:pt idx="\#(j)"><c:v>\#(value)</c:v></c:pt>"#
+                }
+            }
+            xml += "</c:numLit></c:val></c:ser>"
+        }
+        if stacked && kind == "barChart" { xml += #"<c:overlap val="100"/>"# }
+        if !pie { xml += #"<c:axId val="1"/><c:axId val="2"/>"# }
+        xml += "</c:\(kind)>"
+        if !pie {
+            for (tag, id, pos, other) in [("catAx", 1, bars ? "l" : "b", 2), ("valAx", 2, bars ? "b" : "l", 1)] {
+                xml += #"<c:\#(tag)><c:axId val="\#(id)"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#
+                xml += #"<c:axPos val="\#(pos)"/><c:crossAx val="\#(other)"/></c:\#(tag)>"#
+            }
+        }
+        xml += #"</c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>"#
+        let bytes = Data(xml.utf8)
+        guard let root = try? XMLLite.parse(bytes), let spec = DrawingObjectReader.chart(root) else { return nil }
+        let id = document.package.unusedRelationshipID()
+        document.package.addedMedia[id] = .init(path: "word/charts/\(id).xml", data: bytes, fileExtension: "xml",
+                                               contentType: "application/vnd.openxmlformats-officedocument.drawingml.chart+xml")
+        document.unsupportedFeatures.insert(.simplifiedObjects)
+        let size = message.message(1)?.message(1)?.message(2)
+        return InlineImage(relationshipID: id, width: size?.float(1) ?? 360, height: size?.float(2) ?? 240, object: .chart(spec))
     }
 
     /// A `TSD.ImageArchive`, at the size it is shown.

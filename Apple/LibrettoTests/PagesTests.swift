@@ -482,6 +482,39 @@ struct PagesTests {
         #expect(xml.contains("Text box on the page"))
     }
 
+    @Test func pageChartExport() throws {
+        var grid = ProtoMessage()
+        for name in ["Q1", "Q2"] { grid.append(1, .bytes(Array(name.utf8)[...])) }
+        for name in ["A & B", "C"] { grid.append(2, .bytes(Array(name.utf8)[...])) }
+        for values in [[1.0, 2], [3, 4]] {
+            var row = ProtoMessage()
+            for value in values {
+                var cell = ProtoMessage()
+                cell.set(1, .fixed64(value.bitPattern))
+                row.append(1, message: cell)
+            }
+            grid.append(3, message: row)
+        }
+        var data = ProtoMessage()
+        data.set(1, .varint(6))
+        data.set(5, .varint(2))
+        data.set(7, message: grid)
+        var drawable = ProtoMessage()
+        drawable.set(10000, message: data)
+        let files = try PagesReader.unwrapped(ZipArchive.entries(in: PagesWriterTests.data("Sample.pages")))
+        var converter = PagesConverter(archive: try IWorkArchive(files: files))
+        let imported = converter.chart(drawable)
+        let image = try #require(imported)
+        converter.document.body = [.paragraph(Paragraph(inlines: [Inline(.image(image))]))]
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: converter.document))
+        guard case .image(let picture) = saved.allParagraphs.first?.inlines.first?.content,
+              case .chart(let chart) = picture.object else { Issue.record("Missing chart"); return }
+        #expect(chart.isStacked && chart.kind == .column)
+        #expect(chart.categories == ["Q1", "Q2"])
+        #expect(chart.series.map(\.name) == ["A & B", "C"])
+        #expect(chart.series.map(\.values) == [[1, 3], [2, 4]])
+    }
+
     @Test func rotatedGroupPlacement() throws {
         func point(_ x: Float, _ y: Float) -> ProtoMessage {
             var pair = ProtoMessage()

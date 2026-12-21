@@ -383,6 +383,8 @@ public enum DrawingWriter: Sendable {
         let made: String
         if case .shape(let shape) = image.object {
             made = shapeGraphic(shape)
+        } else if case .chart = image.object {
+            made = #"<a:graphic><a:graphicData uri="\#(DrawingObjectReader.chartURI)"><c:chart xmlns:c="\#(DrawingObjectReader.chartURI)" r:id="\#(XMLLite.escape(image.relationshipID))"/></a:graphicData></a:graphic>"#
         } else {
             made = pictureGraphic(relationshipID: image.relationshipID, id: fallbackID)
         }
@@ -944,6 +946,12 @@ private struct PackageEditor {
     mutating func addMedia(_ media: DocumentPackage.AddedMedia, relationshipID: String) {
         parts[media.path] = media.data
         let target = media.path.hasPrefix("word/") ? String(media.path.dropFirst("word/".count)) : "/" + media.path
+        if media.contentType == "application/vnd.openxmlformats-officedocument.drawingml.chart+xml" {
+            let type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart"
+            relationships.append(#"<Relationship Id="\#(relationshipID)" Type="\#(type)" Target="\#(target)"/>"#)
+            overrides.append(#"<Override PartName="/\#(media.path)" ContentType="\#(media.contentType)"/>"#)
+            return
+        }
         relationships.append("<Relationship Id=\"\(relationshipID)\" Type=\"\(OOXML.imageType)\" Target=\"\(target)\"/>")
         defaults[media.fileExtension.lowercased()] = media.contentType
     }
