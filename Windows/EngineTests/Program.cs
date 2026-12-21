@@ -523,6 +523,20 @@ var updated = RenderBlocks();
 if (NumericRun(updated, 3, 3)["t"]!.GetValue<string>() != "62.5%" || NumericRun(updated, 3, 4)["t"]!.GetValue<string>() != "100088")
     throw new InvalidDataException("Pages formula totals did not follow input changes");
 
+foreach (var (amount, percentage, expected) in new[] { ("", "", "12.5%"), ("$42.00", "40%", "52.5%") })
+{
+    var inputs = RenderBlocks();
+    NumericRun(inputs, 1, 2)["t"] = amount;
+    NumericRun(inputs, 1, 3)["t"] = percentage;
+    Call(new { cmd = "edit", blocks = inputs });
+    var native = Call(new { cmd = "save", keep = true });
+    if (native.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Converted a cleared Pages cell");
+    Open(numeric, native.Payload);
+    var output = RenderBlocks();
+    if (NumericRun(output, 1, 2)["t"]!.GetValue<string>() != amount || NumericRun(output, 3, 3)["t"]!.GetValue<string>() != expected)
+        throw new InvalidDataException("Pages input format or total changed");
+}
+
 foreach (var (placedName, left, top) in new[] { ("Placed09.pages", 144, 235.5), ("LayoutTable.pages", 99, 177.0) })
 {
     Open(placedName);

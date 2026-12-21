@@ -1985,6 +1985,26 @@ test("reports a malformed request rather than trapping", () => {
   assert.ok(response.error.includes("nonsense"));
 });
 
+test("clears and refills Pages numbers without losing formats or dependent formulas", () => {
+  const name = "Formats.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url))));
+  for (const [inputs, totals] of [
+    [["", "", ""], ["98765", "$99.00", "12.5%", "98864"]],
+    [["100", "$42.00", "40%"], ["98865", "$141.00", "52.5%", "99006"]]
+  ]) {
+    const { blocks } = render();
+    const rows = blocks.find(b => b.rows).rows;
+    inputs.forEach((value, i) => { rows[1].c[i + 1].b[0].r[0].t = value; });
+    call("edit", { blocks });
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+    const reopened = render().blocks.find(b => b.rows).rows;
+    assert.deepEqual(reopened[1].c.slice(1, 4).map(c => c.b[0].r[0].t), inputs);
+    assert.deepEqual(reopened[3].c.slice(1).map(c => c.b[0].r[0].t), totals);
+  }
+});
+
 test("updates dependent Pages formulas while protecting calculated cells", () => {
   const name = "Formats.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

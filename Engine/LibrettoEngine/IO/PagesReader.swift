@@ -1749,7 +1749,15 @@ public struct PagesConverter {
                 for column in 0..<min(columnCount, offsets.count / 2) {
                     let at = offsets.startIndex + column * 2
                     let offset = Int(offsets[at]) | Int(offsets[at + 1]) << 8
-                    guard offset != 0xFFFF, buffer.startIndex + offset * scale < buffer.endIndex else { continue }
+                    let address = PagesNumbers.Position(row: row, column: column)
+                    if offset == 0xffff {
+                        if isNew, CellValue.hasEmptyLegacyCell(rowInfo, column: column) {
+                            numbers.blanks[address] = PagesNumberFormat(kind: .automatic)
+                            numbers.text[address] = ""
+                        }
+                        continue
+                    }
+                    guard buffer.startIndex + offset * scale < buffer.endIndex else { continue }
                     let bytes = buffer[(buffer.startIndex + offset * scale)...]
                     let value = isNew ? CellValue(newStorage: bytes) : CellValue(oldStorage: bytes)
                     if let value {
@@ -1757,6 +1765,11 @@ public struct PagesConverter {
                         cells[row][column] = cell(
                             value, lists: lists, regionFill: regionFills[region], regionTextStyle: regionTextStyles[region]
                         )
+                        if value.type == 0, isNew, bytes.first == 5, CellValue.hasEmptyLegacyCell(rowInfo, column: column),
+                           bytes.dropFirst(8).prefix(4).reversed().reduce(UInt32(0), { $0 << 8 | UInt32($1) }) & ~0x7060 == 0 {
+                            numbers.blanks[address] = lists.numberFormat(value) ?? PagesNumberFormat(kind: .automatic)
+                            numbers.text[address] = ""
+                        }
                         if value.type == 2 || value.type == 10 {
                             if isNew, let tileID = tileEntry.reference(2),
                                CellValue.hasEmptyLegacyCell(rowInfo, column: column) {
@@ -1825,7 +1838,7 @@ public struct PagesConverter {
         if !formulas.isEmpty && (!numbers.supported || numbers.definitions.count != formulas.count) {
             body.unresolvedFormulaTables.insert(table.id)
         }
-        if numbers.supported && !numbers.cells.isEmpty { body.numberTables[table.id] = numbers }
+        if numbers.supported && (!numbers.cells.isEmpty || !numbers.blanks.isEmpty) { body.numberTables[table.id] = numbers }
         let entries = tileStorage?.messages(1).sorted { $0.uint(1) < $1.uint(1) } ?? []
         let tileIDs = entries.compactMap { $0.reference(2) }
         if let id = info.reference(2), tileSize == 256, entries.count == (rowCount + 255) / 256,
@@ -2093,6 +2106,7 @@ public struct PagesConverter {
                 return cell
             }
             text = nil
+        case 0: text = ""
         case 2, 10:
             let format = lists.numberFormat(value)
             text = (value.decimal ?? value.double).map { format?.text($0, locale: locale) ?? Self.numberText($0) }

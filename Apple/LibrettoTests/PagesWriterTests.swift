@@ -630,6 +630,31 @@ struct PagesWriterTests {
         }
     }
 
+    @Test func clearAndRefillInputs() throws {
+        var document = try PagesReader.document(from: Self.data("Formats.pages"))
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        func save(_ inputs: [String]) throws -> Table {
+            guard case .table(var table) = document.body[index] else { throw IWorkError.notAnIWorkDocument }
+            for (offset, input) in inputs.enumerated() {
+                TableEditing.setText(input, row: 1, cell: offset + 1, in: &table)
+            }
+            document.body[index] = .table(table)
+            try #require(!PagesWriter.hasUnsavableChanges(document))
+            document = try PagesReader.document(from: PagesWriter.data(for: document))
+            guard case .table(let result) = document.body[index] else { throw IWorkError.notAnIWorkDocument }
+            return result
+        }
+        let cleared = try save(["", "", ""])
+        #expect(cleared.rows[1].cells.map(\.plainText) == ["A", "", "", "", "0"])
+        #expect(cleared.rows[3].cells.map(\.plainText) == ["Total", "98765", "$99.00", "12.5%", "98864"])
+        var filled = try save(["100", "$42.00", "40%"])
+        #expect(filled.rows[1].cells.map(\.plainText) == ["A", "100", "$42.00", "40%", "142"])
+        #expect(filled.rows[3].cells.map(\.plainText) == ["Total", "98865", "$141.00", "52.5%", "99006"])
+        TableEditing.setText("", row: 1, cell: 4, in: &filled)
+        document.body[index] = .table(filled)
+        #expect(PagesWriter.hasUnsavableChanges(document))
+    }
+
     @Test func moveFormulaCells() throws {
         var document = try PagesReader.document(from: Self.data("Arithmetic.pages"))
         let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
@@ -947,6 +972,12 @@ struct PagesWriterTests {
         ref.set(26, message: offset)
         ref.set(27, message: offset)
         var budget = 20
+        var count = ProtoMessage()
+        count.set(1, .varint(16))
+        count.set(2, .varint(30))
+        count.set(3, .varint(1))
+        let counter = try #require(PagesNumbers.Formula([ref, count], at: origin, budget: &budget))
+        #expect(counter.value(text: [origin: ""], blanks: [origin: .init(kind: .automatic)]) { _ in nil } == 0)
         let selfReference = try #require(PagesNumbers.Formula([ref], at: origin, budget: &budget))
         numbers.cells[origin] = .init(tile: 1, row: 0, offset: 0, value: 2, format: nil, formula: selfReference)
         #expect(numbers.updates([:]) == nil)

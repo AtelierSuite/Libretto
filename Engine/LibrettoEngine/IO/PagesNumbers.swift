@@ -23,6 +23,7 @@ struct PagesNumbers: Sendable {
     var nextFormulaKey: UInt64 = 1
     var definitions: [UInt64: ProtoMessage] = [:]
     var text: [Position: String] = [:]
+    var blanks: [Position: PagesNumberFormat] = [:]
     var supported = true
     private(set) var remainingNodes = 250_000
     var remainingReferences = 250_000
@@ -69,8 +70,8 @@ struct PagesNumbers: Sendable {
             guard let formula = cell.formula else { return cell.value }
             guard visiting.count < 128, visiting.insert(position).inserted else { return nil }
             defer { visiting.remove(position) }
-            if validateCache && formula.value(text: text, { cells[$0]?.value }) != cell.value { return nil }
-            guard let after = formula.value(text: edited, calculate) else { return nil }
+            if validateCache && formula.value(text: text, blanks: blanks, { cells[$0]?.value }) != cell.value { return nil }
+            guard let after = formula.value(text: edited, blanks: blanks, calculate) else { return nil }
             values[position] = after
             return after
         }
@@ -86,8 +87,9 @@ struct PagesNumbers: Sendable {
     }
 
     func parse(_ text: String, at position: Position) -> Decimal? {
-        guard let cell = cells[position], cell.formula == nil, !text.isEmpty, text.utf8.count <= 100 else { return nil }
-        let format = cell.format ?? PagesNumberFormat(kind: .automatic)
+        guard (cells[position] != nil || blanks[position] != nil), cells[position]?.formula == nil,
+              !text.isEmpty, text.utf8.count <= 100 else { return nil }
+        let format = cells[position]?.format ?? blanks[position] ?? PagesNumberFormat(kind: .automatic)
         let decimalMark = format.kind == .automatic ? "." : locale.decimalSeparator ?? "."
         var raw = text
         if format.showsThousandsSeparator, let group = locale.groupingSeparator {
@@ -140,7 +142,7 @@ extension PagesNumbers {
     }
 
     func relocate(rows: [Int?], columns: [Int?], changes: [Position: Decimal], additions: [Position: Decimal],
-                  textChanges: [Position: String] = [:]) -> Relocation? {
+                  textChanges: [Position: String] = [:], emptied: Set<Position> = []) -> Relocation? {
         var usage: [UInt64: UInt64] = [:]
         for cell in cells.values {
             if let key = cell.formulaKey { usage[key, default: 0] += 1 }
@@ -161,7 +163,10 @@ extension PagesNumbers {
         }
         var moved = PagesNumbers(locale: locale)
         for (old, value) in text {
-            if let position = move(old) { moved.text[position] = value }
+            if let position = move(old) {
+                moved.text[position] = value
+                moved.blanks[position] = blanks[old]
+            }
         }
         for row in rows.indices {
             for column in columns.indices where rows[row] == nil || columns[column] == nil {
@@ -171,6 +176,7 @@ extension PagesNumbers {
 
         for (position, value) in additions {
             moved.text[position] = nil
+            moved.blanks[position] = nil
             moved.cells[position] = Cell(tile: 0, row: 0, offset: 0, value: value, format: nil, formula: nil)
         }
         var result = Relocation()
@@ -181,6 +187,12 @@ extension PagesNumbers {
         var budget = 250_000
         for old in cells.keys.sorted(by: { ($0.row, $0.column) < ($1.row, $1.column) }) {
             guard let new = move(old), var cell = cells[old] else { continue }
+            if emptied.contains(new) {
+                guard cell.formula == nil else { return nil }
+                moved.text[new] = ""
+                moved.blanks[new] = cell.format ?? PagesNumberFormat(kind: .automatic)
+                continue
+            }
             inputs[new] = changes[old]
             if let key = cell.formulaKey {
                 guard var entry = definitions[key], var formula = entry.message(5), var array = formula.message(1),

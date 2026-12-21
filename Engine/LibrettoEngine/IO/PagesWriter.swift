@@ -86,6 +86,8 @@ public enum PagesWriter: Sendable {
         var formulas: PagesNumbers.Relocation?
         var additions: [PagesNumbers.Position: Decimal] = [:]
         var converted: Set<PagesNumbers.Position> = []
+        var emptied: Set<PagesNumbers.Position> = []
+        var currencies: Set<PagesNumbers.Position> = []
         var strings: [UUID: String] = [:]
         var fills: [UUID: UInt64] = [:]
     }
@@ -127,6 +129,10 @@ public enum PagesWriter: Sendable {
                 comparable.rows[row].cells[column].blocks = old[column].blocks
                 if body.unresolvedFormulaTables.contains(table.id), old[column].plainText != cell.plainText { return nil }
                 let address = PagesNumbers.Position(row: row, column: starts[column])
+                if !projected, let numbers, cell.plainText != old[column].plainText,
+                   numbers.blanks[address] != nil || (cell.plainText.isEmpty && numbers.positions[cell.id] != nil) {
+                    return gridEdits(table, original: original, body: body)
+                }
                 if numbers?.definitions.isEmpty == false, let before = numbers?.text[address], before != cell.plainText {
                     textChanges[address] = cell.plainText
                 }
@@ -273,12 +279,19 @@ public enum PagesWriter: Sendable {
                     copy.gridSpan = before.gridSpan
                     copy.verticalMerge = before.verticalMerge
                     copy.preservedPropertiesXML = before.preservedPropertiesXML
-                    if calculated, body.stringCells[cell.id] != nil, before.plainText.isEmpty,
-                       let value = PagesNumbers.insertedNumber(cell.plainText) {
+                    let source = PagesNumbers.Position(row: i, column: old)
+                    let target = PagesNumbers.Position(row: r, column: c)
+                    let numbers = body.numberTables[table.id]
+                    let blank = numbers?.blanks[source]
+                    let clearing = numbers?.positions[cell.id] == source && cell.plainText.isEmpty
+                    let converted = calculated && body.stringCells[cell.id] != nil && before.plainText.isEmpty
+                        ? PagesNumbers.insertedNumber(cell.plainText) : nil
+                    if before.plainText != cell.plainText, clearing || blank != nil || converted != nil {
                         guard cell.blocks.count == 1, case .paragraph(var paragraph) = cell.blocks[0],
-                              case .paragraph(let original) = before.blocks.first, let run = original.inlines.first,
+                              case .paragraph(let original) = before.blocks.first,
                               paragraph.inlines.allSatisfy({ inline in
                                   guard case .text = inline.content else { return false }
+                                  guard let run = original.inlines.first else { return inline == Inline(inline.content) }
                                   var check = inline
                                   check.content = run.content
                                   return check == run
@@ -287,8 +300,19 @@ public enum PagesWriter: Sendable {
                         paragraph.inlines = original.inlines
                         guard paragraph == original else { return nil }
                         edit.headerOnly = false
-                        edit.additions[.init(row: r, column: c)] = value
-                        edit.converted.insert(.init(row: i, column: old))
+                        if clearing {
+                            guard numbers?.cells[source]?.formula == nil else { return nil }
+                            edit.emptied.insert(target)
+                        } else if let converted {
+                            edit.additions[target] = converted
+                            edit.converted.insert(source)
+                        } else if let value = numbers?.parse(cell.plainText, at: source), PagesNumbers.encode(value) != nil {
+                            edit.additions[target] = value
+                            if blank?.kind == .currency { edit.currencies.insert(target) }
+                        } else {
+                            guard blank?.kind == .automatic else { return nil }
+                            edit.strings[cell.id] = cell.plainText
+                        }
                         copy.blocks = before.blocks
                     }
                     kept.cells[j] = copy
@@ -333,7 +357,7 @@ public enum PagesWriter: Sendable {
         guard var result = cellEdits(projected, original: original, body: body, projected: true) else { return nil }
         if !edit.headerOnly, let numbers = body.numberTables[table.id], !numbers.definitions.isEmpty {
             guard let moved = numbers.relocate(rows: rows, columns: columns, changes: result.inputs, additions: edit.additions,
-                                                textChanges: textChanges) else { return nil }
+                                                textChanges: textChanges, emptied: edit.emptied) else { return nil }
             edit.formulas = moved
             result.numbers = moved.values
         }
@@ -2199,7 +2223,7 @@ extension PagesBodyWriter {
                 return column
             }
             for field in [3, 6] where row.has(field) {
-                try Self.rebuildRow(&row, field: field, columns: columns, keys: keys, styles: styles, numbers: numbers)
+                try Self.rebuildRow(&row, field: field, columns: columns, keys: keys, styles: styles, numbers: numbers, grid: grid, index: index)
             }
             rows.append(row)
         }
@@ -2341,7 +2365,8 @@ extension PagesBodyWriter {
         return result
     }
 
-    private static func rebuildRow(_ row: inout ProtoMessage, field: Int, columns: [Int?], keys: [UInt64?], styles: [UInt64?], numbers: [Decimal?]) throws {
+    private static func rebuildRow(_ row: inout ProtoMessage, field: Int, columns: [Int?], keys: [UInt64?], styles: [UInt64?], numbers: [Decimal?],
+                                   grid: PagesWriter.GridEdit, index: Int) throws {
         guard let data = row.bytes(field), let offsets = row.bytes(field + 1) else { throw IWorkError.notAnIWorkDocument }
         let old = Array(data), positions = Array(offsets)
         let scale = row.bool(8) == true ? 4 : 1
@@ -2360,7 +2385,28 @@ extension PagesBodyWriter {
         var count = 0
         for (i, column) in columns.enumerated() {
             let start = bytes.count
-            if let value = numbers[i], let encoded = PagesNumbers.encode(value) {
+            let address = PagesNumbers.Position(row: index, column: i)
+            if field == 6, grid.emptied.contains(address) {
+                guard let column, let range = ranges[column], range.count >= 28 else { throw IWorkError.notAnIWorkDocument }
+                var record = Array(old[range])
+                record[1] = 0
+                record[8] &= ~1
+                record.removeSubrange(12..<28)
+                bytes += record
+            } else if field == 6, let column, let range = ranges[column], range.count >= 12, old[range.lowerBound + 1] == 0,
+                      numbers[i] != nil || keys[i] != nil {
+                var record = Array(old[range])
+                if let value = numbers[i], let encoded = PagesNumbers.encode(value) {
+                    record[1] = grid.currencies.contains(address) ? 10 : 2
+                    record[8] |= 1
+                    record.insert(contentsOf: encoded, at: 12)
+                } else if let key = keys[i] {
+                    record[1] = 3
+                    record[8] |= 8
+                    record.insert(contentsOf: (0..<4).map { UInt8(truncatingIfNeeded: key >> (8 * $0)) }, at: 12)
+                } else { throw IWorkError.notAnIWorkDocument }
+                bytes += record
+            } else if let value = numbers[i], let encoded = PagesNumbers.encode(value) {
                 if field == 3 {
                     bytes += [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
                 } else if let column, let range = ranges[column], range.count >= 16, old[range.lowerBound + 1] == 3,

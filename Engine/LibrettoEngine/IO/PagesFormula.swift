@@ -138,12 +138,14 @@ extension PagesNumbers {
         }
 
         private enum Operand {
+            case blank
             case scalar(Scalar)
             case grid([Scalar], Int)
             case boolean(Bool)
             case branch([Token])
 
             var number: Decimal? {
+                if case .blank = self { return 0 }
                 guard case .scalar(let item) = self else { return nil }
                 return item.number
             }
@@ -157,7 +159,8 @@ extension PagesNumbers {
             }
         }
 
-        func value(text: [Position: String] = [:], _ lookup: (Position) -> Decimal?) -> Decimal? {
+        func value(text: [Position: String] = [:], blanks: [Position: PagesNumberFormat] = [:],
+                   _ lookup: (Position) -> Decimal?) -> Decimal? {
             func item(_ position: Position) -> Scalar? {
                 if let string = text[position] { return .string(string) }
                 return lookup(position).map(Scalar.number)
@@ -179,6 +182,10 @@ extension PagesNumbers {
                 case .boolean(let value): stack.append(.boolean(value))
                 case .branch(let body): stack.append(.branch(body))
                 case .reference(let position):
+                    if blanks[position] != nil, text[position] == "" {
+                        stack.append(.blank)
+                        continue
+                    }
                     guard let value = item(position) else { return nil }
                     stack.append(.scalar(value))
                 case .range(let cells):
@@ -266,6 +273,7 @@ extension PagesNumbers {
                         var values: [Decimal] = []
                         for argument in arguments {
                             switch argument {
+                            case .blank where [15, 30, 84, 86, 88, 113, 147, 168].contains(kind): continue
                             case .scalar(.number(let number)): values.append(number)
                             case .grid(let items, _): values += items.compactMap(\.number)
                             default: return nil
