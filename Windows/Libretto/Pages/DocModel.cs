@@ -1131,7 +1131,13 @@ public sealed class DocModel
                         {
                             tableCell.Edges = new();
                             foreach (var edge in edges.EnumerateObject())
-                                tableCell.Edges[edge.Name[0]] = BorderLine.Parse(edge.Value);
+                            {
+                                var side = edge.Name[0];
+                                var line = BorderLine.Parse(edge.Value);
+                                tableCell.Edges[side] = line;
+                                var index = "trbl".IndexOf(side);
+                                if (row.Spacing > 0 && index >= 0) tableCell.Padding[index] += line.Width;
+                            }
                         }
                         foreach (var inner in cellJson.GetProperty("b").EnumerateArray())
                         {
