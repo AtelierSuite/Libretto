@@ -245,6 +245,7 @@ public sealed class Chart
     public sealed class Series
     {
         public List<Marker> Markers = new();
+        public List<double[]> Segments = new();
         public string Name = "";
         public double[] Values = [];
         public Color? Color;
@@ -286,6 +287,9 @@ public sealed class Chart
             {
                 foreach (var point in points.EnumerateObject()) if (int.TryParse(point.Name, out var index)) series.PointColors[index] = Tone.Hex(point.Value.GetString());
             }
+            if (item.TryGetProperty("segments", out var segments))
+                foreach (var s in segments.EnumerateArray())
+                    series.Segments.Add([s[0].GetDouble(), s[1].GetDouble(), s[2].GetDouble(), s[3].GetDouble()]);
             if (item.TryGetProperty("markers", out var markers))
             {
                 foreach (var m in markers.EnumerateArray()) series.Markers.Add(new((int)m[0].GetDouble(), m[1].GetDouble(), m[2].GetDouble(), m[3].GetDouble()));

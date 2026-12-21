@@ -1358,6 +1358,7 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
 
     public struct Series: Equatable, Hashable, Sendable {
         public var markers: [Marker] = []
+        public var segments: [[Double]] = []
         public var name: String
         public var values: [Double]
         public var colorHex: String?

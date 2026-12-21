@@ -151,6 +151,20 @@ struct DrawingTests {
         #expect(drawn.size == CGSize(width: 150, height: 100))
     }
 
+    @Test func scatterAnnotations() throws {
+        let xml = """
+        <plotArea><scatterChart><ser>
+        <trendline><trendlineType val="linear"/></trendline>
+        <errBars><errDir val="y"/><errValType val="fixedVal"/><val val="1"/></errBars>
+        <xVal><numLit><pt idx="0"><v>0</v></pt><pt idx="1"><v>2</v></pt></numLit></xVal>
+        <yVal><numLit><pt idx="0"><v>0</v></pt><pt idx="1"><v>4</v></pt></numLit></yVal>
+        </ser></scatterChart></plotArea>
+        """
+        let root = try XMLLite.parse(Data("<chart>\(xml)</chart>".utf8))
+        let series = try #require(DrawingObjectReader.chart(root)?.series.first)
+        #expect(series.segments == [[0, 0, 0, 0.25], [1, 0.75, 1, 1], [0, 0, 1, 1]])
+    }
+
     @Test("A SmartArt diagram is drawn from the shapes Word last laid it out as")
     func diagram() throws {
         let data = """

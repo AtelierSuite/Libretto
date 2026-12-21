@@ -632,6 +632,54 @@ public enum DrawingObjectReader: Sendable {
         }
     }
 
+    private static func segments(_ source: XMLElement, points: [ChartSpec.Marker], x: MarkerAxis, y: MarkerAxis) -> [[Double]] {
+        guard !points.isEmpty else { return [] }
+        var result: [[Double]] = []
+        func line(_ a: Double, _ b: Double, _ c: Double, _ d: Double) {
+            if let x1 = x.position(a), let y1 = y.position(b), let x2 = x.position(c), let y2 = y.position(d) {
+                result.append([x1, y1, x2, y2])
+            }
+        }
+        for error in source.children(named: "errBars").prefix(2) {
+            let horizontal = error.firstChild(named: "errDir")?.attribute("val") == "x"
+            let direction = error.firstChild(named: "errBarType")?.attribute("val")
+            let kind = error.firstChild(named: "errValType")?.attribute("val")
+            guard kind == "fixedVal" || kind == "percentage",
+                  let value = error.firstChild(named: "val")?.attribute("val").flatMap(Double.init), value.isFinite, value >= 0 else { continue }
+            let axis = horizontal ? x : y
+            for point in points {
+                let center = horizontal ? point.x : point.y
+                let delta = kind == "percentage" ? abs(center) * value / 100 : value
+                let lo = max(axis.low, center - (direction == "plus" ? 0 : delta))
+                let hi = min(axis.high, center + (direction == "minus" ? 0 : delta))
+                guard lo < hi else { continue }
+                if horizontal { line(lo, point.y, hi, point.y) } else { line(point.x, lo, point.x, hi) }
+            }
+        }
+        guard !x.logarithmic, !y.logarithmic, points.count >= 2,
+              let trend = source.children(named: "trendline").first(where: { $0.firstChild(named: "trendlineType")?.attribute("val") == "linear" })
+        else { return result }
+        let count = Double(points.count)
+        let intercept = trend.firstChild(named: "intercept")?.attribute("val").flatMap(Double.init)
+        let mx = intercept == nil ? points.reduce(0) { $0 + $1.x / count } : 0
+        let my = intercept ?? points.reduce(0) { $0 + $1.y / count }
+        let variance = points.reduce(0.0) { $0 + ($1.x - mx) * ($1.x - mx) }
+        guard variance > 0 else { return result }
+        let slope = points.reduce(0.0) { $0 + ($1.x - mx) * ($1.y - my) } / variance
+        var start = max(x.low, points.map(\.x).min()!)
+        var end = min(x.high, points.map(\.x).max()!)
+        if slope != 0 {
+            let a = mx + (y.low - my) / slope, b = mx + (y.high - my) / slope
+            start = max(start, min(a, b))
+            end = min(end, max(a, b))
+        }
+        if start < end {
+            func clipped(_ value: Double) -> Double { min(y.high, max(y.low, my + slope * (value - mx))) }
+            if slope.isFinite && my.isFinite { line(start, clipped(start), end, clipped(end)) }
+        }
+        return result
+    }
+
     private static func normalizeMarkers(_ chart: inout ChartSpec, group: XMLElement, plot: XMLElement) {
         let markers = chart.series.flatMap(\.markers)
         guard let largest = markers.map(\.size).max() else { return }
@@ -650,7 +698,11 @@ public enum DrawingObjectReader: Sendable {
         chart.yTicks = yAxis.ticks
         let width = group.firstChild(named: "sizeRepresents")?.attribute("val") == "w"
         let scale = min(300, max(0, Double(group.firstChild(named: "bubbleScale")?.attribute("val") ?? "") ?? 100)) / 100
+        let sources = group.children(named: "ser")
         for i in chart.series.indices {
+            if sources.indices.contains(i) {
+                chart.series[i].segments = segments(sources[i], points: chart.series[i].markers, x: xAxis, y: yAxis)
+            }
             chart.series[i].markers = chart.series[i].markers.compactMap { marker in
                 guard let x = xAxis.position(marker.x), let y = yAxis.position(marker.y) else { return nil }
                 let ratio = marker.size / largest

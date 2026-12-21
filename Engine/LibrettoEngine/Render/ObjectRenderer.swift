@@ -836,6 +836,13 @@ private struct ChartDrawing {
         grid.lineWidth = 0.5
         grid.stroke()
         for (i, series) in chart.series.enumerated() {
+            let strokes = PlatformBezierPath()
+            for s in series.segments where s.count == 4 {
+                strokes.move(to: CGPoint(x: plot.minX + s[0] * plot.width, y: plot.maxY - s[1] * plot.height))
+                strokes.addLine(to: CGPoint(x: plot.minX + s[2] * plot.width, y: plot.maxY - s[3] * plot.height))
+            }
+            seriesColor(i).setStroke()
+            strokes.stroke()
             for marker in series.markers {
                 let radius = chart.kind == .scatter ? 2.5 : unit * marker.size
                 let color = series.pointColorsHex[marker.index].map { ObjectRenderer.color($0) } ?? seriesColor(i)
@@ -934,8 +941,8 @@ private struct ChartDrawing {
             var stacks = Array(repeating: 0.0, count: count)
             for (order, seriesIndex) in columns.enumerated() {
                 let series = chart.series[seriesIndex]
-                seriesColor(seriesIndex).setFill()
                 for (index, value) in series.values.enumerated() where index < count {
+                    (series.pointColorsHex[index].map { ObjectRenderer.color($0) } ?? seriesColor(seriesIndex)).setFill()
                     let base = chart.isStacked ? stacks[index] : 0
                     let offset = chart.isStacked ? 0 : CGFloat(order) * barWidth
                     let start = band * CGFloat(index) + band * 0.15 + offset

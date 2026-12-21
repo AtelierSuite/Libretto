@@ -153,6 +153,9 @@ static class ChartPainter
             for (int i = 0; i < chart.AllSeries.Count; i++)
             {
                 var series = chart.AllSeries[i];
+                foreach (var s in series.Segments)
+                    session.DrawLine((float)(plot.X + plot.Width * s[0]), (float)(plot.Bottom - plot.Height * s[1]),
+                                     (float)(plot.X + plot.Width * s[2]), (float)(plot.Bottom - plot.Height * s[3]), SeriesColor(i));
                 foreach (var m in series.Markers)
                 {
                     var color = series.PointColors.TryGetValue(m.Index, out var pointColor) ? pointColor : SeriesColor(i);
@@ -275,7 +278,7 @@ static class ChartPainter
                         var rect = horizontal
                             ? new Rect(plot.X + plot.Width * At(from), plot.Y + start, plot.Width * At(value), barWidth)
                             : new Rect(plot.X + start, plot.Bottom - plot.Height * At(from + value), barWidth, plot.Height * At(value));
-                        session.FillRectangle(rect, SeriesColor(columns[order]));
+                        session.FillRectangle(rect, series.PointColors.TryGetValue(index, out var ink) ? ink : SeriesColor(columns[order]));
                         stacks[index] += value;
                     }
                 }

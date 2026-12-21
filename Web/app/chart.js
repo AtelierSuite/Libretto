@@ -100,6 +100,7 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     }
     ctx.globalAlpha = 0.8;
     series.forEach((s, i) => {
+      for (const [a, b, c, d] of s.segments ?? []) path([[x(a), y(b)], [x(c), y(d)]], color(i), 1);
       for (const [index, a, b, radius] of s.markers ?? []) {
         dot(x(a), y(b), kind === "scatter" ? 2.5 : radius * unit, s.pc?.[index] ? "#" + s.pc[index] : color(i));
       }
