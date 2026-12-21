@@ -552,6 +552,7 @@ public struct PagesConverter {
         readingBody = true
         var blocks = storage.map { self.blocks(from: $0) } ?? []
         readingBody = false
+        var placedTables = [Int: [Table]]()
         let floating = archive[root.reference(3)]?.message.messages(1) ?? []
         if !floating.isEmpty {
             if blocks.allSatisfy(Self.isBlank) {
@@ -564,10 +565,11 @@ public struct PagesConverter {
             } else {
                 // Objects placed on a page of a word-processing document stay on their page, so the
                 // body's first paragraph holds them, each fixed to its page.
-                let objects = floating.flatMap { page in
-                    page.messages(4).flatMap { entry -> [InlineImage] in
-                        if archive[entry.reference(1)]?.type == PagesReader.Types.tableInfo { return [] }
-                        return floatingObjects(entry.reference(1), page: Int(clamping: page.uint(1)))
+                var objects: [InlineImage] = []
+                for page in floating {
+                    let index = Int(clamping: page.uint(1))
+                    for entry in page.messages(4) {
+                        objects += floatingObjects(entry.reference(1), page: index, tables: &placedTables[index, default: []])
                     }
                 }
                 if !objects.isEmpty {
@@ -592,7 +594,7 @@ public struct PagesConverter {
         document.body = blocks
         adoptStyles()
         if let storage { readSections(storage) }
-        if !isPageLayout { insertPlacedTables(floating) }
+        if !placedTables.isEmpty { insertPlacedTables(placedTables) }
         return document
     }
 
@@ -629,27 +631,28 @@ public struct PagesConverter {
         if x > margin { placed.indent = x - margin }
     }
 
-    private mutating func placedTable(_ object: IWorkArchive.Object) -> Table? {
+    private mutating func placedTable(_ object: IWorkArchive.Object, parents: [ProtoMessage]) -> Table? {
         guard var placed = table(object.message) else {
             document.unsupportedFeatures.insert(.shapes)
             return nil
         }
-        if let origin = Self.drawable(of: object)?.message(1)?.message(1) {
-            Self.placeTable(&placed, atX: origin.float(1) ?? 0, y: origin.float(2) ?? 0, margin: document.pageSetup.marginLeft)
+        let geometry = Self.drawable(of: object)?.message(1)
+        if let origin = geometry?.message(1) {
+            let size = geometry?.message(2)
+            var frame = InlineImage(relationshipID: "", width: size?.float(1) ?? 0, height: size?.float(2) ?? 0,
+                                    horizontalOffset: origin.float(1) ?? 0, verticalOffset: origin.float(2) ?? 0)
+            for parent in parents.reversed() { Self.place(&frame, in: parent) }
+            if frame.rotation != 0 { document.unsupportedFeatures.insert(.shapes) }
+            Self.placeTable(&placed, atX: frame.horizontalOffset, y: frame.verticalOffset, margin: document.pageSetup.marginLeft)
         }
         return placed
     }
 
-    private mutating func insertPlacedTables(_ pages: [ProtoMessage]) {
+    private mutating func insertPlacedTables(_ tables: [Int: [Table]]) {
         let starts = Self.pageStarts(in: document.body)
-        for page in pages.sorted(by: { $0.uint(1) > $1.uint(1) }) {
-            let index = min(Int(clamping: page.uint(1)), starts.count - 1)
-            for entry in page.messages(4).reversed() {
-                guard let object = archive[entry.reference(1)], object.type == PagesReader.Types.tableInfo else { continue }
-                guard let placed = placedTable(object) else { continue }
-                let target = min(starts[index], max(0, document.body.count - 1))
-                document.body.insert(.table(placed), at: target)
-            }
+        for (page, entries) in tables.sorted(by: { $0.key > $1.key }) where !entries.isEmpty {
+            let target = min(starts[min(page, starts.count - 1)], max(0, document.body.count - 1))
+            document.body.insert(contentsOf: entries.map(Block.table), at: target)
         }
     }
 
@@ -683,12 +686,8 @@ public struct PagesConverter {
             var tables: [Table] = []
             // Read in the order Pages stacks them, back to front.
             for entry in groups.flatMap({ $0.messages(4) }) {
-                if let object = archive[entry.reference(1)], object.type == PagesReader.Types.tableInfo {
-                    if let table = placedTable(object) { tables.append(table) }
-                    continue
-                }
                 // Nothing on the page has text around it to wrap.
-                objects += floatingObjects(entry.reference(1), page: index).map {
+                objects += floatingObjects(entry.reference(1), page: index, tables: &tables).map {
                     var object = $0
                     object.wrap = .inFrontOfText
                     return object
@@ -711,7 +710,7 @@ public struct PagesConverter {
     /// where it sits on it and wrapped as Pages wraps it: a picture, or a
     /// shape or text box drawn with its text. What Libretto cannot draw,
     /// such as charts, is noted as left out.
-    private mutating func floatingObjects(_ identifier: UInt64?, page: Int) -> [InlineImage] {
+    private mutating func floatingObjects(_ identifier: UInt64?, page: Int, tables: inout [Table], parents: [ProtoMessage] = []) -> [InlineImage] {
         guard let identifier, let object = archive[identifier] else { return [] }
         guard activeDrawables.count < 64, activeDrawables.insert(identifier).inserted else {
             document.unsupportedFeatures.insert(.shapes)
@@ -740,8 +739,11 @@ public struct PagesConverter {
                 return []
             }
             placed = graph
+        case PagesReader.Types.tableInfo:
+            if let table = placedTable(object, parents: parents) { tables.append(table) }
+            return []
         case PagesReader.Types.group:
-            return groupObjects(object.message, page: page)
+            return groupObjects(object.message, page: page, tables: &tables, parents: parents)
         default:
             document.unsupportedFeatures.insert(.shapes)
             return []
@@ -760,11 +762,14 @@ public struct PagesConverter {
 
     /// What a `TSD.GroupArchive` holds, each placed from the group's corner, the group
     /// where it sits on the page, and wrapped as the group is.
-    private mutating func groupObjects(_ message: ProtoMessage, page: Int) -> [InlineImage] {
+    private mutating func groupObjects(_ message: ProtoMessage, page: Int, tables: inout [Table], parents: [ProtoMessage]) -> [InlineImage] {
         let drawable = message.message(1)
         let geometry = drawable?.message(1)
         let wrap = Self.wrap(drawable?.message(3))
-        return message.messages(2).flatMap { floatingObjects($0.optionalUInt(1), page: page) }.map { child in
+        let ancestors = geometry.map { parents + [$0] } ?? parents
+        return message.messages(2).flatMap {
+            floatingObjects($0.optionalUInt(1), page: page, tables: &tables, parents: ancestors)
+        }.map { child in
             var placed = child
             Self.place(&placed, in: geometry)
             (placed.wrap, placed.wrapSide, placed.wrapDistances) = wrap

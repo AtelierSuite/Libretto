@@ -1005,6 +1005,32 @@ struct PagesWriterTests {
         }
     }
 
+    @Test func groupedLayoutTable() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../Web/engine/tests/GroupedTable.pages")
+        var document = try PagesReader.document(from: Data(contentsOf: url))
+        #expect(document.unsupportedFeatures.isEmpty)
+        guard case .table(var table) = document.body.dropFirst().first,
+              case .paragraph(var input) = table.rows[1].cells[1].blocks.first else {
+            Issue.record("Missing table in nested group")
+            return
+        }
+        input.inlines[0].content = .text("100")
+        table.rows[1].cells[1].blocks = [.paragraph(input)]
+        document.body[1] = .table(table)
+        let native = try PagesReader.document(from: PagesWriter.data(for: document))
+        let copy = try DOCXReader.document(from: DOCXWriter.data(from: native))
+        for saved in [native, copy] {
+            guard case .table(let result) = saved.body.dropFirst().first else {
+                Issue.record("Missing saved table")
+                return
+            }
+            #expect(result.position?.x == 124)
+            #expect(result.position?.y == 209)
+            #expect(result.rows[3].cells[4].plainText == "100198.5")
+        }
+    }
+
     @Test func numericCells() throws {
         var document = try PagesReader.document(from: Self.data("Formats.pages"))
         let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
