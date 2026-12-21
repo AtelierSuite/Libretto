@@ -246,6 +246,7 @@ static class ChartPainter
             var (top, step) = Scale(maximum);
             var horizontal = chart.Kind == "bar";
             var plot = new Rect(area.X + (horizontal ? 50 : 28), area.Y + 4, Math.Max(1, area.Width - (horizontal ? 54 : 32) - (chart.SecondaryTicks.Length > 0 ? 30 : 0)), Math.Max(1, area.Height - 18));
+            string Tick(double value, bool percent) => percent ? Number(value * 100) + "%" : Number(value);
             var ticks = chart.YTicks;
             if (ticks.Length == 0)
                 ticks = Enumerable.Range(0, 11).Select(i => i * step).Where(v => v <= top + step / 2).ToArray();
@@ -254,17 +255,17 @@ static class ChartPainter
                 var value = ticks[tick];
                 var fraction = chart.YTicks.Length == 0 ? value / top : (double)tick / (ticks.Length - 1);
                 if (tick < chart.SecondaryTicks.Length)
-                    Label(Number(chart.SecondaryTicks[tick]), plot.Right + 3, plot.Bottom - plot.Height * fraction - 5, CanvasHorizontalAlignment.Left, 26);
+                    Label(Tick(chart.SecondaryTicks[tick], chart.SecondaryPercentAxis), plot.Right + 3, plot.Bottom - plot.Height * fraction - 5, CanvasHorizontalAlignment.Left, 26);
                 if (horizontal)
                 {
                     var x = plot.X + plot.Width * fraction;
-                    Label(Number(value), x, plot.Bottom + 3);
+                    Label(Tick(value, chart.PercentAxis), x, plot.Bottom + 3);
                     Line(x, plot.Y, x, plot.Bottom, Grid, 0.5f);
                 }
                 else
                 {
                     var y = plot.Bottom - plot.Height * fraction;
-                    Label(Number(value), plot.X - 3, y - 5, CanvasHorizontalAlignment.Right, 26);
+                    Label(Tick(value, chart.PercentAxis), plot.X - 3, y - 5, CanvasHorizontalAlignment.Right, 26);
                     Line(plot.X, y, plot.Right, y, Grid, 0.5f);
                 }
             }
@@ -313,8 +314,12 @@ static class ChartPainter
                 var color = SeriesColor(seriesIndex);
                 if (kind == "area")
                 {
-                    var baseline = (float)(plot.Bottom - plot.Height * series.Spans.FirstOrDefault().Start);
-                    var outline = new List<Vector2>(points) { new(points[^1].X, baseline), new(points[0].X, baseline) };
+                    var outline = new List<Vector2>(points);
+                    for (int j = points.Count - 1; j >= 0; j--)
+                    {
+                        var start = j < series.Spans.Count ? series.Spans[j].Start : 0;
+                        outline.Add(new(points[j].X, (float)(plot.Bottom - plot.Height * start)));
+                    }
                     using var path = Path(outline, true);
                     session.FillGeometry(path, Color.FromArgb(166, color.R, color.G, color.B));
                     continue;

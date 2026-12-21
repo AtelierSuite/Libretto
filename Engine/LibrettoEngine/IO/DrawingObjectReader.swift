@@ -606,6 +606,7 @@ public enum DrawingObjectReader: Sendable {
         }
         let primary = valueAxis(element) ?? axes.first
         var sources: [XMLElement] = []
+        var stacks: [(group: Int, percent: Bool)?] = []
         var secondary: XMLElement?
         for (index, (group, groupKind)) in groups.enumerated() {
             if index > 0 && (!combinable.contains(chart.kind) || !combinable.contains(groupKind)) {
@@ -614,6 +615,9 @@ public enum DrawingObjectReader: Sendable {
             let axis = valueAxis(group)
             let separate = axis != nil && axis !== primary && chart.kind != .bar
             if separate { secondary = axis }
+            let mode = group.firstChild(named: "grouping")?.attribute("val")
+            let stacked = mode == "stacked" || mode == "percentStacked"
+            if groupKind == .column { chart.isStacked = stacked }
             for series in group.children(named: "ser") {
                 let name = series.firstChild(named: "tx").map { descendants("v", in: $0).map(\.text).joined() } ?? ""
                 let raw = points(in: series.firstChild(named: "val") ?? series.firstChild(named: "yVal"))
@@ -655,6 +659,7 @@ public enum DrawingObjectReader: Sendable {
                 }
                 read.secondary = separate
                 sources.append(series)
+                stacks.append(stacked ? (index, mode == "percentStacked") : nil)
                 chart.series.append(read)
                 if chart.categories.isEmpty {
                     chart.categories = points(in: series.firstChild(named: "cat") ?? series.firstChild(named: "xVal"))
@@ -664,33 +669,56 @@ public enum DrawingObjectReader: Sendable {
         if kind == .scatter || kind == .bubble {
             normalizeMarkers(&chart, group: element, plot: plot)
         } else if combinable.contains(chart.kind) || chart.kind == .bar {
-            if sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||
+            if stacks.contains(where: { $0 != nil }) || sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||
                 secondary != nil || primary?.firstChild(named: "scaling") != nil ||
                 chart.series.contains(where: { $0.values.contains(where: { $0 < 0 }) }) {
-                scaleCategories(&chart, sources: sources, primary: primary, secondary: secondary)
+                scaleCategories(&chart, sources: sources, stacks: stacks, primary: primary, secondary: secondary)
             }
         }
         return chart.series.isEmpty ? nil : chart
     }
 
-    private static func scaleCategories(_ chart: inout ChartSpec, sources: [XMLElement], primary: XMLElement?, secondary: XMLElement?) {
+    private static func scaleCategories(_ chart: inout ChartSpec, sources: [XMLElement], stacks: [(group: Int, percent: Bool)?],
+                                        primary: XMLElement?, secondary: XMLElement?) {
         let count = max(chart.categories.count, chart.series.map(\.values.count).max() ?? 0)
         guard count > 0 else { return }
         let bars = chart.series.indices.filter { [.column, .bar].contains(chart.series[$0].kind ?? chart.kind) }
         for side in [false, true] {
             let indices = chart.series.indices.filter { chart.series[$0].secondary == side }
             guard !indices.isEmpty else { continue }
-            var positive: [Int: Double] = [:], negative: [Int: Double] = [:]
+            let percent = indices.allSatisfy { stacks[$0]?.percent == true }
+            if side { chart.secondaryPercentAxis = percent } else { chart.percentAxis = percent }
             var limits: [Double] = []
+            var positive: [Int: Double] = [:], negative: [Int: Double] = [:]
+            var totals: [Int: Double] = [:], scales: [Int: Double] = [:]
+            var current: Int?
             for i in indices {
-                let kind = chart.series[i].kind ?? chart.kind
-                let stacks = chart.isStacked && (kind == .column || kind == .bar)
-                chart.series[i].spans = chart.series[i].values.enumerated().map { index, value in
+                let stack = stacks[i]
+                if let stack, current != stack.group {
+                    current = stack.group
+                    positive.removeAll(keepingCapacity: true)
+                    negative.removeAll(keepingCapacity: true)
+                    if stack.percent {
+                        totals.removeAll(keepingCapacity: true)
+                        scales.removeAll(keepingCapacity: true)
+                        for j in i..<stacks.count {
+                            guard stacks[j]?.group == stack.group else { break }
+                            for (index, value) in chart.series[j].values.enumerated() where value != 0 {
+                                let scale = max(scales[index] ?? 0, abs(value))
+                                totals[index] = (totals[index] ?? 0) * ((scales[index] ?? 0) / scale) + abs(value) / scale
+                                scales[index] = scale
+                                limits.append(value < 0 ? -1 : 1)
+                            }
+                        }
+                    }
+                }
+                chart.series[i].spans = chart.series[i].values.enumerated().map { index, raw in
+                    let value = stack?.percent == true ? raw / (scales[index] ?? 1) / (totals[index] ?? 1) : raw
                     let previous = value < 0 ? negative[index] : positive[index]
-                    let base = stacks ? previous ?? 0 : 0
+                    let base = stack == nil ? 0 : previous ?? 0
                     let sum = base + value
                     let end = sum.isFinite ? sum : value
-                    if stacks {
+                    if stack != nil {
                         if value < 0 { negative[index] = end } else { positive[index] = end }
                     }
                     limits.append(end)

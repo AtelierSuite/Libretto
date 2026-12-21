@@ -371,6 +371,8 @@ struct WebRenderer {
                     },
                 ]
                 if chart.kind == .doughnut { described["radii"] = chart.ringRadii }
+                if chart.percentAxis { described["percentAxis"] = true }
+                if chart.secondaryPercentAxis { described["secondaryPercentAxis"] = true }
                 if !chart.secondaryTicks.isEmpty { described["secondaryTicks"] = chart.secondaryTicks }
                 if !chart.yTicks.isEmpty {
                     described["xTicks"] = chart.xTicks

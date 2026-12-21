@@ -1408,6 +1408,8 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
     public var categories: [String] = []
     public var series: [Series] = []
     public var isStacked = false
+    public var percentAxis = false
+    public var secondaryPercentAxis = false
     public var holeSize = 50
 
     public var ringRadii: [Double] {

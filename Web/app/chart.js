@@ -155,10 +155,11 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     const at = t => horizontal ? left + (right - left) * t : bottom - (bottom - top) * t;
     for (let i = 0; i <= 4; i++) {
       const v = chart.yTicks?.[i] ?? low + (high - low) * i / 4, p = at(i / 4);
-      if (chart.secondaryTicks?.length) label(number.format(chart.secondaryTicks[i]), right + 3, p, 26, "left");
+      const tick = (value, percent) => percent ? number.format(value * 100) + "%" : number.format(value);
+      if (chart.secondaryTicks?.length) label(tick(chart.secondaryTicks[i], chart.secondaryPercentAxis), right + 3, p, 26, "left");
       path(horizontal ? [[p, top], [p, bottom]] : [[left, p], [right, p]], grid);
-      if (horizontal) label(number.format(v), p, bottom + 8, 28);
-      else label(number.format(v), left - 3, p, 26, "right");
+      if (horizontal) label(tick(v, chart.percentAxis), p, bottom + 8, 28);
+      else label(tick(v, chart.percentAxis), left - 3, p, 26, "right");
     }
     cats.slice(0, count).forEach((name, i) => {
       if (horizontal) label(name, left - 3, pos(i), 43, "right");
@@ -182,9 +183,9 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     series.forEach((s, i) => {
       if (bars.includes(s) || !s.v.length) return;
       const points = s.v.map((v, j) => [pos(j), s.spans ? at(s.spans[j][1]) : value(v)]);
-      const baseline = s.spans ? at(s.spans[0][0]) : value(0);
       if ((s.k ?? kind) === "area") {
-        path([[pos(0), baseline], ...points, [pos(s.v.length - 1), baseline]], color(i), 1, color(i) + "99");
+        const lower = points.map(([x], j) => [x, s.spans ? at(s.spans[j][0]) : value(0)]);
+        path([...points, ...lower.reverse()], color(i), 1, color(i) + "99");
       } else {
         path(points, color(i), 1.5);
         for (const p of points) dot(...p, 2, color(i));

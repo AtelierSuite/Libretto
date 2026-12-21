@@ -787,6 +787,16 @@ test("draws custom error bars and a quadratic trend on columns after saving", ()
   assert.ok(lines.slice(3).some(([x, y]) => Math.abs(x - 0.5) < 1e-8 && Math.abs(y - 0.4) < 1e-8));
 });
 
+test("normalizes stacked areas per category independently of stacked lines", () => {
+  const name = "ChartStacks.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const chart = render().blocks[1].r[0].chart;
+  assert.equal(chart.percentAxis, true);
+  assert.deepEqual(chart.series[1].v, [6, 1, 0, 1]);
+  assert.deepEqual(chart.series[1].spans, [[0.25, 1], [0.75, 1], [0, 0], [0.5, 1]]);
+  assert.deepEqual(chart.series[3].spans, [[0.5, 1], [0.25, 0.5], [0.75, 1], [0, 0.25]]);
+});
+
 test("keeps negative stacks independent of a secondary value axis", () => {
   const name = "SecondaryAxis.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

@@ -119,6 +119,25 @@ struct ChartDrawingTests {
         #expect(try samples("exp", [-1, 0, 1]).isEmpty)
     }
 
+    @Test func stackedAreaAndLine() throws {
+        let document = try chartDocument("""
+            <c:areaChart><c:grouping val="percentStacked"/>
+            \(series("A", [2, 3, 0, 1e308]))\(series("B", [6, 1, 0, 1e308]))
+            <c:axId val="1"/><c:axId val="2"/></c:areaChart>
+            <c:lineChart><c:grouping val="stacked"/>
+            \(series("C", [2, 1, 3, 0]))\(series("D", [2, 1, 1, 1]))
+            <c:axId val="1"/><c:axId val="3"/></c:lineChart>
+            <c:valAx><c:axId val="2"/></c:valAx><c:valAx><c:axId val="3"/></c:valAx>
+            """)
+        let (image, spec) = try #require(chart(document))
+        #expect(spec.percentAxis && !spec.secondaryPercentAxis)
+        #expect(spec.yTicks == [0, 0.25, 0.5, 0.75, 1])
+        #expect(spec.secondaryTicks == [0, 1, 2, 3, 4])
+        #expect(spec.series[1].spans == [[0.25, 1], [0.75, 1], [0, 0], [0.5, 1]])
+        #expect(spec.series[3].spans == [[0.5, 1], [0.25, 0.5], [0.75, 1], [0, 0.25]])
+        #expect(ImageStore().image(for: image, in: document.package) != nil)
+    }
+
     @Test func signedSecondaryAxes() throws {
         let document = try chartDocument("""
             <c:barChart><c:barDir val="col"/><c:grouping val="stacked"/>

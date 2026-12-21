@@ -258,7 +258,7 @@ public sealed class Chart
     public string? Title, Legend;
     public List<string> Categories = new();
     public List<Series> AllSeries = new();
-    public bool Stacked;
+    public bool Stacked, PercentAxis, SecondaryPercentAxis;
     public float[] Radii = [];
 
     public static Chart Parse(JsonElement e)
@@ -269,6 +269,8 @@ public sealed class Chart
             Title = e.TryGetProperty("title", out var title) ? title.GetString() : null,
             Legend = e.TryGetProperty("legend", out var legend) ? legend.GetString() : null,
             Radii = e.TryGetProperty("radii", out var radii) ? radii.EnumerateArray().Select(r => r.GetSingle()).ToArray() : [],
+            PercentAxis = e.TryGetProperty("percentAxis", out var percent) && percent.GetBoolean(),
+            SecondaryPercentAxis = e.TryGetProperty("secondaryPercentAxis", out var secondaryPercent) && secondaryPercent.GetBoolean(),
             Stacked = e.TryGetProperty("stacked", out var stacked) && stacked.ValueKind == JsonValueKind.True,
             Categories = e.GetProperty("cats").EnumerateArray().Select(name => name.GetString() ?? "").ToList(),
         };

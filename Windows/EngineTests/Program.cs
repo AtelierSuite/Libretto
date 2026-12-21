@@ -108,6 +108,15 @@ if (!nodes.Select(s => s.GetProperty("text").GetString()).SequenceEqual(new[] { 
     hierarchy.GetArrayLength() != 7 || nodes[0].GetProperty("frame")[1].GetDouble() >= nodes[1].GetProperty("frame")[1].GetDouble())
     throw new InvalidDataException("SmartArt parent, sibling order or connectors changed on reopen");
 
+Open("ChartStacks.docx");
+Reopen("ChartStacks.docx");
+var stackChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
+var bands = stackChart.GetProperty("series")[1].GetProperty("spans");
+if (!stackChart.GetProperty("percentAxis").GetBoolean() || bands[0][0].GetDouble() != 0.25 ||
+    bands[1][0].GetDouble() != 0.75 || bands[2][1].GetDouble() != 0 ||
+    stackChart.GetProperty("series")[3].GetProperty("spans")[1][1].GetDouble() != 0.5)
+    throw new InvalidDataException("Stacked chart percentages or secondary lines changed on reopen");
+
 Open("ChartTrends.docx");
 Reopen("ChartTrends.docx");
 var trendChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");

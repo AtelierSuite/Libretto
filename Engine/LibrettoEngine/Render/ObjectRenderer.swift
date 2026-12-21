@@ -917,6 +917,9 @@ private struct ChartDrawing {
         if ticks.isEmpty {
             for index in 0...10 where Double(index) * step <= top + step / 2 { ticks.append(Double(index) * step) }
         }
+        func tick(_ value: Double, percent: Bool) -> String {
+            percent ? Self.format(value * 100) + "%" : Self.format(value)
+        }
         for (index, value) in ticks.enumerated() {
             let fraction = chart.yTicks.isEmpty ? CGFloat(value / top) : CGFloat(index) / CGFloat(ticks.count - 1)
             let path = PlatformBezierPath()
@@ -924,12 +927,12 @@ private struct ChartDrawing {
                 let x = plot.minX + plot.width * fraction
                 path.move(to: CGPoint(x: x, y: plot.minY))
                 path.addLine(to: CGPoint(x: x, y: plot.maxY))
-                label(Self.format(value), at: CGPoint(x: x, y: plot.maxY + 3))
+                label(tick(value, percent: chart.percentAxis), at: CGPoint(x: x, y: plot.maxY + 3))
             } else {
                 let y = plot.maxY - plot.height * fraction
                 path.move(to: CGPoint(x: plot.minX, y: y))
                 path.addLine(to: CGPoint(x: plot.maxX, y: y))
-                label(Self.format(value), at: CGPoint(x: plot.minX - 3, y: y - 5), alignment: .right, width: 26)
+                label(tick(value, percent: chart.percentAxis), at: CGPoint(x: plot.minX - 3, y: y - 5), alignment: .right, width: 26)
             }
             // Drawing a label leaves its own colour set, so the line's is set each time.
             PlatformColor(white: 0.85, alpha: 1).setStroke()
@@ -937,7 +940,7 @@ private struct ChartDrawing {
             path.stroke()
             if chart.secondaryTicks.indices.contains(index) {
                 let y = plot.maxY - plot.height * fraction
-                label(Self.format(chart.secondaryTicks[index]), at: CGPoint(x: plot.maxX + 3, y: y - 5), alignment: .left, width: 26)
+                label(tick(chart.secondaryTicks[index], percent: chart.secondaryPercentAxis), at: CGPoint(x: plot.maxX + 3, y: y - 5), alignment: .left, width: 26)
             }
         }
         let band = (horizontal ? plot.height : plot.width) / CGFloat(count)
@@ -989,10 +992,11 @@ private struct ChartDrawing {
             path.move(to: first)
             points.dropFirst().forEach(path.addLine)
             let color = seriesColor(seriesIndex)
-            if kind == .area, let last = points.last {
-                let baseline = plot.maxY - plot.height * (series.spans.first?.first ?? 0)
-                path.addLine(to: CGPoint(x: last.x, y: baseline))
-                path.addLine(to: CGPoint(x: first.x, y: baseline))
+            if kind == .area {
+                for index in points.indices.reversed() {
+                    let base = series.spans.indices.contains(index) ? series.spans[index][0] : 0
+                    path.addLine(to: CGPoint(x: points[index].x, y: plot.maxY - plot.height * base))
+                }
                 path.close()
                 color.withAlphaComponent(0.65).setFill()
                 path.fill()
