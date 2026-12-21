@@ -1509,6 +1509,21 @@ test("keeps spaced cell borders independent and honors zero row spacing", () => 
   assert.equal(rows[0].c[1].bd.l.w, 3);
 });
 
+test("edits row splitting over a reversed selection and retains it across undo and save", () => {
+  const name = "FlowRows.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const [first, second] = render().blocks[0].rows.map(row => row.c[0].id);
+  const flags = () => render().blocks[0].rows.map(row => !!row.cantSplit);
+  call("table", { cell: second, endCell: first, op: "rowKeep" });
+  assert.deepEqual(flags(), [true, true, false]);
+  call("undo");
+  assert.deepEqual(flags(), [false, false, false]);
+  call("redo");
+  call("table", { cell: second, op: "rowSplit" });
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(flags(), [true, false, false]);
+});
+
 test("changes selected row heights and table alignment across a save", () => {
   const name = "FitCells.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

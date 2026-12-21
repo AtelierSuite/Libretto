@@ -36,6 +36,18 @@ void CheckText(string expected)
 }
 
 Call(new { cmd = "init", locale = "en-US" });
+Open("FlowRows.docx");
+JsonElement TableRows() => Call(new { cmd = "render" }).Result.GetProperty("blocks")[0].GetProperty("rows");
+var firstRowCell = TableRows()[0].GetProperty("c")[0].GetProperty("id").GetString();
+Call(new { cmd = "table", cell = firstRowCell, op = "rowKeep" });
+Reopen("FlowRows.docx");
+var keptRows = TableRows();
+if (!keptRows[0].GetProperty("cantSplit").GetBoolean() || keptRows[1].TryGetProperty("cantSplit", out _))
+    throw new InvalidDataException("The selected row did not retain its page break setting");
+Call(new { cmd = "table", cell = keptRows[0].GetProperty("c")[0].GetProperty("id").GetString(), op = "rowSplit" });
+Reopen("FlowRows.docx");
+if (TableRows()[0].TryGetProperty("cantSplit", out _)) throw new InvalidDataException("Row still cannot split");
+
 Open("WideTables.docx");
 Reopen("WideTables.docx");
 var wideTables = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()

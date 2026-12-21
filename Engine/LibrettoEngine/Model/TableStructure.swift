@@ -235,7 +235,7 @@ extension TableEditing {
         case borderSingle, borderDouble, borderDotted, borderDashed, borderNone
         case margin0, margin3, margin6, margin12
         case wrap, noWrap, fitText
-        case rowAuto, rowMinimum, row24, row36
+        case rowAuto, rowMinimum, row24, row36, rowKeep, rowSplit
         case tableLeft, tableCenter, tableRight
 
         public static var title: String { String(localized: "Cells.Title", bundle: .engine) }
@@ -257,6 +257,8 @@ extension TableEditing {
             case .tableLeft: return String(localized: "Cells.tableLeft", bundle: .engine)
             case .tableCenter: return String(localized: "Cells.tableCenter", bundle: .engine)
             case .tableRight: return String(localized: "Cells.tableRight", bundle: .engine)
+            case .rowKeep: return String(localized: "Cells.rowKeep", bundle: .engine)
+            case .rowSplit: return String(localized: "Cells.rowSplit", bundle: .engine)
             case .rowAuto: return String(localized: "Cells.rowAuto", bundle: .engine)
             case .rowMinimum: return String(localized: "Cells.rowMinimum", bundle: .engine)
             case .row24: return String(localized: "Cells.row24", bundle: .engine)
@@ -293,6 +295,19 @@ extension TableEditing {
                     position.setWordAttribute("tblpX", nil)
                     position.setWordAttribute("tblpXSpec", alignment.rawValue)
                 }
+            }
+            return
+        case .rowKeep, .rowSplit:
+            let keep = format == .rowKeep
+            for index in table.rows.indices where rows.contains(index) {
+                let source = table.rows[index].preservedPropertiesXML ?? "<w:trPr/>"
+                guard let xml = DOCXPatcher.editing(source, { properties in
+                    properties.children(named: "cantSplit").forEach(properties.removeChild)
+                    properties.insertChild(.word("cantSplit", ["val": keep ? "1" : "0"]), at: properties.children.count)
+                    properties.sortChildren(by: rowPropertyOrder)
+                }) else { continue }
+                table.rows[index].cannotSplit = keep
+                table.rows[index].preservedPropertiesXML = xml
             }
             return
         case .rowAuto, .rowMinimum, .row24, .row36:
@@ -346,7 +361,7 @@ extension TableEditing {
                 properties.insertChild(child, at: properties.children.count)
             }
             switch format {
-            case .tableLeft, .tableCenter, .tableRight, .rowAuto, .rowMinimum, .row24, .row36: return
+            case .tableLeft, .tableCenter, .tableRight, .rowAuto, .rowMinimum, .row24, .row36, .rowKeep, .rowSplit: return
             case .alignTop, .alignCenter, .alignBottom:
                 let alignment: TableCell.VerticalAlignment = format == .alignTop ? .top : format == .alignCenter ? .center : .bottom
                 replace("vAlign", .word("vAlign", ["val": alignment.rawValue]))
