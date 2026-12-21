@@ -20,6 +20,54 @@ struct FormTests {
         """
     }
 
+    @Test func resizeMappedRows() throws {
+        func binding(_ path: String) -> String {
+            #"<w:dataBinding w:storeItemID="{test}" w:prefixMappings="xmlns:x='urn:test'" w:xpath="\#(path)"/>"#
+        }
+        let path = "/x:form[1]/x:person"
+        let name = control("<w:text/>" + binding(path + "[1]/x:name[1]/text()"), text: "Ada")
+        let box = control("<w14:checkbox><w14:checked w14:val=\"1\"/></w14:checkbox>" + binding(path + "[1]/@active"), text: "☒")
+        let body = """
+            <w:sdt xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"
+                   xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">
+              <w:sdtPr><w15:repeatingSection/>\(binding(path))</w:sdtPr>
+              <w:sdtContent><w:sdt><w:sdtPr><w15:repeatingSectionItem/></w:sdtPr>
+                <w:sdtContent>\(name)\(box)</w:sdtContent>
+              </w:sdt></w:sdtContent>
+            </w:sdt>
+            """
+        let part = "customXml/item1.xml"
+        var parts = Fixtures.parts(body: body)
+        let rels = "word/_rels/document.xml.rels"
+        let original = String(decoding: try #require(parts[rels]), as: UTF8.self)
+        let link = #"<Relationship Id="custom" Type="urn:test/customXml" Target="../customXml/item1.xml"/>"#
+        parts[rels] = Data(original.replacingOccurrences(of: "</Relationships>", with: link + "</Relationships>").utf8)
+        var document = try DOCXReader.document(fromParts: parts)
+        document.package.parts["customXml/_rels/item1.xml.rels"] = Data(#"<Relationships><Relationship Id="p" Type="urn:test/customXmlProps" Target="itemProps1.xml"/></Relationships>"#.utf8)
+        document.package.parts["customXml/itemProps1.xml"] = Data(#"<datastoreItem itemID="{test}"/>"#.utf8)
+        let xml = #"<form xmlns="urn:test"><person active="true"><name>Ada</name></person><footer/></form>"#
+        document.package.parts[part] = Data(xml.replacingOccurrences(of: "<person ", with: "<person id=\"private\" ").utf8)
+        let count = try #require(document.formFields.first)
+        #expect(count.locked)
+        #expect(document.fillForm(count.id, value: "2") == false)
+        document.package.parts[part] = Data(xml.utf8)
+        #expect(document.fillForm(count.id, value: "102") == false)
+        try #require(document.fillForm(count.id, value: "3") == true)
+        document = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        try #require(document.formFields.map(\.value) == ["3", "Ada", "1", "", "0", "", "0"])
+        #expect(document.fillForm(document.formFields[5].id, value: "Zoë & 小林") == true)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let tree = try XMLLite.parse(#require(saved.package.parts[part]))
+        #expect(tree.children.map(\.name) == ["person", "person", "person", "footer"])
+        #expect(tree.children.compactMap { $0.attribute("active") } == ["true", "false", "false"])
+        #expect(tree.children.compactMap { $0.firstChild(named: "name")?.text } == ["Ada", "", "Zoë & 小林"])
+        try #require(document.fillForm(document.formFields[0].id, value: "1") == true)
+        let shrunk = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let after = try XMLLite.parse(#require(shrunk.package.parts[part]))
+        #expect(after.children.map(\.name) == ["person", "footer"])
+        #expect(shrunk.formFields.map(\.value) == ["1", "Ada", "1"])
+    }
+
     @Test func mappedRepeatingRows() throws {
         func row(_ index: Int, name: String) -> String {
             let field = control("<w:text/><w:dataBinding w:storeItemID=\"{test}\" w:xpath=\"/form/person[\(index)]/@name\"/>", text: name)

@@ -439,11 +439,25 @@ void Fill(string file, string value, string expected)
 
 const string rowsFile = "MappedRows.docx";
 var rowFields = Open(rowsFile).GetProperty("forms");
-if (!rowFields[0].GetProperty("locked").GetBoolean()) throw new InvalidDataException("Bound row count must be fixed");
+if (rowFields[0].GetProperty("locked").GetBoolean()) throw new InvalidDataException("Expected editable mapped row count");
 Call(new { cmd = "fillForm", id = rowFields[2].GetProperty("id").GetString(), value = "Mia" });
 var savedRows = Reopen(rowsFile).GetProperty("forms");
 if (savedRows[1].GetProperty("value").GetString() != "Ada" || savedRows[2].GetProperty("value").GetString() != "Mia")
     throw new InvalidDataException("Mapped rows did not retain distinct values");
+void ResizeMappedRows(string count)
+{
+    Call(new { cmd = "fillForm", id = savedRows[0].GetProperty("id").GetString(), value = count });
+    savedRows = Reopen(rowsFile).GetProperty("forms");
+    if (savedRows[0].GetProperty("value").GetString() != count) throw new InvalidDataException("Mapped count lost");
+}
+ResizeMappedRows("3");
+if (savedRows[3].GetProperty("value").GetString() != "" || savedRows[3].GetProperty("locked").GetBoolean())
+    throw new InvalidDataException("New mapped row must be blank and editable");
+Call(new { cmd = "fillForm", id = savedRows[3].GetProperty("id").GetString(), value = "Lin" });
+savedRows = Reopen(rowsFile).GetProperty("forms");
+if (savedRows[3].GetProperty("value").GetString() != "Lin" || savedRows[2].GetProperty("value").GetString() != "Mia")
+    throw new InvalidDataException("New row overwrote an existing row");
+ResizeMappedRows("1");
 
 Fill("MappedName.docx", "Zoë & 小林", "By Zoë & 小林!");
 Fill("NestedInline.docx", "Zoë 🎼", "By Zoë 🎼!");

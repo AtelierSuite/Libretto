@@ -32,23 +32,29 @@ extension WordDocument {
         else { return false }
         var package = package
         if let binding = target.properties.firstChild(named: "dataBinding") {
-            guard let mapping = XMLFormMapping(binding, package: package) else { return false }
-            var stored = answer.raw
-            if field.kind == .checkbox, ["true", "false"].contains(mapping.value.lowercased()) {
-                stored = answer.raw == "1" ? "true" : "false"
-            } else if let list = target.properties.firstChild(named: "dropDownList") ?? target.properties.firstChild(named: "comboBox"),
-                      let choice = field.options.firstIndex(of: answer.raw) {
-                stored = list.children(named: "listItem")[choice].attribute("value") ?? answer.raw
-            } else if let date = target.properties.firstChild(named: "date") {
-                switch date.firstChild(named: "storeMappedDataAs")?.attribute("val") {
-                case "date": break
-                case "dateTime": stored += "T00:00:00Z"
-                default: stored = answer.display
+            if target.properties.firstChild(named: "repeatingSection") != nil {
+                guard let count = Int(answer.raw), let items = target.root.firstChild(named: "sdtContent")?.children,
+                      let rows = XMLFormRows(binding, items: items, package: package),
+                      rows.resize(count, in: &package) else { return false }
+            } else {
+                guard let mapping = XMLFormMapping(binding, package: package) else { return false }
+                var stored = answer.raw
+                if field.kind == .checkbox, ["true", "false"].contains(mapping.value.lowercased()) {
+                    stored = answer.raw == "1" ? "true" : "false"
+                } else if let list = target.properties.firstChild(named: "dropDownList") ?? target.properties.firstChild(named: "comboBox"),
+                          let choice = field.options.firstIndex(of: answer.raw) {
+                    stored = list.children(named: "listItem")[choice].attribute("value") ?? answer.raw
+                } else if let date = target.properties.firstChild(named: "date") {
+                    switch date.firstChild(named: "storeMappedDataAs")?.attribute("val") {
+                    case "date": break
+                    case "dateTime": stored += "T00:00:00Z"
+                    default: stored = answer.display
+                    }
                 }
+                mapping.write(stored)
+                guard let xml = XMLLite.serialize(mapping.root) else { return false }
+                package.parts[mapping.path] = Data(xml.utf8)
             }
-            mapping.write(stored)
-            guard let xml = XMLLite.serialize(mapping.root) else { return false }
-            package.parts[mapping.path] = Data(xml.utf8)
         }
         if field.kind == .picture {
             guard let media = target.replacePicture(value, in: package) else { return false }
@@ -119,6 +125,7 @@ private struct XMLFormMapping {
     let root: XMLElement
     let node: XMLElement
     let attribute: String?
+    private(set) var records: [XMLElement] = []
 
     var value: String {
         if let attribute { return node.qualifiedAttributes[attribute] ?? "" }
@@ -129,63 +136,147 @@ private struct XMLFormMapping {
         if let attribute { node.setAttribute(attribute, value) } else { node.setText(value) }
     }
 
-    init?(_ binding: XMLElement, package: DocumentPackage) {
+    init?(_ binding: XMLElement, package: DocumentPackage, section: Bool = false, within record: XMLElement? = nil, skipping depth: Int = 0) {
         guard let store = binding.attribute("storeItemID")?.lowercased(), !store.isEmpty,
               let xpath = binding.attribute("xpath"), xpath.hasPrefix("/"), xpath.count <= 2048,
               let namespaces = XMLLite.fragment("<map " + (binding.attribute("prefixMappings") ?? "") + "/>", namespaces: [:])
         else { return nil }
         var steps = xpath.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
-        if steps.last == "text()" { steps.removeLast() }
+        if steps.last == "text()" {
+            guard !section else { return nil }
+            steps.removeLast()
+        }
         let target = steps.last?.first == "@" ? steps.removeLast().dropFirst() : nil
         guard !steps.isEmpty, steps.count <= 64 else { return nil }
-        for link in package.relationships.values where !link.isExternal && link.type.hasSuffix("/customXml") {
-            let part = DOCXPaths.resolve(link.target, relativeTo: package.documentPath)
-            guard part.hasPrefix("customXml/"), part.hasSuffix(".xml"), let data = package.parts[part] else { continue }
-            let links = DOCXReader.relationships(at: DOCXPaths.relationshipsPath(for: part), in: package.parts)
-            guard let props = links.values.first(where: { !$0.isExternal && $0.type.hasSuffix("/customXmlProps") }),
-                  let info = package.parts[DOCXPaths.resolve(props.target, relativeTo: part)],
-                  let item = try? XMLLite.parse(info), item.attribute("itemID")?.lowercased() == store,
-                  let tree = try? XMLLite.parse(data) else { continue }
-            var current = tree
-            for (offset, step) in steps.enumerated() {
-                let parts = step.split(separator: "[", omittingEmptySubsequences: false)
-                guard parts.count <= 2, let name = parts.first, !name.isEmpty else { return nil }
-                let index: Int
-                if parts.count == 2 {
-                    guard parts[1].last == "]", let n = Int(parts[1].dropLast()), n > 0 else { return nil }
-                    index = n - 1
-                } else { index = 0 }
-                let names = name.split(separator: ":", omittingEmptySubsequences: false)
-                guard names.count <= 2, let local = names.last,
-                      let uri = namespaces.sourceNamespaceBinding(forPrefix: names.count == 2 ? String(names[0]) : "") else { return nil }
-                let candidates = (offset == 0 ? [tree] : current.children).filter { element in
-                    let prefix = element.qualifiedName.split(separator: ":")
-                    return element.name == local && element.sourceNamespaceBinding(forPrefix: prefix.count == 2 ? String(prefix[0]) : "") == uri
-                }
-                guard candidates.indices.contains(index), parts.count == 2 || candidates.count == 1 else { return nil }
-                current = candidates[index]
+        if section && (target != nil || steps.count < 2) { return nil }
+        func source() -> (String, XMLElement)? {
+            if let record { return ("", record) }
+            for link in package.relationships.values where !link.isExternal && link.type.hasSuffix("/customXml") {
+                let part = DOCXPaths.resolve(link.target, relativeTo: package.documentPath)
+                guard part.hasPrefix("customXml/"), part.hasSuffix(".xml"), let data = package.parts[part] else { continue }
+                let links = DOCXReader.relationships(at: DOCXPaths.relationshipsPath(for: part), in: package.parts)
+                guard let props = links.values.first(where: { !$0.isExternal && $0.type.hasSuffix("/customXmlProps") }),
+                      let info = package.parts[DOCXPaths.resolve(props.target, relativeTo: part)],
+                      let item = try? XMLLite.parse(info), item.attribute("itemID")?.lowercased() == store,
+                      let tree = try? XMLLite.parse(data) else { continue }
+                return (part, tree)
             }
-            if let target {
-                let name = target.split(separator: ":", omittingEmptySubsequences: false)
-                guard name.count <= 2, !name.contains(""), let local = name.last,
-                      let uri = name.count == 1 ? "" : namespaces.sourceNamespaceBinding(forPrefix: String(name[0])) else { return nil }
-                let matches = current.qualifiedAttributes.keys.filter { key in
-                    guard key != "xmlns", !key.hasPrefix("xmlns:") else { return false }
-                    let parts = key.split(separator: ":")
-                    return parts.last == local && (parts.count == 1 ? "" : current.sourceNamespaceBinding(forPrefix: String(parts[0]))) == uri
-                }
-                guard matches.count == 1 else { return nil }
-                attribute = matches.first
-            } else {
-                guard current.children.isEmpty else { return nil }
-                attribute = nil
-            }
-            path = part
-            root = tree
-            node = current
-            return
+            return nil
         }
-        return nil
+        guard let (part, tree) = source() else { return nil }
+        var current = tree
+        for (offset, step) in steps.enumerated().dropFirst(depth) {
+            let parts = step.split(separator: "[", omittingEmptySubsequences: false)
+            guard parts.count <= 2, let name = parts.first, !name.isEmpty else { return nil }
+            let index: Int
+            if parts.count == 2 {
+                guard parts[1].last == "]", let n = Int(parts[1].dropLast()), n > 0 else { return nil }
+                index = n - 1
+            } else { index = 0 }
+            let names = name.split(separator: ":", omittingEmptySubsequences: false)
+            guard names.count <= 2, let local = names.last,
+                  let uri = namespaces.sourceNamespaceBinding(forPrefix: names.count == 2 ? String(names[0]) : "") else { return nil }
+            let candidates = (offset == 0 ? [tree] : current.children).filter { element in
+                let prefix = element.qualifiedName.split(separator: ":")
+                return element.name == local && element.sourceNamespaceBinding(forPrefix: prefix.count == 2 ? String(prefix[0]) : "") == uri
+            }
+            if section, offset == steps.count - 1 {
+                guard parts.count == 1, let first = candidates.first else { return nil }
+                records = candidates
+                current = first
+                break
+            }
+            guard candidates.indices.contains(index), parts.count == 2 || candidates.count == 1 else { return nil }
+            current = candidates[index]
+        }
+        if let target {
+            let name = target.split(separator: ":", omittingEmptySubsequences: false)
+            guard name.count <= 2, !name.contains(""), let local = name.last,
+                  let uri = name.count == 1 ? "" : namespaces.sourceNamespaceBinding(forPrefix: String(name[0])) else { return nil }
+            let matches = current.qualifiedAttributes.keys.filter { key in
+                guard key != "xmlns", !key.hasPrefix("xmlns:") else { return false }
+                let parts = key.split(separator: ":")
+                return parts.last == local && (parts.count == 1 ? "" : current.sourceNamespaceBinding(forPrefix: String(parts[0]))) == uri
+            }
+            guard matches.count == 1 else { return nil }
+            attribute = matches.first
+        } else {
+            guard section || current.children.isEmpty else { return nil }
+            attribute = nil
+        }
+        path = part
+        root = tree
+        node = current
+    }
+}
+
+private struct XMLFormRows {
+    let section: XMLFormMapping
+    let template: [(XMLFormMapping, String)]
+
+    init?(_ binding: XMLElement, items: [XMLElement], package: DocumentPackage) {
+        guard let section = XMLFormMapping(binding, package: package, section: true),
+              let path = binding.attribute("xpath"), section.records.count == items.count else { return nil }
+        let depth = path.split(separator: "/").count
+        var fields: [(XMLFormMapping, String)] = []
+        for (index, item) in items.enumerated() {
+            let record = section.records[index]
+            let prefix = path + "[\(index + 1)]"
+            fields.removeAll()
+            func collect(_ node: XMLElement) -> Bool {
+                if node.name != "sdt" { return node.children.allSatisfy(collect) }
+                guard let props = node.firstChild(named: "sdtPr"),
+                      let body = node.firstChild(named: "sdtContent"), FormTarget.simple(body),
+                      let link = props.firstChild(named: "dataBinding"),
+                      link.attribute("storeItemID")?.lowercased() == binding.attribute("storeItemID")?.lowercased(),
+                      link.attribute("prefixMappings") == binding.attribute("prefixMappings"),
+                      let xpath = link.attribute("xpath"), xpath == prefix || xpath.hasPrefix(prefix + "/"),
+                      let field = XMLFormMapping(link, package: package, within: record, skipping: depth),
+                      props.children.contains(where: { ["text", "checkbox", "date", "dropDownList", "comboBox"].contains($0.name) })
+                else { return false }
+                let unchecked = ["true", "false"].contains(field.value.lowercased()) ? "false" : "0"
+                fields.append((field, props.firstChild(named: "checkbox") == nil ? "" : unchecked))
+                return true
+            }
+            guard item.firstDescendant(atPath: "sdtPr/dataBinding") == nil,
+                  let content = item.firstChild(named: "sdtContent"), collect(content), !fields.isEmpty else { return nil }
+            let mapped = Dictionary(grouping: fields, by: { ObjectIdentifier($0.0.node) })
+            // Never duplicate or discard a record's hidden IDs or unmapped values.
+            func covered(_ node: XMLElement) -> Bool {
+                let targets = mapped[ObjectIdentifier(node)] ?? []
+                for key in node.qualifiedAttributes.keys where key != "xmlns" && !key.hasPrefix("xmlns:") {
+                    guard targets.contains(where: { $0.0.attribute == key }) else { return false }
+                }
+                if node.children.isEmpty { return node.text.isEmpty || targets.contains { $0.0.attribute == nil } }
+                return node.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && node.children.allSatisfy(covered)
+            }
+            guard covered(record) else { return nil }
+        }
+        self.section = section
+        template = fields
+    }
+
+    func resize(_ count: Int, in package: inout DocumentPackage) -> Bool {
+        let records = section.records
+        guard count > 0, let last = records.last, let parent = last.parent else { return false }
+        if count < records.count {
+            for record in records.dropFirst(count) { parent.removeChild(record) }
+        } else if count > records.count {
+            let extra = count - records.count
+            guard extra <= 100, let position = parent.children.firstIndex(where: { $0 === last }) else { return false }
+            let originals = template.map { ($0.0, $0.0.value) }
+            for (field, value) in template { field.write(value) }
+            let xml = XMLLite.serialize(last)
+            for (field, value) in originals { field.write(value) }
+            guard let xml, xml.utf8.count <= 4_194_304 / extra else { return false }
+            for offset in 1...extra {
+                guard let copy = try? XMLLite.parse(Data(xml.utf8)) else { return false }
+                parent.insertChild(copy, at: position + offset)
+            }
+        }
+        guard let updated = XMLLite.serialize(section.root) else { return false }
+        package.parts[section.path] = Data(updated.utf8)
+        return true
     }
 }
 
@@ -257,7 +348,8 @@ private struct FormScan {
                 prefix += name + " · "
                 let label = String(localized: "Forms.ItemCount", bundle: .engine)
                 let fixed = PropertyReader.isOn(repeatInfo.firstChild(named: "doNotAllowInsertDeleteSection")) == true
-                let disabled = restricted || requiresMapping || fixed || !FormTarget.canResize(items)
+                let disabled = restricted || mappedSection || fixed || !FormTarget.canResize(items, mapped: bound)
+                    || (properties.firstChild(named: "dataBinding").map { XMLFormRows($0, items: items, package: package) == nil } ?? false)
                 fields.append(WordFormField(id: key, title: prefix + label, kind: .number,
                                             value: String(items.count), locked: disabled))
                 targets[key] = FormTarget(block: id, index: index, legacy: nil, root: root, outer: outer,
@@ -368,11 +460,11 @@ private struct FormTarget {
             || PropertyReader.isOn(properties.firstChild(named: "enabled")) == false
     }
 
-    static func canResize(_ items: [XMLElement]) -> Bool {
+    static func canResize(_ items: [XMLElement], mapped: Bool = false) -> Bool {
         func safe(_ node: XMLElement) -> Bool {
             switch node.name {
             case "sdtPr":
-                return !locked(node) && node.firstChild(named: "lock") == nil
+                return !locked(node, includeBinding: !mapped) && node.firstChild(named: "lock") == nil
                     && !node.children.contains { ["repeatingSection", "picture", "group", "docPartObj", "docPartList"].contains($0.name) }
             case "rPr", "sdtEndPr", "t", "tab", "br": return true
             case "pPr": return node.firstChild(named: "sectPr") == nil && node.firstChild(named: "pPrChange") == nil
@@ -392,7 +484,8 @@ private struct FormTarget {
 
     private func resize(_ content: XMLElement, count: Int) -> String? {
         let items = content.children
-        guard count > 0, Self.canResize(items), let last = items.last else { return nil }
+        let path = properties.firstChild(named: "dataBinding")?.attribute("xpath")
+        guard count > 0, Self.canResize(items, mapped: path != nil), let last = items.last else { return nil }
         if count < items.count {
             for item in items.dropFirst(count) { content.removeChild(item) }
         } else if count > items.count {
@@ -420,8 +513,18 @@ private struct FormTarget {
                 }
                 node.children.forEach(prepare)
             }
-            for _ in items.count..<count {
+            for index in items.count..<count {
                 guard let copy = XMLLite.fragment(xml, namespaces: bindings) else { return nil }
+                if let path {
+                    let previous = path + "[\(items.count)]"
+                    func reindex(_ node: XMLElement) {
+                        if node.name == "dataBinding", let xpath = node.attribute("xpath"), xpath.hasPrefix(previous) {
+                            node.setWordAttribute("xpath", path + "[\(index + 1)]" + xpath.dropFirst(previous.count))
+                        }
+                        node.children.forEach(reindex)
+                    }
+                    reindex(copy)
+                }
                 prepare(copy)
                 content.insertChild(copy, at: content.children.count)
             }
