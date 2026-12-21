@@ -13,8 +13,8 @@ import Foundation
 /// formatting takes a style Pages already has, or a variation of one made
 /// for it, as Pages itself makes them.
 ///
-/// Structural table changes, replacement pictures,
-/// and to headers and footers, are not written; `hasUnsavableChanges` tells
+/// Structural table changes, replacement pictures and new headers
+/// or footers are not written. `hasUnsavableChanges` tells
 /// whether a document has any. A document Libretto cannot write back, such
 /// as one from Pages '09, is saved as it was read.
 public enum PagesWriter: Sendable {
@@ -181,7 +181,7 @@ public enum PagesWriter: Sendable {
         let setup = document.pageSetup
         let originalSetup = original.pageSetup
         let pageChanges: [Bool] = [
-            document.headerFooters != original.headerFooters, document.evenAndOddHeaders != original.evenAndOddHeaders,
+            document.pagesMarginChanges() == nil, document.evenAndOddHeaders != original.evenAndOddHeaders,
             setup.headerFooters != originalSetup.headerFooters, setup.columns != originalSetup.columns,
             setup.columnSpacing != originalSetup.columnSpacing, setup.start != originalSetup.start,
             setup.pageNumberFormat != originalSetup.pageNumberFormat, setup.pageNumberStart != originalSetup.pageNumberStart,
@@ -482,7 +482,9 @@ private struct PagesBodyWriter {
         let notesChanged = try writeNotes()
         let picturesChanged = try writePictures()
         let cellsChanged = try writeCells()
-        guard written.encoded != storage.encoded || pageSetupChanged || notesChanged || picturesChanged || cellsChanged || boxesChanged else { return files }
+        let margins = document.pagesMarginChanges() ?? [:]
+        for (id, storage) in margins { try replacePreservingReferences(id, storage) }
+        guard written.encoded != storage.encoded || pageSetupChanged || notesChanged || picturesChanged || cellsChanged || boxesChanged || !margins.isEmpty else { return files }
         if !body.isPageLayout {
             try replace(body.storage, with: written, references: references(of: written, replacing: storage, id: body.storage))
         }

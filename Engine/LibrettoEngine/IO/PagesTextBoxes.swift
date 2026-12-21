@@ -45,25 +45,7 @@ enum PagesTextBoxes {
     static func writing(_ shape: ShapeSpec, over original: ShapeSpec, storage: ProtoMessage) throws -> ProtoMessage {
         guard supports(storage, shape: original), shape.formattedParagraphs != nil else { throw IWorkError.notAnIWorkDocument }
         let old = offsets(original), new = offsets(shape)
-        guard old.count == new.count else { throw IWorkError.notAnIWorkDocument }
-        let mapping = Dictionary(zip(old, new), uniquingKeysWith: { first, _ in first })
-        var message = storage
-        for field in tables {
-            guard var table = storage.message(field) else { continue }
-            var entries = table.messages(1)
-            var changed = false
-            for i in entries.indices {
-                let index = Int(clamping: entries[i].uint(1))
-                guard let updated = mapping[index] else { throw IWorkError.notAnIWorkDocument }
-                if updated != index {
-                    entries[i].set(1, .varint(UInt64(updated)))
-                    changed = true
-                }
-            }
-            guard changed else { continue }
-            table.replace(1, withMessages: entries)
-            message.set(field, message: table)
-        }
+        guard var message = storage.remappingTextOffsets(in: tables, from: old, to: new) else { throw IWorkError.notAnIWorkDocument }
         let breaks = storage.strings(3).joined().filter { $0 == "\u{2029}" || $0 == "\n" }
         var text = ""
         var separators = breaks.makeIterator()

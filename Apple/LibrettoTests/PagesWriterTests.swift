@@ -10,6 +10,61 @@ struct PagesWriterTests {
         try! Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/\(name)"))
     }
 
+    @Test func editCenterHeaderSlot() throws {
+        let source = try PagesReader.document(from: Self.data("Sample.pages"))
+        var files = try PagesWriter.files(for: source)
+        let archive = try IWorkArchive(files: files)
+        let masters = archive.objects(ofType: PagesReader.Types.pageMaster)
+        let slots = try #require(masters.map { $0.object.message.messages(1).map { $0.uint(1) } }.first { ids in
+            ids.contains { archive[$0]?.message.strings(3).first == "Header text" }
+        })
+        for (id, label) in zip(slots, ["Left", "Center", "Right"]) {
+            let path = try #require(archive.locations[id])
+            var file = try IWorkArchiveFile(#require(files[path]), name: path)
+            var storage = try #require(file.message(id))
+            storage.set(3, .bytes(Array(label.utf8)[...]))
+            file.replace(id, with: storage, references: file.references(id))
+            files[path] = file.data
+        }
+        var document = try PagesReader.document(fromFiles: files)
+        let field = try #require(document.marginFields.first { $0.value == "Center" })
+        let changed = document.editInspectorField(field.id, value: "長い🗓️表題")
+        #expect(changed)
+        #expect(!PagesWriter.hasUnsavableChanges(document))
+        let saved = try PagesReader.document(from: PagesWriter.data(for: document))
+        #expect(saved.headerFooters.values.contains { $0.text == "Left\t長い🗓️表題\tRight" })
+        #expect(saved.headerFooters.values.contains { $0.text == "Footer text" })
+    }
+
+    @Test func pageFieldsInFooter() throws {
+        var document = try PagesReader.document(from: Self.data("Fields.pages"))
+        let labels = document.marginFields
+        #expect(labels.map(\.value) == ["Page ", " of "])
+        let first = try #require(labels.first)
+        let last = try #require(labels.last)
+        let placeholder = document.editInspectorField(first.id, value: "{PAGE}")
+        #expect(!placeholder)
+        let tab = document.editInspectorField(first.id, value: "a\tb")
+        #expect(!tab)
+        let prefix = document.editInspectorField(first.id, value: "📘 第")
+        #expect(prefix)
+        let separator = document.editInspectorField(last.id, value: "頁 / 全")
+        #expect(separator)
+        #expect(!PagesWriter.hasUnsavableChanges(document))
+        let files = try PagesWriter.files(for: document)
+        let saved = try PagesReader.document(fromFiles: files)
+        let footer = try #require(saved.headerFooters.values.first)
+        #expect(footer.resolved(page: 7, of: 22) == "📘 第7頁 / 全22")
+        let archive = try IWorkArchive(files: files)
+        let margin = try #require(saved.pagesSource?.body?.margins.values.first?[0])
+        let storage = try #require(archive[margin.id]?.message)
+        #expect(storage.message(9)?.messages(1).map { $0.uint(1) } == [4, 10])
+        #expect(storage.message(8)?.messages(1).map { $0.uint(1) } == [0, 4, 5, 10])
+        let id = try #require(document.headerFooters.keys.first)
+        document.headerFooters[id]?.text = "Page {NUMPAGES} of {PAGE}"
+        #expect(PagesWriter.hasUnsavableChanges(document))
+    }
+
     @Test(arguments: ["Sample.pages", "FloatingObjects.pages", "Layout.pages"])
     func editPicture(_ file: String) throws {
         var document = try PagesReader.document(from: Self.data(file))
@@ -498,7 +553,15 @@ struct PagesSavingTests {
         table.body[index] = .table(edited)
         #expect(PagesWriter.hasUnsavableChanges(table))
         var header = document
-        if let id = header.headerFooters.keys.first { header.headerFooters[id]?.text = "Changed" }
+        for id in header.headerFooters.keys {
+            let text = header.headerFooters[id]?.isFooter == true ? "下部" : "Top 🎼"
+            header.headerFooters[id]?.text = text
+        }
+        #expect(!PagesWriter.hasUnsavableChanges(header))
+        let reopened = try Self.saved(header)
+        #expect(reopened.headerFooters == header.headerFooters)
+        let id = try #require(header.headerFooters.keys.first)
+        header.headerFooters[id]?.alignment = .justified
         #expect(PagesWriter.hasUnsavableChanges(header))
         let picture = Self.editing(document, startingWith: "Final") { paragraph in
             paragraph.inlines.append(Inline(.image(InlineImage(relationshipID: "rIdNew", width: 10, height: 10))))

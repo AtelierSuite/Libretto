@@ -156,6 +156,18 @@ Fill("MappedName.docx", "Zoë & 小林", "By Zoë & 小林!");
 Fill("NestedInline.docx", "Zoë 🎼", "By Zoë 🎼!");
 Fill("LegacyDate.docx", "2024-02-29", "29/02/2024");
 
+const string pageFields = "Fields.pages";
+JsonElement[] MarginLabels(JsonElement info) => info.GetProperty("forms").EnumerateArray()
+    .Where(f => f.GetProperty("id").GetString()!.StartsWith("margin/")).ToArray();
+var labels = MarginLabels(Open(pageFields, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + pageFields)));
+string[] newLabels = ["📘 第", "頁 / 全"];
+for (int i = 0; i < newLabels.Length; i++)
+    Call(new { cmd = "fillForm", id = labels[i].GetProperty("id").GetString(), value = newLabels[i] });
+var savedLabels = Call(new { cmd = "save", keep = true });
+if (savedLabels.Result.GetProperty("format").GetString() != "pages" ||
+    !MarginLabels(Open(pageFields, savedLabels.Payload)).Select(f => f.GetProperty("value").GetString()).SequenceEqual(newLabels))
+    throw new InvalidDataException("Pages footer labels or page fields changed");
+
 const string shared = "SharedCells.pages";
 Open(shared, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + shared));
 JsonArray RenderBlocks() => JsonNode.Parse(Call(new { cmd = "render" }).Result.GetProperty("blocks").GetRawText())!.AsArray();

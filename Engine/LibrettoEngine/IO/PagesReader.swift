@@ -2035,6 +2035,14 @@ public struct PagesConverter {
                 ) else { continue }
                 let id = document.unusedHeaderFooterID(isFooter: isFooter)
                 document.headerFooters[id] = text
+                for (index, slot) in slots.prefix(3).enumerated() {
+                    guard let storage = archive[slot], storage.type == PagesReader.Types.storage else { continue }
+                    body.marginUses[slot, default: 0] += 1
+                    let column = text.paragraphPropertiesXML == nil ? 0 : index
+                    if let margin = PagesMargin(id: slot, storage: storage.message, archive: archive) {
+                        body.margins[id, default: [:]][column] = margin
+                    }
+                }
                 if isFooter {
                     setup.headerFooters.footers[kind] = id
                 } else {

@@ -1678,6 +1678,25 @@ test("updates dependent Pages formulas while protecting calculated cells", () =>
   assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
 });
 
+test("retains native Pages footer fields when editing their labels", () => {
+  const name = "Fields.pages";
+  const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
+  call("open", { name }, new Uint8Array(bytes));
+  const labels = () => call("info").result.forms.filter(field => field.id.startsWith("margin/"));
+  assert.deepEqual(labels().map(f => f.value), ["Page ", " of "]);
+  for (const values of [["📘 第", "頁 / 全"], ["Seite ", " von "]]) {
+    labels().forEach(({ id }, i) => call("fillForm", { id, value: values[i] }));
+    call("undo");
+    assert.notEqual(labels()[1].value, values[1]);
+    call("redo");
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+    assert.deepEqual(labels().map(f => f.value), values);
+    assert.equal(render().sections[0].foot.default.t, values[0] + "{PAGE}" + values[1] + "{NUMPAGES}");
+  }
+});
+
 test("recalculates a Pages expression and dependent total across repeated saves", () => {
   const name = "Arithmetic.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

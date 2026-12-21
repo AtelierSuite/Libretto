@@ -1980,9 +1980,15 @@ extension WordDocument {
         var seen = Set<String>()
         var fields: [WordFormField] = []
         for id in headerFooters.keys.sorted() {
-            guard let part = headerFooters[id], !part.isEdited, let path = part.partPath, seen.insert(path).inserted else { continue }
+            guard let part = headerFooters[id] else { continue }
+            let runs: [String]
+            if pagesSource?.body != nil {
+                runs = pagesMarginRuns(id).map(\.text)
+            } else {
+                guard !part.isEdited, let path = part.partPath, seen.insert(path).inserted else { continue }
+                runs = part.editableRuns.isEmpty ? [""] : part.editableRuns
+            }
             let title = part.isFooter ? String(localized: "Margins.Footer", bundle: .engine) : String(localized: "Margins.Header", bundle: .engine)
-            let runs = part.editableRuns.isEmpty ? [""] : part.editableRuns
             for (index, value) in runs.enumerated() {
                 fields.append(WordFormField(id: "margin/\(index)/\(id)", title: "\(title) · \(fields.count + 1)", kind: .text,
                                             value: value, locked: protection != nil))
@@ -1995,6 +2001,7 @@ extension WordDocument {
         let pieces = key.split(separator: "/", maxSplits: 2)
         guard protection == nil, pieces.count == 3, let index = Int(pieces[1]),
               !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 0xFFFE || $0.value == 0xFFFF }) else { return false }
+        if pagesSource?.body != nil { return editPagesMargin(String(pieces[2]), index: index, value: value) }
         return changeMargin(String(pieces[2])) { root in
             let nodes = HeaderFooterReader.editableText(in: root)
             let node: XMLElement
