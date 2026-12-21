@@ -319,31 +319,43 @@ final class TableFormulas {
             cache[item.id] = .number(number)
             return .number(number)
         }
-        var text = item.plainText.trimmed
-        let parenthesized = text.hasPrefix("(") && text.hasSuffix(")") && text.count > 2
-        if parenthesized { text = String(text.dropFirst().dropLast()).trimmed }
-        let percent = text.hasSuffix("%")
-        if percent { text.removeLast(); text = text.trimmed }
-        var sign = parenthesized ? -1.0 : 1.0
-        if !parenthesized, text.hasPrefix("-") || text.hasPrefix("+") {
-            if text.removeFirst() == "-" { sign = -1.0 }
-            text = text.trimmed
-        }
-        if text.first?.unicodeScalars.first?.properties.generalCategory == .currencySymbol {
-            text.removeFirst()
-            text = text.trimmed
-        }
-        if !parenthesized, sign == 1.0, text.hasPrefix("-") || text.hasPrefix("+") {
-            if text.removeFirst() == "-" { sign = -1.0 }
-            text = text.trimmed
-        }
-        if text.contains(","), text.wholeMatch(of: #/\d{1,3}(,\d{3})+(\.\d+)?/#) != nil {
-            text = text.replacingOccurrences(of: ",", with: "")
-        }
-        let result = Double(text).flatMap {
-            $0.isFinite && $0 >= 0 ? Value.number(sign * $0 / (percent ? 100 : 1)) : nil
-        } ?? .text
+        let result = Self.number(in: item.plainText)
         cache[item.id] = result
         return result
+    }
+
+    private static let codes: Set<String> = [
+        "USD", "EUR", "GBP", "JPY", "CNY", "KRW", "TWD", "HKD", "SGD", "AUD", "CAD", "NZD", "CHF", "SEK", "NOK", "DKK", "INR",
+    ]
+    private static let units: Set<String> = [
+        "円", "元", "원", "個", "人", "名", "本", "枚", "件", "台", "冊", "回", "点", "日", "時間", "分", "秒",
+        "mg", "g", "kg", "t", "oz", "lb", "lbs", "mm", "cm", "m", "km", "in", "ft", "yd", "mi", "ml", "l",
+        "s", "sec", "min", "h", "hr", "hrs", "hour", "hours", "day", "days", "pc", "pcs", "ea",
+    ]
+
+    private static func number(in source: String) -> Value {
+        var scalars = String.UnicodeScalarView()
+        for scalar in source.unicodeScalars {
+            switch scalar.value {
+            case 0xFF01...0xFF5E: scalars.append(UnicodeScalar(scalar.value - 0xFEE0) ?? scalar)
+            case 0x2212: scalars.append("-")
+            case 0x00A0, 0x2009, 0x202F, 0x3000: scalars.append(" ")
+            default: scalars.append(scalar)
+            }
+        }
+        var text = String(scalars).trimmed
+        guard text.unicodeScalars.contains(where: { $0.properties.generalCategory == .decimalNumber }) else { return .text }
+        let parenthesized = text.hasPrefix("(") && text.hasSuffix(")")
+        if parenthesized { text = String(text.dropFirst().dropLast()).trimmed }
+        // Digits that can't be read safely keep Word's result instead of dropping out of a total.
+        guard let match = text.wholeMatch(of: #/([+\-]?)\s*([A-Za-z]{0,3}\p{Sc}|[A-Z]{3})?\s*([+\-]?)\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\s*([^0-9\s]*)/#),
+              match.1.isEmpty || match.3.isEmpty, !parenthesized || (match.1.isEmpty && match.3.isEmpty),
+              let number = Double(match.4.replacingOccurrences(of: ",", with: "")), number.isFinite else { return .invalid }
+        if let prefix = match.2, prefix.allSatisfy(\.isLetter), !codes.contains(String(prefix)) { return .invalid }
+        let suffix = String(match.5)
+        let symbol = suffix.unicodeScalars.count == 1 && suffix.unicodeScalars.first?.properties.generalCategory == .currencySymbol
+        guard suffix.isEmpty || suffix == "%" || symbol || codes.contains(suffix) || units.contains(suffix.lowercased()) else { return .invalid }
+        let negative = parenthesized || match.1 == "-" || match.3 == "-"
+        return .number((negative ? -number : number) / (suffix == "%" ? 100 : 1))
     }
 }

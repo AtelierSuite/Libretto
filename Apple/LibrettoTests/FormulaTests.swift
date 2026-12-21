@@ -131,4 +131,26 @@ struct FormulaTests {
         #expect(cycle.rows[0].cells[1].plainText == "22")
         #expect(merged.rows[3].cells[0].plainText == "15")
     }
+
+    @Test func tableFormulasReadUnitsAndKeepAmbiguousTotals() {
+        func total(_ text: String) -> String? {
+            var paragraph = Paragraph()
+            paragraph.inlines = Fields.inlines(code: "=SUM(ABOVE)", result: "kept", format: RunFormat())
+            let cells = [Paragraph(text: "5"), Paragraph(text: text), paragraph].map { TableCell(blocks: [.paragraph($0)]) }
+            var document = WordDocument()
+            document.body = [.table(Table(rows: cells.map { TableRow(cells: [$0]) }, gridColumns: [], hasBorders: false))]
+            document.refreshFields(pages: [:], count: 1, fileName: nil)
+            guard case .table(let table) = document.body[0] else { return nil }
+            return table.rows[2].cells[0].plainText
+        }
+        for text in ["1,000円", "¥1,000", "￥１，０００", "1,000 JPY", "JPY 1,000", "1000 kg", "US$1,000", "1000 €"] {
+            #expect(total(text) == "1005", "\(text)")
+        }
+        for text in ["−50", "-$50", "$-50", "($50)", "(50 kg)"] { #expect(total(text) == "-45", "\(text)") }
+        for text in ["", "N/A", "合計一覧"] { #expect(total(text) == "5", "\(text)") }
+        #expect(total("50%") == "5.5")
+        for text in ["1.234,56", "1,50", "1 000", "2026-12-22", "5-10", "Row 5", "TAX 5", "10万", "50-", "--5"] {
+            #expect(total(text) == "kept", "\(text)")
+        }
+    }
 }
