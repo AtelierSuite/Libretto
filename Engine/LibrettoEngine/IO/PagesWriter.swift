@@ -76,6 +76,8 @@ public enum PagesWriter: Sendable {
         let rows: [Int?]
         let columns: [Int?]
         let widths: [Int]
+        let headerRows: Int
+        var headerOnly = false
         var strings: [UUID: String] = [:]
         var fills: [UUID: UInt64] = [:]
     }
@@ -91,6 +93,7 @@ public enum PagesWriter: Sendable {
         var edits = CellEdits()
         if table == original { return edits }
         if table.gridColumns != original.gridColumns || table.rows.map(\.id) != original.rows.map(\.id)
+            || table.rows.map(\.isHeader) != original.rows.map(\.isHeader)
             || table.rows.first?.cells.map(\.id) != original.rows.first?.cells.map(\.id) {
             return gridEdits(table, original: original, body: body)
         }
@@ -164,7 +167,11 @@ public enum PagesWriter: Sendable {
         let oldColumns = original.rows[source].cells.map(\.id)
         let columns = table.rows[first].cells.map { oldColumns.firstIndex(of: $0.id) }
         guard ordered(columns) else { return nil }
-        var edit = GridEdit(model: id, rows: rows, columns: columns, widths: table.gridColumns)
+        let headers = table.rows.prefix(while: \.isHeader).count
+        guard headers <= 5, headers < table.rows.count,
+              !table.rows.dropFirst(headers).contains(where: \.isHeader) else { return nil }
+        var edit = GridEdit(model: id, rows: rows, columns: columns, widths: table.gridColumns, headerRows: headers)
+        edit.headerOnly = table.gridColumns == original.gridColumns && rows.count == original.rows.count && !rows.contains(nil) && !columns.contains(nil)
         var projected = table
         projected.rows = original.rows
         projected.gridColumns = original.gridColumns
@@ -201,8 +208,13 @@ public enum PagesWriter: Sendable {
                     edit.strings[cell.id] = text
                 }
             }
+            let previous = rows[r].map { original.rows[$0] } ?? TableRow(id: kept.id, cells: [])
+            if kept.isHeader != previous.isHeader {
+                kept.isHeader = previous.isHeader
+                kept.preservedPropertiesXML = previous.preservedPropertiesXML
+            }
             if let i = rows[r] { projected.rows[i] = kept }
-            else if kept != TableRow(id: kept.id, cells: []) { return nil }
+            else if kept != previous { return nil }
         }
         guard var result = cellEdits(projected, original: original, body: body) else { return nil }
         result.grid = edit
@@ -1956,6 +1968,13 @@ extension PagesBodyWriter {
         guard let store = model.message(4), let rowHeaders = store.message(1)?.reference(2),
               let columnHeaders = store.reference(2), let tileID = store.message(3)?.message(1)?.reference(2),
               let stringsID = store.reference(4) else { throw IWorkError.notAnIWorkDocument }
+        if model.uint(9) != grid.headerRows {
+            model.set(9, .varint(UInt64(grid.headerRows)))
+            if grid.headerOnly {
+                try replacePreservingReferences(grid.model, model)
+                return
+            }
+        }
         var tile = try current(tileID)
         let source = tile.messages(5)
         var strings = try current(stringsID)

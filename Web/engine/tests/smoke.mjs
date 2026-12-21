@@ -1912,6 +1912,12 @@ test("saves inserted Pages rows and columns and uses a Word copy for unsupported
   assert.equal(rows[0].c[0].b[0].r[0].t, "変更 🎼");
   assert.equal(rows[2].c[2].b[0].r[0].t, "B2");
   call("table", { cell: rows[0].c[0].id, op: "headerRow" });
+  const header = call("save", { keep: true });
+  assert.equal(header.result.format, "pages");
+  call("open", { name }, header.payload);
+  const withHeader = render().blocks.find(b => b.rows).rows;
+  assert.equal(withHeader[0].hd, true);
+  call("table", { cell: withHeader[2].c[0].id, op: "headerRow" });
   assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
   const copy = call("save", { keep: true });
   assert.equal(copy.result.fileName, "Sample.docx");

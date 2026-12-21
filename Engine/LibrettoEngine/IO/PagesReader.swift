@@ -1808,7 +1808,8 @@ public struct PagesConverter {
            archive[store.message(1)?.reference(2)]?.message.messages(2).count == rowCount,
            archive[store.reference(2)]?.message.messages(2).count == columnCount,
            archive[store.reference(4)] != nil, formulas.isEmpty, !store.has(13),
-           ![9, 10, 11, 14, 15, 40].contains(where: { model.message.uint($0) != 0 }),
+           headerRows <= 5, headerRows < rowCount,
+           ![10, 11, 14, 15, 40].contains(where: { model.message.uint($0) != 0 }),
            !model.message.has(85), !covered.joined().contains(true),
            archive.objects(ofType: PagesReader.Types.tableInfo).filter({ $0.object.message.reference(2) == id }).count == 1 {
             body.resizableTables[table.id] = id

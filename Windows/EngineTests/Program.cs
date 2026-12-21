@@ -183,6 +183,18 @@ foreach (var operation in new[] { "deleteRow", "deleteColumn" })
 if (NativeRows().GetArrayLength() != 2 || NativeRows()[1].GetProperty("c")[1].GetProperty("b")[0].GetProperty("r")[0].GetProperty("t").GetString() != "B2")
     throw new InvalidDataException("Deleted the wrong Pages cell");
 
+foreach (var enabled in new[] { true, false })
+{
+    var target = NativeRows()[0].GetProperty("c")[0].GetProperty("id").GetString();
+    Call(new { cmd = "table", cell = target, op = "headerRow" });
+    var headerSave = Call(new { cmd = "save", keep = true });
+    if (headerSave.Result.GetProperty("format").GetString() != "pages")
+        throw new InvalidDataException("Unexpected conversion after header change");
+    Open("Sample.pages", headerSave.Payload);
+    if (NativeRows()[0].TryGetProperty("hd", out _) != enabled)
+        throw new InvalidDataException("Lost the Pages header row setting");
+}
+
 Open("Mixed.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Mixed.pages"));
 var mixedCharts = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
     .Where(block => block.TryGetProperty("r", out _)).SelectMany(block => block.GetProperty("r").EnumerateArray())

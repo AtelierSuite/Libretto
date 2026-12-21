@@ -11,6 +11,24 @@ struct PagesWriterTests {
         try! Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/\(name)"))
     }
 
+    @Test func changeTableHeaders() throws {
+        var document = try PagesReader.document(from: Self.data("Sample.pages"))
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        for count in [1, 2, 0] {
+            guard case .table(var table) = document.body[index] else { Issue.record("Missing table"); return }
+            if count == 2 { TableEditing.addRow(to: &table) }
+            for row in table.rows.indices where table.rows[row].isHeader != (row < count) {
+                TableEditing.setHeader(in: &table, row: row, row < count)
+            }
+            document.body[index] = .table(table)
+            #expect(!PagesWriter.hasUnsavableChanges(document))
+            document = try PagesReader.document(from: PagesWriter.data(for: document))
+            guard case .table(let saved) = document.body[index] else { Issue.record("Missing table"); return }
+            #expect(saved.rows.map(\.isHeader) == table.rows.map(\.isHeader))
+            #expect(saved.rows.map { $0.cells.map(\.plainText) } == table.rows.map { $0.cells.map(\.plainText) })
+        }
+    }
+
     @Test func deleteRowsAndColumns() throws {
         var document = try PagesReader.document(from: Self.data("Sample.pages"))
         let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
