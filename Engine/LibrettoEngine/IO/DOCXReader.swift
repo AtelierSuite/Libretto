@@ -149,6 +149,9 @@ public enum DOCXReader: Sendable {
             }
         }
         document.package.embeddedPreviews = context.embeddedPreviews
+        if !context.embeddedIDs.isEmpty {
+            document.package.embeddedFields = EmbeddedOffice.fields(in: document.package, ids: context.embeddedIDs)
+        }
         document.trailingXML = trailing
         document.protection = protection
         document.trackRevisions = tracksRevisions || protection?.mode == .trackedChanges
@@ -211,6 +214,7 @@ private final class ReadContext {
     let relationships: [String: DocumentPackage.Relationship]
     let styles: StyleSheet
     /// What charts and diagrams are read from.
+    var embeddedIDs: [String] = []
     var embeddedPreviews: [String: Data] = [:]
     let drawings: DrawingObjectReader.Package
     private var colors: [String: String] { styles.themeColors }
@@ -637,6 +641,7 @@ private final class ReadContext {
                 // An old-style shape or an embedded object, drawn as the picture it keeps of itself, if any.
                 report.insert(child.name == "object" ? .embeddedObjects : .shapes)
                 let ole = child.firstChild(named: "OLEObject")
+                if let id = ole?.attribute("id"), ole?.attribute("Type") == "Embed" { embeddedIDs.append(id) }
                 if var picture = vmlPicture(in: child, sizedLike: nil) ?? embeddedPreview(child, ole: ole) {
                     picture.altText = picture.altText ?? ole?.attribute("ProgID")
                     picture.xml = serialize(child)

@@ -706,6 +706,22 @@ test("keeps chart descriptions and decorative flags through a save", () => {
   assert.equal(decorative.r[0].alt, undefined);
 });
 
+test("edits embedded Office content without changing shared cells or formula fields", () => {
+  const name = "EmbeddedOffice.docx";
+  const fields = () => call("info").result.forms.filter(f => f.id.startsWith("embedded/"));
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const items = fields();
+  assert.deepEqual(items.map(f => f.value), ["Guest", "Cell", "Cell", "4", "Welcome"]);
+  assert.equal(engine.call({ cmd: "fillForm", id: items[3].id, value: "=123" }).response.ok, false);
+  const edits = [" Zoë & 小林 ", "Solo", "Cell", "-3.75", "Bonjour"];
+  for (const i of [0, 1, 3, 4]) call("fillForm", { id: items[i].id, value: edits[i] });
+  call("undo");
+  assert.equal(fields()[4].value, "Welcome");
+  call("redo");
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(fields().map(f => f.value), edits);
+});
+
 test("places SmartArt parents above ordered children and keeps the diagram after save", () => {
   const name = "SmartHierarchy.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

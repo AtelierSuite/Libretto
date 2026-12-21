@@ -4061,6 +4061,41 @@
         }
       }
     },
+    "Embedded.Title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Embedded files (previews stay unchanged)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "埋め込みファイル（プレビューは更新されません）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "포함된 파일(미리보기는 변경되지 않음)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "嵌入的文件（预览保持不变）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "內嵌檔案（預覽維持不變）"
+          }
+        }
+      }
+    },
     "Unsupported.EmbeddedObjects": {
       "extractionState": "manual",
       "localizations": {

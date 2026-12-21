@@ -94,6 +94,27 @@ public enum ZipArchive: Sendable {
         return result
     }
 
+    static func embeddedParts(_ data: Data, budget: inout Int) -> [String: Data]? {
+        guard data.count <= budget, data.starts(with: [80, 75, 3, 4]) else { return nil }
+        budget -= data.count
+        let bytes = [UInt8](data)
+        guard var offset = locateCentralDirectory(bytes) else { return nil }
+        var parts: [String: Data] = [:]
+        var names = Set<String>()
+        while offset + 46 <= bytes.count, readUInt32(bytes, offset) == centralDirectorySignature {
+            guard let record = try? directoryRecord(bytes, at: offset), record.flags & 1 == 0,
+                  names.count < 2048, names.insert(record.name.lowercased()).inserted,
+                  record.uncompressedSize <= budget, record.compressedSize <= data.count else { return nil }
+            offset += record.length
+            budget -= record.uncompressedSize
+            guard let content = try? extract(bytes, record: record, exactSize: true),
+                  content.count == record.uncompressedSize else { return nil }
+            parts[record.name] = content
+        }
+        guard parts["[Content_Types].xml"] != nil, !names.contains(where: { $0.hasPrefix("_xmlsignatures/") }) else { return nil }
+        return parts
+    }
+
     static func officeThumbnail(_ data: Data) -> Data? {
         guard data.count <= 32 * 1024 * 1024, data.starts(with: [80, 75, 3, 4]) else { return nil }
         let bytes = [UInt8](data)

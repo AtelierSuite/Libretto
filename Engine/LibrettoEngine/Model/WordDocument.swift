@@ -2722,6 +2722,7 @@ extension WordDocument {
 
 /// The parts of the original file, keyed by their path in the ZIP.
 public struct DocumentPackage: Equatable, Sendable {
+    var embeddedFields: [EmbeddedOffice.Field] = []
     var embeddedPreviews: [String: Data] = [:]
     public var parts: [String: Data]
     /// The main document part, usually `word/document.xml`.

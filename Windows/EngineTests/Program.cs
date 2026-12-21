@@ -47,6 +47,17 @@ if (Call(new { cmd = "media", id = logo }).Payload is not { Length: > 0 } ||
     throw new InvalidDataException("Grouped picture or chart changed on reopen");
 Console.WriteLine("Grouped media retained its bytes, frame and chart scale");
 
+JsonElement[] Embedded(JsonElement info) => info.GetProperty("forms").EnumerateArray()
+    .Where(f => f.GetProperty("id").GetString()!.StartsWith("embedded/", StringComparison.Ordinal)).ToArray();
+var office = Embedded(Open("EmbeddedOffice.docx"));
+var answers = new[] { " Zoë & 小林 ", "Solo", "Cell", "-3.75", "Bonjour" };
+foreach (var i in new[] { 0, 1, 3, 4 })
+    Call(new { cmd = "fillForm", id = office[i].GetProperty("id").GetString(), value = answers[i] });
+Call(new { cmd = "undo" });
+Call(new { cmd = "redo" });
+if (!Embedded(Reopen("EmbeddedOffice.docx")).Select(f => f.GetProperty("value").GetString()).SequenceEqual(answers))
+    throw new InvalidDataException("Embedded Office edits changed on reopen");
+
 Open("SmartHierarchy.docx");
 Reopen("SmartHierarchy.docx");
 var hierarchy = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("diagram");

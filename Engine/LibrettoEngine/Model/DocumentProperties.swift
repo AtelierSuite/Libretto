@@ -221,6 +221,7 @@ extension WordDocument {
     }
 
     public mutating func editInspectorField(_ id: String, value: String) -> Bool {
+        if id.hasPrefix("embedded/") { return editEmbeddedField(id, value: value) }
         if id.hasPrefix("margin/") { return editMargin(id, value: value) }
         if id.hasPrefix("picture/") { return editPicture(id, value: value) }
         guard id.hasPrefix("property/") else { return fillForm(id, value: value) }
