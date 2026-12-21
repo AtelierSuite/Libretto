@@ -27,7 +27,8 @@ try {
         return
     }
     foreach ($name in 'Web/engine/tests/TallRow.docx', 'Web/engine/tests/PageLayout.docx', 'Apple/LibrettoTests/Resources/TwoPages.pages',
-                      'Apple/LibrettoTests/Resources/Equations.docx', 'Web/engine/tests/EquationBreaks.docx') {
+                      'Apple/LibrettoTests/Resources/Equations.docx', 'Web/engine/tests/EquationBreaks.docx',
+                      'Web/engine/tests/MixedGroup.docx', 'Web/engine/tests/Matrix.docx') {
         $source = (Resolve-Path $name).Path
         [IO.File]::WriteAllText($destination, 'original')
         if ((Invoke-LibrettoExport $source) -ne 0) { throw "Export failed for $name" }
