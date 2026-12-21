@@ -170,11 +170,16 @@ public enum PagesWriter: Sendable {
 
     private static func gridEdits(_ table: Table, original: Table, body: PagesBody) -> CellEdits? {
         guard let id = body.resizableTables[table.id], !original.rows.isEmpty,
-              !table.rows.isEmpty, !table.gridColumns.isEmpty, table.rows.count <= 256, table.gridColumns.count <= 255,
+              !table.rows.isEmpty, !table.gridColumns.isEmpty, table.gridColumns.count <= 255,
+              table.rows.count <= 100_000 / table.gridColumns.count,
+              (table.rows.count - 1) / 256 == (original.rows.count - 1) / 256 || body.retileableTables.contains(table.id),
               table.gridColumns.allSatisfy({ (1...1_000_000).contains($0) }),
               let merges = mergeRanges(table), let oldMerges = mergeRanges(original) else { return nil }
-        let oldRows = original.rows.map(\.id)
-        let rows = table.rows.map { oldRows.firstIndex(of: $0.id) }
+        var oldRows: [UUID: Int] = [:]
+        for (index, row) in original.rows.enumerated() {
+            guard oldRows.updateValue(index, forKey: row.id) == nil else { return nil }
+        }
+        let rows = table.rows.map { oldRows[$0.id] }
         func ordered(_ positions: [Int?]) -> Bool {
             let retained = positions.compactMap { $0 }
             return !retained.isEmpty && zip(retained, retained.dropFirst()).allSatisfy { $0 < $1 }
@@ -2058,8 +2063,8 @@ extension PagesBodyWriter {
 
     private mutating func writeGrid(_ grid: PagesWriter.GridEdit, table: Table) throws {
         var model = try current(grid.model)
-        guard let store = model.message(4), let rowHeaders = store.message(1)?.reference(2),
-              let columnHeaders = store.reference(2), let tileID = store.message(3)?.message(1)?.reference(2),
+        guard var store = model.message(4), let rowHeaders = store.message(1)?.reference(2),
+              let columnHeaders = store.reference(2), let storage = store.message(3),
               let stringsID = store.reference(4) else { throw IWorkError.notAnIWorkDocument }
         if model.uint(9) != grid.headerRows {
             model.set(9, .varint(UInt64(grid.headerRows)))
@@ -2076,8 +2081,12 @@ extension PagesBodyWriter {
             list.set(2, .varint(max(list.uint(2), (keys.last ?? 0) + 1)))
             try replacePreservingReferences(id, list)
         }
-        var tile = try current(tileID)
-        let source = tile.messages(5)
+        let entries = storage.messages(1).sorted { $0.uint(1) < $1.uint(1) }
+        let tiles = entries.compactMap { $0.reference(2) }
+        let source = try tiles.flatMap { try current($0).messages(5) }
+        guard !tiles.isEmpty, tiles.count == entries.count, source.count == model.uint(6) else {
+            throw IWorkError.notAnIWorkDocument
+        }
         var strings = try current(stringsID)
         let largest = strings.messages(3).map { $0.uint(1) }.max() ?? 0
         guard largest < UInt32.max else { throw IWorkError.notAnIWorkDocument }
@@ -2085,7 +2094,7 @@ extension PagesBodyWriter {
         var rows: [ProtoMessage] = []
         for (index, previous) in grid.rows.enumerated() {
             var row = source[previous ?? 0]
-            row.set(1, .varint(UInt64(index)))
+            row.set(1, .varint(UInt64(index % 256)))
             var cells = Array<UUID?>(repeating: nil, count: grid.columns.count)
             for (start, cell) in zip(TableEditing.gridStarts(of: table.rows[index]), table.rows[index].cells) {
                 cells[start] = cell.id
@@ -2131,9 +2140,25 @@ extension PagesBodyWriter {
             styles.replace(3, withMessages: entries)
             try replacePreservingReferences(id, styles)
         }
-        tile.set(4, .varint(UInt64(rows.count)))
-        tile.replace(5, withMessages: rows)
-        try replacePreservingReferences(tileID, tile)
+        let tileCount = (rows.count + 255) / 256
+        guard let modelPath = archive.locations[grid.model] else { throw IWorkError.notAnIWorkDocument }
+        var refs = try file(at: modelPath).references(grid.model)
+        var output = tiles
+        if tileCount != tiles.count {
+            output = try resizeTiles(tiles, count: tileCount, modelPath: modelPath, store: &store, refs: &refs)
+            model.set(4, message: store)
+        }
+        for (index, id) in output.enumerated() {
+            let start = index * 256
+            let chunk = Array(rows[start..<min(start + 256, rows.count)])
+            let path = try tilePath(id)
+            var file = try file(at: path)
+            guard var tile = file.message(id) else { throw IWorkError.notAnIWorkDocument }
+            tile.set(4, .varint(UInt64(chunk.count)))
+            tile.replace(5, withMessages: chunk)
+            file.replace(id, with: tile, references: file.references(id))
+            archives[path] = file
+        }
         try writeHeaders(rowHeaders, order: grid.rows, count: grid.columns.count, widths: nil)
         try writeHeaders(columnHeaders, order: grid.columns, count: grid.rows.count, widths: grid.widths)
         if let id = model.reference(46) {
@@ -2146,7 +2171,7 @@ extension PagesBodyWriter {
         let added = rows.count - source.count
         model.set(6, .varint(UInt64(rows.count)))
         model.set(7, .varint(UInt64(grid.columns.count)))
-        try replacePreservingReferences(grid.model, model)
+        try replace(grid.model, with: model, references: refs)
         if let (id, info) = archive.objects(ofType: PagesReader.Types.tableInfo).first(where: { $0.object.message.reference(2) == grid.model }),
            var drawable = info.message.message(1), var geometry = drawable.message(1), var size = geometry.message(2) {
             var message = info.message
@@ -2159,6 +2184,79 @@ extension PagesBodyWriter {
             message.set(1, message: drawable)
             try replacePreservingReferences(id, message)
         }
+    }
+
+    private func tilePath(_ id: UInt64) throws -> String {
+        if let path = archive.locations[id] { return path }
+        let path = "Index/Tables/Tile-\(id).iwa"
+        guard archives[path] != nil else { throw IWorkError.notAnIWorkDocument }
+        return path
+    }
+
+    private mutating func resizeTiles(_ tiles: [UInt64], count: Int, modelPath: String,
+                                      store: inout ProtoMessage, refs: inout [UInt64]) throws -> [UInt64] {
+        guard var storage = store.message(3),
+              let metadataID = archive.objects(ofType: Self.packageMetadataType).first?.identifier,
+              let metadataPath = archive.locations[metadataID], var metadata = try file(at: metadataPath).message(metadataID),
+              let prototype = tiles.first, let source = archive[prototype]?.message else { throw IWorkError.notAnIWorkDocument }
+        var components = metadata.messages(3)
+        func path(_ item: ProtoMessage) -> String { "Index/" + (item.string(3) ?? item.string(2) ?? "") + ".iwa" }
+        guard let owner = components.firstIndex(where: { path($0) == modelPath }),
+              let template = components.first(where: { $0.uint(1) == prototype && $0.string(2) == "Tables/Tile" })
+        else { throw IWorkError.notAnIWorkDocument }
+        var links = components[owner].messages(6)
+        var result = Array(tiles.prefix(count))
+        let retired = Set(tiles.dropFirst(count))
+        if !retired.isEmpty {
+            for i in components.indices where i != owner {
+                guard !components[i].messages(6).contains(where: { retired.contains($0.uint(1)) }) else { throw IWorkError.notAnIWorkDocument }
+            }
+            for id in retired {
+                let location = try tilePath(id)
+                guard let component = components.first(where: { $0.uint(1) == id }), path(component) == location,
+                      try file(at: location).objects.map(\.identifier) == [id] else { throw IWorkError.notAnIWorkDocument }
+                archives[location] = nil
+                files[location] = nil
+            }
+            refs.removeAll { retired.contains($0) }
+            links.removeAll { retired.contains($0.uint(1)) }
+        }
+        let version = try file(at: tilePath(prototype)).version(ofType: 6002) ?? [1]
+        while result.count < count {
+            guard lastIdentifier < UInt64.max else { throw IWorkError.notAnIWorkDocument }
+            let id = nextIdentifier()
+            let name = "Tables/Tile-\(id)"
+            let location = "Index/\(name).iwa"
+            guard files[location] == nil, archives[location] == nil else { throw IWorkError.corrupt(location) }
+            var component = template
+            component.set(1, .varint(id))
+            component.set(3, .bytes(Array(name.utf8)[...]))
+            components.append(component)
+            var file = try IWorkArchiveFile(Data(), name: location)
+            var tile = source
+            tile.remove(5)
+            file.append(id, type: 6002, version: version, message: tile, references: [])
+            archives[location] = file
+            links.append(.reference(id))
+            refs.append(id)
+            result.append(id)
+        }
+        components[owner].replace(6, withMessages: links)
+        components.removeAll { retired.contains($0.uint(1)) }
+        metadata.replace(3, withMessages: components)
+        metadata.set(1, .varint(lastIdentifier))
+        try replacePreservingReferences(metadataID, metadata)
+        var entries = storage.messages(1).sorted { $0.uint(1) < $1.uint(1) }
+        entries = Array(entries.prefix(count))
+        while entries.count < count {
+            var entry = ProtoMessage()
+            entry.set(1, .varint(UInt64(entries.count)))
+            entry.set(2, message: .reference(result[entries.count]))
+            entries.append(entry)
+        }
+        storage.replace(1, withMessages: entries)
+        store.set(3, message: storage)
+        return result
     }
 
     private static func rebuildRow(_ row: inout ProtoMessage, field: Int, columns: [Int?], keys: [UInt64?], styles: [UInt64?], numbers: [Decimal?]) throws {

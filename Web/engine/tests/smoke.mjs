@@ -1996,6 +1996,22 @@ test("removes Pages rows and columns while preserving the remaining shared value
   assert.equal(rows()[0].c[0].b[0].r[0].t, "Shared");
 });
 
+test("moves Pages cells into a new tile and back without converting the file", () => {
+  const name = "TableBoundary.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const rows = () => render().blocks.find(b => b.rows).rows;
+  for (const [op, count] of [["rowBelow", 257], ["deleteRow", 256]]) {
+    call("table", { cell: rows()[op === "rowBelow" ? 254 : 255].c[0].id, op });
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+    const grid = rows();
+    assert.equal(grid.length, count);
+    assert.equal(grid[254].c[1].b[0].r[0].t, "edge");
+    assert.equal(grid.at(-1).c[1].b[0].r[0].t, "B2");
+  }
+});
+
 test("saves inserted Pages rows and columns and uses a Word copy for unsupported edits", () => {
   const name = "Sample.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

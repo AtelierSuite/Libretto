@@ -196,6 +196,21 @@ Fill("MappedName.docx", "Zoë & 小林", "By Zoë & 小林!");
 Fill("NestedInline.docx", "Zoë 🎼", "By Zoë 🎼!");
 Fill("LegacyDate.docx", "2024-02-29", "29/02/2024");
 
+Open("TableBoundary.pages");
+foreach (var (operation, rowIndex, expectedRows) in new[] { ("rowBelow", 254, 257), ("deleteRow", 255, 256) })
+{
+    var target = NativeRows()[rowIndex].GetProperty("c")[0].GetProperty("id").GetString();
+    Call(new { cmd = "table", cell = target, op = operation });
+    var boundarySave = Call(new { cmd = "save", keep = true });
+    if (boundarySave.Result.GetProperty("format").GetString() != "pages")
+        throw new InvalidDataException($"Unexpected conversion at row 256 after {operation}");
+    Open("TableBoundary.pages", boundarySave.Payload);
+    var boundaryRows = NativeRows();
+    if (boundaryRows.GetArrayLength() != expectedRows ||
+        boundaryRows[expectedRows - 1].GetProperty("c")[1].GetProperty("b")[0].GetProperty("r")[0].GetProperty("t").GetString() != "B2")
+        throw new InvalidDataException("A Pages cell disappeared across the tile boundary");
+}
+
 Open("Sample.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Sample.pages"));
 JsonElement NativeRows() => Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
     .First(block => block.TryGetProperty("rows", out _)).GetProperty("rows");

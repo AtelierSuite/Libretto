@@ -1802,11 +1802,16 @@ public struct PagesConverter {
             preservedPropertiesXML: nil, styleID: nil, hasBorders: true
         )
         if numbers.supported && !numbers.cells.isEmpty { body.numberTables[table.id] = numbers }
-        if let id = info.reference(2), tileSize == 256, tileStorage?.messages(1).count == 1,
-           let entry = tileStorage?.message(1), entry.uint(1) == 0,
-           let tile = archive[entry.reference(2)]?.message, tile.uint(6) == 5,
-           tile.messages(5).count == rowCount, tile.messages(5).enumerated().allSatisfy({ i, row in
-               row.uint(1) == i && row.has(6) && row.has(7)
+        let entries = tileStorage?.messages(1).sorted { $0.uint(1) < $1.uint(1) } ?? []
+        let tileIDs = entries.compactMap { $0.reference(2) }
+        if let id = info.reference(2), tileSize == 256, entries.count == (rowCount + 255) / 256,
+           Set(tileIDs).count == entries.count, entries.enumerated().allSatisfy({ index, entry in
+               guard entry.uint(1) == index, let tile = archive[entry.reference(2)], tile.type == 6002,
+                     tile.message.uint(6) == 5 else { return false }
+               let rows = tile.message.messages(5)
+               return rows.count == min(256, rowCount - index * 256) && rows.enumerated().allSatisfy { i, row in
+                   row.uint(1) == i && row.has(6) && row.has(7)
+               }
            }), store.message(1)?.messages(2).count == 1,
            archive[store.message(1)?.reference(2)]?.message.messages(2).count == rowCount,
            archive[store.reference(2)]?.message.messages(2).count == columnCount,
@@ -1817,6 +1822,7 @@ public struct PagesConverter {
            !model.message.has(85), (model.message.message(47)?.message(2)?.messages(3).count ?? 0) == regions.count,
            archive.objects(ofType: PagesReader.Types.tableInfo).filter({ $0.object.message.reference(2) == id }).count == 1 {
             body.resizableTables[table.id] = id
+            if ownsTiles(tileIDs, model: id) { body.retileableTables.insert(table.id) }
             if model.message.message(47)?.message(2) != nil, let name = model.message.string(1), UUID(uuidString: name) != nil {
                 body.mergeableTables.insert(table.id)
             }
@@ -1828,6 +1834,30 @@ public struct PagesConverter {
             }
         }
         return table
+    }
+
+    private func ownsTiles(_ ids: [UInt64], model: UInt64) -> Bool {
+        guard let path = archive.locations[model],
+              let components = archive.objects(ofType: 11006).first?.object.message.messages(3) else { return false }
+        let tiles = Set(ids)
+        var owned = Set<UInt64>(), linked = Set<UInt64>()
+        for component in components {
+            guard let name = component.string(3) ?? component.string(2) else { continue }
+            let location = "Index/\(name).iwa"
+            let id = component.uint(1)
+            if tiles.contains(id) {
+                guard component.string(2) == "Tables/Tile", archive.locations[id] == location,
+                      component.messages(6).isEmpty, component.messages(7).isEmpty,
+                      owned.insert(id).inserted else { return false }
+            }
+            for reference in component.messages(6) where tiles.contains(reference.uint(1)) {
+                guard location == path else { return false }
+                linked.insert(reference.uint(1))
+            }
+        }
+        let locations = Set(ids.compactMap { archive.locations[$0] })
+        return owned == tiles && linked == tiles && locations.count == tiles.count &&
+            !archive.locations.contains { !tiles.contains($0.key) && locations.contains($0.value) }
     }
 
     /// `w:tcPr` for a cell, since the writer gives a cell only its width

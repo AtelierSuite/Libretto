@@ -83,6 +83,56 @@ struct PagesWriterTests {
         #expect(saved.rows[0].cells[0].plainText == "Shared")
     }
 
+    @Test func resizeAcrossTileBoundary() throws {
+        var document = try PagesReader.document(from: Self.data("Sample.pages"))
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        guard case .table(var table) = document.body[index] else { return }
+        func save(_ lengths: [UInt64]) throws -> [UInt64] {
+            document.body[index] = .table(table)
+            try #require(!PagesWriter.hasUnsavableChanges(document))
+            let data = try PagesWriter.data(for: document)
+            let archive = try IWorkArchive(files: ZipArchive.entries(in: data))
+            let (modelID, model) = try #require(archive.objects(ofType: PagesReader.Types.tableModel).first)
+            let tileIDs = try #require(model.message.message(4)?.message(3)?.messages(1).compactMap { $0.reference(2) })
+            #expect(tileIDs.compactMap { archive[$0]?.message.uint(4) } == lengths)
+            let path = try #require(archive.locations[modelID])
+            let file = try IWorkArchiveFile(#require(archive.files[path]), name: path)
+            let metadata = try #require(archive.objects(ofType: 11006).first?.object.message)
+            let components = metadata.messages(3)
+            let owner = try #require(components.first { ($0.string(3) ?? $0.string(2)) == "CalculationEngine" })
+            for id in tileIDs {
+                #expect(file.references(modelID).contains(id))
+                #expect(owner.messages(6).contains { $0.uint(1) == id })
+                #expect(components.contains { $0.uint(1) == id })
+                #expect(archive[id]?.message.messages(5).first?.uint(1) == 0)
+            }
+            document = try PagesReader.document(from: data)
+            guard case .table(let read) = document.body[index] else { Issue.record("Lost table"); return [] }
+            #expect(read.rows.map { $0.cells.map(\.plainText) } == table.rows.map { $0.cells.map(\.plainText) })
+            table = read
+            return tileIDs
+        }
+
+        for _ in table.rows.count..<257 { TableEditing.insertRow(in: &table, at: 0, below: true) }
+        TableEditing.setText("Boundary", row: 255, cell: 1, in: &table)
+        var uncertain = document
+        uncertain.body[index] = .table(table)
+        uncertain.pagesSource?.body?.retileableTables.remove(table.id)
+        #expect(PagesWriter.hasUnsavableChanges(uncertain))
+        let ids = try save([256, 1])
+        let last = try #require(ids.last)
+        TableEditing.insertColumn(in: &table, at: 0, after: true)
+        TableEditing.setText("追加", row: 256, cell: 1, in: &table)
+        #expect(try save([256, 1]) == ids)
+        TableEditing.deleteRow(in: &table, at: 1)
+        #expect(try save([256]) == Array(ids.prefix(1)))
+        let source = try #require(document.pagesSource)
+        let final = try IWorkArchive(files: source.files())
+        #expect(final[last] == nil)
+        let components = try #require(final.objects(ofType: 11006).first?.object.message.messages(3))
+        #expect(!components.contains { $0.uint(1) == last || $0.messages(6).contains { $0.uint(1) == last } })
+    }
+
     @Test func wideRecordOffsets() throws {
         var files = try PagesWriter.files(for: PagesReader.document(from: Self.data("Sample.pages")))
         let archive = try IWorkArchive(files: files)
