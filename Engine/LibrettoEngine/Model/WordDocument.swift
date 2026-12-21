@@ -757,7 +757,7 @@ public enum InlineContent: Equatable, Sendable {
     case pageBreak
     /// `w:br w:type="column"`, which ends a column, and in a single column, the page.
     case columnBreak
-    case image(InlineImage)
+    indirect case image(InlineImage)
     /// A child of `w:r` Libretto keeps as it is: a field character, a
     /// footnote reference. `display` is what it reads as, if anything; `nil`
     /// means it takes no room in the text at all.

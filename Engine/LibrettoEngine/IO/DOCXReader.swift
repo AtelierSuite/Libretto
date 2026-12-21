@@ -556,6 +556,10 @@ private final class ReadContext {
 
     private func run(from element: XMLElement, hyperlink: Hyperlink?, revision: Revision?) -> [Inline] {
         let format = element.firstChild(named: "rPr").map(runFormat) ?? RunFormat()
+        return runChildren(of: element, format: format, hyperlink: hyperlink, revision: revision)
+    }
+
+    private func runChildren(of element: XMLElement, format: RunFormat, hyperlink: Hyperlink?, revision: Revision?) -> [Inline] {
         var result: [Inline] = []
         func add(_ content: InlineContent) {
             result.append(Inline(content, format: format, hyperlink: hyperlink, revision: revision))
@@ -782,7 +786,11 @@ private final class ReadContext {
 
     /// A text box's paragraphs, in the formatting they and their styles give them.
     private func shapeText(_ content: XMLElement) -> [ShapeParagraph] {
-        PagesConverter.shapeParagraphs(blocks(from: content.children).blocks, styles: styles)
+        if content.children.allSatisfy({ $0.name == "p" }) {
+            let paragraphs = content.children.map { Block.paragraph(paragraph(from: $0)) }
+            return PagesConverter.shapeParagraphs(paragraphs, styles: styles)
+        }
+        return PagesConverter.shapeParagraphs(blocks(from: content.children).blocks, styles: styles)
     }
 
     /// The text that runs through the boxes a text box is linked to, and which of them it is.
