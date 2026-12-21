@@ -371,6 +371,13 @@ struct WebRenderer {
                     },
                 ]
                 if chart.kind == .doughnut { described["radii"] = chart.ringRadii }
+                if let surface = chart.surface {
+                    described["surface"] = [
+                        "colors": surface.colors, "ranges": surface.ranges,
+                        "marks": surface.marks.map { [Double($0.band)] + $0.points },
+                        "labels": surface.labels.map { [$0.x, $0.y, $0.text] as [Any] },
+                    ] as [String: Any]
+                }
                 if !chart.candles.isEmpty {
                     described["candles"] = chart.candles.map { candle -> [String: Any] in
                         var mark: [String: Any] = ["index": candle.index, "high": candle.high, "low": candle.low,

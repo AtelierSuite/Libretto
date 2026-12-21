@@ -119,6 +119,46 @@ struct ChartDrawingTests {
         #expect(try samples("exp", [-1, 0, 1]).isEmpty)
     }
 
+    @Test func contourThroughExactSamples() throws {
+        let document = try chartDocument("""
+            <c:surfaceChart><c:wireframe val="1"/>
+            \(series("A", [0, 4, 0]))\(series("B", [4, 8, 4]))\(series("C", [0, 4, 0]))
+            <c:axId val="7"/></c:surfaceChart>
+            <c:valAx><c:axId val="7"/><c:majorUnit val="4"/></c:valAx>
+            """)
+        let surface = try #require(chart(document)?.1.surface)
+        var counts: [[Double]: Int] = [:]
+        for mark in surface.marks {
+            counts[Array(mark.points.prefix(2)), default: 0] += 1
+            counts[Array(mark.points.suffix(2)), default: 0] += 1
+        }
+        #expect(counts.count == 6)
+        #expect(counts.values.allSatisfy { $0 == 2 })
+    }
+
+    @Test func surfaceCharts() throws {
+        for group in ["surfaceChart", "surface3DChart"] {
+            for wire in [0, 1] {
+                let document = try chartDocument("""
+                    <c:\(group)><c:wireframe val="\(wire)"/>
+                    \(series("Near", [0, 2, 4]))\(series("Far", [2, 4, 6]))
+                    <c:bandFmts><c:bandFmt><c:idx val="1"/><c:spPr><a:solidFill>
+                    <a:srgbClr val="77BBCC"/></a:solidFill></c:spPr></c:bandFmt></c:bandFmts>
+                    <c:axId val="7"/></c:\(group)>
+                    <c:valAx><c:axId val="7"/><c:majorUnit val="2"/></c:valAx>
+                    """, legend: "<c:legend><c:legendPos val=\"b\"/></c:legend>")
+                let (image, spec) = try #require(chart(document))
+                let surface = try #require(spec.surface)
+                #expect(surface.colors[1] == "77BBCC")
+                #expect(surface.ranges == ["0–2", "2–4", "4–6"])
+                #expect(!surface.marks.isEmpty)
+                #expect(surface.marks.allSatisfy { (wire == 1) == ($0.points.count == 4) })
+                #expect(surface.marks.flatMap(\.points).allSatisfy { (-0.001...1.001).contains($0) })
+                #expect(ImageStore().image(for: image, in: document.package) != nil)
+            }
+        }
+    }
+
     @Test func stockWithAndWithoutOpen() throws {
         for includeOpen in [false, true] {
             let open = includeOpen ? series("Open", [2, 6]) : ""

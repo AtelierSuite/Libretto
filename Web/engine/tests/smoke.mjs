@@ -787,6 +787,18 @@ test("draws custom error bars and a quadratic trend on columns after saving", ()
   assert.ok(lines.slice(3).some(([x, y]) => Math.abs(x - 0.5) < 1e-8 && Math.abs(y - 0.4) < 1e-8));
 });
 
+test("projects surface chart value bands using the document palette", () => {
+  const name = "Surface.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const chart = render().blocks[1].r[0].chart;
+  assert.equal(chart.kind, "surface");
+  assert.deepEqual(chart.surface.colors, ["25448C", "199AC1", "80D8AD", "FFAD48"]);
+  assert.deepEqual(chart.surface.ranges, ["0–2", "2–4", "4–6", "6–8"]);
+  assert.deepEqual(new Set(chart.surface.marks.map(m => m[0])), new Set([0, 1, 2, 3]));
+  assert.ok(chart.surface.marks.every(m => m.length >= 7 && m.slice(1).every(v => v >= -1e-9 && v <= 1 + 1e-9)));
+  assert.equal(chart.surface.labels.length, 10);
+});
+
 test("keeps volume separate from stock prices and skips incomplete quotes", () => {
   const name = "Stock.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

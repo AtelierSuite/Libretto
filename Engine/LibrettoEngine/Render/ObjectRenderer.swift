@@ -712,12 +712,13 @@ private struct ChartDrawing {
             area.size.height -= size.height + 6
         }
         let isRound = chart.kind == .pie || chart.kind == .doughnut
-        let names = isRound ? chart.categories : chart.series.map(\.name)
+        let names = chart.surface?.ranges ?? (isRound ? chart.categories : chart.series.map(\.name))
         if let position = chart.legend, !names.isEmpty {
             area = drawLegend(names, at: position, in: area, round: isRound)
         }
         switch chart.kind {
         case .pie, .doughnut: drawPie(in: area)
+        case .surface: drawSurface(in: area)
         case .radar: drawRadar(in: area)
         case .bubble, .scatter: drawMarkers(in: area)
         default: drawAxes(in: area)
@@ -727,7 +728,8 @@ private struct ChartDrawing {
     private var legendAttributes: [NSAttributedString.Key: Any] { [.font: labelFont, .foregroundColor: PlatformColor.darkGray] }
 
     private func legendColor(_ index: Int, round: Bool) -> PlatformColor {
-        round ? sliceColor(index) : seriesColor(index)
+        if let surface = chart.surface { return ObjectRenderer.color(surface.colors[index]) }
+        return round ? sliceColor(index) : seriesColor(index)
     }
 
     /// The legend, in a row above or below the plot or a column beside it; what is left for the plot.
@@ -898,6 +900,36 @@ private struct ChartDrawing {
         let magnitude = pow(10, floor(log10(rough)))
         let step = [1.0, 2, 2.5, 5, 10].map { $0 * magnitude }.first { $0 >= rough } ?? rough
         return (ceil(maximum / step) * step, step)
+    }
+
+    private func drawSurface(in area: CGRect) {
+        guard let surface = chart.surface else { return }
+        let plot = area.insetBy(dx: min(24, area.width * 0.12), dy: min(17, area.height * 0.12))
+        guard plot.width > 0, plot.height > 0 else { return }
+        func point(_ x: Double, _ y: Double) -> CGPoint {
+            CGPoint(x: plot.minX + plot.width * x, y: plot.minY + plot.height * y)
+        }
+        let colors = surface.colors.map { ObjectRenderer.color($0) }
+        for mark in surface.marks {
+            let path = PlatformBezierPath()
+            path.move(to: point(mark.points[0], mark.points[1]))
+            for i in stride(from: 2, to: mark.points.count, by: 2) {
+                path.addLine(to: point(mark.points[i], mark.points[i + 1]))
+            }
+            colors[mark.band].setStroke()
+            if mark.points.count > 4 {
+                path.close()
+                colors[mark.band].setFill()
+                path.fill()
+                path.lineWidth = 0.4
+            }
+            path.stroke()
+        }
+        for item in surface.labels {
+            var position = point(item.x, item.y)
+            position.y -= 5
+            label(item.text, at: position, width: 44)
+        }
     }
 
     private func drawAxes(in area: CGRect) {

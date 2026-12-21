@@ -561,7 +561,7 @@ public enum DrawingObjectReader: Sendable {
         ("barChart", .column), ("bar3DChart", .column), ("lineChart", .line), ("line3DChart", .line),
         ("areaChart", .area), ("area3DChart", .area), ("pieChart", .pie), ("pie3DChart", .pie),
         ("doughnutChart", .doughnut), ("scatterChart", .scatter), ("radarChart", .radar),
-        ("bubbleChart", .bubble), ("stockChart", .stock), ("ofPieChart", .pie),
+        ("bubbleChart", .bubble), ("stockChart", .stock), ("surfaceChart", .surface), ("surface3DChart", .surface), ("ofPieChart", .pie),
     ]
 
     /// The groups drawn only roughly: in 3-D, or as the nearest kind Libretto draws.
@@ -609,6 +609,7 @@ public enum DrawingObjectReader: Sendable {
             }
         }
         let primary = valueAxis(element) ?? axes.first
+        var gaps: [Set<Int>] = []
         var sources: [XMLElement] = []
         var stacks: [(group: Int, percent: Bool)?] = []
         var secondary: XMLElement?
@@ -629,6 +630,7 @@ public enum DrawingObjectReader: Sendable {
             for series in group.children(named: "ser") {
                 let name = series.firstChild(named: "tx").map { descendants("v", in: $0).map(\.text).joined() } ?? ""
                 let raw = points(in: series.firstChild(named: "val") ?? series.firstChild(named: "yVal"))
+                if groupKind == .surface { gaps.append(Set(raw.indices.filter { Double(raw[$0])?.isFinite != true })) }
                 let values = raw.map { Double($0).flatMap { $0.isFinite ? $0 : nil } ?? 0 }
                 let properties = series.firstChild(named: "spPr")
                 // A line's colour is its line's; a column's or area's, its fill's.
@@ -674,7 +676,10 @@ public enum DrawingObjectReader: Sendable {
                 }
             }
         }
-        if kind == .scatter || kind == .bubble {
+        if kind == .surface {
+            chart.surface = ChartSurface(chart: chart, group: element, axis: primary, view: descendant("view3D", in: root), missing: gaps)
+            guard chart.surface != nil else { return nil }
+        } else if kind == .scatter || kind == .bubble {
             normalizeMarkers(&chart, group: element, plot: plot)
         } else if combinable.contains(chart.kind) || chart.kind == .bar {
             if !stockGroups.isEmpty || stacks.contains(where: { $0 != nil }) || sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||

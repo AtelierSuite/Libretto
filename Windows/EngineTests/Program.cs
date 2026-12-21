@@ -108,6 +108,13 @@ if (!nodes.Select(s => s.GetProperty("text").GetString()).SequenceEqual(new[] { 
     hierarchy.GetArrayLength() != 7 || nodes[0].GetProperty("frame")[1].GetDouble() >= nodes[1].GetProperty("frame")[1].GetDouble())
     throw new InvalidDataException("SmartArt parent, sibling order or connectors changed on reopen");
 
+Open("Surface.docx");
+Reopen("Surface.docx");
+var surface = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("surface");
+if (surface.GetProperty("colors")[3].GetString() != "FFAD48" || surface.GetProperty("labels").GetArrayLength() != 10 ||
+    surface.GetProperty("marks").EnumerateArray().Select(mark => mark[0].GetInt32()).Distinct().Count() != 4)
+    throw new InvalidDataException("Surface chart bands or axis labels changed on reopen");
+
 Open("Stock.docx");
 Reopen("Stock.docx");
 var candles = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("candles");

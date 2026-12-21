@@ -48,7 +48,7 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     top += 20;
   }
   ctx.font = "8px sans-serif";
-  const names = round ? cats : series.map(s => s.n);
+  const names = chart.surface?.ranges ?? (round ? cats : series.map(s => s.n));
   if (legend && names.length) {
     const side = legend === "l" || legend === "r";
     const width = side ? Math.min(w / 3, names.reduce((m, n) => Math.max(m, ctx.measureText(n).width + 18), 18)) : (right - left) / names.length;
@@ -56,7 +56,7 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     const y = legend === "b" ? bottom - 12 : top;
     names.forEach((name, i) => {
       const a = x + (side ? 0 : i * width), b = y + (side ? i * 13 : 0);
-      ctx.fillStyle = round ? slice(i) : color(i);
+      ctx.fillStyle = chart.surface ? "#" + chart.surface.colors[i] : round ? slice(i) : color(i);
       ctx.fillRect(a, b + 2, 8, 8);
       label(name, a + 11, b + 6, width - 14, "left");
     });
@@ -70,7 +70,18 @@ export function chartImage({ chart, w, h, alt, decorative }) {
   const cx = (left + right) / 2, cy = (top + bottom) / 2;
   const count = series.reduce((n, s) => Math.max(n, s.v.length), cats.length);
   const grid = "#dadada";
-  if (round) {
+  if (chart.surface) {
+    const dx = Math.min(24, (right - left) * 0.12), dy = Math.min(17, (bottom - top) * 0.12);
+    const point = (x, y) => [left + dx + x * (right - left - 2 * dx), top + dy + y * (bottom - top - 2 * dy)];
+    for (const mark of chart.surface.marks) {
+      const ink = "#" + chart.surface.colors[mark[0]];
+      const points = [];
+      for (let i = 1; i < mark.length; i += 2) points.push(point(mark[i], mark[i + 1]));
+      if (points.length === 2) path(points, ink, 1);
+      else path([...points, points[0]], ink, 0.4, ink);
+    }
+    for (const [x, y, text] of chart.surface.labels) label(text, ...point(x, y), 44);
+  } else if (round) {
     const radii = chart.radii;
     for (let ring = radii ? series.length - 1 : 0; ring >= 0; ring--) {
       const radius = size / 2 * (radii?.[ring + 1] ?? 1);

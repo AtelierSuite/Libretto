@@ -942,7 +942,7 @@ public struct InlineImage: Equatable, Sendable {
 ///   mixed), picture fills, stretched or skewed shadows, inner shadows and
 ///   other effects, 3-D, stacked text and complex free-form outlines are drawn more
 ///   simply.
-/// - Charts: column, bar, line, area, pie, doughnut, scatter, bubble, stock and radar charts,
+/// - Charts: column, bar, line, area, pie, doughnut, scatter, bubble, stock, radar and surface charts,
 ///   and column, line and area charts combined, from their cached values, with
 ///   their title, categories, solid series and slice colours, stacking and a
 ///   legend at a side. 3-D, data labels, gradient fills, trend lines, error bars,
@@ -1362,7 +1362,7 @@ public struct ShapeFrame: Equatable, Hashable, Sendable {
 /// A chart, from the values its chart part caches.
 public struct ChartSpec: Equatable, Hashable, Sendable {
     public enum Kind: String, Sendable {
-        case column, bar, line, area, pie, doughnut, scatter, bubble, radar, stock
+        case column, bar, line, area, pie, doughnut, scatter, bubble, radar, stock, surface
     }
 
     public struct Marker: Equatable, Hashable, Sendable {
@@ -1410,6 +1410,7 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
         public let fill: String
     }
 
+    public var surface: ChartSurface?
     public var candles: [Candle] = []
     public var secondaryTicks: [Double] = []
     public var kind: Kind = .column

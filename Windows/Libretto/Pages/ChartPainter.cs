@@ -73,9 +73,10 @@ static class ChartPainter
                 area = new Rect(area.X, area.Y + size.Height + 6, area.Width, Math.Max(0, area.Height - size.Height - 6));
             }
             var round = chart.Kind is "pie" or "doughnut";
-            var names = round ? chart.Categories : chart.AllSeries.Select(series => series.Name).ToList();
+            var names = chart.Kind == "surface" ? chart.BandRanges : round ? chart.Categories : chart.AllSeries.Select(series => series.Name).ToList();
             if (chart.Legend is { } position && names.Count > 0) area = DrawLegend(names, position, area, round);
-            if (round) DrawPie(area);
+            if (chart.Kind == "surface") DrawSurface(area);
+            else if (round) DrawPie(area);
             else if (chart.Kind == "radar") DrawRadar(area);
             else if (chart.Kind is "scatter" or "bubble") DrawMarkers(area);
             else DrawAxes(area);
@@ -87,7 +88,7 @@ static class ChartPainter
             var widths = names.Select(name => Measure(name, 8).Width + 16).ToList();
             void Key(int index, double x, double y)
             {
-                session.FillRectangle((float)x, (float)y + 2, 7, 7, round ? SliceColor(index) : SeriesColor(index));
+                session.FillRectangle((float)x, (float)y + 2, 7, 7, chart.Kind == "surface" ? chart.BandColors[index] : round ? SliceColor(index) : SeriesColor(index));
                 using var format = Format(8);
                 session.DrawText(names[index], (float)x + 10, (float)y, Ink, format);
             }
@@ -133,6 +134,28 @@ static class ChartPainter
             for (var index = 1; index < points.Count; index++) builder.AddLine(points[index]);
             builder.EndFigure(closed ? CanvasFigureLoop.Closed : CanvasFigureLoop.Open);
             return CanvasGeometry.CreatePath(builder);
+        }
+
+        void DrawSurface(Rect area)
+        {
+            var dx = Math.Min(24, area.Width * 0.12);
+            var dy = Math.Min(17, area.Height * 0.12);
+            Vector2 Point(double x, double y) => new((float)(area.X + dx + x * (area.Width - 2 * dx)),
+                (float)(area.Y + dy + y * (area.Height - 2 * dy)));
+            foreach (var mark in chart.SurfaceMarks)
+            {
+                var ink = chart.BandColors[(int)mark[0]];
+                var points = new List<Vector2>();
+                for (int i = 1; i < mark.Length; i += 2) points.Add(Point(mark[i], mark[i + 1]));
+                using var path = Path(points, points.Count > 2);
+                if (points.Count > 2) session.FillGeometry(path, ink);
+                session.DrawGeometry(path, ink, points.Count > 2 ? 0.4f : 1);
+            }
+            foreach (var label in chart.SurfaceLabels)
+            {
+                var p = Point(label.X, label.Y);
+                Label(label.Text, p.X, p.Y - 5, width: 44);
+            }
         }
 
         void DrawMarkers(Rect area)
