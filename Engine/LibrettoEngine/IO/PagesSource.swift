@@ -50,6 +50,7 @@ public struct PagesBody: Sendable {
 
     var margins: [String: [Int: PagesMargin]] = [:]
     var marginUses: [UInt64: Int] = [:]
+    var sectionIDs: [UInt64?] = []
     var isPageLayout = false
     struct TableRegions: Sendable {
         let headerColumns, footerRows: Int

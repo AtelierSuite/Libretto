@@ -1263,6 +1263,66 @@ struct PagesSavingTests {
         #expect(PagesWriter.hasUnsavableChanges(document))
     }
 
+    @Test(arguments: fixtures)
+    func pageNumberRestarts(_ name: String) throws {
+        var document = try PagesReader.document(from: PagesWriterTests.data(name))
+        for start: Int? in [4, 0, nil] {
+            document.pageSetup.pageNumberStart = start
+            document.pageSetup.marginLeft += 20
+            try #require(!PagesWriter.hasUnsavableChanges(document))
+            let saved = try Self.saved(document)
+            #expect(saved.pageSetup.pageNumberStart == start)
+            #expect(saved.pageSetup.marginLeft == document.pageSetup.marginLeft)
+            document = saved
+        }
+        document.pageSetup.pageNumberStart = -1
+        #expect(PagesWriter.hasUnsavableChanges(document))
+    }
+
+    @Test func independentSectionRestarts() throws {
+        let sample = try PagesReader.document(from: PagesWriterTests.data("Sample.pages"))
+        let source = try #require(sample.pagesSource)
+        var files = try source.files()
+        let archive = try IWorkArchive(files: files)
+        let id = try #require(source.body?.storage)
+        let path = try #require(archive.locations[id])
+        var file = try IWorkArchiveFile(#require(files[path]), name: path)
+        var storage = try #require(archive[id]?.message)
+        var text = Array(storage.strings(3).joined().utf16)
+        let split = try #require(text.firstIndex(of: 10))
+        text[split] = 4
+        storage.set(3, .bytes(Array(String(decoding: text, as: UTF16.self).utf8)[...]))
+        var sections = try #require(storage.message(17))
+        var next = try #require(sections.messages(1).first)
+        let first = try #require(next.reference(2))
+        let second: UInt64 = 9_999_991
+        next.set(1, .varint(UInt64(split + 1)))
+        next.set(2, message: .reference(second))
+        sections.replace(1, withMessages: sections.messages(1) + [next])
+        storage.set(17, message: sections)
+        file.replace(id, with: storage, references: file.references(id) + [second])
+        file.append(second, type: UInt64(PagesReader.Types.section), version: [1],
+                    message: try #require(archive[first]?.message), references: file.references(first))
+        files[path] = file.data
+        var document = try PagesReader.document(fromFiles: files)
+        let index = try #require(document.body.firstIndex {
+            if case .paragraph(let paragraph) = $0 { return paragraph.section != nil }
+            return false
+        })
+        guard case .paragraph(var paragraph) = document.body[index] else { return }
+        paragraph.section?.pageNumberStart = 8
+        document.body[index] = .paragraph(paragraph)
+        document.pageSetup.pageNumberStart = 2
+        try #require(!PagesWriter.hasUnsavableChanges(document))
+        document = try Self.saved(document)
+        #expect(Self.paragraphs(document).compactMap { $0.section?.pageNumberStart } == [8])
+        #expect(document.pageSetup.pageNumberStart == 2)
+        document.pageSetup.pageNumberStart = nil
+        document = try Self.saved(document)
+        #expect(Self.paragraphs(document).compactMap { $0.section?.pageNumberStart } == [8])
+        #expect(document.pageSetup.pageNumberStart == nil)
+    }
+
     @Test("New body text cannot overwrite a page layout document")
     func pageLayout() throws {
         var document = try PagesReader.document(from: PagesWriterTests.data("Layout.pages"))

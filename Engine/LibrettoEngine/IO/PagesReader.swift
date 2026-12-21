@@ -2208,8 +2208,9 @@ public struct PagesConverter {
     /// its page numbers start.
     private mutating func pageSetup(of sectionID: UInt64?, previous: PageSetup) -> PageSetup {
         var setup = previous
-        guard let section = archive[sectionID], section.type == PagesReader.Types.section else { return setup }
-        // The writer keeps what it does not model of a section, such as where its page numbers start, as it was read.
+        let section = archive[sectionID]
+        body.sectionIDs.append(section?.type == PagesReader.Types.section ? sectionID : nil)
+        guard let section, section.type == PagesReader.Types.section else { return setup }
         setup.preservedXML = setup.preservedXML?.replacing(#/<w:pgNumType\b[^>]*\/>/#, with: "")
         setup.pageNumberStart = nil
         if section.message.bool(21) == true, let start = section.message.optionalUInt(22) {

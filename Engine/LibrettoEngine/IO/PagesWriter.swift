@@ -349,7 +349,31 @@ public enum PagesWriter: Sendable {
         var setup = document.pageSetup
         guard setup.width > 0, setup.height > 0, document.evenAndOddHeaders == original.evenAndOddHeaders else { return false }
         for (_, key) in setupFields { setup[keyPath: key] = original.pageSetup[keyPath: key] }
-        return setup == original.pageSetup
+        setup.pageNumberStart = original.pageSetup.pageNumberStart
+        return setup == original.pageSetup && numberingChanges(document, over: original) != nil
+    }
+
+    fileprivate static func numberingChanges(_ document: WordDocument, over original: WordDocument) -> [(UInt64, Int?)]? {
+        func sections(_ source: WordDocument) -> [(UUID?, Int?)] {
+            source.body.compactMap { block -> (UUID?, Int?)? in
+                guard case .paragraph(let paragraph) = block, let setup = paragraph.section else { return nil }
+                return (paragraph.id, setup.pageNumberStart)
+            } + [(nil, source.pageSetup.pageNumberStart)]
+        }
+        let before = sections(original)
+        let after = sections(document)
+        guard before.count == after.count else { return nil }
+        let ids = document.pagesSource?.body?.sectionIDs ?? []
+        var changes: [(UInt64, Int?)] = []
+        for index in after.indices {
+            guard before[index].0 == after[index].0 else { return nil }
+            let start = after[index].1
+            if start == before[index].1 { continue }
+            guard ids.count == after.count, let id = ids[index], ids.firstIndex(of: id) == ids.lastIndex(of: id),
+                  (0...9999).contains(start ?? 0) else { return nil }
+            changes.append((id, start))
+        }
+        return changes
     }
 
     /// Whether a document has changes saving it as a Pages document would
@@ -444,7 +468,9 @@ public enum PagesWriter: Sendable {
                 return true
             case .paragraph(let paragraph):
                 let was: Paragraph? = if case .paragraph(let was) = originalBlocks[paragraph.id] { was } else { nil }
-                if paragraph.section != (was?.section ?? nil) { return true }
+                var section = paragraph.section
+                section?.pageNumberStart = was?.section?.pageNumberStart
+                if section != was?.section { return true }
                 let properties = paragraph.properties
                 if properties.borders != nil || properties.dropCap != nil || !styleIDs.contains(properties.styleID) {
                     return true
@@ -1999,7 +2025,21 @@ private struct PagesBodyWriter {
     /// Writes the page's size and margins, if they changed.
     private mutating func writePageSetup() throws -> Bool {
         let setup = document.pageSetup
-        guard let original = body.original?.document.pageSetup, setup != original else { return false }
+        guard let source = body.original?.document else { return false }
+        guard let changes = PagesWriter.numberingChanges(document, over: source) else {
+            throw CocoaError(.fileWriteUnsupportedScheme)
+        }
+        for (id, start) in changes {
+            guard var section = archive[id]?.message else { throw IWorkError.notAnIWorkDocument }
+            section.set(21, .varint(start == nil ? 0 : 1))
+            if let start { section.set(22, .varint(UInt64(start))) }
+            else { section.remove(22) }
+            try replacePreservingReferences(id, section)
+        }
+        let original = source.pageSetup
+        guard PagesWriter.setupFields.contains(where: { setup[keyPath: $0.1] != original[keyPath: $0.1] }) else {
+            return !changes.isEmpty
+        }
         guard let entry = archive.objects(ofType: PagesReader.Types.document).first,
               let path = archive.locations[entry.identifier] else { throw IWorkError.notAnIWorkDocument }
         let identifier = entry.identifier
