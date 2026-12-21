@@ -153,6 +153,9 @@ public enum PagesWriter: Sendable {
                 result.relationshipID = key
                 result.pagesOriginalPicture = nil
             }
+            if image.crop.isValid && body.croppablePictures.contains(image.pagesPictureKey) {
+                result.crop = before.crop
+            }
             result.width = before.width
             result.height = before.height
             result.rotation = before.rotation
@@ -634,12 +637,21 @@ private struct PagesBodyWriter {
                 geometry.set(field, message: pair)
             }
             let resized = picture.width != was.width || picture.height != was.height
-            let crop = was.crop
+            let recropped = picture.crop != was.crop && body.croppablePictures.contains(key) && picture.crop.isValid
+            let crop = recropped ? picture.crop : was.crop
             let width = picture.width / (1 - crop.left - crop.right)
             let height = picture.height / (1 - crop.top - crop.bottom)
-            if resized {
+            var message = item.message
+            var addedMask: UInt64?
+            if resized || recropped {
                 setPair(2, width, height)
-                if let mask = item.message.reference(5), archive[mask]?.type == PagesReader.Types.mask {
+                if recropped {
+                    let mask = try writeCrop(picture, parent: id, path: path, existing: message.reference(5))
+                    if !message.has(5) {
+                        message.set(5, message: .reference(mask))
+                        addedMask = mask
+                    }
+                } else if let mask = message.reference(5), archive[mask]?.type == PagesReader.Types.mask {
                     try scaleMask(mask, x: picture.width / was.width, y: picture.height / was.height)
                 }
             }
@@ -647,7 +659,7 @@ private struct PagesBodyWriter {
                 geometry.set(4, .fixed32(Float(-picture.rotation).bitPattern))
             }
             let moved = picture.horizontalOffset != was.horizontalOffset || picture.verticalOffset != was.verticalOffset
-            if was.isFloating && (moved || (resized && !crop.isEmpty)) {
+            if was.isFloating && (moved || recropped || (resized && !crop.isEmpty)) {
                 setPair(1, picture.horizontalOffset - width * crop.left, picture.verticalOffset - height * crop.top)
             }
             if geometry.encoded != before { drawable.set(1, message: geometry) }
@@ -660,7 +672,6 @@ private struct PagesBodyWriter {
                     drawable.set(4, .bytes(Array(address.utf8)[...]))
                 } else { drawable.remove(4) }
             }
-            var message = item.message
             var dataReferences: [UInt64]?
             if picture.pagesOriginalPicture != nil {
                 guard let data = document.package.addedMedia[picture.relationshipID]?.data,
@@ -673,14 +684,54 @@ private struct PagesBodyWriter {
                 let refs = header?.message(2)?.uints(6) ?? []
                 dataReferences = refs.filter { $0 != previous } + [asset]
             }
-            guard dataReferences != nil || drawable.encoded != item.message.message(1)?.encoded else { continue }
+            guard recropped || dataReferences != nil || drawable.encoded != item.message.message(1)?.encoded else { continue }
             message.set(1, message: drawable)
             var file = try file(at: path)
-            file.replace(id, with: message, references: file.references(id), dataReferences: dataReferences)
+            var references = file.references(id)
+            if let addedMask { references.append(addedMask) }
+            file.replace(id, with: message, references: references, dataReferences: dataReferences)
             archives[path] = file
             changed = true
         }
         return changed
+    }
+
+    private mutating func writeCrop(_ picture: InlineImage, parent: UInt64, path: String, existing: UInt64?) throws -> UInt64 {
+        let crop = picture.crop
+        var mask = archive[existing]?.message ?? ProtoMessage()
+        var drawable = mask.message(1) ?? ProtoMessage()
+        var frame = drawable.message(1) ?? ProtoMessage()
+        func pair(_ x: Double, _ y: Double) -> ProtoMessage {
+            var result = ProtoMessage()
+            result.set(1, .fixed32(Float(x).bitPattern))
+            result.set(2, .fixed32(Float(y).bitPattern))
+            return result
+        }
+        frame.set(1, message: pair(picture.width * crop.left / (1 - crop.left - crop.right),
+                                   picture.height * crop.top / (1 - crop.top - crop.bottom)))
+        frame.set(2, message: pair(picture.width, picture.height))
+        if existing == nil {
+            frame.set(3, .varint(3))
+            drawable.set(2, message: .reference(parent))
+        }
+        drawable.set(1, message: frame)
+        mask.set(1, message: drawable)
+        if let existing {
+            try replacePreservingReferences(existing, mask)
+            return existing
+        }
+        guard lastIdentifier < UInt64.max, let metadataID = archive.objects(ofType: Self.packageMetadataType).first?.identifier,
+              let metadataPath = archive.locations[metadataID],
+              var metadata = try file(at: metadataPath).message(metadataID) else { throw IWorkError.notAnIWorkDocument }
+        let id = nextIdentifier()
+        metadata.set(1, .varint(id))
+        try replacePreservingReferences(metadataID, metadata)
+        var file = try file(at: path)
+        let type = UInt64(PagesReader.Types.mask)
+        let version = file.version(ofType: type) ?? file.version(ofType: UInt64(PagesReader.Types.image)) ?? [1, 0, 5]
+        file.append(id, type: type, version: version, message: mask, references: [parent])
+        archives[path] = file
+        return id
     }
 
     private mutating func scaleMask(_ id: UInt64, x: Double, y: Double) throws {

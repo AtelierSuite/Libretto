@@ -1678,6 +1678,36 @@ test("updates dependent Pages formulas while protecting calculated cells", () =>
   assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
 });
 
+test("creates and clears a Pages crop and keeps it across Word export", () => {
+  const name = "Layout.pages";
+  const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
+  call("open", { name }, new Uint8Array(bytes));
+  const picture = () => render().blocks.flatMap(b => b.r ?? []).find(r => r.k === "img" && r.id?.startsWith("rId"));
+  const edge = key => call("info").result.forms.find(f => f.id.endsWith("/crop" + key)).id;
+  const before = picture();
+  call("fillForm", { id: edge("Left"), value: "25" });
+  assert.equal(engine.call({ cmd: "fillForm", id: edge("Right"), value: "75" }).response.ok, false);
+  call("undo");
+  assert.equal(picture().crop, undefined);
+  call("redo");
+  const saved = call("save", { keep: true });
+  assert.equal(saved.result.format, "pages");
+  call("open", { name }, saved.payload);
+  assert.deepEqual(picture().crop, [0.25, 0, 0, 0]);
+  assert.deepEqual([picture().w, picture().fx], [before.w * 0.75, before.fx]);
+  const docx = "cropped.docx";
+  call("open", { name: docx }, call("save", { format: "docx", keep: true }).payload);
+  call("fillForm", { id: edge("Right"), value: "12.5" });
+  call("open", { name: docx }, call("save", { keep: true }).payload);
+  assert.deepEqual(picture().crop, [0.25, 0, 0.125, 0]);
+  assert.equal(picture().w, before.w * 0.625);
+  call("open", { name }, saved.payload);
+  call("fillForm", { id: edge("Left"), value: "0" });
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.equal(picture().crop, undefined);
+  assert.deepEqual([picture().w, picture().fx], [before.w, before.fx]);
+});
+
 test("replaces Pages pictures while retaining their frames and native format", () => {
   const value = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgmMYAAAEwAJd8UM2mAAAAAElFTkSuQmCC";
   for (const name of ["Sample.pages", "FloatingObjects.pages", "Layout.pages", "MaskLayout.pages", "MaskSample.pages"]) {

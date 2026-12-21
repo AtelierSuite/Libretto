@@ -144,6 +144,13 @@ extension WordDocument {
                 field("link", String(localized: "Pictures.Link", bundle: .engine), .text, address ?? "")
                 field("decorative", String(localized: "Pictures.Decorative", bundle: .engine), .checkbox, image.isDecorative ? "1" : "0")
                 field("rotation", String(localized: "Pictures.Rotation", bundle: .engine), .number, String(image.rotation))
+                if image.crop.isValid && (pagesSource == nil || pagesSource?.body?.croppablePictures.contains(image.pagesPictureKey) == true) {
+                    func percent(_ value: Double) -> String { String((value * 100_000).rounded() / 1_000) }
+                    field("cropLeft", String(localized: "Pictures.CropLeft", bundle: .engine), .number, percent(image.crop.left))
+                    field("cropTop", String(localized: "Pictures.CropTop", bundle: .engine), .number, percent(image.crop.top))
+                    field("cropRight", String(localized: "Pictures.CropRight", bundle: .engine), .number, percent(image.crop.right))
+                    field("cropBottom", String(localized: "Pictures.CropBottom", bundle: .engine), .number, percent(image.crop.bottom))
+                }
                 field("flipH", String(localized: "Pictures.FlipH", bundle: .engine), .checkbox, image.flipsHorizontally ? "1" : "0")
                 field("flipV", String(localized: "Pictures.FlipV", bundle: .engine), .checkbox, image.flipsVertically ? "1" : "0")
             }
@@ -155,6 +162,7 @@ extension WordDocument {
         let parts = id.split(separator: "/")
         guard protection == nil, parts.count == 4, let target = UUID(uuidString: String(parts[1])),
               let index = Int(parts[2]) else { return false }
+        let croppable = pagesSource?.body?.croppablePictures
         let replaceable = pagesSource?.body?.replaceablePictures
         var replacement: (old: String, key: String, media: DocumentPackage.AddedMedia)?
         var oldLink: String?
@@ -190,6 +198,18 @@ extension WordDocument {
                         oldLink = picture.clickRelationshipID
                         picture.clickRelationshipID = newLink?.0
                         picture.clickLinkEdited = true
+                    case "cropLeft", "cropTop", "cropRight", "cropBottom":
+                        guard croppable?.contains(picture.pagesPictureKey) != false, picture.crop.isValid,
+                              let percent = Double(value), (0...99).contains(percent) else { return false }
+                        var crop = picture.crop
+                        switch parts[3] {
+                        case "cropLeft": crop.left = percent / 100
+                        case "cropTop": crop.top = percent / 100
+                        case "cropRight": crop.right = percent / 100
+                        default: crop.bottom = percent / 100
+                        }
+                        guard crop.isValid else { return false }
+                        picture.applyCrop(crop)
                     case "rotation":
                         guard let angle = Double(value), angle.isFinite else { return false }
                         picture.rotation = angle.truncatingRemainder(dividingBy: 360)

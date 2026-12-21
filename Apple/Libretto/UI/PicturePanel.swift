@@ -133,15 +133,9 @@ struct PicturePanel: View {
                 get: { image.crop[keyPath: edge] },
                 set: { value in
                     controller?.updateSelectedImage { picture in
-                        // What is cut off comes off the picture's size too.
-                        let old = picture.crop
-                        var crop = old
+                        var crop = picture.crop
                         crop[keyPath: edge] = value
-                        let horizontal = (1 - crop.left - crop.right) / max(0.01, 1 - old.left - old.right)
-                        let vertical = (1 - crop.top - crop.bottom) / max(0.01, 1 - old.top - old.bottom)
-                        picture.width *= horizontal
-                        picture.height *= vertical
-                        picture.crop = crop
+                        picture.applyCrop(crop)
                     }
                 }
             ), in: 0...0.45)

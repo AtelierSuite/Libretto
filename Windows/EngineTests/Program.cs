@@ -183,6 +183,14 @@ if (PictureField("alt").GetProperty("value").GetString() != "Blue 💧" ||
     PictureField("rotation").GetProperty("value").GetString() != "30.0")
     throw new InvalidDataException("Lost Pages image description, link or rotation");
 
+EditPicture("cropTop", "0");
+var recropped = Call(new { cmd = "save", keep = true });
+if (recropped.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Crop required a conversion");
+Open(picturePage, recropped.Payload);
+if (PictureField("cropTop").GetProperty("value").GetString() != "0.0" ||
+    PictureField("cropLeft").GetProperty("value").GetString() != "12.5")
+    throw new InvalidDataException("Pages crop changed on save");
+
 const string pageFields = "Fields.pages";
 JsonElement[] MarginLabels(JsonElement info) => info.GetProperty("forms").EnumerateArray()
     .Where(f => f.GetProperty("id").GetString()!.StartsWith("margin/")).ToArray();

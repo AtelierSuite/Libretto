@@ -96,6 +96,41 @@ struct PagesWriterTests {
         #expect(record.uint(18) == media.data.count)
     }
 
+    @Test(arguments: ["Layout.pages", "Sample.pages", "MaskLayout.pages", "MaskSample.pages"])
+    func cropPicture(_ file: String) throws {
+        var document = try PagesReader.document(from: Self.data(file))
+        let before = try #require(PagesWriter.pictures(document).values.first)
+        let originalWidth = before.width / (1 - before.crop.left - before.crop.right)
+        for percent in [25, 0] {
+            let fields = document.pictureFields
+            for edge in ["Left", "Top", "Right", "Bottom"] {
+                let field = try #require(fields.first { $0.id.hasSuffix("/crop" + edge) })
+                let changed = document.editInspectorField(field.id, value: String(percent))
+                #expect(changed)
+            }
+            #expect(!PagesWriter.hasUnsavableChanges(document))
+            let files = try PagesWriter.files(for: document)
+            let archive = try IWorkArchive(files: files)
+            #expect(archive.objects(ofType: PagesReader.Types.mask).count == 1)
+            let image = try #require(archive.objects(ofType: PagesReader.Types.image).first)
+            let mask = try #require(image.object.message.reference(5))
+            #expect(archive[mask]?.message.message(1)?.reference(2) == image.identifier)
+            let path = try #require(archive.locations[image.identifier])
+            let stream = try IWorkArchiveFile(#require(files[path]), name: path)
+            #expect(stream.references(image.identifier).contains(mask))
+            document = try PagesReader.document(fromFiles: files)
+            let current = try #require(PagesWriter.pictures(document).values.first)
+            let fraction = Double(percent) / 100
+            #expect(current.crop == ImageCrop(left: fraction, top: fraction, right: fraction, bottom: fraction))
+            #expect(current.width == originalWidth * (1 - 2 * fraction))
+            #expect(current.pictureStyle?.outline == before.pictureStyle?.outline)
+            if before.isFloating {
+                #expect(current.horizontalOffset == before.horizontalOffset)
+                #expect(current.verticalOffset == before.verticalOffset)
+            }
+        }
+    }
+
     @Test(arguments: ["MaskLayout.pages", "MaskSample.pages"])
     func maskedPicture(_ file: String) throws {
         var document = try PagesReader.document(from: Self.data(file))

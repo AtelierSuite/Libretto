@@ -91,6 +91,8 @@ public enum PagesReader: Sendable {
                     references["Index/\(name).iwa"] = Set(component.messages(7).map { $0.uint(1) })
                 }
                 let uses = Dictionary(grouping: body.pictureObjects.values, by: { $0 })
+                let masks = archive.objects(ofType: Types.image).compactMap { $0.object.message.reference(5) }
+                let maskUses = Dictionary(grouping: masks, by: { $0 })
                 for (key, id) in body.pictureObjects {
                     guard uses[id]?.count == 1, let path = archive.locations[id],
                           let picture = archive[id]?.message, let asset = picture.reference(11),
@@ -98,6 +100,11 @@ public enum PagesReader: Sendable {
                           !picture.has(5) || archive[picture.reference(5)]?.type == Types.mask,
                           ![2, 6, 8, 10, 12, 13, 14, 15, 16, 17].contains(where: picture.has) else { continue }
                     body.replaceablePictures.insert(key)
+                    if let maskID = picture.reference(5) {
+                        guard maskUses[maskID]?.count == 1, let mask = archive[maskID]?.message.message(1)?.message(1),
+                              mask.float(4) ?? 0 == 0 else { continue }
+                    }
+                    body.croppablePictures.insert(key)
                 }
             }
             body.isPageLayout = converter.isPageLayout

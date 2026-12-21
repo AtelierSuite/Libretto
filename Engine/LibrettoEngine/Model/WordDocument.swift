@@ -852,6 +852,21 @@ public struct InlineImage: Equatable, Sendable {
     }
     /// What is cut off each edge, as a fraction of the picture: left, top, right, bottom.
     public var crop = ImageCrop()
+
+    public mutating func applyCrop(_ next: ImageCrop) {
+        guard next.isValid, crop.isValid else { return }
+        if crop.left != next.left || crop.right != next.right {
+            width *= (1 - next.left - next.right) / (1 - crop.left - crop.right)
+            relativeWidth = nil
+        }
+        if crop.top != next.top || crop.bottom != next.bottom {
+            height *= (1 - next.top - next.bottom) / (1 - crop.top - crop.bottom)
+            relativeHeight = nil
+        }
+        crop = next
+        isEdited = true
+    }
+
     /// `a:xfrm`'s turn, in degrees clockwise, and whether it is mirrored across or upside down.
     public var rotation: Double = 0 {
         didSet { pictureStyle?.rotation = rotation }
@@ -1453,6 +1468,10 @@ public struct ImageCrop: Equatable, Hashable, Sendable {
     public var top: Double = 0
     public var right: Double = 0
     public var bottom: Double = 0
+
+    var isValid: Bool {
+        left >= 0 && top >= 0 && right >= 0 && bottom >= 0 && left + right <= 0.99 && top + bottom <= 0.99
+    }
 
     public var isEmpty: Bool { left == 0 && top == 0 && right == 0 && bottom == 0 }
 
