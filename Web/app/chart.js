@@ -1,6 +1,16 @@
 const palette = ["4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "264478", "9E480E"];
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
+export function automaticTicks(maximum) {
+  const rough = maximum / 5;
+  if (!(rough > 0) || !Number.isFinite(rough)) return [0, 0.2, 0.4, 0.6, 0.8, 1];
+  const magnitude = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 2.5, 5, 10].map(factor => factor * magnitude).find(value => value >= rough) ?? rough;
+  const count = Math.ceil(maximum / step);
+  if (!Number.isFinite(count * step)) return [0, maximum];
+  return Array.from({ length: count + 1 }, (_, i) => i * step);
+}
+
 export function chartImage({ chart, w, h, alt, decorative }) {
   if (!(w > 0 && h > 0) || !chart.series.length) return null;
   const canvas = document.createElement("canvas");
@@ -238,6 +248,9 @@ export function chartImage({ chart, w, h, alt, decorative }) {
       low = Math.min(low, end);
       high = Math.max(high, end);
     });
+    const ticks = chart.yTicks?.length ? chart.yTicks : low < 0
+      ? Array.from({ length: 5 }, (_, i) => low + (high - low) * i / 4) : automaticTicks(high);
+    if (!chart.yTicks?.length) high = ticks.at(-1);
     if (high === low) high++;
     positive.fill(0);
     negative.fill(0);
@@ -248,8 +261,8 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     const pos = i => (horizontal ? top : left) + band * (i + 0.5);
     const value = v => horizontal ? left + (right - left) * (v - low) / (high - low) : bottom - (bottom - top) * (v - low) / (high - low);
     const at = t => horizontal ? left + (right - left) * t : bottom - (bottom - top) * t;
-    for (let i = 0; i <= 4; i++) {
-      const v = chart.yTicks?.[i] ?? low + (high - low) * i / 4, p = at(i / 4);
+    for (const [i, v] of ticks.entries()) {
+      const p = at(i / Math.max(1, ticks.length - 1));
       const tick = (value, percent) => percent ? number.format(value * 100) + "%" : number.format(value);
       if (chart.secondaryTicks?.length) label(chart.secondaryTickLabels?.[i] ?? tick(chart.secondaryTicks[i], chart.secondaryPercentAxis), right + 3, p, secondaryWidth, "left");
       path(horizontal ? [[p, top], [p, bottom]] : [[left, p], [right, p]], grid);

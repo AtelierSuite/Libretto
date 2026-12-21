@@ -1,3 +1,4 @@
+import { automaticTicks } from "../../app/chart.js";
 import { PageEditor } from "../../app/pages.js";
 // Smoke tests for the WebAssembly engine, run with Node's built-ins only:
 //
@@ -811,6 +812,13 @@ test("reads series and point gradients alongside solid overrides", () => {
   assert.deepEqual(series.pg[1].path, [0.5, 0.5, 0.5, 0.5]);
   assert.deepEqual(series.pg[1].stops[1], [1, "FE4C10", 0.8]);
   assert.equal(series.pc[3], "923583");
+});
+
+test("uses the native chart intervals for automatic positive axes", () => {
+  assert.deepEqual(automaticTicks(10), [0, 2, 4, 6, 8, 10]);
+  assert.deepEqual(automaticTicks(12), [0, 2.5, 5, 7.5, 10, 12.5]);
+  assert.deepEqual(automaticTicks(0), [0, 0.2, 0.4, 0.6, 0.8, 1]);
+  assert.deepEqual(automaticTicks(76), [0, 20, 40, 60, 80]);
 });
 
 test("places Word legend overlays without renumbering hidden keys", () => {
