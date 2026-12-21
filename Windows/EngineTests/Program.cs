@@ -35,6 +35,17 @@ void CheckText(string expected)
 }
 
 Call(new { cmd = "init", locale = "en-US" });
+Open("MixedGroup.docx");
+Reopen("MixedGroup.docx");
+var members = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0]
+    .GetProperty("group").GetProperty("shapes");
+var logo = members[0].GetProperty("media").GetProperty("id").GetString();
+var graph = members[1].GetProperty("media").GetProperty("chart");
+if (Call(new { cmd = "media", id = logo }).Payload is not { Length: > 0 } ||
+    members[1].GetProperty("frame")[0].GetDouble() != 100 || graph.GetProperty("xTicks")[0].GetDouble() != 8)
+    throw new InvalidDataException("Grouped picture or chart changed on reopen");
+Console.WriteLine("Grouped media retained its bytes, frame and chart scale");
+
 Open("Matrix.docx");
 var equation = Call(new { cmd = "render" }).Result.GetProperty("blocks")[0].GetProperty("r")[0].GetProperty("math");
 var matrix = Libretto.Pages.EquationBox.Layout(equation, 16, 500, 500, (text, size, italic) => (text.Length * 8, 12, 4));
