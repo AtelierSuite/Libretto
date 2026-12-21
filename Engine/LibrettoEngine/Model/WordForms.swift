@@ -16,7 +16,7 @@ public struct WordFormField: Identifiable, Equatable, Sendable {
 
 extension WordDocument {
     public var formFields: [WordFormField] {
-        var scan = FormScan()
+        var scan = FormScan(package: package)
         scan.read(body)
         return scan.fields
     }
@@ -24,13 +24,19 @@ extension WordDocument {
     @discardableResult
     public mutating func fillForm(_ id: String, value: String) -> Bool {
         guard allowsForms else { return false }
-        var scan = FormScan()
+        var scan = FormScan(package: package)
         scan.read(body)
         guard let field = scan.fields.first(where: { $0.id == id }), !field.locked,
               let target = scan.targets[id], let answer = target.answer(value, field: field),
               !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 0xFFFE || $0.value == 0xFFFF })
         else { return false }
         var package = package
+        if let binding = target.properties.firstChild(named: "dataBinding") {
+            guard let mapping = XMLFormMapping(binding, package: package) else { return false }
+            mapping.node.setText(answer.raw)
+            guard let xml = XMLLite.serialize(mapping.root) else { return false }
+            package.parts[mapping.path] = Data(xml.utf8)
+        }
         if field.kind == .picture {
             guard let media = target.replacePicture(value, in: package) else { return false }
             package.addedMedia[media.id] = media.part
@@ -95,7 +101,57 @@ extension WordDocument {
     }
 }
 
+private struct XMLFormMapping {
+    let path: String
+    let root: XMLElement
+    let node: XMLElement
+
+    init?(_ binding: XMLElement, package: DocumentPackage) {
+        guard let store = binding.attribute("storeItemID")?.lowercased(), !store.isEmpty,
+              let xpath = binding.attribute("xpath"), xpath.hasPrefix("/"), xpath.count <= 2048,
+              let namespaces = XMLLite.fragment("<map " + (binding.attribute("prefixMappings") ?? "") + "/>", namespaces: [:])
+        else { return nil }
+        let steps = xpath.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        guard !steps.isEmpty, steps.count <= 64 else { return nil }
+        for link in package.relationships.values where !link.isExternal && link.type.hasSuffix("/customXml") {
+            let part = DOCXPaths.resolve(link.target, relativeTo: package.documentPath)
+            guard part.hasPrefix("customXml/"), part.hasSuffix(".xml"), let data = package.parts[part] else { continue }
+            let links = DOCXReader.relationships(at: DOCXPaths.relationshipsPath(for: part), in: package.parts)
+            guard let props = links.values.first(where: { !$0.isExternal && $0.type.hasSuffix("/customXmlProps") }),
+                  let info = package.parts[DOCXPaths.resolve(props.target, relativeTo: part)],
+                  let item = try? XMLLite.parse(info), item.attribute("itemID")?.lowercased() == store,
+                  let tree = try? XMLLite.parse(data) else { continue }
+            var current = tree
+            for (offset, step) in steps.enumerated() {
+                let parts = step.split(separator: "[", omittingEmptySubsequences: false)
+                guard parts.count <= 2, let name = parts.first, !name.isEmpty else { return nil }
+                let index: Int
+                if parts.count == 2 {
+                    guard parts[1].last == "]", let n = Int(parts[1].dropLast()), n > 0 else { return nil }
+                    index = n - 1
+                } else { index = 0 }
+                let names = name.split(separator: ":", omittingEmptySubsequences: false)
+                guard names.count <= 2, let local = names.last,
+                      let uri = namespaces.sourceNamespaceBinding(forPrefix: names.count == 2 ? String(names[0]) : "") else { return nil }
+                let candidates = (offset == 0 ? [tree] : current.children).filter { element in
+                    let prefix = element.qualifiedName.split(separator: ":")
+                    return element.name == local && element.sourceNamespaceBinding(forPrefix: prefix.count == 2 ? String(prefix[0]) : "") == uri
+                }
+                guard candidates.indices.contains(index), parts.count == 2 || candidates.count == 1 else { return nil }
+                current = candidates[index]
+            }
+            guard current.children.isEmpty else { return nil }
+            path = part
+            root = tree
+            node = current
+            return
+        }
+        return nil
+    }
+}
+
 private struct FormScan {
+    let package: DocumentPackage
     var fields: [WordFormField] = []
     var targets: [String: FormTarget] = [:]
 
@@ -170,7 +226,7 @@ private struct FormScan {
                 let nestedPicture = !blockControl && root !== outer && properties.firstChild(named: "picture") != nil
                 register(root, outer: outer, properties: properties, bindings: bindings, id: id, index: index,
                          key: key, display: root === outer ? display : HeaderFooterReader.plainText(of: content),
-                         legacy: nil, locked: restricted || nestedPicture, prefix: prefix)
+                         legacy: nil, locked: inheritedLock || nestedPicture, prefix: prefix)
             } else {
                 for (offset, child) in nested.enumerated() {
                     let number = properties.firstChild(named: "repeatingSection") == nil ? "" : "\(offset + 1) · "
@@ -198,7 +254,12 @@ private struct FormScan {
         func value(_ name: String) -> String? { properties.firstChild(named: name)?.attribute("val") }
         let title = value("alias") ?? value("tag") ?? value("name") ?? "№ \(fields.count + 1)"
         var field = WordFormField(id: key, title: prefix + title, kind: .text, value: display)
-        field.locked = locked || FormTarget.locked(properties)
+        field.locked = locked || FormTarget.locked(properties, includeBinding: false)
+        if let binding = properties.firstChild(named: "dataBinding") {
+            if properties.firstChild(named: "text") == nil || XMLFormMapping(binding, package: package) == nil {
+                field.locked = true
+            }
+        }
         if let box = properties.firstChild(named: "checkbox") ?? properties.firstChild(named: "checkBox") {
             field.kind = .checkbox
             field.value = PropertyReader.isOn(box.firstChild(named: "checked") ?? box.firstChild(named: "default")) == true ? "1" : "0"
@@ -258,9 +319,9 @@ private struct FormTarget {
         var display: String
     }
 
-    static func locked(_ properties: XMLElement) -> Bool {
+    static func locked(_ properties: XMLElement, includeBinding: Bool = true) -> Bool {
         ["contentLocked", "sdtContentLocked"].contains(properties.firstChild(named: "lock")?.attribute("val") ?? "")
-            || properties.firstChild(named: "dataBinding") != nil
+            || (includeBinding && properties.firstChild(named: "dataBinding") != nil)
             || PropertyReader.isOn(properties.firstChild(named: "enabled")) == false
     }
 

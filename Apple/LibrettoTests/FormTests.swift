@@ -20,6 +20,23 @@ struct FormTests {
         """
     }
 
+    @Test func mappedText() throws {
+        let binding = #"<w:text/><w:dataBinding w:storeItemID="{TEST}" w:prefixMappings="xmlns:x='urn:test'" w:xpath="/x:root[1]/x:name[2]"/>"#
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: control(binding)))
+        #expect(document.formFields.first?.locked == true)
+        document.package.relationships["custom"] = .init(type: "urn:test/customXml", target: "../customXml/item1.xml", isExternal: false)
+        document.package.parts["customXml/item1.xml"] = Data(#"<root xmlns="urn:test"><name>One</name><name>Two</name></root>"#.utf8)
+        document.package.parts["customXml/_rels/item1.xml.rels"] = Data(#"<Relationships><Relationship Id="p" Type="urn:test/customXmlProps" Target="itemProps1.xml"/></Relationships>"#.utf8)
+        document.package.parts["customXml/itemProps1.xml"] = Data(#"<datastoreItem itemID="{test}"/>"#.utf8)
+        let field = try #require(document.formFields.first)
+        #expect(!field.locked)
+        #expect(document.fillForm(field.id, value: "A & B") == true)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let xml = try XMLLite.parse(#require(saved.package.parts["customXml/item1.xml"]))
+        #expect(xml.children.map(\.text) == ["One", "A & B"])
+        #expect(saved.allParagraphs.first?.plainText == "A & B")
+    }
+
     @Test func nestedInlineControls() throws {
         let body = """
         <w:p><w:sdt><w:sdtPr><w:richText/></w:sdtPr><w:sdtContent>
