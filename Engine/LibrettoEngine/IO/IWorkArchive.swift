@@ -622,6 +622,14 @@ public struct IWorkArchiveFile: Sendable {
         objects[index].messages[0] = message.encoded[...]
     }
 
+    mutating func removeUnreferenced(_ identifiers: Set<UInt64>) {
+        var unused = identifiers
+        for object in objects {
+            for info in object.header.messages(2) { unused.subtract(info.uints(5)) }
+        }
+        objects.removeAll { unused.contains($0.identifier) }
+    }
+
     /// Adds an object at the end.
     public mutating func append(_ identifier: UInt64, type: UInt64, version: [UInt64], message: ProtoMessage, references: [UInt64]) {
         var info = ProtoMessage()

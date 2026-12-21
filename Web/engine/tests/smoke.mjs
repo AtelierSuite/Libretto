@@ -1873,6 +1873,21 @@ test("detaches a shared Pages string when editing one cell", () => {
   assert.deepEqual(render().blocks.find(b => b.rows).rows[0].c.map(c => c.b[0].r[0].t), ["Shared", "別の値"]);
 });
 
+test("removes Pages rows and columns while preserving the remaining shared value", () => {
+  const name = "SharedCells.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL("../../../Apple/LibrettoTests/Resources/SharedCells.pages", import.meta.url))));
+  const rows = () => render().blocks.find(b => b.rows).rows;
+  for (const op of ["deleteColumn", "deleteRow"]) {
+    call("table", { cell: rows()[op === "deleteRow" ? 1 : 0].c[0].id, op });
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+  }
+  assert.equal(rows().length, 1);
+  assert.equal(rows()[0].c.length, 1);
+  assert.equal(rows()[0].c[0].b[0].r[0].t, "Shared");
+});
+
 test("saves inserted Pages rows and columns and uses a Word copy for unsupported edits", () => {
   const name = "Sample.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

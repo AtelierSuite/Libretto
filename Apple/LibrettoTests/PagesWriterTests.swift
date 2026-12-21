@@ -11,6 +11,54 @@ struct PagesWriterTests {
         try! Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/\(name)"))
     }
 
+    @Test func deleteRowsAndColumns() throws {
+        var document = try PagesReader.document(from: Self.data("Sample.pages"))
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        guard case .table(var table) = document.body[index] else { return }
+        let source = try #require(document.pagesSource?.body)
+        let removed = table.rows[0].cells + [table.rows[1].cells[0]]
+        let retired = removed.compactMap { source.cellStorage[$0.id] }
+        try #require(retired.count == 3)
+        TableEditing.deleteRow(in: &table, at: 0)
+        TableEditing.deleteColumn(in: &table, at: 0)
+        TableEditing.setText("Kept", row: 0, cell: 0, in: &table)
+        document.body[index] = .table(table)
+        #expect(!PagesWriter.hasUnsavableChanges(document))
+        let data = try PagesWriter.data(for: document)
+        let archive = try IWorkArchive(files: ZipArchive.entries(in: data))
+        for id in retired { #expect(archive[id] == nil) }
+        let model = try #require(archive.objects(ofType: PagesReader.Types.tableModel).first?.object.message)
+        let identifiers = try #require(archive[model.reference(46)]?.message)
+        for field in [1, 4] {
+            #expect(identifiers.messages(field).count == 1)
+            #expect(identifiers.uints(field + 1) == [0])
+            #expect(identifiers.uints(field + 2) == [0])
+        }
+        #expect(archive.objects(ofType: 6306).count == 4)
+        let result = try PagesReader.document(from: data)
+        guard case .table(let saved) = result.body[index] else { Issue.record("Missing table"); return }
+        #expect(saved.rows.map { $0.cells.map(\.plainText) } == [["Kept"]])
+        #expect(saved.gridColumns == table.gridColumns)
+    }
+
+    @Test func deletingSharedString() throws {
+        var document = try PagesReader.document(from: Self.data("SharedCells.pages"))
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        guard case .table(var table) = document.body[index] else { return }
+        let cell = try #require(document.pagesSource?.body?.stringCells[table.rows[0].cells[1].id])
+        TableEditing.deleteColumn(in: &table, at: 0)
+        document.body[index] = .table(table)
+        #expect(!PagesWriter.hasUnsavableChanges(document))
+        let files = try PagesWriter.files(for: document)
+        let archive = try IWorkArchive(files: files)
+        let item = try #require(archive[cell.list]?.message.messages(3).first { $0.uint(1) == cell.key })
+        #expect(item.uint(2) == 1)
+        #expect(item.string(3) == "Shared")
+        let result = try PagesReader.document(fromFiles: files)
+        guard case .table(let saved) = result.body[index] else { Issue.record("Missing table"); return }
+        #expect(saved.rows[0].cells[0].plainText == "Shared")
+    }
+
     @Test func insertedRowsAndColumns() throws {
         var document = try PagesReader.document(from: Self.data("Sample.pages"))
         let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
@@ -795,6 +843,9 @@ struct PagesSavingTests {
         guard case .table(let restored) = saved.body[index] else { Issue.record("Missing table"); return }
         #expect(restored.rows.map { $0.cells.map(\.plainText) } == edited.rows.map { $0.cells.map(\.plainText) })
         edited.rows.removeLast()
+        table.body[index] = .table(edited)
+        #expect(!PagesWriter.hasUnsavableChanges(table))
+        edited.rows[0].isHeader = true
         table.body[index] = .table(edited)
         #expect(PagesWriter.hasUnsavableChanges(table))
         var header = document

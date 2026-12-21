@@ -90,7 +90,8 @@ public enum PagesWriter: Sendable {
     static func cellEdits(_ table: Table, original: Table, body: PagesBody) -> CellEdits? {
         var edits = CellEdits()
         if table == original { return edits }
-        if table.rows.count != original.rows.count || table.gridColumns != original.gridColumns {
+        if table.gridColumns != original.gridColumns || table.rows.map(\.id) != original.rows.map(\.id)
+            || table.rows.first?.cells.map(\.id) != original.rows.first?.cells.map(\.id) {
             return gridEdits(table, original: original, body: body)
         }
         let numbers = body.numberTables[table.id]
@@ -150,29 +151,33 @@ public enum PagesWriter: Sendable {
 
     private static func gridEdits(_ table: Table, original: Table, body: PagesBody) -> CellEdits? {
         guard let id = body.resizableTables[table.id], !original.rows.isEmpty,
-              table.rows.count <= 256, table.gridColumns.count <= 255,
+              !table.rows.isEmpty, !table.gridColumns.isEmpty, table.rows.count <= 256, table.gridColumns.count <= 255,
               table.gridColumns.allSatisfy({ (1...1_000_000).contains($0) }),
               table.rows.allSatisfy({ $0.cells.count == table.gridColumns.count }) else { return nil }
         let oldRows = original.rows.map(\.id)
         let rows = table.rows.map { oldRows.firstIndex(of: $0.id) }
-        guard rows.compactMap({ $0 }) == Array(oldRows.indices), let first = rows.firstIndex(of: 0) else { return nil }
-        let oldColumns = original.rows[0].cells.map(\.id)
+        func ordered(_ positions: [Int?]) -> Bool {
+            let retained = positions.compactMap { $0 }
+            return !retained.isEmpty && zip(retained, retained.dropFirst()).allSatisfy { $0 < $1 }
+        }
+        guard ordered(rows), let first = rows.firstIndex(where: { $0 != nil }), let source = rows[first] else { return nil }
+        let oldColumns = original.rows[source].cells.map(\.id)
         let columns = table.rows[first].cells.map { oldColumns.firstIndex(of: $0.id) }
-        guard columns.compactMap({ $0 }) == Array(oldColumns.indices) else { return nil }
+        guard ordered(columns) else { return nil }
         var edit = GridEdit(model: id, rows: rows, columns: columns, widths: table.gridColumns)
         var projected = table
-        projected.rows = []
+        projected.rows = original.rows
         projected.gridColumns = original.gridColumns
         for (r, row) in table.rows.enumerated() {
             var kept = row
-            kept.cells = []
+            kept.cells = rows[r].map { original.rows[$0].cells } ?? []
             for (c, cell) in row.cells.enumerated() {
                 if let i = rows[r], let j = columns[c] {
                     let before = original.rows[i].cells[j]
                     guard cell.id == before.id else { return nil }
                     var copy = cell
                     copy.preservedPropertiesXML = before.preservedPropertiesXML
-                    kept.cells.append(copy)
+                    kept.cells[j] = copy
                 } else {
                     guard cell.blocks.count == 1, case .paragraph(var paragraph) = cell.blocks[0] else { return nil }
                     var text = ""
@@ -196,7 +201,7 @@ public enum PagesWriter: Sendable {
                     edit.strings[cell.id] = text
                 }
             }
-            if rows[r] != nil { projected.rows.append(kept) }
+            if let i = rows[r] { projected.rows[i] = kept }
             else if kept != TableRow(id: kept.id, cells: []) { return nil }
         }
         guard var result = cellEdits(projected, original: original, body: body) else { return nil }
@@ -1983,6 +1988,7 @@ extension PagesBodyWriter {
             strings.set(2, .varint(key))
             try replacePreservingReferences(stringsID, strings)
         }
+        try releaseCells(in: source, grid: grid, store: store, oldWidth: Int(clamping: model.uint(7)))
         if !grid.fills.isEmpty, let id = store.reference(5) {
             var styles = try current(id)
             var entries = styles.messages(3)
@@ -2016,7 +2022,8 @@ extension PagesBodyWriter {
         if let (id, info) = archive.objects(ofType: PagesReader.Types.tableInfo).first(where: { $0.object.message.reference(2) == grid.model }),
            var drawable = info.message.message(1), var geometry = drawable.message(1), var size = geometry.message(2) {
             var message = info.message
-            let height = (size.float(2) ?? 0) + Double(added) * (model.float(16) ?? 20)
+            let defaultHeight = max(1, model.float(16) ?? 20)
+            let height = max(Double(rows.count), (size.float(2) ?? Double(source.count) * defaultHeight) + Double(added) * defaultHeight)
             size.set(1, .fixed32(Float(Double(grid.widths.reduce(0, +)) / 20).bitPattern))
             size.set(2, .fixed32(Float(height).bitPattern))
             geometry.set(2, message: size)
@@ -2085,8 +2092,8 @@ extension PagesBodyWriter {
     }
 
     private static func extendIDs(_ ids: inout ProtoMessage, field: Int, order: [Int?]) throws {
-        guard order.contains(nil) else { return }
         let previous = ids.messages(field)
+        guard order.contains(nil) || previous.count != order.count else { return }
         let lookup = ids.uints(field + 2)
         var indexed: [(Int, ProtoMessage)] = []
         for (index, old) in order.enumerated() {
@@ -2116,8 +2123,9 @@ extension PagesBodyWriter {
         var sidecar = try current(id)
         var refs = try file(at: path).references(id)
         let before = lastIdentifier
+        var retired = Set<UInt64>()
         func inherited(_ order: [Int?]) -> [Int] {
-            var source = 0
+            var source = order.compactMap { $0 }.first ?? 0
             return order.map { index in
                 if let index { source = index }
                 return source
@@ -2160,11 +2168,82 @@ extension PagesBodyWriter {
                     refs.append(new)
                 }
             }
+            retired.formUnion(Set(layers.values).subtracting(updated.map { $0.uint(1) }))
             sidecar.replace(field, withMessages: updated)
         }
         sidecar.set(2, .varint(UInt64(grid.columns.count)))
         sidecar.set(3, .varint(UInt64(grid.rows.count)))
+        for field in 4...7 { retired.subtract(sidecar.messages(field).map { $0.uint(1) }) }
+        refs.removeAll { retired.contains($0) }
         try replace(id, with: sidecar, references: refs)
+        try removeUnused(retired, in: path)
         if before != lastIdentifier { try updateMetadata(addedTo: path) }
+    }
+}
+
+extension PagesBodyWriter {
+    private mutating func removeUnused(_ ids: Set<UInt64>, in path: String) throws {
+        guard !ids.isEmpty else { return }
+        var candidates = ids
+        if let metadata = archive.objects(ofType: Self.packageMetadataType).first?.object.message {
+            for component in metadata.messages(3) {
+                candidates.remove(component.uint(1))
+                candidates.subtract(component.messages(6).map { $0.uint(2) })
+            }
+        }
+        var file = try file(at: path)
+        file.removeUnreferenced(candidates)
+        archives[path] = file
+    }
+
+    private mutating func releaseCells(in rows: [ProtoMessage], grid: PagesWriter.GridEdit, store: ProtoMessage, oldWidth: Int) throws {
+        let retainedRows = Set(grid.rows.compactMap { $0 })
+        let retainedColumns = Set(grid.columns.compactMap { $0 })
+        guard retainedRows.count < rows.count || retainedColumns.count < oldWidth else { return }
+        var used: [Int: [UInt64: UInt64]] = [:]
+        var dropped: [Int: [UInt64: UInt64]] = [:]
+        for (r, row) in rows.enumerated() {
+            guard let data = row.bytes(6), let offsets = row.bytes(7) else { throw IWorkError.notAnIWorkDocument }
+            for c in 0..<min(oldWidth, offsets.count / 2) {
+                let at = offsets.startIndex + 2 * c
+                let offset = Int(offsets[at]) | Int(offsets[at + 1]) << 8
+                guard offset != 0xffff else { continue }
+                guard offset < data.count, let cell = PagesConverter.CellValue(newStorage: data[(data.startIndex + offset)...]) else {
+                    throw IWorkError.notAnIWorkDocument
+                }
+                let kept = retainedRows.contains(r) && retainedColumns.contains(c)
+                for (field, key) in [(4, cell.stringKey), (17, cell.richKey), (5, cell.styleKey), (5, cell.textStyleKey)] {
+                    guard let key else { continue }
+                    if kept { used[field, default: [:]][key, default: 0] += 1 }
+                    else { dropped[field, default: [:]][key, default: 0] += 1 }
+                }
+            }
+        }
+        for (field, counts) in dropped {
+            guard let id = store.reference(field), let path = archive.locations[id] else { throw IWorkError.notAnIWorkDocument }
+            var list = try current(id)
+            var kept: [ProtoMessage] = []
+            var payloads = Set<UInt64>()
+            for var entry in list.messages(3) {
+                let key = entry.uint(1)
+                if let count = counts[key] {
+                    let previous = entry.uint(2)
+                    let remaining = max(used[field]?[key] ?? 0, previous - min(previous, count))
+                    if remaining == 0 && field != 5 {
+                        if field == 17, let payload = entry.reference(9) { payloads.insert(payload) }
+                        continue
+                    }
+                    entry.set(2, .varint(remaining))
+                }
+                kept.append(entry)
+            }
+            list.replace(3, withMessages: kept)
+            payloads.subtract(kept.compactMap { $0.reference(9) })
+            let references = try file(at: path).references(id).filter { !payloads.contains($0) }
+            try replace(id, with: list, references: references)
+            let storage = Set(payloads.compactMap { archive[$0]?.message.reference(1) })
+            try removeUnused(payloads, in: path)
+            try removeUnused(storage, in: path)
+        }
     }
 }

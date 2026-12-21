@@ -171,6 +171,18 @@ foreach (var operation in new[] { "rowBelow", "columnAfter" })
 if (NativeRows().GetArrayLength() != 3 || NativeRows()[2].GetProperty("c")[2].GetProperty("b")[0].GetProperty("r")[0].GetProperty("t").GetString() != "B2")
     throw new InvalidDataException("Shifted Pages cell lost its value");
 
+foreach (var operation in new[] { "deleteRow", "deleteColumn" })
+{
+    var target = NativeRows()[0].GetProperty("c")[0].GetProperty("id").GetString();
+    Call(new { cmd = "table", cell = target, op = operation });
+    var shrunk = Call(new { cmd = "save", keep = true });
+    if (shrunk.Result.GetProperty("format").GetString() != "pages")
+        throw new InvalidDataException($"Unexpected conversion after {operation}");
+    Open("Sample.pages", shrunk.Payload);
+}
+if (NativeRows().GetArrayLength() != 2 || NativeRows()[1].GetProperty("c")[1].GetProperty("b")[0].GetProperty("r")[0].GetProperty("t").GetString() != "B2")
+    throw new InvalidDataException("Deleted the wrong Pages cell");
+
 Open("Mixed.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Mixed.pages"));
 var mixedCharts = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
     .Where(block => block.TryGetProperty("r", out _)).SelectMany(block => block.GetProperty("r").EnumerateArray())
