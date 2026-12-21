@@ -1765,7 +1765,8 @@ public struct PagesConverter {
         var spans = Array(repeating: Array(repeating: 1, count: columnCount), count: rowCount)
         var covered = Array(repeating: Array(repeating: false, count: columnCount), count: rowCount)
         var merges = Array(repeating: Array(repeating: TableCell.VerticalMerge?.none, count: columnCount), count: rowCount)
-        for region in mergedRegions(model.message, store: store) {
+        let regions = mergedRegions(model.message, store: store)
+        for region in regions {
             let rows = region.rows.clamped(to: 0..<rowCount)
             let columns = region.columns.clamped(to: 0..<columnCount)
             guard let top = rows.first, let left = columns.first, rows.count * columns.count > 1 else { continue }
@@ -1813,9 +1814,12 @@ public struct PagesConverter {
            formulas.isEmpty || (numbers.supported && numbers.definitions.count == formulas.count),
            headerRows <= 5, headerRows < rowCount,
            ![10, 11, 14, 15, 40].contains(where: { model.message.uint($0) != 0 }),
-           !model.message.has(85), !covered.joined().contains(true),
+           !model.message.has(85), (model.message.message(47)?.message(2)?.messages(3).count ?? 0) == regions.count,
            archive.objects(ofType: PagesReader.Types.tableInfo).filter({ $0.object.message.reference(2) == id }).count == 1 {
             body.resizableTables[table.id] = id
+            if model.message.message(47)?.message(2) != nil, let name = model.message.string(1), UUID(uuidString: name) != nil {
+                body.mergeableTables.insert(table.id)
+            }
             body.tableDefaultFills[table.id] = regionFills[3]
             for key in lists.styles.keys.sorted() where key <= UInt32.max {
                 if let style = lists.styles[key]?.reference(4), let fill = cellFill(style) {

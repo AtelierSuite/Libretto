@@ -53,6 +53,7 @@ public struct PagesBody: Sendable {
     var isPageLayout = false
     var tableDefaultFills: [UUID: String] = [:]
     var tableFills: [UUID: [String: UInt64]] = [:]
+    var mergeableTables: Set<UUID> = []
     var resizableTables: [UUID: UInt64] = [:]
     var numberTables: [UUID: PagesNumbers] = [:]
     var stringCells: [UUID: StringCell] = [:]

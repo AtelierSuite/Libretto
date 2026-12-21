@@ -78,6 +78,8 @@ public enum PagesWriter: Sendable {
         let widths: [Int]
         let headerRows: Int
         var headerOnly = false
+        var merges: [Merge]?
+        var cleared: Set<PagesNumbers.Position> = []
         var formulas: PagesNumbers.Relocation?
         var additions: [PagesNumbers.Position: Decimal] = [:]
         var converted: Set<PagesNumbers.Position> = []
@@ -96,6 +98,11 @@ public enum PagesWriter: Sendable {
     static func cellEdits(_ table: Table, original: Table, body: PagesBody, projected: Bool = false) -> CellEdits? {
         var edits = CellEdits()
         if table == original { return edits }
+        if !projected && zip(table.rows, original.rows).contains(where: { row, old in
+            row.cells.count != old.cells.count || zip(row.cells, old.cells).contains {
+                $0.gridSpan != $1.gridSpan || $0.verticalMerge != $1.verticalMerge
+            }
+        }) { return gridEdits(table, original: original, body: body) }
         if table.gridColumns != original.gridColumns || table.rows.map(\.id) != original.rows.map(\.id)
             || table.rows.map(\.isHeader) != original.rows.map(\.isHeader)
             || table.rows.first?.cells.map(\.id) != original.rows.first?.cells.map(\.id) {
@@ -165,22 +172,42 @@ public enum PagesWriter: Sendable {
         guard let id = body.resizableTables[table.id], !original.rows.isEmpty,
               !table.rows.isEmpty, !table.gridColumns.isEmpty, table.rows.count <= 256, table.gridColumns.count <= 255,
               table.gridColumns.allSatisfy({ (1...1_000_000).contains($0) }),
-              table.rows.allSatisfy({ $0.cells.count == table.gridColumns.count }) else { return nil }
+              let merges = mergeRanges(table), let oldMerges = mergeRanges(original) else { return nil }
         let oldRows = original.rows.map(\.id)
         let rows = table.rows.map { oldRows.firstIndex(of: $0.id) }
         func ordered(_ positions: [Int?]) -> Bool {
             let retained = positions.compactMap { $0 }
             return !retained.isEmpty && zip(retained, retained.dropFirst()).allSatisfy { $0 < $1 }
         }
-        guard ordered(rows), let first = rows.firstIndex(where: { $0 != nil }), let source = rows[first] else { return nil }
-        let oldColumns = original.rows[source].cells.map(\.id)
-        let columns = table.rows[first].cells.map { oldColumns.firstIndex(of: $0.id) }
+        guard ordered(rows) else { return nil }
+        var columns = Array<Int?>(repeating: nil, count: table.gridColumns.count)
+        let oldStarts = original.rows.map(TableEditing.gridStarts)
+        let starts = table.rows.map(TableEditing.gridStarts)
+        for (r, source) in rows.enumerated() {
+            guard let source else { continue }
+            let old = original.rows[source]
+            for (index, cell) in table.rows[r].cells.enumerated() {
+                guard let j = old.cells.firstIndex(where: { $0.id == cell.id }) else { continue }
+                let c = starts[r][index]
+                let previous = oldStarts[source][j]
+                if let existing = columns[c], existing != previous { return nil }
+                columns[c] = previous
+            }
+        }
+        if table.gridColumns == original.gridColumns, !oldMerges.isEmpty || !merges.isEmpty {
+            for c in columns.indices where columns[c] == nil { columns[c] = c }
+        }
         guard ordered(columns) else { return nil }
         let headers = table.rows.prefix(while: \.isHeader).count
         guard headers <= 5, headers < table.rows.count,
               !table.rows.dropFirst(headers).contains(where: \.isHeader) else { return nil }
         var edit = GridEdit(model: id, rows: rows, columns: columns, widths: table.gridColumns, headerRows: headers)
         edit.headerOnly = table.gridColumns == original.gridColumns && rows.count == original.rows.count && !rows.contains(nil) && !columns.contains(nil)
+        if merges != oldMerges {
+            guard body.mergeableTables.contains(table.id) else { return nil }
+            edit.merges = merges
+            edit.headerOnly = false
+        }
         let calculated = body.numberTables[table.id]?.definitions.isEmpty == false
         var projected = table
         projected.rows = original.rows
@@ -188,11 +215,31 @@ public enum PagesWriter: Sendable {
         for (r, row) in table.rows.enumerated() {
             var kept = row
             kept.cells = rows[r].map { original.rows[$0].cells } ?? []
-            for (c, cell) in row.cells.enumerated() {
-                if let i = rows[r], let j = columns[c] {
+            for (index, cell) in row.cells.enumerated() {
+                let c = starts[r][index]
+                if let i = rows[r] {
+                    for k in c..<(c + cell.gridSpan) {
+                        guard let old = columns[k] else { continue }
+                        let j = oldStarts[i].firstIndex(of: old)
+                        let covered = k != c || cell.verticalMerge == .continue
+                        let wasCovered = j.map { original.rows[i].cells[$0].verticalMerge == .continue } ?? true
+                        if covered != wasCovered {
+                            guard body.numberTables[table.id]?.cells[.init(row: i, column: old)] == nil else { return nil }
+                            edit.cleared.insert(.init(row: i, column: old))
+                        }
+                    }
+                }
+                if cell.verticalMerge == .continue {
+                    guard cell.plainText.isEmpty else { return nil }
+                    continue
+                }
+                if let i = rows[r], let old = columns[c], let j = oldStarts[i].firstIndex(of: old),
+                   original.rows[i].cells[j].verticalMerge != .continue {
                     let before = original.rows[i].cells[j]
                     guard cell.id == before.id else { return nil }
                     var copy = cell
+                    copy.gridSpan = before.gridSpan
+                    copy.verticalMerge = before.verticalMerge
                     copy.preservedPropertiesXML = before.preservedPropertiesXML
                     if calculated, body.stringCells[cell.id] != nil, before.plainText.isEmpty,
                        let value = PagesNumbers.insertedNumber(cell.plainText) {
@@ -209,7 +256,7 @@ public enum PagesWriter: Sendable {
                         guard paragraph == original else { return nil }
                         edit.headerOnly = false
                         edit.additions[.init(row: r, column: c)] = value
-                        edit.converted.insert(.init(row: i, column: j))
+                        edit.converted.insert(.init(row: i, column: old))
                         copy.blocks = before.blocks
                     }
                     kept.cells[j] = copy
@@ -225,6 +272,8 @@ public enum PagesWriter: Sendable {
                     empty.id = paragraph.id
                     var plain = TableCell(blocks: cell.blocks)
                     plain.id = cell.id
+                    plain.gridSpan = cell.gridSpan
+                    plain.verticalMerge = cell.verticalMerge
                     if cell.shadingHex != body.tableDefaultFills[table.id] {
                         let key = body.tableFills[table.id]?[cell.shadingHex ?? ""]
                         guard key != nil || cell.shadingHex == nil else { return nil }
@@ -2019,6 +2068,7 @@ extension PagesBodyWriter {
                 return
             }
         }
+        if let merges = grid.merges { try Self.writeMerges(merges, model: &model) }
         if let moved = grid.formulas, let id = store.reference(6) {
             var list = try current(id)
             let keys = moved.entries.keys.sorted()
@@ -2036,9 +2086,12 @@ extension PagesBodyWriter {
         for (index, previous) in grid.rows.enumerated() {
             var row = source[previous ?? 0]
             row.set(1, .varint(UInt64(index)))
-            let cells = table.rows[index].cells
+            var cells = Array<UUID?>(repeating: nil, count: grid.columns.count)
+            for (start, cell) in zip(TableEditing.gridStarts(of: table.rows[index]), table.rows[index].cells) {
+                cells[start] = cell.id
+            }
             let keys = try cells.map { cell -> UInt64? in
-                guard let text = grid.strings[cell.id] else { return nil }
+                guard let cell, let text = grid.strings[cell] else { return nil }
                 guard key < UInt32.max else { throw IWorkError.notAnIWorkDocument }
                 var entry = ProtoMessage()
                 entry.set(1, .varint(key))
@@ -2048,9 +2101,12 @@ extension PagesBodyWriter {
                 key += 1
                 return key - 1
             }
-            let styles = cells.map { grid.fills[$0.id] }
+            let styles = cells.map { $0.flatMap { grid.fills[$0] } }
             let numbers = cells.indices.map { grid.additions[.init(row: index, column: $0)] }
-            let columns = previous == nil ? Array<Int?>(repeating: nil, count: cells.count) : grid.columns
+            let columns = grid.columns.map { column -> Int? in
+                guard let previous, let column, !grid.cleared.contains(.init(row: previous, column: column)) else { return nil }
+                return column
+            }
             for field in [3, 6] where row.has(field) {
                 try Self.rebuildRow(&row, field: field, columns: columns, keys: keys, styles: styles, numbers: numbers)
             }
@@ -2288,7 +2344,7 @@ extension PagesBodyWriter {
     private mutating func releaseCells(in rows: [ProtoMessage], grid: PagesWriter.GridEdit, store: ProtoMessage, oldWidth: Int) throws {
         let retainedRows = Set(grid.rows.compactMap { $0 })
         let retainedColumns = Set(grid.columns.compactMap { $0 })
-        guard !grid.converted.isEmpty || retainedRows.count < rows.count || retainedColumns.count < oldWidth else { return }
+        guard !grid.cleared.isEmpty || !grid.converted.isEmpty || retainedRows.count < rows.count || retainedColumns.count < oldWidth else { return }
         var used: [Int: [UInt64: UInt64]] = [:]
         var dropped: [Int: [UInt64: UInt64]] = [:]
         for (r, row) in rows.enumerated() {
@@ -2300,7 +2356,7 @@ extension PagesBodyWriter {
                 guard offset < data.count, let cell = PagesConverter.CellValue(newStorage: data[(data.startIndex + offset)...]) else {
                     throw IWorkError.notAnIWorkDocument
                 }
-                let kept = retainedRows.contains(r) && retainedColumns.contains(c)
+                let kept = retainedRows.contains(r) && retainedColumns.contains(c) && !grid.cleared.contains(.init(row: r, column: c))
                 for (field, key) in [(4, cell.stringKey), (17, cell.richKey), (5, cell.styleKey), (5, cell.textStyleKey)] {
                     guard let key else { continue }
                     if kept && !(field == 4 && grid.converted.contains(.init(row: r, column: c))) { used[field, default: [:]][key, default: 0] += 1 }
@@ -2334,5 +2390,84 @@ extension PagesBodyWriter {
             try removeUnused(payloads, in: path)
             try removeUnused(storage, in: path)
         }
+    }
+}
+
+extension PagesWriter {
+    struct Merge: Equatable {
+        let top: Int
+        var bottom: Int
+        let left: Int
+        let right: Int
+    }
+
+    private static func mergeRanges(_ table: Table) -> [Merge]? {
+        var ranges: [Merge] = []
+        var active: [Int: Int] = [:]
+        for (r, row) in table.rows.enumerated() {
+            var c = 0
+            var next: [Int: Int] = [:]
+            for cell in row.cells {
+                guard cell.gridSpan > 0, cell.gridSpan <= table.gridColumns.count - c else { return nil }
+                let right = c + cell.gridSpan - 1
+                if cell.verticalMerge == .continue {
+                    guard let index = active[c], ranges[index].right == right else { return nil }
+                    ranges[index].bottom = r
+                    next[c] = index
+                } else if cell.gridSpan > 1 || cell.verticalMerge == .restart {
+                    if cell.verticalMerge == .restart { next[c] = ranges.count }
+                    ranges.append(Merge(top: r, bottom: r, left: c, right: right))
+                }
+                c = right + 1
+            }
+            guard c == table.gridColumns.count else { return nil }
+            active = next
+        }
+        return ranges.filter { $0.top != $0.bottom || $0.left != $0.right }
+    }
+}
+
+extension PagesBodyWriter {
+    private static func writeMerges(_ ranges: [PagesWriter.Merge], model: inout ProtoMessage) throws {
+        guard var owner = model.message(47), var store = owner.message(2),
+              let name = model.string(1), let uuid = UUID(uuidString: name) else { throw IWorkError.notAnIWorkDocument }
+        var table = ProtoMessage(), reference = ProtoMessage(), sticky = ProtoMessage()
+        let bytes = withUnsafeBytes(of: uuid.uuid) { Array($0) }
+        for i in 0..<4 {
+            let word = bytes[(4 * i)..<(4 * i + 4)].reversed().reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+            table.set(i + 2, .varint(word))
+            sticky.set(i + 1, .varint(1))
+        }
+        reference.set(1, message: table)
+        func span(_ start: Int, _ end: Int) -> ProtoMessage {
+            var pair = ProtoMessage()
+            pair.set(1, .varint(UInt64(start)))
+            if start != end { pair.set(2, .varint(UInt64(end))) }
+            return pair
+        }
+        var entries: [ProtoMessage] = []
+        for (index, region) in ranges.enumerated() {
+            var range = ProtoMessage(), node = ProtoMessage(), function = ProtoMessage()
+            range.set(3, message: span(region.left, region.right))
+            range.set(4, message: span(region.top, region.bottom))
+            range.set(5, .varint(1))
+            node.set(1, .varint(67))
+            node.set(28, message: reference)
+            node.set(33, message: sticky)
+            node.set(40, message: range)
+            function.set(1, .varint(16))
+            function.set(2, .varint(168))
+            function.set(3, .varint(1))
+            var nodes = ProtoMessage(), formula = ProtoMessage(), entry = ProtoMessage()
+            nodes.replace(1, withMessages: [node, function])
+            formula.set(1, message: nodes)
+            entry.set(1, .varint(UInt64(index)))
+            entry.set(2, message: formula)
+            entries.append(entry)
+        }
+        store.set(2, .varint(UInt64(entries.count)))
+        store.replace(3, withMessages: entries)
+        owner.set(2, message: store)
+        model.set(47, message: owner)
     }
 }

@@ -437,6 +437,51 @@ struct PagesWriterTests {
         #expect(try PagesReader.document(from: data).pagesSource != source)
     }
 
+    @Test func resizeMergedTable() throws {
+        var document = try PagesReader.document(from: Self.data("Fields.pages"))
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        guard case .table(var table) = document.body[index] else { Issue.record("Missing table"); return }
+        #expect(!TableEditing.canMerge(table, rows: 1...1, columns: 0...1))
+        #expect(!TableEditing.canMerge(table, rows: 2...2, columns: 0...1))
+        TableEditing.insertRow(in: &table, at: 1, below: true)
+        TableEditing.insertColumn(in: &table, at: 0, after: true)
+        document.body[index] = .table(table)
+        try #require(!PagesWriter.hasUnsavableChanges(document))
+        document = try PagesReader.document(from: PagesWriter.data(for: document))
+        guard case .table(var saved) = document.body[index] else { Issue.record("Missing table"); return }
+        #expect(saved.rows[0].cells.map(\.gridSpan) == [3, 1])
+        #expect(saved.rows.dropFirst().map { $0.cells[0].verticalMerge } == [.restart, .continue, .continue])
+        #expect(saved.rows[3].cells[3].plainText == "C3")
+        TableEditing.split(in: &saved, at: .init(row: 0, column: 0))
+        TableEditing.split(in: &saved, at: .init(row: 1, column: 0))
+        TableEditing.setText("Fresh", row: 0, cell: 1, in: &saved)
+        document.body[index] = .table(saved)
+        try #require(!PagesWriter.hasUnsavableChanges(document))
+        document = try PagesReader.document(from: PagesWriter.data(for: document))
+        guard case .table(let split) = document.body[index] else { Issue.record("Missing table"); return }
+        #expect(split.rows[0].cells.map(\.plainText) == ["Wide", "Fresh", "", "C1"])
+        #expect(split.rows.map { $0.cells[0].plainText } == ["Wide", "Tall", "", ""])
+        #expect(split.rows.flatMap(\.cells).allSatisfy { $0.gridSpan == 1 && $0.verticalMerge == nil })
+    }
+
+    @Test func mergeAndSplitPagesCells() throws {
+        var document = try PagesReader.document(from: Self.data("Sample.pages"))
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        let first = CellPosition(row: 0, column: 0)
+        for operation in [TableEditing.CellFormat.mergeCells, .splitCell] {
+            guard case .table(var table) = document.body[index] else { Issue.record("Missing table"); return }
+            let start = operation == .mergeCells ? first : CellPosition(row: 1, column: 0)
+            TableEditing.format(operation, in: &table, from: start, to: .init(row: 1, column: 1))
+            document.body[index] = .table(table)
+            try #require(!PagesWriter.hasUnsavableChanges(document))
+            document = try PagesReader.document(from: PagesWriter.data(for: document))
+            guard case .table(let saved) = document.body[index] else { Issue.record("Missing table"); return }
+            #expect(saved.rows[0].cells[0].plainText == "A1\nB1\nA2\nB2")
+            #expect(saved.rows[0].cells[0].gridSpan == (operation == .mergeCells ? 2 : 1))
+            #expect(saved.rows[1].cells.allSatisfy { $0.plainText.isEmpty })
+        }
+    }
+
     @Test func moveFormulaCells() throws {
         var document = try PagesReader.document(from: Self.data("Arithmetic.pages"))
         let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })

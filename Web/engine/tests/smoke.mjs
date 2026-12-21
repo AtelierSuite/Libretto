@@ -1818,6 +1818,24 @@ test("retains native Pages footer fields when editing their labels", () => {
   }
 });
 
+test("merges and splits native Pages cells without duplicating text", () => {
+  const name = "Sample.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL("../../../Apple/LibrettoTests/Resources/Sample.pages", import.meta.url))));
+  const rows = () => render().blocks.find(b => b.rows).rows;
+  for (const op of ["mergeCells", "splitCell"]) {
+    assert.ok(call("info").result.cellFormats.some(f => f.op === op));
+    call("table", { cell: rows()[0].c[0].id, endCell: rows()[1].c.at(-1).id, op });
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+    const first = rows()[0].c[0];
+    assert.equal(first.span ?? 1, op === "mergeCells" ? 2 : 1);
+    assert.equal(first.rowSpan ?? 1, op === "mergeCells" ? 2 : 1);
+    assert.deepEqual(first.b.map(p => p.r[0].t), ["A1", "B1", "A2", "B2"]);
+    assert.ok(rows()[1].c.every(c => c.b.every(p => p.r.every(r => !r.t))));
+  }
+});
+
 test("moves Pages formula ranges and refuses to delete a direct dependency", () => {
   const name = "Arithmetic.pages";
   call("open", { name }, new Uint8Array(readFileSync(new URL("../../../Apple/LibrettoTests/Resources/Arithmetic.pages", import.meta.url))));

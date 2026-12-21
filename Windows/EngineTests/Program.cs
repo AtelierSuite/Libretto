@@ -199,6 +199,21 @@ foreach (var enabled in new[] { true, false })
     Open("Sample.pages", headerSave.Payload);
 }
 
+Open("Sample.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Sample.pages"));
+foreach (var operation in new[] { "mergeCells", "splitCell" })
+{
+    var cells = NativeRows();
+    var mergeStart = cells[0].GetProperty("c")[0].GetProperty("id").GetString();
+    var last = cells[1].GetProperty("c").EnumerateArray().Last().GetProperty("id").GetString();
+    Call(new { cmd = "table", cell = mergeStart, endCell = last, op = operation });
+    var savedGrid = Call(new { cmd = "save", keep = true });
+    if (savedGrid.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException(operation);
+    Open("Sample.pages", savedGrid.Payload);
+    var top = NativeRows()[0].GetProperty("c")[0];
+    if (top.GetProperty("b").GetArrayLength() != 4 || top.TryGetProperty("rowSpan", out _) != (operation == "mergeCells"))
+        throw new InvalidDataException("Merged text or span changed on save");
+}
+
 Open("Mixed.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Mixed.pages"));
 var mixedCharts = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
     .Where(block => block.TryGetProperty("r", out _)).SelectMany(block => block.GetProperty("r").EnumerateArray())
