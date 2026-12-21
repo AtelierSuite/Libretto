@@ -165,7 +165,8 @@ public struct ChartSurface: Equatable, Hashable, Sendable {
 extension ChartSurface {
     init?(projecting chart: ChartSpec, group: XMLElement, view: XMLElement?, span: Bool) {
         let count = max(chart.categories.count, chart.series.map(\.values.count).max() ?? 0)
-        guard count > 0, !chart.series.isEmpty, chart.series.reduce(0, { $0 + $1.values.count }) <= 20_000 else { return nil }
+        let samples = chart.series.reduce(0) { $0 + $1.values.count }
+        guard count > 0, !chart.series.isEmpty, samples <= 20_000 else { return nil }
         func number(_ node: XMLElement?, _ key: String, _ fallback: Double, _ bounds: ClosedRange<Double>) -> Double {
             guard let text = node?.firstChild(named: key)?.attribute("val"),
                   let value = Double(text.trimmingCharacters(in: CharacterSet(charactersIn: "%"))), bounds.contains(value) else { return fallback }
@@ -253,6 +254,21 @@ extension ChartSurface {
             let radius = (reverse ? -0.5 : 0.5) / (1 + gap) / Double(layers)
             return (middle - radius, middle + radius)
         }
+        let defaultShape = group.firstChild(named: "shape")?.attribute("val") ?? "box"
+        let shapes = group.children(named: "ser").map { $0.firstChild(named: "shape")?.attribute("val") ?? defaultShape }
+        let baseline = chart.series.lazy.compactMap { $0.spans.first?.first }.first ?? 0
+        var above: [Int: Double] = [:], below: [Int: Double] = [:]
+        var tallest = 0.0
+        if bars && shapes.contains(where: { $0 != "box" }) {
+            for series in chart.series {
+                for (j, pair) in series.spans.enumerated() {
+                    let length = abs(pair[1] - baseline)
+                    if pair[1] < baseline { below[j] = max(below[j] ?? 0, length) }
+                    else { above[j] = max(above[j] ?? 0, length) }
+                    tallest = max(tallest, length)
+                }
+            }
+        }
         var fronts: [Mark] = []
         for index in chart.series.indices {
             let i = reverse || !layered ? index : chart.series.count - 1 - index
@@ -270,6 +286,50 @@ extension ChartSurface {
                 fronts.append(Mark(band: band, points: front.flatMap { [$0.x, $0.y] }))
             }
             let width = (series.barWidth ?? 0.7) / Double(count) / 2
+            let shape = shapes.indices.contains(i) ? shapes[i] : "box"
+            let rounded = ["cylinder", "cone", "coneToMax"].contains(shape)
+            let tapered = ["pyramid", "pyramidToMax", "cone", "coneToMax"].contains(shape)
+            let steps = rounded ? (samples > 500 ? 12 : 32) : 4
+            func solid(_ t: Double, _ pair: [Double], _ limit: Double, _ color: String) {
+                let middle = (near + back) / 2
+                let halfDepth = abs(back - near) / 2
+                func vertex(_ angle: Double, _ value: Double) -> XY {
+                    let radius = tapered && limit > 0 ? max(0, 1 - abs(value - baseline) / limit) : 1
+                    let scale = rounded ? radius : radius * sqrt(2)
+                    return point(position(t + width * scale * cos(angle), value), middle + halfDepth * scale * sin(angle))
+                }
+                func face(_ vertices: [XY], shade: Double) {
+                    guard var last = vertices.last else { return }
+                    var area = 0.0
+                    for vertex in vertices {
+                        area += last.x * vertex.y - vertex.x * last.y
+                        last = vertex
+                    }
+                    // A negative or reversed bar flips the winding of each visible face.
+                    if pair[1] > pair[0] ? area < -1e-12 : area > 1e-12 {
+                        draw(ink(color, shade), vertices)
+                    }
+                }
+                let delta = 2 * Double.pi / Double(steps)
+                let start = rounded ? 0 : Double.pi / 4
+                var base: [XY] = [], end: [XY] = []
+                for k in 0..<steps {
+                    let angle = start + Double(k) * delta
+                    base.append(vertex(angle, pair[0]))
+                    end.append(vertex(angle, pair[1]))
+                }
+                for k in 0..<steps {
+                    let next = (k + 1) % steps
+                    let angle = start + (Double(k) + 0.5) * delta
+                    let light = -sin(angle) * 0.8 - cos(angle) * 0.6
+                    let shade = 0.73 + 0.44 * max(0, light)
+                    var vertices = [base[k], base[next], end[next]]
+                    if end[next] != end[k] { vertices.append(end[k]) }
+                    face(vertices, shade: shade)
+                }
+                face(base.reversed(), shade: 0.8)
+                face(end, shade: 1.25)
+            }
             var previous: (t: Double, base: Double, end: Double)?
             for j in series.spans.indices {
                 guard !series.missing.contains(j) else {
@@ -282,8 +342,15 @@ extension ChartSurface {
                 let band = series.pointColorsHex[j] == nil ? i : ink(color)
                 if bars {
                     guard pair[0] != pair[1] else { continue }
-                    prism([position(t - width, pair[0]), position(t - width, pair[1]),
-                           position(t + width, pair[1]), position(t + width, pair[0])], color, band)
+                    if rounded || tapered {
+                        var limit = abs(pair[1] - baseline)
+                        if shape.hasSuffix("ToMax") { limit = tallest }
+                        else if chart.isStacked { limit = (pair[1] < baseline ? below[j] : above[j]) ?? limit }
+                        solid(t, pair, limit, color)
+                    } else {
+                        prism([position(t - width, pair[0]), position(t - width, pair[1]),
+                               position(t + width, pair[1]), position(t + width, pair[0])], color, band)
+                    }
                 } else if let last = previous {
                     let a = position(last.t, last.end), b = position(t, pair[1])
                     if chart.kind == .line {

@@ -954,6 +954,18 @@ test("keeps volume separate from stock prices and skips incomplete quotes", () =
   assert.equal(chart.candles[2].open, chart.candles[2].close);
 });
 
+test("keeps cylinder caps, pointed cones, stacked tapers and truncated pyramids", () => {
+  const name = "SolidCharts.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const marks = render().blocks.slice(1).map(p => p.r[0].chart.surface.marks);
+  assert.deepEqual(marks.map(faces => faces.filter(m => m.length > 9).length), [4, 3, 4, 0]);
+  assert.deepEqual(marks.map(faces => faces.some(m => m.length === 7)), [true, true, true, false]);
+  for (const faces of marks) {
+    assert.ok(faces.every(([, ...points]) => points.every(v => v >= -1e-9 && v <= 1 + 1e-9)));
+  }
+});
+
 test("projects Word 3D columns, stacked bars, line ribbons and areas on reopen", () => {
   const name = "DepthCharts.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

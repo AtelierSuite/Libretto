@@ -480,9 +480,10 @@ struct ChartDrawingTests {
         #expect(spec.dataLabels.map(\.x) == [0.125, 0.625])
     }
 
-    @Test func keepProjectedChartPartsWhenEditingText() throws {
+    @Test(arguments: ["DepthCharts", "SolidCharts"])
+    func keepProjectedChartPartsWhenEditingText(_ name: String) throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let data = try Data(contentsOf: root.appendingPathComponent("Web/engine/tests/DepthCharts.docx"))
+        let data = try Data(contentsOf: root.appendingPathComponent("Web/engine/tests/\(name).docx"))
         let parts = try ZipArchive.entries(in: data)
         var document = try DOCXReader.document(from: data)
         var paragraph = try #require(document.body.first?.paragraphs.first)
@@ -500,8 +501,15 @@ struct ChartDrawingTests {
             guard case .chart(let spec) = image.object else { return nil }
             return spec.surface
         }
-        #expect(charts.count == 4)
-        #expect(charts[1].labels.contains { $0.text == "-2" && $0.y > 0 })
+        try #require(charts.count == 4)
+        if name == "DepthCharts" {
+            #expect(charts[1].labels.contains { $0.text == "-2" && $0.y > 0 })
+        } else {
+            let caps = charts.map { $0.marks.filter { $0.points.count > 8 }.count }
+            #expect(caps == [4, 3, 4, 0])
+            #expect(charts[0].marks.contains { $0.points.count == 6 })
+            #expect(charts[3].marks.allSatisfy { $0.points.count <= 8 })
+        }
     }
 
     @Test func projectedCharts() throws {
