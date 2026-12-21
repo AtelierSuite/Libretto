@@ -194,7 +194,7 @@ export function chartImage(run, pictures) {
       ctx.restore();
     }
   }
-  const size = Math.min(right - left, bottom - top);
+  const size = chart.outsideLabels ? Math.min((right - left) * 0.66, (bottom - top) * 0.86) : Math.min(right - left, bottom - top);
   if (size <= 0) return null;
   const cx = (left + right) / 2, cy = (top + bottom) / 2;
   const count = series.reduce((n, s) => Math.max(n, s.v.length), cats.length);
@@ -206,13 +206,17 @@ export function chartImage(run, pictures) {
     const [l, t, r, b] = bounds;
     if (!chart.labels || r - l < 8 || b - t < 12) return;
     ctx.globalAlpha = 1;
-    for (const [text, px, py, dx, dy] of chart.labels) {
+    for (const [text, px, py, dx, dy, mx = 0, my = 0, edgeX, edgeY, sx, sy, ink, weight] of chart.labels) {
       const lines = text.split(/[\r\n]+/).filter(Boolean).slice(0, 4);
       const width = Math.min(r - l, Math.ceil(Math.max(0, ...lines.map(line => ctx.measureText(line).width))) + 6);
       const height = lines.length * 10 + 2;
       const [x, y] = point(px, py);
-      const a = Math.max(l, Math.min(r - width, x + dx * (width / 2 + 2) - width / 2));
-      const z = Math.max(t, Math.min(b - height, y + dy * (height / 2 + 2) - height / 2));
+      const a = Math.max(l, Math.min(r - width, (edgeX ? 0 : x + dx * (width / 2 + 2) - width / 2) + mx));
+      const z = Math.max(t, Math.min(b - height, (edgeY ? 0 : y + dy * (height / 2 + 2) - height / 2) + my));
+      if (weight) {
+        const [u, v] = point(sx, sy);
+        path([[u, v], [Math.max(a, Math.min(a + width, u)), Math.max(z, Math.min(z + height, v))]], "#" + ink, weight);
+      }
       ctx.fillStyle = "#ffffffe0";
       ctx.fillRect(a, z, width, Math.min(height, b - t));
       lines.forEach((line, i) => {
@@ -234,7 +238,7 @@ export function chartImage(run, pictures) {
   } else if (chart.pieFaces) {
     const split = chart.pieSplit;
     const aspect = split?.aspect ?? 1;
-    const height = Math.min((right - left) / aspect, bottom - top), width = height * aspect;
+    const height = chart.outsideLabels ? size : Math.min((right - left) / aspect, bottom - top), width = height * aspect;
     const point = (x, y) => [cx + (x - 0.5) * width, cy + (y - 0.5) * height];
     const frame = [cx - width / 2, cy - height / 2, width, height];
     for (const [x, y, u, v] of split?.lines ?? []) path([point(x, y), point(u, v)], "#" + split.color, split.width);

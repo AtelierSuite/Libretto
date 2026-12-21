@@ -67,6 +67,28 @@ struct ChartDrawingTests {
         return nil
     }
 
+    @Test func externalPieLabels() throws {
+        let document = try chartDocument("""
+            <c:pieChart>\(series("Share", [1, 1, 1, 97]))
+            <c:dLbls><c:dLbl><c:idx val="3"/><c:layout><c:manualLayout>
+            <c:xMode val="edge"/><c:x val="0.05"/><c:y val="-0.09"/>
+            </c:manualLayout></c:layout><c:leaderLines><c:spPr><a:ln><a:noFill/></a:ln></c:spPr></c:leaderLines></c:dLbl>
+            <c:dLblPos val="outEnd"/><c:showPercent val="1"/><c:showLeaderLines val="1"/>
+            <c:leaderLines><c:spPr><a:ln w="15875"><a:solidFill><a:srgbClr val="35618D"/></a:solidFill></a:ln></c:spPr></c:leaderLines>
+            </c:dLbls></c:pieChart>
+            """)
+        let (image, spec) = try #require(chart(document))
+        let labels = spec.positionedLabels(width: 300, height: 200)
+        try #require(labels.count == 4)
+        #expect(labels[1].y - labels[0].y > 0.08)
+        #expect(labels[2].y - labels[1].y > 0.08)
+        #expect(labels[0].leader?.color == "35618D")
+        #expect(labels[0].leader?.width == 1.25)
+        #expect(labels[3].leader == nil)
+        #expect(labels[3].edgeX && labels[3].shiftX == 15 && labels[3].shiftY == -18)
+        #expect(ImageStore().image(for: image, in: document.package) != nil)
+    }
+
     @Test func categoryDirectionAndSpacing() throws {
         func read(_ direction: String, _ orientation: String) throws -> ChartSpec {
             let document = try chartDocument("""

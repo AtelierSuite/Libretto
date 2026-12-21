@@ -982,12 +982,13 @@ private struct ChartDrawing {
 
     private func drawPie(in area: CGRect) {
         let radii = chart.ringRadii
-        let outer = min(area.width, area.height) / 2
+        let diameter = chart.hasOutsideLabels ? min(area.width * 0.66, area.height * 0.86) : min(area.width, area.height)
+        let outer = diameter / 2
         let center = CGPoint(x: area.midX, y: area.midY)
         let faces = chart.pieFaces
         if !faces.isEmpty {
             let aspect = chart.pieSplit?.aspect ?? 1
-            let height = min(area.width / aspect, area.height)
+            let height = chart.hasOutsideLabels ? diameter : min(area.width / aspect, area.height)
             let plot = CGRect(x: center.x - height * aspect / 2, y: center.y - height / 2, width: height * aspect, height: height)
             if let split = chart.pieSplit {
                 ObjectRenderer.color(split.color).setStroke()
@@ -1056,15 +1057,24 @@ private struct ChartDrawing {
 
     private func drawDataLabels(in plot: CGRect, within area: CGRect) {
         guard area.width > 8, area.height > 12 else { return }
-        for item in chart.dataLabels {
+        for item in chart.positionedLabels(width: bounds.width, height: bounds.height) {
             let lines = item.text.split(whereSeparator: \.isNewline).prefix(4).map(String.init)
             let measured = lines.map { ($0 as NSString).size(withAttributes: [.font: labelFont]).width }.max() ?? 0
             let width = min(area.width, ceil(measured) + 6)
             let height = CGFloat(lines.count * 10 + 2)
             let x = plot.minX + item.x * plot.width + CGFloat(item.dx) * (width / 2 + 2)
             let y = plot.minY + item.y * plot.height + CGFloat(item.dy) * (height / 2 + 2)
-            let left = max(area.minX, min(area.maxX - width, x - width / 2))
-            let top = max(area.minY, min(area.maxY - height, y - height / 2))
+            let left = max(area.minX, min(area.maxX - width, (item.edgeX ? bounds.minX : x - width / 2) + item.shiftX))
+            let top = max(area.minY, min(area.maxY - height, (item.edgeY ? bounds.minY : y - height / 2) + item.shiftY))
+            if let leader = item.leader {
+                let sx = plot.minX + leader.x * plot.width, sy = plot.minY + leader.y * plot.height
+                let path = PlatformBezierPath()
+                path.move(to: CGPoint(x: sx, y: sy))
+                path.addLine(to: CGPoint(x: max(left, min(left + width, sx)), y: max(top, min(top + height, sy))))
+                ObjectRenderer.color(leader.color).setStroke()
+                path.lineWidth = leader.width
+                path.stroke()
+            }
             PlatformColor(white: 1, alpha: 0.88).setFill()
             PlatformGraphics.fill(CGRect(x: left, y: top, width: width, height: min(height, area.height)))
             for (i, line) in lines.enumerated() where top + CGFloat(i * 10 + 10) <= area.maxY {

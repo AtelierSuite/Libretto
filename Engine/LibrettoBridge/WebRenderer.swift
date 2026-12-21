@@ -409,7 +409,15 @@ struct WebRenderer {
                     described["pieFaces"] = faces.map { [Double($0.ring), Double($0.index), $0.shade] + $0.points }
                 }
                 if !chart.dataLabels.isEmpty {
-                    described["labels"] = chart.dataLabels.map { [$0.text, $0.x, $0.y, $0.dx, $0.dy] as [Any] }
+                    if chart.hasOutsideLabels { described["outsideLabels"] = true }
+                    described["labels"] = chart.positionedLabels(width: image.width, height: image.height).map { label -> [Any] in
+                        var values: [Any] = [label.text, label.x, label.y, label.dx, label.dy]
+                        if label.shiftX != 0 || label.shiftY != 0 || label.edgeX || label.edgeY || label.leader != nil {
+                            values += [label.shiftX, label.shiftY, label.edgeX, label.edgeY]
+                            if let line = label.leader { values += [line.x, line.y, line.color, line.width] }
+                        }
+                        return values
+                    }
                     if chart.kind == .radar { described["radarTop"] = chart.radarMaximum }
                 }
                 if let surface = chart.surface {

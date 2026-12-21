@@ -190,8 +190,14 @@ static class ChartPainter
                 var height = lines.Length * 10 + 2;
                 var x = plot.X + item.X * plot.Width + item.DX * (width / 2 + 2);
                 var y = plot.Y + item.Y * plot.Height + item.DY * (height / 2 + 2);
-                var left = Math.Max(area.X, Math.Min(area.Right - width, x - width / 2));
-                var top = Math.Max(area.Y, Math.Min(area.Bottom - height, y - height / 2));
+                var left = Math.Max(area.X, Math.Min(area.Right - width, (item.EdgeX ? 0 : x - width / 2) + item.ShiftX));
+                var top = Math.Max(area.Y, Math.Min(area.Bottom - height, (item.EdgeY ? 0 : y - height / 2) + item.ShiftY));
+                if (item.Weight > 0)
+                {
+                    var sx = plot.X + item.StartX * plot.Width;
+                    var sy = plot.Y + item.StartY * plot.Height;
+                    Line(sx, sy, Math.Clamp(sx, left, left + width), Math.Clamp(sy, top, top + height), item.Ink, item.Weight);
+                }
                 session.FillRectangle(new Rect(left, top, width, Math.Min(height, area.Height)), Color.FromArgb(224, 255, 255, 255));
                 for (int i = 0; i < lines.Length && top + (i + 1) * 10 <= area.Bottom; i++)
                     Label(lines[i], left + width / 2, top + i * 10 + 1, width: width - 2);
@@ -336,11 +342,12 @@ static class ChartPainter
 
         void DrawPie(Rect area)
         {
-            var outer = (float)Math.Min(area.Width, area.Height) / 2;
+            var diameter = chart.OutsideLabels ? Math.Min(area.Width * 0.66, area.Height * 0.86) : Math.Min(area.Width, area.Height);
+            var outer = (float)diameter / 2;
             var center = new Vector2((float)(area.X + area.Width / 2), (float)(area.Y + area.Height / 2));
             if (chart.PieFaces.Count > 0)
             {
-                var height = Math.Min(area.Width / chart.PieAspect, area.Height);
+                var height = chart.OutsideLabels ? diameter : Math.Min(area.Width / chart.PieAspect, area.Height);
                 var width = height * chart.PieAspect;
                 var plot = new Rect(center.X - width / 2, center.Y - height / 2, width, height);
                 foreach (var line in chart.PieLines)

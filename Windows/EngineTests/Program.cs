@@ -232,6 +232,14 @@ if (legendChart.GetProperty("legend").GetString() != "tr" || legendChart.GetProp
     legendLayout.GetProperty("inset").GetDouble() != 0 || Math.Abs(legendLayout.GetProperty("frame")[0].GetDouble() - 207) > 0.001)
     throw new InvalidDataException("Lost Word legend placement or hidden entries");
 
+Open("PieLeaders.docx");
+Reopen("PieLeaders.docx");
+var externalPie = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
+var movedLabel = externalPie.GetProperty("labels")[1];
+if (!externalPie.GetProperty("outsideLabels").GetBoolean() || Math.Abs(movedLabel[5].GetDouble() - 246) > 0.001 ||
+    !movedLabel[7].GetBoolean() || movedLabel[11].GetString() != "35618D" || movedLabel[12].GetDouble() != 1.25)
+    throw new InvalidDataException("Lost pie label placement or leader style");
+
 Open("Pie3D.docx");
 Reopen("Pie3D.docx");
 var pie = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");

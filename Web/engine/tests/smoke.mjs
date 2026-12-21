@@ -858,6 +858,21 @@ test("keeps Word pie and bar splits with category colors and percentages", () =>
   }
 });
 
+test("retains external pie labels, manual coordinates and styled leaders", () => {
+  const name = "PieLeaders.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const chart = render().blocks[1].r[0].chart;
+  assert.ok(chart.outsideLabels);
+  const moved = chart.labels[1];
+  assert.ok(Math.abs(moved[5] - 246) < 0.001);
+  assert.deepEqual(moved.slice(6, 9), [-12, true, false]);
+  assert.ok(moved[9] > 0.6 && moved[10] > 0.7);
+  assert.deepEqual(moved.slice(11), ["35618D", 1.25]);
+  const saved = call("save", { keep: true });
+  call("open", { name }, saved.payload);
+  assert.deepEqual(render().blocks[1].r[0].chart.labels, chart.labels);
+});
+
 test("projects tilted, rotated and exploded Word pie slices with their labels", () => {
   const name = "Pie3D.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
