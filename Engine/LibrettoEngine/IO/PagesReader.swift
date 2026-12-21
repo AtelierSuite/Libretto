@@ -1822,6 +1822,9 @@ public struct PagesConverter {
             rows: rows, gridColumns: grid,
             preservedPropertiesXML: nil, styleID: nil, hasBorders: true
         )
+        if !formulas.isEmpty && (!numbers.supported || numbers.definitions.count != formulas.count) {
+            body.unresolvedFormulaTables.insert(table.id)
+        }
         if numbers.supported && !numbers.cells.isEmpty { body.numberTables[table.id] = numbers }
         let entries = tileStorage?.messages(1).sorted { $0.uint(1) < $1.uint(1) } ?? []
         let tileIDs = entries.compactMap { $0.reference(2) }

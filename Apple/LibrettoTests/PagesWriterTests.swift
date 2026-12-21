@@ -720,6 +720,44 @@ struct PagesWriterTests {
         #expect(moved.entries[2]?.message(5)?.message(1)?.message(1)?.message(26)?.uint(1) == 1)
     }
 
+    @Test func unsupportedFormulaInput() throws {
+        var files = try ZipArchive.entries(in: Self.data("Formats.pages"))
+        let archive = try IWorkArchive(files: files)
+        let store = try #require(archive.objects(ofType: 6001).first?.object.message.message(4))
+        let id = try #require(store.reference(6))
+        let path = try #require(archive.locations[id])
+        var file = try IWorkArchiveFile(try #require(files[path]), name: path)
+        var list = try #require(file.message(id))
+        var entries = list.messages(3)
+        let key = try #require(entries.firstIndex { $0.uint(1) == 3 })
+        var formula = try #require(entries[key].message(5))
+        var expression = try #require(formula.message(1))
+        var nodes = expression.messages(1)
+        var unknown = ProtoMessage()
+        unknown.set(1, .varint(16))
+        unknown.set(2, .varint(9999))
+        unknown.set(3, .varint(1))
+        nodes.append(unknown)
+        expression.replace(1, withMessages: nodes)
+        formula.set(1, message: expression)
+        entries[key].set(5, message: formula)
+        list.replace(3, withMessages: entries)
+        file.replace(id, with: list, references: file.references(id))
+        files[path] = file.data
+        var document = try PagesReader.document(from: ZipArchive.archive(entries: files.map { (path: $0.key, data: $0.value) }))
+        #expect(!PagesWriter.hasUnsavableChanges(document))
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        guard case .table(var table) = document.body[index],
+              case .paragraph(var paragraph) = table.rows[1].cells[0].blocks.first else {
+            Issue.record("Missing label")
+            return
+        }
+        paragraph.inlines[0].content = .text("B")
+        table.rows[1].cells[0].blocks = [.paragraph(paragraph)]
+        document.body[index] = .table(table)
+        #expect(PagesWriter.hasUnsavableChanges(document))
+    }
+
     @Test func arithmeticArchive() throws {
         let input = Self.data("Arithmetic.pages")
         var document = try PagesReader.document(from: input)

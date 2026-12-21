@@ -125,6 +125,7 @@ public enum PagesWriter: Sendable {
                 let cell = cells[column]
                 guard cell.verticalMerge != .continue, !cell.blocks.isEmpty else { return nil }
                 comparable.rows[row].cells[column].blocks = old[column].blocks
+                if body.unresolvedFormulaTables.contains(table.id), old[column].plainText != cell.plainText { return nil }
                 let address = PagesNumbers.Position(row: row, column: starts[column])
                 if numbers?.definitions.isEmpty == false, let before = numbers?.text[address], before != cell.plainText {
                     textChanges[address] = cell.plainText

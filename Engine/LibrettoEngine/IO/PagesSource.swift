@@ -62,6 +62,7 @@ public struct PagesBody: Sendable {
     var mergeableTables: Set<UUID> = []
     var retileableTables: Set<UUID> = []
     var resizableTables: [UUID: UInt64] = [:]
+    var unresolvedFormulaTables: Set<UUID> = []
     var numberTables: [UUID: PagesNumbers] = [:]
     var stringCells: [UUID: StringCell] = [:]
     var cellStorage: [UUID: UInt64] = [:]
