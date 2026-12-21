@@ -247,6 +247,38 @@ struct ShapeTests {
         #expect(imported.outline == shape.outline)
     }
 
+    @Test func ellipticalArcs() throws {
+        func outline(_ sweep: String) throws -> ShapeOutline? {
+            let geometry = """
+            <a:custGeom><a:avLst><a:gd name="factor" fmla="val 2"/></a:avLst>
+            <a:gdLst><a:gd name="radius" fmla="*/ w 1 factor"/></a:gdLst>
+            <a:pathLst><a:path w="200" h="100"><a:moveTo><a:pt x="r" y="vc"/></a:moveTo>
+            <a:arcTo wR="radius" hR="hd2" stAng="0" swAng="\(sweep)"/></a:path></a:pathLst></a:custGeom>
+            """
+            let graphic = Self.shape().replacingOccurrences(of: #"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#, with: geometry)
+            let document = try Self.document(body: Self.anchored(graphic))
+            guard case .shape(let imported)? = Self.objects(document).first else { Issue.record("Missing sector"); return nil }
+            return imported.outline
+        }
+        for sweep in ["cd8", "-2700000"] {
+            let path = try #require(try outline(sweep))
+            guard case .curve(let end, _, _) = path.elements.last else { Issue.record("Missing arc"); return }
+            let dx = (end.x - 0.5) * 2
+            let dy = end.y - 0.5
+            #expect(abs(dx - abs(dy)) < 1e-8)
+            #expect((dy < 0) == sweep.hasPrefix("-"))
+            #expect(abs(dx * dx + 4 * dy * dy - 1) < 1e-8)
+        }
+        for sweep in ["21600000", "-21600000"] {
+            let path = try #require(try outline(sweep))
+            guard case .curve(let end, _, _) = path.elements.last else { Issue.record("Missing circle"); return }
+            #expect(end == ShapePoint(x: 1, y: 0.5))
+            #expect(path.elements.count >= 5)
+        }
+        #expect(try outline("unknown") == nil)
+        #expect(try outline("1e300") == nil)
+    }
+
     @Test func shapeDescriptions() throws {
         let drawing = Self.anchored(Self.shape(text: "Sales"))
         let labelled = drawing.replacingOccurrences(of: #"name="Shape""#, with: #"name="Shape" descr="" title="Monthly sales""#)

@@ -679,6 +679,21 @@ test("keeps Word drawing effects, group frames and linked text areas through edi
   }
 });
 
+test("resolves guide-based Word arcs after a text edit", () => {
+  const name = "ArcSector.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const { blocks } = render();
+  blocks[0].r[0].t = "Updated";
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const path = render().blocks[1].r[0].shape.outline.e;
+  assert.deepEqual(path[0], ["M", 1, 0.5]);
+  const curves = path.filter(e => e[0] === "C");
+  assert.ok(curves[0][2] > 0.5 && curves.some(e => e[1] < 0.01));
+  assert.ok(Math.abs(curves.at(-1)[1] - 0.5) < 1e-8 && Math.abs(curves.at(-1)[2]) < 1e-8);
+  assert.deepEqual(path.slice(-2), [["L", 0.5, 0.5], ["Z"]]);
+});
+
 test("keeps pictures and charts inside a group across edits", () => {
   const name = "MixedGroup.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

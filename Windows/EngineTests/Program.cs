@@ -36,6 +36,14 @@ void CheckText(string expected)
 }
 
 Call(new { cmd = "init", locale = "en-US" });
+Open("ArcSector.docx");
+Reopen("ArcSector.docx");
+var sector = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0]
+    .GetProperty("shape").GetProperty("outline").GetProperty("e");
+var curves = sector.EnumerateArray().Where(e => e[0].GetString() == "C").ToArray();
+if (curves.Length == 0 || Math.Abs(curves[^1][1].GetDouble() - 0.5) > 1e-8 || Math.Abs(curves[^1][2].GetDouble()) > 1e-8)
+    throw new InvalidDataException("Elliptical sector lost its arc");
+Console.WriteLine("Retained the Word sector and its endpoint");
 Open("MixedGroup.docx");
 Reopen("MixedGroup.docx");
 var members = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0]

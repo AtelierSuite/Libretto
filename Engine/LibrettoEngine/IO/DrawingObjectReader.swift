@@ -319,27 +319,41 @@ public enum DrawingObjectReader: Sendable {
         return shape
     }
 
-    static func customOutline(_ geometry: XMLElement) -> ShapeOutline? {
-        guard let paths = geometry.firstChild(named: "pathLst")?.children(named: "path"), paths.count == 1,
-              let path = paths.first, let width = path.attribute("w").flatMap(Double.init),
-              let height = path.attribute("h").flatMap(Double.init),
+    static func customOutline(_ properties: XMLElement) -> ShapeOutline? {
+        let extent = properties.firstDescendant(atPath: "xfrm/ext")
+        guard let geometry = properties.firstChild(named: "custGeom"),
+              let paths = geometry.firstChild(named: "pathLst")?.children(named: "path"), paths.count == 1,
+              let path = paths.first, let width = (path.attribute("w") ?? extent?.attribute("cx")).flatMap(Double.init),
+              let height = (path.attribute("h") ?? extent?.attribute("cy")).flatMap(Double.init),
               width >= 1, height >= 1, width.isFinite, height.isFinite else { return nil }
+        let guides = DrawingGuides(geometry, width: width, height: height)
+        var current: ShapePoint?
+        var start: ShapePoint?
         var elements: [ShapeOutline.Element] = []
         for command in path.children {
             var points: [ShapePoint] = []
             for point in command.children(named: "pt") {
-                guard let x = point.attribute("x").flatMap(Double.init), let y = point.attribute("y").flatMap(Double.init),
+                guard let x = guides.value(point.attribute("x")), let y = guides.value(point.attribute("y")),
                       abs(x / width) <= 1000, abs(y / height) <= 1000 else { return nil }
                 points.append(ShapePoint(x: x / width, y: y / height))
             }
             switch (command.name, points.count) {
-            case ("moveTo", 1): elements.append(.move(points[0]))
+            case ("moveTo", 1):
+                start = points[0]
+                elements.append(.move(points[0]))
             case ("lnTo", 1): elements.append(.line(points[0]))
             case ("quadBezTo", 2): elements.append(.quadCurve(points[1], control: points[0]))
             case ("cubicBezTo", 3): elements.append(.curve(points[2], control1: points[0], control2: points[1]))
-            case ("close", 0): elements.append(.close)
+            case ("arcTo", 0):
+                guard let origin = current, let curves = guides.arc(command, from: origin, width: width, height: height) else { return nil }
+                elements += curves
+                if case .curve(let end, _, _) = curves.last { current = end }
+            case ("close", 0):
+                current = start
+                elements.append(.close)
             default: return nil
             }
+            if let end = points.last { current = end }
         }
         guard case .move = elements.first, elements.count > 1 else { return nil }
         return ShapeOutline(width: 1, height: 1, elements: elements)
@@ -347,7 +361,7 @@ public enum DrawingObjectReader: Sendable {
 
     /// Fill and line, from the shape's own properties, else its style's theme references.
     static func read(properties: XMLElement?, style: XMLElement?, into shape: inout ShapeSpec) {
-        shape.outline = properties?.firstChild(named: "custGeom").flatMap(customOutline)
+        shape.outline = properties.flatMap(customOutline)
         shape.geometry = properties?.firstChild(named: "prstGeom")?.attribute("prst") ?? "rect"
         if let transform = properties?.firstChild(named: "xfrm") {
             shape.rotation = (Double(transform.attribute("rot") ?? "") ?? 0) / 60_000
@@ -910,7 +924,7 @@ public enum DrawingObjectReader: Sendable {
     /// A shape's fills, effects, outline and text that Libretto draws more simply.
     static func isSimplified(shape: XMLElement) -> Bool {
         if let properties = shape.firstChild(named: "spPr") {
-            if let geometry = properties.firstChild(named: "custGeom"), customOutline(geometry) == nil { return true }
+            if properties.firstChild(named: "custGeom") != nil, customOutline(properties) == nil { return true }
             let effects: Set<String> = ["blipFill", "grpFill", "scene3d", "sp3d"]
             if properties.children.contains(where: { effects.contains($0.name) }) { return true }
             if let pattern = properties.firstChild(named: "pattFill"),
