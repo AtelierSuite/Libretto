@@ -2335,6 +2335,17 @@ test("creates and clears a Pages crop and keeps it across Word export", () => {
   assert.deepEqual([picture().w, picture().fx], [before.w, before.fx]);
 });
 
+test("keeps leading, intervening and trailing blank Pages sheets in Word copies", () => {
+  const name = "BlankPages.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  for (let pass = 0; pass < 2; pass++) {
+    const { blocks } = render();
+    assert.deepEqual(blocks.map(b => (b.r ?? []).filter(r => r.k === "img").map(r => r.fixedPage)), [[], [1], [], [3], []]);
+    assert.deepEqual(blocks.map(b => b.r?.at(-1)?.k === "page"), [true, true, true, true, false]);
+    if (!pass) call("open", { name: "BlankPages.docx" }, call("save", { format: "docx", keep: true }).payload);
+  }
+});
+
 test("keeps Pages drawings on their assigned pages across a long paragraph", () => {
   const name = "FloatingObjects.pages";
   call("open", { name }, new Uint8Array(readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url))));

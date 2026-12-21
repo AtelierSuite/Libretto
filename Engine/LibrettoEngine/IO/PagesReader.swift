@@ -552,14 +552,15 @@ public struct PagesConverter {
         readingBody = true
         var blocks = storage.map { self.blocks(from: $0) } ?? []
         readingBody = false
-        let floating = archive[root.reference(3)]?.message.messages(1).filter { !$0.messages(4).isEmpty } ?? []
+        let floating = archive[root.reference(3)]?.message.messages(1) ?? []
         if !floating.isEmpty {
             if blocks.allSatisfy(Self.isBlank) {
                 // A page layout document has no body text, only a break between each page and the
                 // next: its pages are what is placed on them.
+                let count = sectionBreaks.count + Self.pageStarts(in: blocks).count
                 sectionBreaks = []
                 isPageLayout = true
-                blocks = pageLayoutBlocks(floating)
+                blocks = pageLayoutBlocks(floating, count: count)
             } else {
                 // Objects placed on a page of a word-processing document stay on their page, so the
                 // body's first paragraph holds them, each fixed to its page.
@@ -593,6 +594,18 @@ public struct PagesConverter {
         if let storage { readSections(storage) }
         if !isPageLayout { insertPlacedTables(floating) }
         return document
+    }
+
+    static func layoutPages<Group>(_ groups: [Group], count: Int, number: (Group) -> Int?) -> [[Group]] {
+        var pages = [[Group]](repeating: [], count: count)
+        for (ordinal, group) in groups.enumerated() {
+            let index = number(group) ?? ordinal
+            // A corrupt page number must not allocate an unbounded run of blank sheets.
+            let target = index >= 0 && index < max(10_000, count) ? index : ordinal
+            if target >= pages.count { pages += repeatElement([], count: target - pages.count + 1) }
+            pages[target].append(group)
+        }
+        return pages
     }
 
     static func pageStarts(in blocks: [Block]) -> [Int] {
@@ -644,11 +657,12 @@ public struct PagesConverter {
     /// holding its objects, each where Pages places it on that page, with
     /// the page's background behind them, its tables after it, and a page
     /// break between pages.
-    private mutating func pageLayoutBlocks(_ pages: [ProtoMessage]) -> [Block] {
+    private mutating func pageLayoutBlocks(_ pages: [ProtoMessage], count: Int) -> [Block] {
         var blocks: [Block] = []
         let background = archive.objects(ofType: PagesReader.Types.section).first?.object.message.message(30)
             .flatMap { Self.fillHex($0) }
-        for (index, page) in pages.sorted(by: { $0.uint(1) < $1.uint(1) }).enumerated() {
+        let layout = Self.layoutPages(pages, count: count) { $0.optionalUInt(1).map { Int(clamping: $0) } }
+        for (index, groups) in layout.enumerated() {
             if index > 0 {
                 if case .paragraph(var last) = blocks.last {
                     last.inlines.append(Inline(.pageBreak))
@@ -668,7 +682,7 @@ public struct PagesConverter {
             }
             var tables: [Table] = []
             // Read in the order Pages stacks them, back to front.
-            for entry in page.messages(4) {
+            for entry in groups.flatMap({ $0.messages(4) }) {
                 if let object = archive[entry.reference(1)], object.type == PagesReader.Types.tableInfo {
                     if let table = placedTable(object) { tables.append(table) }
                     continue

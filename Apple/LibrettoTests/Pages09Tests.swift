@@ -621,6 +621,10 @@ struct Pages09Tests {
         #expect(first.map(\.verticalOffset) == [300, 50])
         #expect(first.allSatisfy { $0.page == 0 && $0.wrap == .inFrontOfText && $0.width == 200 })
         #expect(objects(paragraphs[3]).map(\.page) == [1])
+        let sparse = index.replacingOccurrences(of: "sl:page=\"2\"", with: "sl:page=\"4\"")
+        let layout = try PagesReader.document(fromFiles: ["index.xml": Data(sparse.utf8)])
+        #expect(layout.allParagraphs.flatMap(objects).map(\.page) == [0, 0, 3])
+        #expect(layout.allParagraphs.filter { $0.inlines.last?.content == .pageBreak }.count == 3)
         #expect(paragraphs[2].inlines.last?.content == .pageBreak)
         #expect(document.unsupportedFeatures.isEmpty)
     }

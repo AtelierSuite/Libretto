@@ -882,6 +882,12 @@ Reopen(arithmetic);
 if (NumericRun(RenderBlocks(), 4, 5)["t"]!.GetValue<string>() != "102098.5")
     throw new InvalidDataException("Moved Pages references point to the wrong input");
 
+Open("BlankPages.pages");
+var blankLayout = Call(new { cmd = "render" }).Result.GetProperty("blocks");
+if (blankLayout.GetArrayLength() != 5 || blankLayout[1].GetProperty("r")[0].GetProperty("fixedPage").GetInt32() != 1 ||
+    blankLayout[3].GetProperty("r")[0].GetProperty("fixedPage").GetInt32() != 3)
+    throw new InvalidDataException("Blank layout pages were lost");
+
 Open("FloatingObjects.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/FloatingObjects.pages"));
 var fixedPages = Call(new { cmd = "render" }).Result.GetProperty("blocks")[0].GetProperty("r").EnumerateArray()
     .Where(r => r.TryGetProperty("fixedPage", out _)).Select(r => r.GetProperty("fixedPage").GetInt32());

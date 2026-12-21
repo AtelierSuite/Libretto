@@ -439,6 +439,23 @@ struct PagesTests {
         #expect(!Self.document.isLaidOutOnPages)
     }
 
+    @Test("Blank layout pages survive edits and Word export")
+    func sparseLayout() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../Web/engine/tests/BlankPages.pages")
+        var sparse = try PagesReader.document(from: Data(contentsOf: url))
+        let field = try #require(sparse.textBoxFields.last)
+        let edited = sparse.editInspectorField(field.id, value: "Fourth-page edit")
+        #expect(edited)
+        let native = try PagesReader.document(fromFiles: PagesWriter.files(for: sparse))
+        #expect(native.textBoxFields.last?.value == "Fourth-page edit")
+        let copy = try DOCXReader.document(from: DOCXWriter.data(from: sparse))
+        for layout in [sparse, native, copy] {
+            #expect(layout.allParagraphs.map { Self.objects($0).map(\.page) } == [[], [1], [], [3], []])
+            #expect(layout.allParagraphs.map { $0.inlines.last?.content == .pageBreak } == [true, true, true, true, false])
+        }
+    }
+
     @Test("A page layout document's pages follow one another, a page break between them")
     func pageLayoutPages() throws {
         let document = try PagesReader.document(from: Data(
