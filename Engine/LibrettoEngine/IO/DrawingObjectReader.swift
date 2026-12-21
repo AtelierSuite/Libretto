@@ -100,10 +100,28 @@ public enum DrawingObjectReader: Sendable {
             return self.chart(chart).map { .chart($0) }
         case diagramURI?:
             // The diagram's data part names the drawing Word last made of it, which is what is drawn.
-            guard let model = data.firstChild(named: "relIds")?.attribute("dm"), let dataPart = package.part(model),
-                  let drawingID = descendant("dataModelExt", in: dataPart)?.attribute("relId"),
-                  let drawing = package.part(drawingID) else { return nil }
-            let shapes = descendants("sp", in: drawing).map(diagramShape)
+            guard let model = data.firstChild(named: "relIds")?.attribute("dm"), let dataPart = package.part(model) else { return nil }
+            if let drawingID = descendant("dataModelExt", in: dataPart)?.attribute("relId"),
+               let drawing = package.part(drawingID) {
+                let cached = descendants("sp", in: drawing).map(diagramShape)
+                if cached.contains(where: { $0.frame != nil }) { return .diagram(cached) }
+            }
+            let labels = (dataPart.firstChild(named: "ptLst")?.children(named: "pt") ?? []).compactMap { point -> String? in
+                guard ["node", "asst"].contains(point.attribute("type") ?? "node"),
+                      let body = point.firstChild(named: "t") else { return nil }
+                let text = body.children(named: "p").map { descendants("t", in: $0).map(\.text).joined() }.joined(separator: "\n")
+                return text.trimmed.isEmpty ? nil : text
+            }
+            let columns = max(1, Int(ceil(sqrt(Double(labels.count)))))
+            let shapes = labels.enumerated().map { index, label in
+                var shape = ShapeSpec()
+                shape.geometry = "roundRect"
+                shape.text = label
+                shape.originalText = label
+                shape.textColorHex = "FFFFFF"
+                shape.frame = ShapeFrame(x: Double(index % columns) * 128, y: Double(index / columns) * 60, width: 120, height: 52)
+                return shape
+            }
             return shapes.isEmpty ? nil : .diagram(shapes)
         default:
             return nil
@@ -728,8 +746,9 @@ public enum DrawingObjectReader: Sendable {
         case diagramURI?:
             guard let model = data.firstChild(named: "relIds")?.attribute("dm"), let dataPart = package.part(model),
                   let drawingID = descendant("dataModelExt", in: dataPart)?.attribute("relId"),
-                  let drawing = package.part(drawingID) else { return false }
-            return descendants("sp", in: drawing).contains(where: isSimplified(shape:))
+                  let drawing = package.part(drawingID) else { return true }
+            let shapes = descendants("sp", in: drawing)
+            return shapes.isEmpty || shapes.contains(where: isSimplified(shape:))
         default:
             return false
         }

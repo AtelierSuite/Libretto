@@ -165,6 +165,24 @@ struct DrawingTests {
         #expect(series.segments == [[0, 0, 0, 0.25], [1, 0.75, 1, 1], [0, 0, 1, 1]])
     }
 
+    @Test func diagramWithoutCachedDrawing() throws {
+        let data = """
+        <dataModel><ptLst><pt><t><p><r><t>One</t></r></p></t></pt>
+        <pt type="pres"><t><p><r><t>Duplicate</t></r></p></t></pt>
+        <pt type="node"><t><p><r><t>Two</t></r></p></t></pt></ptLst></dataModel>
+        """
+        let body = drawing("""
+        <a:graphic><a:graphicData uri="\(DrawingObjectReader.diagramURI)"><dgm:relIds r:dm="data"/></a:graphicData></a:graphic>
+        """)
+        let document = try DOCXReader.document(fromParts: parts(
+            body: body, extra: ["word/diagrams/data1.xml": data],
+            relationships: #"<Relationship Id="data" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="diagrams/data1.xml"/>"#
+        ))
+        guard case .diagram(let nodes)? = object(document)?.1 else { Issue.record("Missing diagram"); return }
+        #expect(nodes.map(\.text) == ["One", "Two"])
+        #expect(document.unsupportedFeatures.features.contains(.simplifiedObjects))
+    }
+
     @Test("A SmartArt diagram is drawn from the shapes Word last laid it out as")
     func diagram() throws {
         let data = """
