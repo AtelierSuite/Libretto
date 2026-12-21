@@ -1678,6 +1678,23 @@ test("updates dependent Pages formulas while protecting calculated cells", () =>
   assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
 });
 
+test("keeps picture links, descriptions and rotation in the original Pages format", () => {
+  for (const name of ["Sample.pages", "FloatingObjects.pages", "Layout.pages"]) {
+    const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
+    call("open", { name }, new Uint8Array(bytes));
+    const field = key => call("info").result.forms.find(f => f.id.startsWith("picture/") && f.id.endsWith("/" + key));
+    for (const edits of [{ alt: "図 📷", link: "https://example.org/a?b=1&c=2", rotation: "45" }, { alt: "", link: "" }]) {
+      for (const [key, value] of Object.entries(edits)) call("fillForm", { id: field(key).id, value });
+      const saved = call("save", { keep: true });
+      assert.equal(saved.result.format, "pages");
+      call("open", { name }, saved.payload);
+      assert.equal(field("alt").value, edits.alt);
+      assert.equal(field("link").value, edits.link);
+      assert.equal(Number(field("rotation").value), 45);
+    }
+  }
+});
+
 test("retains native Pages footer fields when editing their labels", () => {
   const name = "Fields.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

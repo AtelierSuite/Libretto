@@ -151,6 +151,12 @@ public enum PagesWriter: Sendable {
             result.width = before.width
             result.height = before.height
             result.rotation = before.rotation
+            result.altText = before.altText
+            result.isEdited = before.isEdited
+            if image.clickRelationshipID == nil || image.clickRelationshipID.flatMap({ document.package.addedLinks[$0] }) != nil {
+                result.clickRelationshipID = before.clickRelationshipID
+                result.clickLinkEdited = before.clickLinkEdited
+            }
             if before.isFloating {
                 result.horizontalOffset = before.horizontalOffset
                 result.verticalOffset = before.verticalOffset
@@ -631,9 +637,18 @@ private struct PagesBodyWriter {
             if was.isFloating && (picture.horizontalOffset != was.horizontalOffset || picture.verticalOffset != was.verticalOffset) {
                 setPair(1, picture.horizontalOffset, picture.verticalOffset)
             }
-            guard geometry.encoded != before else { continue }
+            if geometry.encoded != before { drawable.set(1, message: geometry) }
+            if picture.altText != was.altText {
+                if let text = picture.altText, !text.isEmpty { drawable.set(8, .bytes(Array(text.utf8)[...])) }
+                else { drawable.remove(8) }
+            }
+            if picture.clickRelationshipID != was.clickRelationshipID {
+                if let link = picture.clickRelationshipID, let address = document.package.addedLinks[link] {
+                    drawable.set(4, .bytes(Array(address.utf8)[...]))
+                } else { drawable.remove(4) }
+            }
+            guard drawable.encoded != item.message.message(1)?.encoded else { continue }
             var message = item.message
-            drawable.set(1, message: geometry)
             message.set(1, message: drawable)
             let references = try file(at: path).references(id)
             try replace(id, with: message, references: references)

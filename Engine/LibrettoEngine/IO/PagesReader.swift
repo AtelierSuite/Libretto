@@ -1509,7 +1509,15 @@ public struct PagesConverter {
             fileExtension: fileExtension, contentType: contentType
         )
         var picture = InlineImage(relationshipID: id, width: width, height: height, xml: nil)
-        picture.rotation = Self.rotation(message.message(1)?.message(1))
+        let drawable = message.message(1)
+        picture.rotation = Self.rotation(drawable?.message(1))
+        if let description = drawable?.string(8), !description.isEmpty { picture.altText = description }
+        if let address = drawable?.string(4), let scheme = URL(string: address)?.scheme?.lowercased(),
+           ["https", "http", "mailto"].contains(scheme) {
+            let link = document.package.unusedRelationshipID()
+            document.package.addedLinks[link] = address
+            picture.clickRelationshipID = link
+        }
         return picture
     }
 

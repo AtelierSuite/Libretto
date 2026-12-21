@@ -66,6 +66,23 @@ struct PagesWriterTests {
     }
 
     @Test(arguments: ["Sample.pages", "FloatingObjects.pages", "Layout.pages"])
+    func pictureMetadata(_ file: String) throws {
+        var document = try PagesReader.document(from: Self.data(file))
+        let edits = ["alt": "Lighthouse 🌊", "link": "https://example.org/map?a=1&b=2", "rotation": "45"]
+        for (key, value) in edits {
+            let field = try #require(document.pictureFields.first { $0.id.hasSuffix("/" + key) })
+            let changed = document.editInspectorField(field.id, value: value)
+            #expect(changed)
+        }
+        #expect(!PagesWriter.hasUnsavableChanges(document))
+        let reopened = try PagesReader.document(from: PagesWriter.data(for: document))
+        let edited = try #require(PagesWriter.pictures(reopened).values.first)
+        #expect(edited.altText == edits["alt"])
+        #expect(edited.rotation == 45)
+        #expect(edited.clickRelationshipID.flatMap { reopened.package.addedLinks[$0] } == edits["link"])
+    }
+
+    @Test(arguments: ["Sample.pages", "FloatingObjects.pages", "Layout.pages"])
     func editPicture(_ file: String) throws {
         var document = try PagesReader.document(from: Self.data(file))
         let original = try #require(PagesWriter.pictures(document).values.first)

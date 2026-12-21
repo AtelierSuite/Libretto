@@ -156,6 +156,22 @@ Fill("MappedName.docx", "Zoë & 小林", "By Zoë & 小林!");
 Fill("NestedInline.docx", "Zoë 🎼", "By Zoë 🎼!");
 Fill("LegacyDate.docx", "2024-02-29", "29/02/2024");
 
+const string picturePage = "Layout.pages";
+Open(picturePage, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + picturePage));
+JsonElement PictureField(string key) => Call(new { cmd = "info" }).Result.GetProperty("forms").EnumerateArray()
+    .First(f => f.GetProperty("id").GetString()!.StartsWith("picture/") && f.GetProperty("id").GetString()!.EndsWith("/" + key));
+void EditPicture(string key, string value) => Call(new { cmd = "fillForm", id = PictureField(key).GetProperty("id").GetString(), value });
+EditPicture("link", "https://example.org/blue");
+EditPicture("alt", "Blue 💧");
+EditPicture("rotation", "30");
+var pictureSave = Call(new { cmd = "save", keep = true });
+if (pictureSave.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Lost Pages image format");
+Open(picturePage, pictureSave.Payload);
+if (PictureField("alt").GetProperty("value").GetString() != "Blue 💧" ||
+    PictureField("link").GetProperty("value").GetString() != "https://example.org/blue" ||
+    PictureField("rotation").GetProperty("value").GetString() != "30.0")
+    throw new InvalidDataException("Lost Pages image description, link or rotation");
+
 const string pageFields = "Fields.pages";
 JsonElement[] MarginLabels(JsonElement info) => info.GetProperty("forms").EnumerateArray()
     .Where(f => f.GetProperty("id").GetString()!.StartsWith("margin/")).ToArray();
