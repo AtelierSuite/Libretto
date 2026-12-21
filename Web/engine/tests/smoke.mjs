@@ -685,6 +685,16 @@ test("keeps chart descriptions and decorative flags through a save", () => {
   assert.equal(decorative.r[0].alt, undefined);
 });
 
+test("keeps negative stacks independent of a secondary value axis", () => {
+  const name = "SecondaryAxis.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const chart = render().blocks[1].r[0].chart;
+  assert.deepEqual(chart.yTicks, [-5, -2.5, 0, 2.5, 5]);
+  assert.deepEqual(chart.secondaryTicks, [100, 75, 50, 25, 0]);
+  assert.deepEqual(chart.series[1].spans, [[0.3, 0], [0.9, 1]]);
+  assert.deepEqual(chart.series[2].spans, [[1, 0.75], [1, 0.25]]);
+});
+
 test("resolves reversed and logarithmic axes by ID and clips hidden points", () => {
   const name = "ChartAxes.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

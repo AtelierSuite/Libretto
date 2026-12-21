@@ -237,10 +237,16 @@ static class ChartPainter
                 : chart.AllSeries.SelectMany(series => series.Values).DefaultIfEmpty(0).Max();
             var (top, step) = Scale(maximum);
             var horizontal = chart.Kind == "bar";
-            var plot = new Rect(area.X + (horizontal ? 50 : 28), area.Y + 4, Math.Max(1, area.Width - (horizontal ? 54 : 32)), Math.Max(1, area.Height - 18));
-            for (var value = 0.0; value <= top + step / 2; value += step)
+            var plot = new Rect(area.X + (horizontal ? 50 : 28), area.Y + 4, Math.Max(1, area.Width - (horizontal ? 54 : 32) - (chart.SecondaryTicks.Length > 0 ? 30 : 0)), Math.Max(1, area.Height - 18));
+            var ticks = chart.YTicks;
+            if (ticks.Length == 0)
+                ticks = Enumerable.Range(0, 11).Select(i => i * step).Where(v => v <= top + step / 2).ToArray();
+            for (var tick = 0; tick < ticks.Length; tick++)
             {
-                var fraction = value / top;
+                var value = ticks[tick];
+                var fraction = chart.YTicks.Length == 0 ? value / top : (double)tick / (ticks.Length - 1);
+                if (tick < chart.SecondaryTicks.Length)
+                    Label(Number(chart.SecondaryTicks[tick]), plot.Right + 3, plot.Bottom - plot.Height * fraction - 5, CanvasHorizontalAlignment.Left, 26);
                 if (horizontal)
                 {
                     var x = plot.X + plot.Width * fraction;
@@ -275,9 +281,11 @@ static class ChartPainter
                         var value = Math.Max(0, series.Values[index]);
                         var from = chart.Stacked ? stacks[index] : 0;
                         var start = band * index + band * 0.15 + (chart.Stacked ? 0 : order * barWidth);
+                        var (a, b) = index < series.Spans.Count ? series.Spans[index] : (At(from), At(from + value));
+                        var length = Math.Abs(b - a);
                         var rect = horizontal
-                            ? new Rect(plot.X + plot.Width * At(from), plot.Y + start, plot.Width * At(value), barWidth)
-                            : new Rect(plot.X + start, plot.Bottom - plot.Height * At(from + value), barWidth, plot.Height * At(value));
+                            ? new Rect(plot.X + plot.Width * Math.Min(a, b), plot.Y + start, plot.Width * length, barWidth)
+                            : new Rect(plot.X + start, plot.Bottom - plot.Height * Math.Max(a, b), barWidth, plot.Height * length);
                         session.FillRectangle(rect, series.PointColors.TryGetValue(index, out var ink) ? ink : SeriesColor(columns[order]));
                         stacks[index] += value;
                     }
@@ -287,13 +295,18 @@ static class ChartPainter
             foreach (var seriesIndex in others)
             {
                 var kind = KindOf(seriesIndex);
-                var points = chart.AllSeries[seriesIndex].Values
-                    .Select((value, index) => new Vector2((float)(plot.X + band * (index + 0.5)), (float)(plot.Bottom - plot.Height * At(value)))).ToList();
+                var series = chart.AllSeries[seriesIndex];
+                var points = series.Values.Select((value, index) =>
+                {
+                    var fraction = index < series.Spans.Count ? series.Spans[index].End : At(value);
+                    return new Vector2((float)(plot.X + band * (index + 0.5)), (float)(plot.Bottom - plot.Height * fraction));
+                }).ToList();
                 if (points.Count == 0) continue;
                 var color = SeriesColor(seriesIndex);
                 if (kind == "area")
                 {
-                    var outline = new List<Vector2>(points) { new(points[^1].X, (float)plot.Bottom), new(points[0].X, (float)plot.Bottom) };
+                    var baseline = (float)(plot.Bottom - plot.Height * series.Spans.FirstOrDefault().Start);
+                    var outline = new List<Vector2>(points) { new(points[^1].X, baseline), new(points[0].X, baseline) };
                     using var path = Path(outline, true);
                     session.FillGeometry(path, Color.FromArgb(166, color.R, color.G, color.B));
                     continue;

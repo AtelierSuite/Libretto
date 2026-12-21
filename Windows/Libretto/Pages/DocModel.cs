@@ -240,11 +240,12 @@ public sealed class Picture
 public sealed class Chart
 {
     public readonly record struct Marker(int Index, double X, double Y, double Size);
-    public double[] XTicks = [], YTicks = [];
+    public double[] XTicks = [], YTicks = [], SecondaryTicks = [];
 
     public sealed class Series
     {
         public List<Marker> Markers = new();
+        public List<(double Start, double End)> Spans = new();
         public List<double[]> Segments = new();
         public string Name = "";
         public double[] Values = [];
@@ -274,6 +275,8 @@ public sealed class Chart
             chart.XTicks = xs.EnumerateArray().Select(x => x.GetDouble()).ToArray();
             chart.YTicks = ys.EnumerateArray().Select(y => y.GetDouble()).ToArray();
         }
+        if (e.TryGetProperty("secondaryTicks", out var ticks))
+            chart.SecondaryTicks = ticks.EnumerateArray().Select(x => x.GetDouble()).ToArray();
         foreach (var item in e.GetProperty("series").EnumerateArray())
         {
             var series = new Series
@@ -287,6 +290,9 @@ public sealed class Chart
             {
                 foreach (var point in points.EnumerateObject()) if (int.TryParse(point.Name, out var index)) series.PointColors[index] = Tone.Hex(point.Value.GetString());
             }
+            if (item.TryGetProperty("spans", out var spans))
+                foreach (var span in spans.EnumerateArray())
+                    series.Spans.Add((span[0].GetDouble(), span[1].GetDouble()));
             if (item.TryGetProperty("segments", out var segments))
                 foreach (var s in segments.EnumerateArray())
                     series.Segments.Add([s[0].GetDouble(), s[1].GetDouble(), s[2].GetDouble(), s[3].GetDouble()]);

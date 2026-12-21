@@ -570,10 +570,23 @@ public enum DrawingObjectReader: Sendable {
         }
         // A combined chart: lines or areas over columns. Groups of round or radar kinds don't combine.
         let combinable: Set<ChartSpec.Kind> = [.column, .line, .area]
+        let axes = plot.children(named: "valAx")
+        func valueAxis(_ group: XMLElement) -> XMLElement? {
+            let ids = group.children(named: "axId").compactMap { $0.attribute("val") }
+            return axes.first { axis in
+                guard let id = axis.firstChild(named: "axId")?.attribute("val") else { return false }
+                return ids.contains(id)
+            }
+        }
+        let primary = valueAxis(element) ?? axes.first
+        var secondary: XMLElement?
         for (index, (group, groupKind)) in groups.enumerated() {
             if index > 0 && (!combinable.contains(chart.kind) || !combinable.contains(groupKind)) {
                 continue
             }
+            let axis = valueAxis(group)
+            let separate = axis != nil && axis !== primary && chart.kind != .bar
+            if separate { secondary = axis }
             for series in group.children(named: "ser") {
                 let name = series.firstChild(named: "tx").map { descendants("v", in: $0).map(\.text).joined() } ?? ""
                 let raw = points(in: series.firstChild(named: "val") ?? series.firstChild(named: "yVal"))
@@ -613,6 +626,7 @@ public enum DrawingObjectReader: Sendable {
                     else { continue }
                     read.pointColorsHex[index] = fill
                 }
+                read.secondary = separate
                 chart.series.append(read)
                 if chart.categories.isEmpty {
                     chart.categories = points(in: series.firstChild(named: "cat") ?? series.firstChild(named: "xVal"))
@@ -621,8 +635,44 @@ public enum DrawingObjectReader: Sendable {
         }
         if kind == .scatter || kind == .bubble {
             normalizeMarkers(&chart, group: element, plot: plot)
+        } else if combinable.contains(chart.kind) || chart.kind == .bar {
+            if secondary != nil || primary?.firstChild(named: "scaling") != nil ||
+                chart.series.contains(where: { $0.values.contains(where: { $0 < 0 }) }) {
+                scaleCategories(&chart, primary: primary, secondary: secondary)
+            }
         }
         return chart.series.isEmpty ? nil : chart
+    }
+
+    private static func scaleCategories(_ chart: inout ChartSpec, primary: XMLElement?, secondary: XMLElement?) {
+        for side in [false, true] {
+            let indices = chart.series.indices.filter { chart.series[$0].secondary == side }
+            guard !indices.isEmpty else { continue }
+            var positive: [Int: Double] = [:], negative: [Int: Double] = [:]
+            var limits: [Double] = []
+            for i in indices {
+                let kind = chart.series[i].kind ?? chart.kind
+                let stacks = chart.isStacked && (kind == .column || kind == .bar)
+                chart.series[i].spans = chart.series[i].values.enumerated().map { index, value in
+                    let previous = value < 0 ? negative[index] : positive[index]
+                    let base = stacks ? previous ?? 0 : 0
+                    let sum = base + value
+                    let end = sum.isFinite ? sum : value
+                    if stacks {
+                        if value < 0 { negative[index] = end } else { positive[index] = end }
+                    }
+                    limits.append(end)
+                    return [base, end]
+                }
+            }
+            let axis = MarkerAxis(side ? secondary : primary, values: limits)
+            if side { chart.secondaryTicks = axis.ticks } else { chart.yTicks = axis.ticks }
+            for i in indices {
+                chart.series[i].spans = chart.series[i].spans.map { pair in
+                    pair.map { axis.position(min(axis.high, max(axis.low, $0))) ?? 0 }
+                }
+            }
+        }
     }
 
     private struct MarkerAxis {

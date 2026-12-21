@@ -141,12 +141,15 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     positive.fill(0);
     negative.fill(0);
     left += horizontal ? 46 : 28;
+    if (chart.secondaryTicks?.length) right -= 30;
     bottom -= 15;
     const band = (horizontal ? bottom - top : right - left) / count;
     const pos = i => (horizontal ? top : left) + band * (i + 0.5);
     const value = v => horizontal ? left + (right - left) * (v - low) / (high - low) : bottom - (bottom - top) * (v - low) / (high - low);
+    const at = t => horizontal ? left + (right - left) * t : bottom - (bottom - top) * t;
     for (let i = 0; i <= 4; i++) {
-      const v = low + (high - low) * i / 4, p = value(v);
+      const v = chart.yTicks?.[i] ?? low + (high - low) * i / 4, p = at(i / 4);
+      if (chart.secondaryTicks?.length) label(number.format(chart.secondaryTicks[i]), right + 3, p, 26, "left");
       path(horizontal ? [[p, top], [p, bottom]] : [[left, p], [right, p]], grid);
       if (horizontal) label(number.format(v), p, bottom + 8, 28);
       else label(number.format(v), left - 3, p, 26, "right");
@@ -163,7 +166,8 @@ export function chartImage({ chart, w, h, alt, decorative }) {
         const start = stacked ? totals[j] : 0;
         totals[j] += v;
         const a = pos(j) - band * 0.36 + (stacked ? 0 : width * index);
-        const b = value(start), length = value(start + v) - b;
+        const b = s.spans ? at(s.spans[j][0]) : value(start);
+        const length = (s.spans ? at(s.spans[j][1]) : value(start + v)) - b;
         ctx.fillStyle = s.pc?.[j] ? "#" + s.pc[j] : seriesColor;
         if (horizontal) ctx.fillRect(b, a, length, width);
         else ctx.fillRect(a, b, width, length);
@@ -171,9 +175,10 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     }
     series.forEach((s, i) => {
       if (bars.includes(s) || !s.v.length) return;
-      const points = s.v.map((v, j) => [pos(j), value(v)]);
+      const points = s.v.map((v, j) => [pos(j), s.spans ? at(s.spans[j][1]) : value(v)]);
+      const baseline = s.spans ? at(s.spans[0][0]) : value(0);
       if ((s.k ?? kind) === "area") {
-        path([[pos(0), value(0)], ...points, [pos(s.v.length - 1), value(0)]], color(i), 1, color(i) + "99");
+        path([[pos(0), baseline], ...points, [pos(s.v.length - 1), baseline]], color(i), 1, color(i) + "99");
       } else {
         path(points, color(i), 1.5);
         for (const p of points) dot(...p, 2, color(i));

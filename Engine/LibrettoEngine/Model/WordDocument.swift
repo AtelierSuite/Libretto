@@ -1357,6 +1357,8 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
     public struct Series: Equatable, Hashable, Sendable {
         public var markers: [Marker] = []
         public var segments: [[Double]] = []
+        public var secondary = false
+        public var spans: [[Double]] = []
         public var name: String
         public var values: [Double]
         public var colorHex: String?
@@ -1382,6 +1384,7 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
 
     public var xTicks: [Double] = []
     public var yTicks: [Double] = []
+    public var secondaryTicks: [Double] = []
     public var kind: Kind = .column
     public var title: String?
     public var categories: [String] = []

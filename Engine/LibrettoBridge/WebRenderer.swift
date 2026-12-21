@@ -337,6 +337,7 @@ struct WebRenderer {
                     "kind": chart.kind.rawValue, "cats": chart.categories, "stacked": chart.isStacked,
                     "series": chart.series.map { series -> [String: Any] in
                         var described: [String: Any] = ["n": series.name, "v": series.values]
+                        if !series.spans.isEmpty { described["spans"] = series.spans }
                         if !series.segments.isEmpty { described["segments"] = series.segments }
                         if !series.markers.isEmpty {
                             described["markers"] = series.markers.map { [Double($0.index), $0.x, $0.y, $0.size] }
@@ -349,7 +350,8 @@ struct WebRenderer {
                         return described
                     },
                 ]
-                if !chart.xTicks.isEmpty {
+                if !chart.secondaryTicks.isEmpty { described["secondaryTicks"] = chart.secondaryTicks }
+                if !chart.yTicks.isEmpty {
                     described["xTicks"] = chart.xTicks
                     described["yTicks"] = chart.yTicks
                 }

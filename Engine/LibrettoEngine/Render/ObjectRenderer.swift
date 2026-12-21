@@ -898,12 +898,16 @@ private struct ChartDrawing {
         let (top, step) = scale(for: maximum)
         let horizontal = chart.kind == .bar
         let plot = CGRect(x: area.minX + (horizontal ? 50 : 28), y: area.minY + 4,
-                          width: area.width - (horizontal ? 54 : 32), height: area.height - 18)
+                          width: area.width - (horizontal ? 54 : 32) - (chart.secondaryTicks.isEmpty ? 0 : 30), height: area.height - 18)
+        guard plot.width > 0, plot.height > 0 else { return }
         // Gridlines and their values.
         PlatformColor(white: 0.85, alpha: 1).setStroke()
-        var value = 0.0
-        while value <= top + step / 2 {
-            let fraction = CGFloat(value / top)
+        var ticks = chart.yTicks
+        if ticks.isEmpty {
+            for index in 0...10 where Double(index) * step <= top + step / 2 { ticks.append(Double(index) * step) }
+        }
+        for (index, value) in ticks.enumerated() {
+            let fraction = chart.yTicks.isEmpty ? CGFloat(value / top) : CGFloat(index) / CGFloat(ticks.count - 1)
             let path = PlatformBezierPath()
             if horizontal {
                 let x = plot.minX + plot.width * fraction
@@ -920,7 +924,10 @@ private struct ChartDrawing {
             PlatformColor(white: 0.85, alpha: 1).setStroke()
             path.lineWidth = 0.5
             path.stroke()
-            value += step
+            if chart.secondaryTicks.indices.contains(index) {
+                let y = plot.maxY - plot.height * fraction
+                label(Self.format(chart.secondaryTicks[index]), at: CGPoint(x: plot.maxX + 3, y: y - 5), alignment: .left, width: 26)
+            }
         }
         let band = (horizontal ? plot.height : plot.width) / CGFloat(count)
         for index in 0..<count where index < chart.categories.count {
@@ -946,11 +953,13 @@ private struct ChartDrawing {
                     let base = chart.isStacked ? stacks[index] : 0
                     let offset = chart.isStacked ? 0 : CGFloat(order) * barWidth
                     let start = band * CGFloat(index) + band * 0.15 + offset
+                    let span = series.spans.indices.contains(index) ? series.spans[index] : [position(base), position(base + value)]
+                    let length = abs(span[1] - span[0])
                     let rect = horizontal
-                        ? CGRect(x: plot.minX + plot.width * position(base), y: plot.minY + start,
-                                 width: plot.width * position(max(0, value)), height: barWidth)
-                        : CGRect(x: plot.minX + start, y: plot.maxY - plot.height * position(base + max(0, value)),
-                                 width: barWidth, height: plot.height * position(max(0, value)))
+                        ? CGRect(x: plot.minX + plot.width * min(span[0], span[1]), y: plot.minY + start,
+                                 width: plot.width * length, height: barWidth)
+                        : CGRect(x: plot.minX + start, y: plot.maxY - plot.height * max(span[0], span[1]),
+                                 width: barWidth, height: plot.height * length)
                     PlatformGraphics.fill(rect)
                     stacks[index] += max(0, value)
                 }
@@ -961,7 +970,8 @@ private struct ChartDrawing {
             let series = chart.series[seriesIndex]
             let kind = kind(of: seriesIndex)
             let points = series.values.enumerated().map { index, value in
-                CGPoint(x: plot.minX + band * (CGFloat(index) + 0.5), y: plot.maxY - plot.height * position(value))
+                let fraction = series.spans.indices.contains(index) ? series.spans[index][1] : position(value)
+                return CGPoint(x: plot.minX + band * (CGFloat(index) + 0.5), y: plot.maxY - plot.height * fraction)
             }
             guard let first = points.first else { continue }
             let path = PlatformBezierPath()
@@ -969,8 +979,9 @@ private struct ChartDrawing {
             points.dropFirst().forEach(path.addLine)
             let color = seriesColor(seriesIndex)
             if kind == .area, let last = points.last {
-                path.addLine(to: CGPoint(x: last.x, y: plot.maxY))
-                path.addLine(to: CGPoint(x: first.x, y: plot.maxY))
+                let baseline = plot.maxY - plot.height * (series.spans.first?.first ?? 0)
+                path.addLine(to: CGPoint(x: last.x, y: baseline))
+                path.addLine(to: CGPoint(x: first.x, y: baseline))
                 path.close()
                 color.withAlphaComponent(0.65).setFill()
                 path.fill()
