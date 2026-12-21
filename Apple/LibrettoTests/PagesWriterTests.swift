@@ -83,6 +83,44 @@ struct PagesWriterTests {
         #expect(saved.rows[0].cells[0].plainText == "Shared")
     }
 
+    @Test func wideRecordOffsets() throws {
+        var files = try PagesWriter.files(for: PagesReader.document(from: Self.data("Sample.pages")))
+        let archive = try IWorkArchive(files: files)
+        let model = try #require(archive.objects(ofType: PagesReader.Types.tableModel).first?.object.message)
+        let id = try #require(model.message(4)?.message(3)?.message(1)?.reference(2))
+        let path = try #require(archive.locations[id])
+        var file = try IWorkArchiveFile(#require(files[path]), name: path)
+        var tile = try #require(file.message(id))
+        var rows = tile.messages(5)
+        for i in rows.indices {
+            for field in [4, 7] {
+                var offsets = Array(try #require(rows[i].bytes(field)))
+                for j in stride(from: 0, to: offsets.count, by: 2) {
+                    let start = Int(offsets[j]) | Int(offsets[j + 1]) << 8
+                    if start == 0xffff { continue }
+                    try #require(start.isMultiple(of: 4))
+                    offsets[j] = UInt8(truncatingIfNeeded: start / 4)
+                    offsets[j + 1] = UInt8(start >> 10)
+                }
+                rows[i].set(field, .bytes(offsets[...]))
+            }
+            rows[i].set(8, .varint(1))
+        }
+        tile.replace(5, withMessages: rows)
+        file.replace(id, with: tile, references: file.references(id))
+        files[path] = file.data
+        var document = try PagesReader.document(fromFiles: files)
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        guard case .table(var table) = document.body[index] else { return }
+        TableEditing.insertColumn(in: &table, at: 0, after: true)
+        TableEditing.setText("Wide", row: 1, cell: 1, in: &table)
+        document.body[index] = .table(table)
+        try #require(!PagesWriter.hasUnsavableChanges(document))
+        let saved = try PagesReader.document(from: PagesWriter.data(for: document))
+        guard case .table(let result) = saved.body[index] else { Issue.record("Lost table"); return }
+        #expect(result.rows.map { $0.cells.map(\.plainText) } == table.rows.map { $0.cells.map(\.plainText) })
+    }
+
     @Test func insertedRowsAndColumns() throws {
         var document = try PagesReader.document(from: Self.data("Sample.pages"))
         let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })

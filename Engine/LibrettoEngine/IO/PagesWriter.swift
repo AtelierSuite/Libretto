@@ -2164,11 +2164,13 @@ extension PagesBodyWriter {
     private static func rebuildRow(_ row: inout ProtoMessage, field: Int, columns: [Int?], keys: [UInt64?], styles: [UInt64?], numbers: [Decimal?]) throws {
         guard let data = row.bytes(field), let offsets = row.bytes(field + 1) else { throw IWorkError.notAnIWorkDocument }
         let old = Array(data), positions = Array(offsets)
+        let scale = row.bool(8) == true ? 4 : 1
         var ranges: [Int: Range<Int>] = [:]
         var end = old.count
         for i in (0..<(positions.count / 2)).reversed() {
-            let start = Int(positions[2 * i]) | Int(positions[2 * i + 1]) << 8
-            if start == 0xffff { continue }
+            let offset = Int(positions[2 * i]) | Int(positions[2 * i + 1]) << 8
+            if offset == 0xffff { continue }
+            let start = offset * scale
             guard start < end else { throw IWorkError.notAnIWorkDocument }
             ranges[i] = start..<end
             end = start
@@ -2207,9 +2209,10 @@ extension PagesBodyWriter {
             } else if let column, let range = ranges[column] {
                 bytes += old[range]
             } else { continue }
-            guard start < 0xffff else { throw IWorkError.notAnIWorkDocument }
-            updated[2 * i] = UInt8(truncatingIfNeeded: start)
-            updated[2 * i + 1] = UInt8(start >> 8)
+            let offset = start / scale
+            guard start.isMultiple(of: scale), offset < 0xffff else { throw IWorkError.notAnIWorkDocument }
+            updated[2 * i] = UInt8(truncatingIfNeeded: offset)
+            updated[2 * i + 1] = UInt8(offset >> 8)
             count += 1
         }
         row.set(2, .varint(UInt64(count)))
@@ -2353,7 +2356,8 @@ extension PagesBodyWriter {
                 let at = offsets.startIndex + 2 * c
                 let offset = Int(offsets[at]) | Int(offsets[at + 1]) << 8
                 guard offset != 0xffff else { continue }
-                guard offset < data.count, let cell = PagesConverter.CellValue(newStorage: data[(data.startIndex + offset)...]) else {
+                let start = offset * (row.bool(8) == true ? 4 : 1)
+                guard start < data.count, let cell = PagesConverter.CellValue(newStorage: data[(data.startIndex + start)...]) else {
                     throw IWorkError.notAnIWorkDocument
                 }
                 let kept = retainedRows.contains(r) && retainedColumns.contains(c) && !grid.cleared.contains(.init(row: r, column: c))

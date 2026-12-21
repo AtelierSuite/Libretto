@@ -1806,7 +1806,7 @@ public struct PagesConverter {
            let entry = tileStorage?.message(1), entry.uint(1) == 0,
            let tile = archive[entry.reference(2)]?.message, tile.uint(6) == 5,
            tile.messages(5).count == rowCount, tile.messages(5).enumerated().allSatisfy({ i, row in
-               row.uint(1) == i && row.has(6) && row.has(7) && row.bool(8) != true
+               row.uint(1) == i && row.has(6) && row.has(7)
            }), store.message(1)?.messages(2).count == 1,
            archive[store.message(1)?.reference(2)]?.message.messages(2).count == rowCount,
            archive[store.reference(2)]?.message.messages(2).count == columnCount,
