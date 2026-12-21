@@ -53,10 +53,10 @@ test("starts with the strings loaded", () => {
 test("edits the selected XML record in a repeating Word section", () => {
   const name = "MappedRows.docx";
   const { result } = call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
-  assert.deepEqual(result.forms.map(field => field.locked), [true, false, false]);
+  assert.deepEqual(result.forms.filter(field => !field.id.startsWith("property/")).map(field => field.locked), [true, false, false]);
   call("fillForm", { id: result.forms[2].id, value: "Mia" });
   const reopened = call("open", { name }, call("save", { keep: true }).payload);
-  assert.deepEqual(reopened.result.forms.map(field => field.value), ["2", "Ada", "Mia"]);
+  assert.deepEqual(reopened.result.forms.filter(field => !field.id.startsWith("property/")).map(field => field.value), ["2", "Ada", "Mia"]);
 });
 
 test("updates a nested text control bound to a custom XML attribute", () => {
