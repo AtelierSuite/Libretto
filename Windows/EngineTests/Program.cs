@@ -287,6 +287,29 @@ if (!mathLetters.Select(b => string.Concat(b.Marks.Select(m => m.Text))).Sequenc
     "ℂℍℕℙℚℝℤ𝕩𝟚", "ℬℰℱℋℒℐℳℛℯℊℴ", "ℭℌℑℜℨ𝔞𝔟𝔠", "𝘼𝙭𝟭𝞫", "𝚃𝚡𝟶𝟷", "𝐙𝛂𝛀𝟗", "𝒙𝝏𝜽", "a+b" }))
     throw new InvalidDataException("Wrong Office Math alphabet");
 
+foreach (var (fileName, endSign, startSign, inset) in new[] {
+    ("BreakAfter.docx", "−", "", 152), ("BreakRepeat.docx", "+", "−", 32), ("BreakMinus.docx", "−", "+", 16)
+})
+{
+    Open(fileName);
+    Reopen(fileName);
+    var loaded = Call(new { cmd = "render" }).Result.GetProperty("blocks");
+    Libretto.Pages.EquationBox LayoutAt(int index) => Libretto.Pages.EquationBox.Layout(
+        loaded[index].GetProperty("r")[0].GetProperty("math"), 16, 160, 1000, (text, size, italic) => (text.Length * 8, 12, 4));
+    var splitBox = LayoutAt(1);
+    var rowsOfMath = splitBox.Marks.GroupBy(m => m.Y).ToArray();
+    if (rowsOfMath.Length != 2 || string.Concat(rowsOfMath[0].Select(m => m.Text)) != "a=b" + endSign ||
+        string.Concat(rowsOfMath[1].Select(m => m.Text)) != startSign + "c" || Math.Abs(rowsOfMath[1].First().X - inset - (startSign == "" ? 0 : 3.52)) > 0.001)
+        throw new InvalidDataException("Wrong manual operator break in " + fileName);
+    if (string.Concat(LayoutAt(3).Marks.Select(m => m.Text)) != "v=−a−b+c")
+        throw new InvalidDataException("Unary sign or unbroken subtraction changed");
+    var wrappedRows = LayoutAt(4).Marks.GroupBy(m => m.Y).ToArray();
+    if (wrappedRows.Length < 3 || wrappedRows.SkipLast(1).Any(row => row.Last().Text != endSign) ||
+        wrappedRows.Skip(1).Any(row => row.First().Text != (startSign == "" ? "def" : startSign)) ||
+        wrappedRows.Any(row => row.Last().X + row.Last().Width > 160))
+        throw new InvalidDataException("Wrong automatic operator break in " + fileName);
+}
+
 foreach (var mathFile in new[] { "MathDefaults.docx", "MathParagraph.docx" })
 {
     Open(mathFile);

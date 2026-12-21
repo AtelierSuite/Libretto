@@ -81,64 +81,128 @@ sealed class EquationBox
                 var line = new EquationBox();
                 var term = new EquationBox();
                 var anchors = new List<float>();
-                float indent = 0;
-                bool startsOperator = false, manual = false;
+                string? mode = Property(root, "brkBin");
+                var signs = Property(root, "brkBinSub");
+                float continuation = int.TryParse(Property(root, "wrapIndent"), out int twips) ? twips / 15f : 0;
+                bool right = On(root, "wrapRight");
+                float? aligned = null;
+                EquationBox? prefix = null, tail = null, head = null;
+                bool manual = false;
                 void Finish()
                 {
-                    if (line.Width > 0) lines.Add(line);
+                    if (line.Width > 0)
+                    {
+                        if (right && lines.Count > first && aligned == null && line.Width < width)
+                        {
+                            var shifted = new EquationBox();
+                            shifted.Place(line, width - line.Width, 0);
+                            line = shifted;
+                        }
+                        lines.Add(line);
+                    }
+                    aligned = null;
                     anchors.Clear();
                     line = new();
                 }
-                void Flush()
+                void Flush(float reserve = 0, EquationBox? suffix = null)
                 {
-                    if (term.Width == 0 && term.Height == 0) return;
-                    if (line.Width + term.Width > width && line.Width > 0) Finish();
-                    if (line.Width == 0 && indent > 0)
+                    if (term.Width == 0 && term.Height == 0 && prefix == null && suffix == null) return;
+                    float needed = term.Width + (prefix?.Width ?? 0) + (suffix?.Width ?? 0);
+                    if (line.Width > 0 && line.Width + needed + reserve > width)
                     {
-                        line.Width = Math.Min(indent, Math.Max(0, width - term.Width));
-                        indent = 0;
+                        if (tail != null) line.Place(tail, line.Width, 0);
+                        Finish();
+                        prefix = head ?? prefix;
                     }
-                    if (startsOperator) anchors.Add(line.Width);
+                    if (line.Width == 0 && lines.Count > first)
+                    {
+                        needed = term.Width + (prefix?.Width ?? 0) + (suffix?.Width ?? 0);
+                        line.Width = Math.Min(aligned ?? continuation, Math.Max(0, width - needed - reserve));
+                    }
+                    void Operator(EquationBox mark)
+                    {
+                        anchors.Add(line.Width);
+                        line.Place(mark, line.Width, 0);
+                    }
+                    if (prefix != null) Operator(prefix);
                     line.Place(term, line.Width, 0);
+                    if (suffix != null) Operator(suffix);
                     term = new();
-                    startsOperator = false;
+                    prefix = tail = head = null;
+                }
+                EquationBox Binary(char symbol)
+                {
+                    var box = new EquationBox();
+                    float gap = size * 0.22f;
+                    box.Place(Glyph(symbol == '-' ? "−" : symbol.ToString(), size), gap, 0);
+                    box.Width += gap;
+                    return box;
+                }
+                void Boundary(JsonElement node, EquationBox? mark, bool forced, bool minus = false)
+                {
+                    var end = mark;
+                    var start = mark;
+                    if (mode == "repeat" && minus)
+                    {
+                        if (signs == "+-") end = Binary('+');
+                        if (signs == "-+") start = Binary('+');
+                    }
+                    if (mode == "after") Flush(suffix: mark);
+                    else Flush(mode == "repeat" ? end?.Width ?? 0 : 0);
+                    if (forced && line.Width > 0)
+                    {
+                        manual = true;
+                        float? target = int.TryParse(Property(node, "alnAt"), out var index) && index > 0 && index <= anchors.Count
+                            ? anchors[index - 1] : null;
+                        if (mode == "repeat" && end != null) line.Place(end, line.Width, 0);
+                        Finish();
+                        aligned = target;
+                        prefix = mode == "after" ? null : start;
+                    }
+                    else if (mode != "after")
+                    {
+                        prefix = mark;
+                        if (mode == "repeat") { tail = end; head = start; }
+                    }
                 }
                 bool unary = true;
                 foreach (var node in Children(equation))
                 {
-                    if (On(node, "brk"))
-                    {
-                        manual = true;
-                        Flush();
-                        indent = int.TryParse(Property(node, "alnAt"), out var index) && index > 0 && index <= anchors.Count
-                            ? anchors[index - 1] : 0;
-                        Finish();
-                    }
+                    bool forced = On(node, "brk");
                     if (Kind(node) != "r")
                     {
-                        if (On(node, "opEmu"))
+                        if (On(node, "opEmu")) Boundary(node, Build(node, size), forced);
+                        else
                         {
-                            Flush();
-                            startsOperator = true;
+                            if (forced) Boundary(node, null, true);
+                            term.Place(Build(node, size), term.Width, 0);
                         }
-                        term.Place(Build(node, size), term.Width, 0);
                         unary = false;
                         continue;
                     }
                     var text = Text(node);
+                    if (On(node, "nor") || On(node, "lit"))
+                    {
+                        if (forced) Boundary(node, null, true);
+                        term.Place(Run(node, text, size), term.Width, 0);
+                        unary = false;
+                        continue;
+                    }
+                    text = text.Replace('-', '−');
                     int start = 0;
                     for (int i = 0; i < text.Length; i++)
                     {
-                        bool op = "+-=−±∓×÷·≠≈≤≥<>∈∉∪∩→←↔⇒⇔⊂⊃≡∝".Contains(text[i]);
+                        bool op = "+-=−±∓×÷·⋅∗≠≈≤≥<>∈∉∪∩→←↔⇒⇔⊂⊃≡∝".Contains(text[i]);
                         if (op && (!unary || !"+−-±∓".Contains(text[i])))
                         {
                             term.Place(Run(node, text[start..i], size), term.Width, 0);
-                            Flush();
-                            startsOperator = true;
-                            start = i;
+                            Boundary(node, Binary(text[i]), forced && i == 0, text[i] == '−');
+                            start = i + 1;
                         }
-                        if (!char.IsWhiteSpace(text[i])) unary = op || "([{".Contains(text[i]);
+                        else if (i == 0 && forced) Boundary(node, null, true);
+                        if (!char.IsWhiteSpace(text[i])) unary = op || "([{⟨,;".Contains(text[i]);
                     }
+                    if (forced && text.Length == 0) Boundary(node, null, true);
                     term.Place(Run(node, text[start..], size), term.Width, 0);
                 }
                 Flush();

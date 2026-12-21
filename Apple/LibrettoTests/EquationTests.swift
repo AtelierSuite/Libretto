@@ -187,9 +187,9 @@ struct EquationTests {
     }
 
     /// The left and right ends of the ink in the top and bottom halves of an equation's picture.
-    private func inkEnds(_ omml: String) throws -> (top: ClosedRange<Int>, bottom: ClosedRange<Int>) {
+    private func inkEnds(_ omml: String, defaults: StyleSheet.MathDefaults = .init(), maxWidth: CGFloat = .infinity) throws -> (top: ClosedRange<Int>, bottom: ClosedRange<Int>) {
         let xml = omml.replacingOccurrences(of: "<m:oMath>", with: "<m:oMath \(Self.m)>", options: .anchored)
-        let image = try #require(MathRenderer.image(forXML: xml, fontSize: 40, color: .black)?.image.cgImage)
+        let image = try #require(MathRenderer.image(forXML: xml, fontSize: 40, color: .black, maxWidth: maxWidth, defaults: defaults)?.image.cgImage)
         let width = image.width, height = image.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let context = try #require(CGContext(
@@ -361,6 +361,40 @@ struct EquationTests {
 }
 
 extension EquationTests {
+    @Test func operatorBreaks() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        func defaults(_ name: String) throws -> StyleSheet.MathDefaults {
+            let url = root.appendingPathComponent("Web/engine/tests/\(name).docx")
+            return try DOCXReader.document(from: Data(contentsOf: url)).styles.mathDefaults
+        }
+        let xml = """
+        <m:oMathPara \(Self.m)><m:oMath>\(r("a=b"))<m:r><m:rPr><m:brk/></m:rPr>
+        <m:t>-c</m:t></m:r></m:oMath></m:oMathPara>
+        """
+        let literal = """
+        <m:oMathPara \(Self.m)><m:oMath><m:r><m:rPr><m:nor/></m:rPr>
+        <m:t>north-east-west</m:t></m:r></m:oMath></m:oMathPara>
+        """
+        let literalBox = try #require(MathRenderer.box(forXML: literal, fontSize: 20, color: .black, maxWidth: 70,
+                                                       defaults: defaults("BreakRepeat")))
+        #expect(literalBox.descent < 20)
+        let before = try inkEnds(xml)
+        let after = try inkEnds(xml, defaults: defaults("BreakAfter"), maxWidth: 320)
+        let repeated = try inkEnds(xml, defaults: defaults("BreakRepeat"), maxWidth: 320)
+        let alternate = try inkEnds(xml, defaults: defaults("BreakMinus"), maxWidth: 320)
+        #expect(after.top.upperBound > before.top.upperBound)
+        #expect(after.bottom.lowerBound > repeated.bottom.upperBound)
+        #expect(repeated.top.upperBound > before.top.upperBound)
+        #expect(repeated.bottom.lowerBound > alternate.bottom.lowerBound)
+        let automatic = "<m:oMathPara \(Self.m)><m:oMath>\(r("ab-cd-ef-gh-ij"))</m:oMath></m:oMathPara>"
+        for name in ["BreakAfter", "BreakRepeat", "BreakMinus"] {
+            let settings = try defaults(name)
+            let narrow = try #require(MathRenderer.box(forXML: automatic, fontSize: 20, color: .black, maxWidth: 128, defaults: settings))
+            #expect(narrow.width <= 128)
+            #expect(narrow.descent > 20)
+        }
+    }
+
     @Test func numberedBreakAlignment() throws {
         func equation(_ index: String) -> String {
             let at = index.isEmpty ? "" : " m:alnAt=\"\(index)\""

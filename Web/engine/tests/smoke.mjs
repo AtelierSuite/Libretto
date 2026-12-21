@@ -680,6 +680,25 @@ test("distinguishes inline and display sums and retains manual break properties"
   assert.deepEqual(breaks(saved), expected);
 });
 
+test("keeps Word operator break settings without changing the equation text", () => {
+  for (const [name, options] of [
+    ["BreakAfter.docx", { brkBin: "after", wrapRight: "1" }],
+    ["BreakRepeat.docx", { brkBin: "repeat", brkBinSub: "+-", wrapIndent: "480" }],
+    ["BreakMinus.docx", { brkBin: "repeat", brkBinSub: "-+", wrapIndent: "240" }]
+  ]) {
+    call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+    const { blocks } = render();
+    blocks[0].r[0].t = "Edited";
+    call("edit", { blocks });
+    call("open", { name }, call("save", { keep: true }).payload);
+    const saved = render().blocks;
+    assert.equal(saved[0].r[0].t, "Edited");
+    assert.deepEqual(saved[1].r[0].math.p, { jc: "left", ...options });
+    assert.equal(saved[1].r[0].math.c[0].c[1].c[0].t, "-c");
+    assert.equal(saved[4].r[0].t, blocks[4].r[0].t);
+  }
+});
+
 test("uses Word math defaults only for display equations and retains overrides through editing", () => {
   for (const [name, align] of [["MathDefaults.docx", "right"], ["MathParagraph.docx", "left"]]) {
     call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

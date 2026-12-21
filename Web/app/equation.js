@@ -179,7 +179,76 @@ function expression(node, display, normal = false) {
   }
 }
 
-function displayLine(equation) {
+const wrapping = new WeakMap();
+
+function wrapDisplay(group, zoom) {
+  const data = wrapping.get(group);
+  if (!data) return;
+  const { terms, options } = data;
+  const available = group.parentElement.getBoundingClientRect().width / zoom;
+  if (!(available > 0)) return;
+  const after = options.brkBin === "after", repeat = options.brkBin === "repeat";
+  const indentation = Number(options.wrapIndent ?? 0) / 15;
+  const width = element => {
+    if (!element) return 0;
+    const style = getComputedStyle(element);
+    return element.getBoundingClientRect().width / zoom + parseFloat(style.marginLeft) + parseFloat(style.marginRight);
+  };
+  for (const { mark } of terms) {
+    if (mark?.dataset.minus) {
+      mark.firstElementChild.textContent = "−";
+      delete mark.dataset.minus;
+    }
+  }
+  const sizes = terms.map(({ mark, value }) => ({ mark: width(mark), value: width(value) }));
+  const rows = [];
+  let line, used, anchors;
+  function start(inset, right) {
+    line = document.createElement("span");
+    line.style.display = "block";
+    line.style.whiteSpace = "nowrap";
+    if (inset) line.style.paddingLeft = inset + "px";
+    if (right) line.style.textAlign = "right";
+    anchors = [];
+    used = inset;
+    rows.push(line);
+  }
+  function add(mark, size, replacement) {
+    if (!mark) return;
+    if (replacement) {
+      mark = mark.cloneNode(true);
+      mark.firstElementChild.textContent = "+";
+    }
+    anchors.push(used);
+    line.append(mark);
+    used += size;
+  }
+  start(0, false);
+  for (const [i, { mark, value, forced }] of terms.entries()) {
+    const size = sizes[i];
+    const reserve = after || repeat ? sizes[i + 1]?.mark ?? 0 : 0;
+    const required = size.mark + size.value + reserve;
+    if (line.childElementCount && (forced != null || used + required > available)) {
+      const anchor = anchors[Number(forced) - 1];
+      const minus = repeat && mark?.textContent === "−";
+      if (after || repeat) add(repeat ? mark?.cloneNode(true) : mark, size.mark, minus && options.brkBinSub === "+-");
+      const remaining = available - required + (after ? size.mark : 0);
+      start(Math.max(0, Math.min(remaining, anchor ?? indentation)), anchor == null && enabled(options.wrapRight));
+      if (!after) {
+        if (minus && options.brkBinSub === "-+") {
+          mark.firstElementChild.textContent = "+";
+          mark.dataset.minus = "1";
+        }
+        add(mark, size.mark);
+      }
+    } else add(mark, size.mark);
+    if (value) line.append(value);
+    used += size.value;
+  }
+  group.replaceChildren(...rows);
+}
+
+function displayLine(equation, options = {}) {
   const group = document.createElement("span");
   let line = document.createElement("span");
   group.append(line);
@@ -215,14 +284,30 @@ function displayLine(equation) {
       continue;
     }
     for (const item of textRun(runText(node), node.p ?? {}, false, !!node.glyphs)) {
-      const op = operators.test(item.textContent);
+      const op = item.localName === "mo" && operators.test(item.textContent);
       if (op && (!unary || !/^[+−±∓]$/.test(item.textContent))) startOperator();
       if (item.localName !== "mspace") unary = op || /^[([{⟨,;]$/.test(item.textContent);
       parts.push(item);
     }
   }
   flush();
-  if (group.childElementCount > 1) group.className = "pages__manual-equation";
+  if (options.brkBin || options.wrapIndent || options.wrapRight) {
+    const terms = [];
+    for (const row of group.children) {
+      let forced = row.dataset.alignAt;
+      for (const value of row.querySelectorAll("math")) {
+        let mark;
+        if (value.hasAttribute("data-operator")) {
+          mark = math("math", [value.firstElementChild], { displaystyle: true });
+          value.before(mark);
+        }
+        terms.push({ mark, value: value.childElementCount ? value : null, forced });
+        forced = undefined;
+      }
+    }
+    group.dataset.wrapMath = "";
+    wrapping.set(group, { terms, options });
+  } else if (group.childElementCount > 1) group.className = "pages__manual-equation";
   return group;
 }
 
@@ -242,6 +327,7 @@ export function alignEquations(flow, zoom) {
   contents.forEach((content, i) => {
     if (Math.abs(shifts[i]) > 0.1) content.style.translate = shifts[i] + "px";
   });
+  for (const group of flow.querySelectorAll("[data-wrap-math]")) wrapDisplay(group, zoom);
   for (const group of flow.querySelectorAll(".pages__manual-equation")) {
     const available = group.parentElement.getBoundingClientRect().width / zoom;
     for (const line of group.children) line.style.paddingLeft = "";
@@ -275,7 +361,7 @@ export function drawEquation(element, run) {
     element.style.textAlign = align === "left" || align === "right" ? align : "center";
     for (const equation of run.math.c ?? []) {
       if (equation.k !== "oMath") continue;
-      const group = displayLine(equation);
+      const group = displayLine(equation, run.math.p);
       if (align === "left") group.style.marginLeft = "0";
       if (align === "right") group.style.marginRight = "0";
       element.append(group);

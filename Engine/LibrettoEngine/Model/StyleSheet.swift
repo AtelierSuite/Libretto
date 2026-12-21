@@ -24,6 +24,10 @@ public struct StyleSheet: Equatable, Sendable {
         var integralLimits: String?
         var otherLimits: String?
         var smallFractions = false
+        var breakMode: String?
+        var subtraction: String?
+        var wrapIndent: Int?
+        var wrapRight = false
 
         public init() {}
 
@@ -32,6 +36,12 @@ public struct StyleSheet: Equatable, Sendable {
             func limits(_ key: String) -> String? {
                 guard let raw = value(key), raw == "undOvr" || raw == "subSup" else { return nil }
                 return raw
+            }
+            if let mode = value("brkBin"), ["after", "repeat"].contains(mode) { breakMode = mode }
+            if let signs = value("brkBinSub"), ["+-", "-+"].contains(signs) { subtraction = signs }
+            wrapRight = PropertyReader.isOn(settings.firstChild(named: "wrapRight")) == true
+            if !wrapRight, let indent = value("wrapIndent").flatMap(Int.init), (0...31680).contains(indent) {
+                wrapIndent = indent
             }
             useParagraphAlignment = PropertyReader.isOn(settings.firstChild(named: "dispDef")) == false
             if let jc = value("defJc"), ["left", "right", "center", "centerGroup"].contains(jc) { alignment = jc }
@@ -63,6 +73,10 @@ public struct StyleSheet: Equatable, Sendable {
                 properties.insertChild(XMLElement(name: key, attributes: ["val": value]), at: 0)
             }
             supply(root, "jc", alignment)
+            supply(root, "brkBin", breakMode)
+            if breakMode == "repeat" { supply(root, "brkBinSub", subtraction) }
+            if wrapRight { supply(root, "wrapRight", "1") }
+            if let wrapIndent { supply(root, "wrapIndent", String(wrapIndent)) }
             guard integralLimits != nil || otherLimits != nil || smallFractions else { return }
             var pending = root.children
             while let node = pending.popLast() {

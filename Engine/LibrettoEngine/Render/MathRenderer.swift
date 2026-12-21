@@ -165,7 +165,7 @@ public enum MathRenderer: Sendable {
         }
 
         private static let operators: Set<Character> = ["+", "−", "-", "=", "<", ">", "±", "∓", "×", "÷", "≤", "≥", "≠", "≈",
-                                                         "≡", "→", "←", "⇒", "⇔", "∈", "∉", "⊂", "⊃", "∪", "∩", "·", "∝"]
+                                                         "≡", "→", "←", "⇒", "⇔", "∈", "∉", "⊂", "⊃", "∪", "∩", "·", "⋅", "∗", "↔", "∝"]
 
         /// A run's text: letters in italic unless the run says plain, operators spaced out.
         private static let signs: Set<Character> = ["+", "−", "-", "±", "∓"]
@@ -256,60 +256,111 @@ public enum MathRenderer: Sendable {
                 var group: [Box] = []
                 var line: [Box] = [], term: [Box] = []
                 var anchors: [CGFloat] = []
-                var width: CGFloat = 0, indent: CGFloat = 0
-                var operatorInset: CGFloat?
+                let mode = property(element, "oMathParaPr", "brkBin")
+                let signs = property(element, "oMathParaPr", "brkBinSub")
+                let indent = CGFloat(property(element, "oMathParaPr", "wrapIndent").flatMap(UInt16.init) ?? 0) / 20
+                let right = property(element, "oMathParaPr", "wrapRight") == "1"
+                var width: CGFloat = 0, inset: CGFloat = 0
+                var aligned: CGFloat?
+                var prefix: Box?, tail: Box?, head: Box?
                 func finish() {
                     guard !line.isEmpty else { return }
+                    if right, !group.isEmpty, aligned == nil, maxWidth.isFinite, width < maxWidth {
+                        line.insert(.space(maxWidth - width), at: 0)
+                    }
                     group.append(.row(line))
                     line = []
                     anchors = []
+                    aligned = nil
                     width = 0
                 }
-                func flush() {
-                    guard !term.isEmpty else { return }
+                func flush(reserve: CGFloat = 0, suffix: Box? = nil, suffixInset: CGFloat = 0) {
+                    guard !term.isEmpty || prefix != nil || suffix != nil else { return }
                     let piece = Box.row(term)
-                    if width + piece.width > maxWidth { finish() }
-                    if line.isEmpty && indent > 0 {
-                        width = min(max(0, maxWidth - piece.width), max(0, indent - (operatorInset ?? 0)))
-                        line.append(.space(width))
-                        indent = 0
+                    let required = piece.width + (suffix?.width ?? 0) + reserve
+                    if !line.isEmpty, width + (prefix?.width ?? 0) + required > maxWidth {
+                        if let tail { line.append(tail); width += tail.width }
+                        finish()
+                        prefix = head ?? prefix
                     }
-                    if let operatorInset { anchors.append(width + operatorInset) }
+                    if line.isEmpty && !group.isEmpty {
+                        let room = maxWidth - required - (prefix?.width ?? 0)
+                        width = min(max(0, room), aligned.map { max(0, $0 - inset) } ?? indent)
+                        if width > 0 { line.append(.space(width)) }
+                    }
+                    if let prefix {
+                        anchors.append(width + inset)
+                        line.append(prefix)
+                        width += prefix.width
+                    }
                     line.append(piece)
                     width += piece.width
+                    if let suffix {
+                        anchors.append(width + suffixInset)
+                        line.append(suffix)
+                        width += suffix.width
+                    }
                     term = []
-                    operatorInset = nil
+                    prefix = nil
+                    tail = nil
+                    head = nil
+                    inset = 0
+                }
+                func boundary(_ mark: Box?, forced: XMLElement?, padding: CGFloat = 0, minus: Bool = false) {
+                    let plus = minus && mode == "repeat" ? Box.row([.space(padding), text("+"), .space(padding)]) : nil
+                    let end = signs == "+-" ? plus ?? mark : mark
+                    let start = signs == "-+" ? plus ?? mark : mark
+                    if mode == "after" { flush(suffix: mark, suffixInset: padding) }
+                    else { flush(reserve: mode == "repeat" ? end?.width ?? 0 : 0) }
+                    if let forced, !line.isEmpty {
+                        let index = forced.attribute("alnAt").flatMap(Int.init) ?? 0
+                        let target = index > 0 && index <= anchors.count ? anchors[index - 1] : nil
+                        if mode == "repeat", let end { line.append(end); width += end.width }
+                        finish()
+                        aligned = target
+                        prefix = mode == "after" ? nil : start
+                    } else if mode != "after" {
+                        prefix = mark
+                        if mode == "repeat" { tail = end; head = start }
+                    }
+                    inset = prefix == nil ? 0 : padding
                 }
                 var unary = true
                 for child in equation.children where !child.name.hasSuffix("Pr") {
-                    if let brk = manualBreak(child) {
-                        flush()
-                        if let index = brk.attribute("alnAt").flatMap(Int.init), index > 0, index <= anchors.count {
-                            indent = anchors[index - 1]
-                        } else { indent = 0 }
-                        finish()
-                    }
+                    let forced = manualBreak(child)
                     guard child.name == "r" else {
                         if let op = child.firstDescendant(atPath: "boxPr/opEmu"),
                            MathRenderer.isOn(op.attribute("val"), default: true) {
-                            flush()
-                            operatorInset = 0
+                            boundary(box(child), forced: forced)
+                        } else {
+                            if forced != nil { boundary(nil, forced: forced) }
+                            term.append(box(child))
                         }
-                        term.append(box(child))
+                        unary = false
+                        continue
+                    }
+                    if MathAlphabet(child).normal {
+                        if forced != nil { boundary(nil, forced: forced) }
+                        term.append(run(child))
                         unary = false
                         continue
                     }
                     var part = ""
                     var startsUnary = unary
-                    for character in Self.runText(child) {
-                        if Self.operators.contains(character) && (!unary || !Self.signs.contains(character)) {
+                    let content = Self.runText(child)
+                    if forced != nil && content.isEmpty { boundary(nil, forced: forced) }
+                    for (index, character) in content.enumerated() {
+                        let binary = Self.operators.contains(character) && (!unary || !Self.signs.contains(character))
+                        if binary {
                             if !part.isEmpty { term.append(run(child, text: part, unary: startsUnary)) }
-                            flush()
-                            operatorInset = size * 0.22
+                            boundary(run(child, text: String(character)), forced: index == 0 ? forced : nil,
+                                     padding: size * 0.22, minus: character == "-" || character == "−")
                             part = ""
-                            startsUnary = false
+                            startsUnary = true
+                        } else {
+                            if index == 0 && forced != nil { boundary(nil, forced: forced) }
+                            part.append(character)
                         }
-                        part.append(character)
                         unary = Self.leavesSignUnary(String(character), before: unary)
                     }
                     if !part.isEmpty { term.append(run(child, text: part, unary: startsUnary)) }
