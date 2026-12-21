@@ -873,10 +873,15 @@ sealed class PageLayout
 
             var height = shape.RowHeights[rowIndex];
             var required = RequiredHeight(shape.RowHeights, rowIndex, table.Rows[rowIndex].KeepRows, areaBottom - areaTop);
+            if (table.Rows[rowIndex].KeepGroup > 1)
+            {
+                var room = areaBottom - areaTop - (rowIndex >= headers ? headerHeight : 0);
+                required = Math.Max(required, RequiredHeight(shape.RowHeights, rowIndex, table.Rows[rowIndex].KeepGroup, room));
+            }
             if (cursor + required > areaBottom + 0.5f && cursor > areaTop)
             {
                 var row = table.Rows[rowIndex];
-                if (!row.CannotSplit && !row.Header && row.KeepRows == 1 && row.Height == null &&
+                if (required == height && !row.CannotSplit && !row.Header && row.KeepRows == 1 && row.Height == null &&
                     row.Cells.All(cell => cell.Vertical is not ("center" or "bottom") &&
                         !cell.Blocks.OfType<Paragraph>().Any(p => p.KeepNext || p.KeepLines)) &&
                     FlowTallRow(table, shape, rowIndex, Advance)) continue;

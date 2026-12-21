@@ -628,6 +628,20 @@ test("keeps active equation array points on boxed operators and runs across save
   verify();
 });
 
+test("keeps Word table headers with their data and respects paragraph keep chains", () => {
+  const name = "KeptRows.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const verify = () => {
+    const { rows } = render().blocks[20];
+    assert.deepEqual(rows.filter(row => row.keepGroup).map(row => row.keepGroup), [4, 3]);
+    assert.equal(rows.filter(row => row.hd).length, 2);
+    assert.ok(rows.every(row => !row.keepRows));
+  };
+  verify();
+  call("open", { name }, call("save", { keep: true }).payload);
+  verify();
+});
+
 test("uses a saved Word page start only on the unedited paragraph", () => {
   const name = "SavedPagination.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

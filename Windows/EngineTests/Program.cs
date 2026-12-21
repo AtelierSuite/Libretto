@@ -417,6 +417,16 @@ if (arrayBox.Width != 96 || !operators.SequenceEqual(new[] { 44f, 44f, 44f }) ||
     arrayBox.Marks.Single(mark => mark.Text == "9").X != 44 || arrayBox.Marks.Single(mark => mark.Text == "77").X != 40)
     throw new InvalidDataException("Equation array lost alignment or counted an unmarked line as a column");
 
+Open("KeptRows.docx");
+for (int pass = 0; pass < 2; pass++)
+{
+    var keptTable = Call(new { cmd = "render" }).Result.GetProperty("blocks")[20].GetProperty("rows");
+    if (keptTable[0].GetProperty("keepGroup").GetInt32() != 4 || keptTable[13].GetProperty("keepGroup").GetInt32() != 3 ||
+        keptTable[0].TryGetProperty("keepRows", out _) || keptTable[16].TryGetProperty("keepGroup", out _))
+        throw new InvalidDataException("Expected header and paragraph row groups independent of vertical merges");
+    if (pass == 0) Reopen("KeptRows.docx");
+}
+
 Open("SavedPagination.docx");
 var savedStart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[23];
 if (savedStart.GetProperty("renderedPage").GetInt32() != 1 || savedStart.TryGetProperty("pb", out _))

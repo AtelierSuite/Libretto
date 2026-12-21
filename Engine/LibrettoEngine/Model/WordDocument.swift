@@ -1974,6 +1974,25 @@ public struct Table: Equatable, Sendable, Identifiable {
         return counts
     }
 
+    public func paginationRowCounts(styles: StyleSheet) -> (merged: [Int], kept: [Int]) {
+        let merges = mergedRowCounts
+        let headers = rows.prefix { $0.isHeader }.count
+        var counts = merges
+        var start = 0
+        for index in rows.indices {
+            let keep = index < headers || rows[index].cells.contains { cell in
+                cell.blocks.contains { block in
+                    guard case .paragraph(let paragraph) = block else { return false }
+                    return styles.resolvedParagraphProperties(paragraph.properties).keepNext == true
+                }
+            }
+            let end = min(rows.count, index + max(merges[index], keep ? 2 : 1))
+            counts[start] = max(counts[start], end - start)
+            if index + 1 == start + counts[start] { start = index + 1 }
+        }
+        return (merges, counts)
+    }
+
     public func pageSpan(in setup: PageSetup) -> (offset: Double, width: Double)? {
         let room = setup.contentWidth
         guard position == nil, !setup.hasColumns, room > 0 else { return nil }

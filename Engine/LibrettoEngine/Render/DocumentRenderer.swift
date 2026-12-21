@@ -483,11 +483,28 @@ public enum DocumentRenderer: Sendable {
                 lineAttributes[.paragraphStyle] = blockParagraphStyle()
             }
             let rows = TableRenderer.renderedRows(fitted, context: rowContext, onPage: onPage)
-            let merges = table.mergedRowCounts
-            var source = 0
-            for (index, row) in rows.enumerated() {
-                if index > 0 && row.rowID != rows[index - 1].rowID { source += 1 }
-                counts.append(merges[source])
+            let (merges, groups) = table.paginationRowCounts(styles: context.styles)
+            let starts = rows.indices.filter { $0 == 0 || rows[$0].rowID != rows[$0 - 1].rowID } + [rows.count]
+            counts = Array(repeating: 1, count: rows.count)
+            if starts.count == groups.count + 1 {
+                let heights = rows.reduce(into: [CGFloat.zero]) { totals, row in
+                    totals.append((totals.last ?? 0) + row.image.size.height)
+                }
+                let headers = table.rows.prefix { $0.isHeader }.count
+                let headerHeight = heights[starts[headers]]
+                for source in groups.indices where groups[source] > 1 {
+                    let start = starts[source]
+                    let end = starts[source + groups[source]]
+                    let room = context.contentHeight - (source >= headers ? headerHeight : 0)
+                    if heights[end] - heights[start] <= room {
+                        counts[start] = end - start
+                    } else if source == 0, headers > 0, headers < groups.count {
+                        let firstGroup = starts[headers + merges[headers]]
+                        counts[start] = heights[firstGroup] <= room ? firstGroup : starts[headers] + 1
+                    } else if merges[source] > 1 {
+                        counts[start] = starts[source + merges[source]] - start
+                    }
+                }
             }
             pictures = rows.map { ($0.image, $0.rowID, $0.widths) }
         case .preserved(let preserved):

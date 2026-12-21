@@ -1356,7 +1356,8 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let page = geometry.page(containing: line.minY + 0.5)
         guard abs(line.minY - geometry.textTop(page)) < 1 else { return nil }
         let height = rows.images.reduce(0) { $0 + $1.size.height }
-        return height > 0 && height < geometry.shape(page).contentHeight / 2 ? height : nil
+        let available = geometry.textBottom(page) - (noteHeights[page] ?? 0) - line.minY
+        return height > 0 && height + line.height <= available + 0.5 ? height : nil
     }
 
     /// Draws the header rows above each row given room for them.

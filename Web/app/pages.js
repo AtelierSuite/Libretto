@@ -715,6 +715,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const tr = document.createElement("tr");
       tr.dataset.id = row.id;
       if (row.keepRows) tr.dataset.keepRows = row.keepRows;
+      if (row.keepGroup) tr.dataset.keepGroup = row.keepGroup;
       if (row.cantSplit || row.h || row.hx) tr.dataset.keepWhole = "1";
       if (row.hd) tr.dataset.header = "1";
       const gap = Math.max(0, Math.min(row.gap ?? 0, row.hx ?? Infinity, ...block.w.map(width => width - 1)));
@@ -1238,7 +1239,12 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         const measured = rowHeights.get(element);
         const required = index => {
           const count = Number(rows[index]?.dataset.keepRows ?? 1);
+          const kept = Number(rows[index]?.dataset.keepGroup ?? 1);
           const height = measured[index] ?? 0;
+          if (kept > 1) {
+            const group = measured.slice(index, index + kept).reduce((sum, h) => sum + h, 0);
+            if (group <= area.bottom - area.top - (index >= headers ? headerHeight : 0)) return group;
+          }
           if (count < 2) return height;
           const group = measured.slice(index, index + count).reduce((sum, h) => sum + h, 0);
           return group <= area.bottom - area.top ? group : height;
@@ -1259,8 +1265,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         const headers = Math.max(0, rows.findIndex(row => !row.dataset.header));
         const headerHeight = measured.slice(0, headers).reduce((sum, height) => sum + height, 0);
         const group = headerHeight + required(headers);
-        const firstHeight = headers && group <= area.bottom - area.top ? group : required(0);
-        if (top + firstHeight > area.bottom + 0.5 && top > area.top && !canStart(rows[0], top)) advance();
+        const firstHeight = headers && group <= area.bottom - area.top ? Math.max(group, required(0)) : required(0);
+        if (top + firstHeight > area.bottom + 0.5 && top > area.top && (firstHeight > measured[0] || !canStart(rows[0], top))) advance();
         align();
         const tableWidth = element.offsetWidth;
         const indent = Number(element.dataset.indent ?? 0) * PT;
@@ -1287,8 +1293,9 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         let rowY = top;
         let shiftY = 0;
         measured.forEach((rowHeight, rowIndex) => {
-          const overflow = rowY + required(rowIndex) > area.bottom + 0.5 && rowY > area.top
-            && !canStart(rows[rowIndex], rowY);
+          const needed = required(rowIndex);
+          const overflow = rowY + needed > area.bottom + 0.5 && rowY > area.top
+            && (needed > rowHeight || !canStart(rows[rowIndex], rowY));
           if (overflow && setup.columns?.length > 1) {
             const previous = pages.at(-1);
             previous.split = true;

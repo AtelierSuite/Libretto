@@ -114,6 +114,51 @@ struct TableStructureTests {
         #expect(try written(table).xml.contains("<w:insideV w:val=\"nil\"/>"))
     }
 
+    @Test("A table keeps headers and linked body rows together across pages")
+    func keptRows() throws {
+        var document = WordSpacingTests.document(count: 20, line: 20, textHeight: 500)
+        var grid = table(20, 1)
+        for index in grid.rows.indices {
+            grid.rows[index].isHeader = index < 2
+            grid.rows[index].height = 640
+            grid.rows[index].isHeightExact = true
+            if [2, 13, 14].contains(index) {
+                var paragraph = Paragraph(text: "Keep")
+                paragraph.properties.keepNext = true
+                grid.rows[index].cells[0].blocks = [.paragraph(paragraph)]
+            }
+        }
+        document.body += [.table(grid), .paragraph(Paragraph())]
+        let laid = WordSpacingTests.layOut(document)
+        let layout = laid.layoutManager
+        var pages: [Int] = []
+        var heights: [CGFloat] = []
+        laid.storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: laid.storage.length)) { value, range, _ in
+            guard value is BlockAttachment else { return }
+            let glyph = layout.glyphIndexForCharacter(at: range.location)
+            let rect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            pages.append(layout.geometry.page(containing: rect.minY + 1))
+            heights.append(rect.height)
+        }
+        try #require(pages == Array(repeating: 1, count: 13) + Array(repeating: 2, count: 7))
+        #expect(heights[13] >= 96)
+        #expect(laid.pages == 3)
+
+        var oversized = WordSpacingTests.document(count: 22, line: 20, textHeight: 500)
+        for index in grid.rows.indices {
+            var paragraph = Paragraph(text: "Linked")
+            paragraph.properties.keepNext = true
+            grid.rows[index].cells[0].blocks = [.paragraph(paragraph)]
+        }
+        oversized.body += [.table(grid), .paragraph(Paragraph())]
+        let split = WordSpacingTests.layOut(oversized)
+        let start = (split.storage.string as NSString).range(of: TextCharacters.attachment).location
+        let first = split.layoutManager.glyphIndexForCharacter(at: start)
+        let rect = split.layoutManager.lineFragmentRect(forGlyphAt: first, effectiveRange: nil)
+        #expect(split.layoutManager.geometry.page(containing: rect.minY + 1) == 1)
+        #expect(split.pages == 3)
+    }
+
     @Test("A table style the document lacks is added with its definition")
     func addsTableStyle() throws {
         var document = WordDocument()
