@@ -226,7 +226,9 @@ final class TableFormulas {
     private enum Value { case number(Double), text, invalid }
     private var cache: [UUID: Value] = [:]
     private var depth = 0
-    private var remaining = 1_000_000
+    private var exceeded = false
+    private var prepared = false
+    private var remaining = 2_000_000
 
     init(_ table: Table, bookmarks: [String: String]) {
         self.table = table
@@ -236,8 +238,36 @@ final class TableFormulas {
 
     func reference(row: Int, cell: Int) -> FieldFormula.Reference {
         { [self] first, last, aggregate in
-            values(first.uppercased(), last?.uppercased(), row: row, cell: cell, aggregate: aggregate)
+            prepare()
+            return values(first.uppercased(), last?.uppercased(), row: row, cell: cell, aggregate: aggregate)
         }
+    }
+
+    // Resolves long chains a stretch at a time, so recursion stays shallow.
+    private func prepare() {
+        guard !prepared else { return }
+        prepared = true
+        let cells = table.rows.indices.flatMap { row in table.rows[row].cells.indices.map { (row, $0) } }
+            .filter { formula(in: table.rows[$0.0].cells[$0.1]) != nil }
+        var pending = cells
+        while !pending.isEmpty {
+            let count = pending.count
+            for (row, cell) in pending.reversed() {
+                exceeded = false
+                _ = value(row: row, cell: cell)
+            }
+            exceeded = false
+            pending = pending.reversed().filter { cache[table.rows[$0.0].cells[$0.1].id] == nil }
+            guard pending.count < count else { break }
+        }
+        for (row, cell) in pending { cache[table.rows[row].cells[cell].id] = .invalid }
+    }
+
+    private func formula(in item: TableCell) -> String? {
+        guard item.blocks.count == 1, case .paragraph(let paragraph) = item.blocks[0],
+              let field = Fields.fields(in: paragraph.inlines).first, field.code.trimmed.hasPrefix("="),
+              !Fields.isLocked(paragraph.inlines[field.begin]) else { return nil }
+        return String(Fields.words(field.code).prefix { !$0.hasPrefix("\\") }.joined(separator: " ").dropFirst())
     }
 
     private func address(_ name: String) -> (Int, Int)? {
@@ -304,18 +334,21 @@ final class TableFormulas {
     private func value(row: Int, cell: Int) -> Value {
         let item = table.rows[row].cells[cell]
         if let cached = cache[item.id] { return cached }
-        guard depth < 24 else { return .invalid }
+        guard !exceeded else { return .invalid }
+        guard depth < 24 else {
+            exceeded = true
+            return .invalid
+        }
         depth += 1
         defer { depth -= 1 }
         // Mark active cells invalid so a cycle keeps its original Word results.
         cache[item.id] = .invalid
-        if item.blocks.count == 1, case .paragraph(let paragraph) = item.blocks[0],
-           let field = Fields.fields(in: paragraph.inlines).first, field.code.trimmed.hasPrefix("="),
-           !Fields.isLocked(paragraph.inlines[field.begin]) {
-            let words = Fields.words(field.code)
-            let body = words.prefix { !$0.hasPrefix("\\") }.joined(separator: " ").dropFirst()
-            guard let result = FieldFormula.evaluate(String(body), bookmarks: bookmarks, reference: reference(row: row, cell: cell)),
-                  let number = Double(result) else { return .invalid }
+        if let body = formula(in: item) {
+            guard let result = FieldFormula.evaluate(body, bookmarks: bookmarks, reference: reference(row: row, cell: cell)),
+                  let number = Double(result) else {
+                if exceeded { cache[item.id] = nil }
+                return .invalid
+            }
             cache[item.id] = .number(number)
             return .number(number)
         }

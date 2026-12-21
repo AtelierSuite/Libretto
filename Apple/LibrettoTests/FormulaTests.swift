@@ -153,4 +153,25 @@ struct FormulaTests {
             #expect(total(text) == "kept", "\(text)")
         }
     }
+
+    @Test(arguments: [true, false]) func longFormulaChains(downward: Bool) {
+        func cell(_ code: String) -> TableCell {
+            var paragraph = Paragraph()
+            paragraph.inlines = Fields.inlines(code: code, result: "kept", format: RunFormat())
+            return TableCell(blocks: [.paragraph(paragraph)])
+        }
+        let last = 200
+        let rows = (1...last).map { row in
+            let end = row == (downward ? last : 1)
+            return TableRow(cells: [end ? TableCell(blocks: [.paragraph(Paragraph(text: "1"))])
+                : cell("=SUM(A\(row + (downward ? 1 : -1)))+1")])
+        }
+        var document = WordDocument()
+        document.body = [.table(Table(rows: rows, gridColumns: [], hasBorders: false))]
+        document.refreshFields(pages: [:], count: 1, fileName: nil)
+        guard case .table(let table) = document.body[0] else { Issue.record("Missing table"); return }
+        for row in 1...last {
+            #expect(table.rows[row - 1].cells[0].plainText == String(downward ? last - row + 1 : row))
+        }
+    }
 }
