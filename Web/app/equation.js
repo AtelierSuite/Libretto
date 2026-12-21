@@ -46,11 +46,11 @@ function textRun(text, p, normal, styled = false) {
 function arrayCells(entry, display) {
   const cells = [[]];
   for (const child of entry.c ?? []) {
+    if (child.alignmentPoint) cells.push([]);
     if (child.k !== "r") {
       cells.at(-1).push(expression(child, display));
       continue;
     }
-    if (enabled(child.p?.aln)) cells.push([]);
     const parts = runText(child).split("&");
     parts.forEach((part, i) => {
       if (i) cells.push([]);
@@ -59,7 +59,7 @@ function arrayCells(entry, display) {
   }
   return cells.map((parts, i) => {
     const cell = math("mtd", [row(...parts)]);
-    cell.style.textAlign = i % 2 ? "left" : "right";
+    cell.style.textAlign = cells.length === 1 ? "center" : i % 2 ? "left" : "right";
     return cell;
   });
 }
@@ -130,7 +130,9 @@ function expression(node, display, normal = false) {
         (r.c ?? []).filter(e => e.k === "e").map(e => math("mtd", [expression(e, display)])))
         : c.filter(e => e.k === "e").map(e => arrayCells(e, display));
       const grid = node.grid;
+      const columns = rows.reduce((max, cells) => Math.max(max, cells.length), 0);
       const table = math("mtable", rows.map((cells, i) => {
+        if (k === "eqArr" && cells.length === 1 && columns > 1) cells[0].setAttribute("columnspan", columns);
         if (grid) cells.forEach((cell, j) => {
           const right = j < cells.length - 1;
           if (k === "m") cell.style.textAlign = grid.align[j] ?? "center";
@@ -144,6 +146,9 @@ function expression(node, display, normal = false) {
         });
         return math("mtr", cells);
       }));
+      if (k === "eqArr" && columns > 1 && rows.some(cells => cells.length === 1)) {
+        table.dataset.mixedArray = "";
+      }
       if (p.baseJc === "top") table.setAttribute("align", "baseline 1");
       if (["bot", "bottom"].includes(p.baseJc)) table.setAttribute("align", "baseline -1");
       return table;
@@ -315,7 +320,30 @@ export function alignEquations(flow, zoom) {
   // Chromium lays out MathML cells at the left edge even with text-align set.
   const contents = [...flow.querySelectorAll("mtable > mtr > mtd > mrow:only-child")];
   for (const content of contents) content.style.translate = "";
+  // Spanning rows can distribute extra space unevenly across the alignment columns.
+  const arrayShifts = new Map();
+  for (const table of flow.querySelectorAll("mtable[data-mixed-array]")) {
+    const widths = [];
+    const pieces = [];
+    for (const line of table.children) {
+      if (line.children.length === 1) continue;
+      [...line.children].forEach((cell, column) => {
+        const content = cell.firstElementChild;
+        const bounds = content.getBoundingClientRect();
+        widths[column] = Math.max(widths[column] ?? 0, bounds.width);
+        pieces.push({ content, bounds, column });
+      });
+    }
+    const bounds = table.getBoundingClientRect();
+    const edges = [bounds.left + (bounds.width - widths.reduce((sum, w) => sum + w, 0)) / 2];
+    for (const width of widths) edges.push(edges.at(-1) + width);
+    for (const { content, bounds, column } of pieces) {
+      const shift = column % 2 ? edges[column] - bounds.left : edges[column + 1] - bounds.right;
+      arrayShifts.set(content, shift / zoom);
+    }
+  }
   const shifts = contents.map(content => {
+    if (arrayShifts.has(content)) return arrayShifts.get(content);
     const cell = content.parentElement;
     const style = getComputedStyle(cell);
     const bounds = cell.getBoundingClientRect();

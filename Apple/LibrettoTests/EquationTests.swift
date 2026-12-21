@@ -300,6 +300,27 @@ struct EquationTests {
         #expect(abs((aligned.ascent - aligned.descent) / 2 - Self.axis) < 0.5)
     }
 
+    @Test("Unmarked lines span an equation array without widening its alignment columns")
+    func mixedArrayAlignment() throws {
+        let op = "<m:box><m:boxPr><m:opEmu/><m:aln/></m:boxPr><m:e>\(r("="))</m:e></m:box>"
+        let first = "<m:e>\(r("111"))\(op)\(r("2"))</m:e>"
+        let second = "<m:e>\(r("3&amp;=444"))</m:e>"
+        func array(_ rows: String) throws -> CGFloat {
+            try box("<m:oMath><m:eqArr>\(rows)</m:eqArr></m:oMath>").width
+        }
+        let aligned = try array(first + second)
+        let left = try box("<m:oMath>\(r("111"))</m:oMath>").width
+        let right = try box("<m:oMath>\(r("=444"))</m:oMath>").width
+        #expect(abs(aligned - left - right) < 0.5)
+        let wide = "<m:e>\(r("123456789012"))</m:e>"
+        let standalone = try array(wide)
+        #expect(try array(first + second + wide) == standalone)
+        let off = #"<m:e><m:r><m:rPr><m:aln m:val="off"/></m:rPr><m:t>123456789012</m:t></m:r></m:e>"#
+        #expect(try array(first + second + off) == standalone)
+        let ordinaryBox = first.replacingOccurrences(of: "<m:opEmu/>", with: "<m:opEmu m:val=\"0\"/>")
+        #expect(try array(ordinaryBox + second) < aligned)
+    }
+
     @Test("Delimiters grow thin about the axis, or keep their size when grow is off")
     func delimiters() throws {
         let content = try box("<m:oMath>\(fraction())</m:oMath>")

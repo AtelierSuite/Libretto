@@ -409,6 +409,14 @@ if (!equationBoxes.Select(b => b.Marks.Count(m => m.Text.Length == 0)).SequenceE
     equationBoxes[2].Marks.Last().Width != equationBoxes[2].Width || equationBoxes[3].Marks.Last().Height != equationBoxes[3].Height)
     throw new InvalidDataException("Wrong equation border or strike direction");
 
+Open("EquationArray.docx");
+var arrayMath = Call(new { cmd = "render" }).Result.GetProperty("blocks")[0].GetProperty("r")[0].GetProperty("math");
+var arrayBox = Libretto.Pages.EquationBox.Layout(arrayMath, 16, 500, 500, (text, size, italic) => (text.Length * 8, 12, 4));
+var operators = arrayBox.Marks.Where(mark => mark.Text.StartsWith("=")).Select(mark => mark.X);
+if (arrayBox.Width != 96 || !operators.SequenceEqual(new[] { 44f, 44f, 44f }) ||
+    arrayBox.Marks.Single(mark => mark.Text == "9").X != 44 || arrayBox.Marks.Single(mark => mark.Text == "77").X != 40)
+    throw new InvalidDataException("Equation array lost alignment or counted an unmarked line as a column");
+
 Open("Matrix.docx");
 var equation = Call(new { cmd = "render" }).Result.GetProperty("blocks")[0].GetProperty("r")[0].GetProperty("math");
 var matrix = Libretto.Pages.EquationBox.Layout(equation, 16, 500, 500, (text, size, italic) => (text.Length * 8, 12, 4));

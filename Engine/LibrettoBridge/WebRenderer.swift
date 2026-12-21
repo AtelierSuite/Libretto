@@ -287,6 +287,7 @@ struct WebRenderer {
     private static func math(_ node: LibrettoEngine.XMLElement) -> [String: Any] {
         var output: [String: Any] = ["k": node.name]
         if node.name == "t" { output["t"] = node.text }
+        if MathGrid.startsAlignment(node) { output["alignmentPoint"] = true }
         if node.name == "r" {
             let text = node.children(named: "t").map(\.text).joined()
             let display = MathAlphabet(node).display(text)

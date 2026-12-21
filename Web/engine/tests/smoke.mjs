@@ -614,6 +614,20 @@ test("preserves positioned table anchors, clearances and overlap settings after 
   assert.deepEqual(saved[3].position, blocks[3].position);
 });
 
+test("keeps active equation array points on boxed operators and runs across save", () => {
+  const name = "EquationArray.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const verify = () => {
+    const lines = render().blocks[0].r[0].math.c[0].c;
+    assert.deepEqual(lines.map(line => line.c.filter(node => node.alignmentPoint).map(node => node.k)),
+      [["box"], ["r"], [], [], [], []]);
+    assert.equal(lines[5].c[0].c[0].t, "4&=5");
+  };
+  verify();
+  call("open", { name }, call("save", { keep: true }).payload);
+  verify();
+});
+
 test("applies Word matrix alignment and explicit spacing to the actual column count", () => {
   const name = "Matrix.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

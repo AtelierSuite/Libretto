@@ -825,11 +825,11 @@ public enum MathRenderer: Sendable {
         private func alignedPieces(_ element: XMLElement) -> [Box] {
             var pieces: [[Box]] = [[]]
             for child in element.children where !child.name.hasSuffix("Pr") {
+                if MathGrid.startsAlignment(child) { pieces.append([]) }
                 guard child.name == "r" else {
                     pieces[pieces.count - 1].append(box(child))
                     continue
                 }
-                if child.firstChild(named: "rPr")?.firstChild(named: "aln") != nil { pieces.append([]) }
                 for (index, part) in Self.runText(child).split(separator: "&", omittingEmptySubsequences: false).enumerated() {
                     if index > 0 { pieces.append([]) }
                     if !part.isEmpty {
@@ -845,20 +845,29 @@ public enum MathRenderer: Sendable {
         /// unless its base is the top or bottom line.
         private func equationArray(_ element: XMLElement) -> Box {
             let lines = element.children(named: "e").map(alignedPieces)
-            let columns = lines.map(\.count).max() ?? 0
-            guard columns > 0 else { return .empty }
-            let widths = (0..<columns).map { column in
-                lines.compactMap { $0.indices.contains(column) ? $0[column].width : nil }.max() ?? 0
+            guard !lines.isEmpty else { return .empty }
+            var widths: [CGFloat] = []
+            var width: CGFloat = 0
+            for pieces in lines {
+                if pieces.count == 1 {
+                    width = max(width, pieces[0].width)
+                } else {
+                    for (index, piece) in pieces.enumerated() {
+                        if index == widths.count { widths.append(0) }
+                        widths[index] = max(widths[index], piece.width)
+                    }
+                }
             }
-            let width = widths.reduce(0, +)
+            let alignedWidth = widths.reduce(0, +)
+            width = max(width, alignedWidth)
             let rows: [Box] = lines.map { pieces in
                 let row = strut(.row(pieces))
                 return Box(width: width, ascent: row.ascent, descent: row.descent) { origin in
-                    if columns == 1 {
+                    if pieces.count == 1 {
                         pieces[0].draw(CGPoint(x: origin.x + (width - pieces[0].width) / 2, y: origin.y))
                         return
                     }
-                    var x = origin.x
+                    var x = origin.x + (width - alignedWidth) / 2
                     for (column, piece) in pieces.enumerated() {
                         let left = column.isMultiple(of: 2) ? widths[column] - piece.width : 0
                         piece.draw(CGPoint(x: x + left, y: origin.y))

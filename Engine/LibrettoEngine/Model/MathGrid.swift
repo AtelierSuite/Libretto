@@ -8,6 +8,18 @@ public struct MathGrid {
     public let columnGapPoints: Double
     public let minimumAdvance: Double
 
+    public static func startsAlignment(_ element: XMLElement) -> Bool {
+        switch element.name {
+        case "r":
+            return element.children(named: "rPr").contains { PropertyReader.isOn($0.firstChild(named: "aln")) == true }
+        case "box":
+            guard let properties = element.firstChild(named: "boxPr") else { return false }
+            return PropertyReader.isOn(properties.firstChild(named: "opEmu")) == true
+                && PropertyReader.isOn(properties.firstChild(named: "aln")) == true
+        default: return false
+        }
+    }
+
     public init(_ element: XMLElement) {
         let matrix = element.name == "m"
         let properties = element.firstChild(named: matrix ? "mPr" : "eqArrPr")

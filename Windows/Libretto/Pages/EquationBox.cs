@@ -323,12 +323,12 @@ sealed class EquationBox
                         var cells = new List<EquationBox> { new() };
                         foreach (var child in Children(entry))
                         {
+                            if (child.TryGetProperty("alignmentPoint", out var point) && point.GetBoolean()) cells.Add(new());
                             if (Kind(child) != "r")
                             {
                                 cells[^1].Place(Build(child, em), cells[^1].Width, 0);
                                 continue;
                             }
-                            if (On(child, "aln")) cells.Add(new());
                             var parts = Text(child).Split('&');
                             for (int i = 0; i < parts.Length; i++)
                             {
@@ -341,7 +341,15 @@ sealed class EquationBox
                     var rows = children.Select(Cells).ToArray();
                     if (rows.Length == 0) return result;
                     var widths = new float[rows.Max(r => r.Length)];
-                    foreach (var r in rows) for (int i = 0; i < r.Length; i++) widths[i] = Math.Max(widths[i], r[i].Width);
+                    float singleWidth = 0;
+                    foreach (var r in rows)
+                    {
+                        if (kind == "eqArr" && r.Length == 1) singleWidth = Math.Max(singleWidth, r[0].Width);
+                        else for (int i = 0; i < r.Length; i++) widths[i] = Math.Max(widths[i], r[i].Width);
+                    }
+                    float alignedWidth = widths.Sum();
+                    float arrayWidth = Math.Max(alignedWidth, singleWidth);
+                    if (kind == "eqArr") result.Width = arrayWidth;
                     var hasGrid = node.TryGetProperty("grid", out var grid);
                     float Metric(string key, float fallback = 0) =>
                         hasGrid && grid.TryGetProperty(key, out var number) ? number.GetSingle() : fallback;
@@ -357,14 +365,14 @@ sealed class EquationBox
                         y += r.Max(cell => cell.Above);
                         if (first == 0) first = y;
                         last = y;
-                        float x = 0;
+                        float x = kind == "m" ? 0 : (arrayWidth - (r.Length == 1 ? r[0].Width : alignedWidth)) / 2;
                         for (int i = 0; i < r.Length; i++)
                         {
                             float space = widths[i] - r[i].Width;
                             float offset = kind == "m" ? align.ElementAtOrDefault(i) switch
                             {
                                 "left" => 0, "right" => space, _ => space / 2,
-                            } : widths.Length == 1 ? space / 2 : i % 2 == 0 ? space : 0;
+                            } : r.Length > 1 && i % 2 == 0 ? space : 0;
                             result.Place(r[i], x + offset, y);
                             x += Math.Max(advance, widths[i] + columnGap);
                         }
