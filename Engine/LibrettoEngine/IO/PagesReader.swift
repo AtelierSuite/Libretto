@@ -83,6 +83,22 @@ public enum PagesReader: Sendable {
         var document = converter.convert(root)
         if let storage = root.reference(4), archive[storage]?.type == Types.storage {
             var body = converter.body
+            if let metadata = archive.objects(ofType: 11006).first?.object.message {
+                let assets = Set(metadata.messages(4).map { $0.uint(1) })
+                var references: [String: Set<UInt64>] = [:]
+                for component in metadata.messages(3) {
+                    guard let name = component.string(3) ?? component.string(2) else { continue }
+                    references["Index/\(name).iwa"] = Set(component.messages(7).map { $0.uint(1) })
+                }
+                let uses = Dictionary(grouping: body.pictureObjects.values, by: { $0 })
+                for (key, id) in body.pictureObjects {
+                    guard uses[id]?.count == 1, let path = archive.locations[id],
+                          let picture = archive[id]?.message, let asset = picture.reference(11),
+                          assets.contains(asset), references[path]?.contains(asset) == true,
+                          ![2, 5, 6, 8, 10, 12, 13, 14, 15, 16, 17].contains(where: picture.has) else { continue }
+                    body.replaceablePictures.insert(key)
+                }
+            }
             body.isPageLayout = converter.isPageLayout
             body.storage = storage
             body.original = PagesOriginal(document)

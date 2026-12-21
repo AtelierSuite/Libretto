@@ -13,7 +13,7 @@ import Foundation
 /// formatting takes a style Pages already has, or a variation of one made
 /// for it, as Pages itself makes them.
 ///
-/// Structural table changes, replacement pictures and new headers
+/// Structural table changes, new pictures and new headers
 /// or footers are not written. `hasUnsavableChanges` tells
 /// whether a document has any. A document Libretto cannot write back, such
 /// as one from Pages '09, is saved as it was read.
@@ -65,7 +65,7 @@ public enum PagesWriter: Sendable {
         for block in document.body {
             guard case .paragraph(let paragraph) = block else { continue }
             for inline in paragraph.inlines {
-                if case .image(let image) = inline.content, image.object == nil { result[image.relationshipID] = image }
+                if case .image(let image) = inline.content, image.object == nil { result[image.pagesPictureKey] = image }
             }
         }
         return result
@@ -146,8 +146,13 @@ public enum PagesWriter: Sendable {
             if let id = image.pagesTextStorage, let before = boxes[id] {
                 return PagesTextBoxes.normalized(image, original: before)
             }
-            guard body.pictureObjects[image.relationshipID] != nil, let before = picturesBefore[image.relationshipID] else { return image }
+            guard body.pictureObjects[image.pagesPictureKey] != nil, let before = picturesBefore[image.pagesPictureKey] else { return image }
             var result = image
+            if let key = image.pagesOriginalPicture, body.replaceablePictures.contains(key),
+               document.package.addedMedia[image.relationshipID] != nil {
+                result.relationshipID = key
+                result.pagesOriginalPicture = nil
+            }
             result.width = before.width
             result.height = before.height
             result.rotation = before.rotation
@@ -647,11 +652,24 @@ private struct PagesBodyWriter {
                     drawable.set(4, .bytes(Array(address.utf8)[...]))
                 } else { drawable.remove(4) }
             }
-            guard drawable.encoded != item.message.message(1)?.encoded else { continue }
             var message = item.message
+            var dataReferences: [UInt64]?
+            if picture.pagesOriginalPicture != nil {
+                guard let data = document.package.addedMedia[picture.relationshipID]?.data,
+                      let media = PagesPicture(data), let previous = message.reference(11) else { throw IWorkError.notAnIWorkDocument }
+                let asset = try writeMedia(media, replacing: previous, object: id, path: path)
+                message.set(11, message: .reference(asset))
+                message.set(9, message: media.size)
+                message.remove(19)
+                let header = try file(at: path).objects.first { $0.identifier == id }?.header
+                let refs = header?.message(2)?.uints(6) ?? []
+                dataReferences = refs.filter { $0 != previous } + [asset]
+            }
+            guard dataReferences != nil || drawable.encoded != item.message.message(1)?.encoded else { continue }
             message.set(1, message: drawable)
-            let references = try file(at: path).references(id)
-            try replace(id, with: message, references: references)
+            var file = try file(at: path)
+            file.replace(id, with: message, references: file.references(id), dataReferences: dataReferences)
+            archives[path] = file
             changed = true
         }
         return changed
@@ -835,7 +853,7 @@ private struct PagesBodyWriter {
                     text.paragraphs.append(paragraph)
                 }
             case .image(let image):
-                if let object = body.images[image.relationshipID] {
+                if let object = body.images[image.pagesPictureKey] {
                     emit(0xFFFC, key: Self.attachmentKey(object), object: object)
                 }
             case .note(let reference):
@@ -1654,7 +1672,8 @@ private struct PagesBodyWriter {
     /// identifier in use, and that the body's component refers to them in another.
     private mutating func updateMetadata(addedTo path: String) throws {
         guard let identifier = archive.objects(ofType: Self.packageMetadataType).first?.identifier,
-              var metadata = archive[identifier]?.message else { return }
+              let metadataPath = archive.locations[identifier],
+              var metadata = try file(at: metadataPath).message(identifier) else { return }
         metadata.set(1, .varint(lastIdentifier))
         let bodyPath = archive.locations[body.storage]
         func componentPath(_ component: ProtoMessage) -> String? {
@@ -1671,7 +1690,6 @@ private struct PagesBodyWriter {
             }
             metadata.replace(3, withMessages: components)
         }
-        guard let metadataPath = archive.locations[identifier] else { return }
         var file = try file(at: metadataPath)
         file.replace(identifier, with: metadata, references: file.references(identifier))
         archives[metadataPath] = file
@@ -1701,5 +1719,70 @@ private struct PagesBodyWriter {
         file.replace(identifier, with: root, references: file.references(identifier))
         archives[path] = file
         return true
+    }
+}
+
+extension PagesBodyWriter {
+    private mutating func writeMedia(_ media: PagesPicture, replacing previous: UInt64, object: UInt64, path: String) throws -> UInt64 {
+        guard let identifier = archive.objects(ofType: Self.packageMetadataType).first?.identifier,
+              let metadataPath = archive.locations[identifier],
+              var metadata = try file(at: metadataPath).message(identifier) else { throw IWorkError.notAnIWorkDocument }
+        var components = metadata.messages(3)
+        var assets = metadata.messages(4)
+        guard let index = components.firstIndex(where: { ($0.string(3) ?? $0.string(2)).map { "Index/\($0).iwa" } == path }),
+              let slot = assets.firstIndex(where: { $0.uint(1) == previous }) else { throw IWorkError.notAnIWorkDocument }
+        var references = components[index].messages(7)
+        guard let entry = references.firstIndex(where: { $0.uint(1) == previous }) else { throw IWorkError.notAnIWorkDocument }
+        let owners = references[entry].messages(2)
+        let file = try file(at: path)
+        let shared = file.objects.contains { other in
+            other.identifier != object && other.header.messages(2).contains { $0.uints(6).contains(previous) }
+        } || owners.contains { $0.uint(1) != object }
+        let otherComponent = components.indices.contains { i in
+            i != index && components[i].messages(7).contains { $0.uint(1) == previous }
+        }
+        let asset: UInt64
+        if shared || otherComponent {
+            guard let largest = assets.map({ $0.uint(1) }).max(), largest < UInt64.max else { throw IWorkError.notAnIWorkDocument }
+            asset = largest + 1
+            var ref = references[entry]
+            ref.set(1, .varint(asset))
+            if !owners.isEmpty {
+                ref.replace(2, withMessages: owners.filter { $0.uint(1) == object })
+                references[entry].replace(2, withMessages: owners.filter { $0.uint(1) != object })
+            }
+            if shared { references.append(ref) } else { references[entry] = ref }
+            components[index].replace(7, withMessages: references)
+            metadata.replace(3, withMessages: components)
+        } else {
+            asset = previous
+        }
+        let name = "Picture-\(asset).\(media.fileExtension)"
+        let oldName = assets[slot].string(4) ?? assets[slot].string(3)
+        let target = "Data/" + name
+        guard files[target] == nil || (asset == previous && oldName == name) else { throw IWorkError.corrupt(target) }
+        var info = ProtoMessage()
+        info.set(1, .varint(asset))
+        info.set(2, .bytes(media.digest[...]))
+        info.set(3, .bytes(Array("Picture.\(media.fileExtension)".utf8)[...]))
+        info.set(4, .bytes(Array(name.utf8)[...]))
+        info.set(18, .varint(UInt64(media.data.count)))
+        var dimensions = ProtoMessage()
+        dimensions.set(1, message: media.size)
+        var properties = ProtoMessage()
+        properties.set(100, message: dimensions)
+        info.set(10, message: properties)
+        if asset == previous {
+            if let oldName, !assets.indices.contains(where: { $0 != slot && (assets[$0].string(4) ?? assets[$0].string(3)) == oldName }) {
+                files["Data/" + oldName] = nil
+            }
+            assets[slot] = info
+        } else {
+            assets.append(info)
+        }
+        metadata.replace(4, withMessages: assets)
+        try replacePreservingReferences(identifier, metadata)
+        files[target] = media.data
+        return asset
     }
 }

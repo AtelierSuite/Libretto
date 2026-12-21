@@ -54,6 +54,7 @@ public struct PagesBody: Sendable {
     var numberTables: [UUID: PagesNumbers] = [:]
     var stringCells: [UUID: StringCell] = [:]
     var cellStorage: [UUID: UInt64] = [:]
+    var replaceablePictures: Set<String> = []
     var pictureObjects: [String: UInt64] = [:]
     /// The attachment each table came from, by the table's ID.
     public var tables: [UUID: UInt64] = [:]

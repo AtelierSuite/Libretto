@@ -1678,6 +1678,30 @@ test("updates dependent Pages formulas while protecting calculated cells", () =>
   assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
 });
 
+test("replaces Pages pictures while retaining their frames and native format", () => {
+  const value = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgmMYAAAEwAJd8UM2mAAAAAElFTkSuQmCC";
+  for (const name of ["Sample.pages", "FloatingObjects.pages", "Layout.pages"]) {
+    const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
+    call("open", { name }, new Uint8Array(bytes));
+    const field = call("info").result.forms.find(f => f.id.endsWith("/replace"));
+    const picture = () => render().blocks.flatMap(b => b.r ?? []).find(r => r.k === "img" && r.id?.startsWith("rId"));
+    const before = picture();
+    const data = () => Buffer.from(call("media", { id: picture().id }).payload).toString("base64");
+    assert.equal(field.kind, "picture");
+    assert.equal(engine.call({ cmd: "fillForm", id: field.id, value: "AAAA" }).response.ok, false);
+    call("fillForm", { id: field.id, value });
+    assert.equal(data(), value);
+    call("undo");
+    assert.notEqual(data(), value);
+    call("redo");
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+    assert.equal(data(), value);
+    assert.deepEqual([picture().w, picture().h], [before.w, before.h]);
+  }
+});
+
 test("keeps picture links, descriptions and rotation in the original Pages format", () => {
   for (const name of ["Sample.pages", "FloatingObjects.pages", "Layout.pages"]) {
     const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

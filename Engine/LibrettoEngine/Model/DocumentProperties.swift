@@ -132,6 +132,9 @@ extension WordDocument {
                     fields.append(WordFormField(id: prefix + key, title: "\(number) · \(title)", kind: kind,
                                                 value: value, locked: protection != nil))
                 }
+                if pagesSource?.body?.replaceablePictures.contains(image.pagesPictureKey) == true {
+                    field("replace", String(localized: "Pictures.Replace", bundle: .engine), .picture, "")
+                }
                 field("alt", String(localized: "Pictures.Description", bundle: .engine), .text, image.altText ?? "")
                 let address = image.clickRelationshipID.flatMap { id -> String? in
                     if let added = package.addedLinks[id] { return added }
@@ -152,6 +155,8 @@ extension WordDocument {
         let parts = id.split(separator: "/")
         guard protection == nil, parts.count == 4, let target = UUID(uuidString: String(parts[1])),
               let index = Int(parts[2]) else { return false }
+        let replaceable = pagesSource?.body?.replaceablePictures
+        var replacement: (old: String, key: String, media: DocumentPackage.AddedMedia)?
         var oldLink: String?
         var newLink: (String, String)?
         if parts[3] == "link", !value.isEmpty {
@@ -168,6 +173,16 @@ extension WordDocument {
                     guard paragraph.inlines.indices.contains(index), case .image(var picture) = paragraph.inlines[index].content,
                           picture.object == nil, !picture.isStandIn else { return false }
                     switch parts[3] {
+                    case "replace":
+                        guard replaceable?.contains(picture.pagesPictureKey) == true,
+                              let data = Data(base64Encoded: value), let media = PagesPicture(data) else { return false }
+                        let key = "rIdPicture\(UUID().uuidString)"
+                        let ext = media.fileExtension
+                        let part = DocumentPackage.AddedMedia(path: "word/media/\(key).\(ext)", data: data,
+                                                              fileExtension: ext, contentType: "image/" + ext)
+                        replacement = (picture.relationshipID, key, part)
+                        picture.pagesOriginalPicture = picture.pagesPictureKey
+                        picture.relationshipID = key
                     case "alt":
                         guard !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 0xFFFE || $0.value == 0xFFFF }) else { return false }
                         picture.altText = value
@@ -207,6 +222,15 @@ extension WordDocument {
             return false
         }
         guard edit(&body) else { return false }
+        if let replacement {
+            package.addedMedia[replacement.key] = replacement.media
+            if !allParagraphs.contains(where: { paragraph in
+                paragraph.inlines.contains { inline in
+                    if case .image(let image) = inline.content { return image.relationshipID == replacement.old }
+                    return false
+                }
+            }) { package.addedMedia[replacement.old] = nil }
+        }
         if let oldLink, package.addedLinks[oldLink] != nil, !allParagraphs.contains(where: { paragraph in
             paragraph.inlines.contains { run in
                 if run.hyperlink?.relationshipID == oldLink { return true }

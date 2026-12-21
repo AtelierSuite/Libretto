@@ -783,6 +783,8 @@ public enum InlineContent: Equatable, Sendable {
 /// A picture in the flow of text.
 public struct InlineImage: Equatable, Sendable {
     var pagesTextStorage: UInt64?
+    var pagesOriginalPicture: String?
+    var pagesPictureKey: String { pagesOriginalPicture ?? relationshipID }
     public var pictureStyle: ShapeSpec?
     public var softEdge: Double = 0
     public var svgRelationshipID: String?

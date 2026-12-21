@@ -161,12 +161,19 @@ Open(picturePage, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + picturePa
 JsonElement PictureField(string key) => Call(new { cmd = "info" }).Result.GetProperty("forms").EnumerateArray()
     .First(f => f.GetProperty("id").GetString()!.StartsWith("picture/") && f.GetProperty("id").GetString()!.EndsWith("/" + key));
 void EditPicture(string key, string value) => Call(new { cmd = "fillForm", id = PictureField(key).GetProperty("id").GetString(), value });
+const string replacementPicture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgmMYAAAEwAJd8UM2mAAAAAElFTkSuQmCC";
+EditPicture("replace", replacementPicture);
 EditPicture("link", "https://example.org/blue");
 EditPicture("alt", "Blue 💧");
 EditPicture("rotation", "30");
 var pictureSave = Call(new { cmd = "save", keep = true });
 if (pictureSave.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Lost Pages image format");
 Open(picturePage, pictureSave.Payload);
+var replacedImage = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
+    .Where(b => b.TryGetProperty("r", out _)).SelectMany(b => b.GetProperty("r").EnumerateArray())
+    .First(r => r.TryGetProperty("id", out var imageId) && imageId.GetString()!.StartsWith("rId"));
+var imageBytes = Call(new { cmd = "media", id = replacedImage.GetProperty("id").GetString() }).Payload;
+if (Convert.ToBase64String(imageBytes) != replacementPicture) throw new InvalidDataException("Lost replacement image");
 if (PictureField("alt").GetProperty("value").GetString() != "Blue 💧" ||
     PictureField("link").GetProperty("value").GetString() != "https://example.org/blue" ||
     PictureField("rotation").GetProperty("value").GetString() != "30.0")

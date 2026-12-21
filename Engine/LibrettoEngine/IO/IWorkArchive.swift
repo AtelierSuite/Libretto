@@ -611,12 +611,13 @@ public struct IWorkArchiveFile: Sendable {
     }
 
     /// Replaces an object's message, and the list of objects it refers to.
-    public mutating func replace(_ identifier: UInt64, with message: ProtoMessage, references: [UInt64]) {
+    public mutating func replace(_ identifier: UInt64, with message: ProtoMessage, references: [UInt64], dataReferences: [UInt64]? = nil) {
         guard let index = objects.firstIndex(where: { $0.identifier == identifier }) else { return }
         var infos = objects[index].header.messages(2)
         guard !infos.isEmpty else { return }
         infos[0].set(5, .bytes(ProtoWriter.packed(references)[...]))
         if references.isEmpty { infos[0].remove(5) }
+        if let dataReferences { infos[0].set(6, .bytes(ProtoWriter.packed(dataReferences)[...])) }
         objects[index].header.replace(2, withMessages: infos)
         objects[index].messages[0] = message.encoded[...]
     }
