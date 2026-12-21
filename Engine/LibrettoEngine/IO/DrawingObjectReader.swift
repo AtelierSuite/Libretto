@@ -311,8 +311,35 @@ public enum DrawingObjectReader: Sendable {
         return shape
     }
 
+    static func customOutline(_ geometry: XMLElement) -> ShapeOutline? {
+        guard let paths = geometry.firstChild(named: "pathLst")?.children(named: "path"), paths.count == 1,
+              let path = paths.first, let width = path.attribute("w").flatMap(Double.init),
+              let height = path.attribute("h").flatMap(Double.init),
+              width >= 1, height >= 1, width.isFinite, height.isFinite else { return nil }
+        var elements: [ShapeOutline.Element] = []
+        for command in path.children {
+            var points: [ShapePoint] = []
+            for point in command.children(named: "pt") {
+                guard let x = point.attribute("x").flatMap(Double.init), let y = point.attribute("y").flatMap(Double.init),
+                      abs(x / width) <= 1000, abs(y / height) <= 1000 else { return nil }
+                points.append(ShapePoint(x: x / width, y: y / height))
+            }
+            switch (command.name, points.count) {
+            case ("moveTo", 1): elements.append(.move(points[0]))
+            case ("lnTo", 1): elements.append(.line(points[0]))
+            case ("quadBezTo", 2): elements.append(.quadCurve(points[1], control: points[0]))
+            case ("cubicBezTo", 3): elements.append(.curve(points[2], control1: points[0], control2: points[1]))
+            case ("close", 0): elements.append(.close)
+            default: return nil
+            }
+        }
+        guard case .move = elements.first, elements.count > 1 else { return nil }
+        return ShapeOutline(width: 1, height: 1, elements: elements)
+    }
+
     /// Fill and line, from the shape's own properties, else its style's theme references.
     static func read(properties: XMLElement?, style: XMLElement?, into shape: inout ShapeSpec) {
+        shape.outline = properties?.firstChild(named: "custGeom").flatMap(customOutline)
         shape.geometry = properties?.firstChild(named: "prstGeom")?.attribute("prst") ?? "rect"
         if let transform = properties?.firstChild(named: "xfrm") {
             shape.rotation = (Double(transform.attribute("rot") ?? "") ?? 0) / 60_000
@@ -757,7 +784,8 @@ public enum DrawingObjectReader: Sendable {
     /// A shape's fills, effects, outline and text that Libretto draws more simply.
     static func isSimplified(shape: XMLElement) -> Bool {
         if let properties = shape.firstChild(named: "spPr") {
-            let effects: Set<String> = ["blipFill", "grpFill", "custGeom", "scene3d", "sp3d"]
+            if let geometry = properties.firstChild(named: "custGeom"), customOutline(geometry) == nil { return true }
+            let effects: Set<String> = ["blipFill", "grpFill", "scene3d", "sp3d"]
             if properties.children.contains(where: { effects.contains($0.name) }) { return true }
             if let pattern = properties.firstChild(named: "pattFill"),
                ShapePattern.isForeground(pattern.attribute("prst") ?? "pct5", x: 0, y: 0) == nil { return true }

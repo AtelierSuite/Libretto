@@ -236,6 +236,17 @@ struct ShapeTests {
         #expect(!document.unsupportedFeatures.features.contains(.simplifiedObjects))
     }
 
+    @Test func customOutline() throws {
+        var shape = ShapeSpec()
+        shape.outline = ShapeOutline(width: 1, height: 1, elements: [
+            .move(.init(x: 0, y: 0)), .line(.init(x: 1, y: 0)),
+            .quadCurve(.init(x: 0, y: 1), control: .init(x: 0.5, y: 1)), .close
+        ])
+        let document = try Self.document(body: Self.anchored(DrawingWriter.shapeGraphic(shape)))
+        guard case .shape(let imported)? = Self.objects(document).first else { Issue.record("Missing shape"); return }
+        #expect(imported.outline == shape.outline)
+    }
+
     @Test func shapeDescriptions() throws {
         let drawing = Self.anchored(Self.shape(text: "Sales"))
         let labelled = drawing.replacingOccurrences(of: #"name="Shape""#, with: #"name="Shape" descr="" title="Monthly sales""#)
