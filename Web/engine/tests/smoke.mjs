@@ -2547,9 +2547,10 @@ test("keeps unsupported Pages setup edits in a Word copy", () => {
 });
 
 test("preserves page-relative tables in Pages layout and Pages '09 body documents", () => {
-  for (const [name, x, y] of [["Placed09.pages", 144, 235.5], ["LayoutTable.pages", 99, 177], ["GroupedTable.pages", 124, 209]]) {
+  for (const [name, x, y] of [["Placed09.pages", 144, 235.5], ["LayoutTable.pages", 99, 177], ["GroupedTable.pages", 124, 209], ["RotatedTable.pages", 124, 209]]) {
     call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
     const { blocks } = render();
+    if (name === "RotatedTable.pages") assert.equal(blocks[1].position.rotation, 30);
     assert.equal(blocks[1].position.x, x);
     assert.equal(blocks[1].position.y, y);
     assert.equal(blocks[1].position.horizontal, "page");

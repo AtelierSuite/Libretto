@@ -427,6 +427,30 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         public var image: PlatformImage
         public var behindText: Bool
         public internal(set) var isTableRow = false
+        var angle: CGFloat = 0
+        var centerOffset: CGFloat = 0
+
+        public var tableTransform: CGAffineTransform {
+            guard angle != 0 else { return .identity }
+            let x = frame.midX, y = frame.minY + centerOffset
+            return CGAffineTransform(translationX: x, y: y).rotated(by: angle).translatedBy(x: -x, y: -y)
+        }
+
+        public func contains(_ point: CGPoint) -> Bool {
+            frame.contains(point.applying(tableTransform.inverted()))
+        }
+
+        public func draw(at origin: CGPoint = .zero) {
+            guard angle != 0, let context = PlatformGraphics.currentContext else {
+                image.drawUpright(in: frame.offsetBy(dx: origin.x, dy: origin.y))
+                return
+            }
+            context.saveGState()
+            context.translateBy(x: origin.x, y: origin.y)
+            context.concatenate(tableTransform)
+            image.drawUpright(in: frame)
+            context.restoreGState()
+        }
         var stackingOrder: UInt32 = 0
         var allowsOverlap = true
         /// The picture's character in the text, which takes no room of its own.
@@ -588,17 +612,23 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 let origin = max(-geometry.textLeft, min(x, shape.size.width - geometry.textLeft - width))
                 y = max(pageTop, min(y, pageTop + shape.size.height - height))
                 let distance = position.distances
-                let minX = origin - distance.left
-                let maxX = origin + width + distance.right
+                let angle = CGFloat(position.rotation) * .pi / 180
+                let center = y + height / 2
+                let turned = CGRect(x: -width / 2, y: -height / 2, width: width, height: height)
+                    .applying(CGAffineTransform(rotationAngle: angle)).offsetBy(dx: origin + width / 2, dy: center)
+                let minX = turned.minX - distance.left
+                let maxX = turned.maxX + distance.right
                 let leading = minX - shape.margins.left + geometry.textLeft < Self.narrowestWrap ? -1 : minX
                 let trailing = shape.size.width - shape.margins.right - geometry.textLeft - maxX < Self.narrowestWrap
                     ? geometry.contentWidth + 1 : maxX
-                exclusions.append(CGRect(x: leading, y: y - distance.top, width: trailing - leading,
-                                         height: height + distance.top + distance.bottom))
+                exclusions.append(CGRect(x: leading, y: turned.minY - distance.top, width: trailing - leading,
+                                         height: turned.height + distance.top + distance.bottom))
                 for (location, image) in images {
                     let frame = CGRect(origin: CGPoint(x: origin, y: y), size: image.size)
                     var placed = PlacedFloat(frame: frame, page: page, image: image, behindText: false, location: location)
                     placed.isTableRow = true
+                    placed.angle = angle
+                    placed.centerOffset = center - y
                     placed.allowsOverlap = position.allowsOverlap
                     floats.append(placed)
                     y += frame.height
@@ -718,7 +748,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// Draws the floating pictures on a page, behind the text or in front of it.
     public func drawFloats(onPage page: Int, behindText: Bool, at origin: CGPoint) {
         for placed in placedFloats where placed.behindText == behindText && placed.page == page {
-            placed.image.drawUpright(in: placed.frame.offsetBy(dx: origin.x, dy: origin.y))
+            placed.draw(at: origin)
         }
     }
 
@@ -728,7 +758,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let first = geometry.page(containing: lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).midY)
         let last = geometry.page(containing: lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil).midY)
         for placed in placedFloats where placed.behindText == behindText && (first...last).contains(placed.page) {
-            placed.image.drawUpright(in: placed.frame.offsetBy(dx: origin.x, dy: origin.y))
+            placed.draw(at: origin)
         }
     }
 

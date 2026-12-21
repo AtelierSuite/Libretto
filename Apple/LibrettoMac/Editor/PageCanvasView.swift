@@ -104,7 +104,7 @@ final class PageCanvasView: NSView {
             context.saveGState()
             context.translateBy(x: frame.minX, y: frame.minY)
             for placed in floats[index] ?? [] where placed.behindText {
-                placed.image.drawUpright(in: placed.frame)
+                placed.draw()
             }
             if let borders = texts.pageBorders(forPage: index) {
                 let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -146,7 +146,7 @@ private final class FrontFloatsView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         for placed in floats where placed.frame.intersects(dirtyRect) {
-            placed.image.drawUpright(in: placed.frame)
+            placed.draw()
         }
     }
 }

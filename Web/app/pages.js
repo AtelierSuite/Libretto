@@ -1084,7 +1084,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const width = section.columns?.length ? section.columns[0].w * PT : section.width - section.left - section.right;
       if (element.tagName === "TABLE") {
         if (element.dataset.position) {
-          element.style.position = element.style.top = element.style.left = "";
+          element.style.position = element.style.top = element.style.left = element.style.rotate = "";
           for (const row of element.rows) row.style.transform = "";
         }
         if (element.dataset.autoFit && !notePass) {
@@ -1220,8 +1220,13 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           element.style.top = (y - flowTop) + "px";
           element.dataset.sectionIndex = String(page.section);
           element.dataset.pageIndex = String(pages.length - 1);
-          positioned.push({ page, top: y - above, bottom: y + height + below, left: x - before, right: x + width + after, overlap: anchor.overlap });
-          page.textBottom = Math.max(page.textBottom ?? 0, y + height + below - page.top);
+          if (anchor.rotation) element.style.rotate = `${anchor.rotation}deg`;
+          const angle = (anchor.rotation ?? 0) * Math.PI / 180;
+          const dx = (Math.abs(Math.cos(angle)) * width + Math.abs(Math.sin(angle)) * height - width) / 2;
+          const dy = (Math.abs(Math.cos(angle)) * height + Math.abs(Math.sin(angle)) * width - height) / 2;
+          positioned.push({ page, top: y - dy - above, bottom: y + height + dy + below,
+            left: x - dx - before, right: x + width + dx + after, overlap: anchor.overlap });
+          page.textBottom = Math.max(page.textBottom ?? 0, y + height + dy + below - page.top);
           setup.lastPage = pages.length - 1;
           return;
         }

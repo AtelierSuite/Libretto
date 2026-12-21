@@ -620,14 +620,18 @@ public struct PagesConverter {
         return starts
     }
 
-    static func placeTable(_ placed: inout Table, atX left: Double, y top: Double, margin: Int) {
+    static func placeTable(_ placed: inout Table, atX left: Double, y top: Double, margin: Int, rotation: Double = 0) {
         guard left.isFinite, top.isFinite, abs(left) < 1_000_000, abs(top) < 1_000_000 else { return }
         let x = Int(rounding: left * 20), y = Int(rounding: top * 20)
-        let position = "<w:tblpPr w:horzAnchor=\"page\" w:vertAnchor=\"page\" w:tblpX=\"\(x)\" w:tblpY=\"\(y)\"/>"
+        let angle = rotation.truncatingRemainder(dividingBy: 360)
+        let extra = angle == 0 ? "" : """
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:lib="urn:atelier:libretto:drawing" mc:Ignorable="lib" lib:tableRotation="\(angle)"
+            """
+        let position = "<w:tblpPr\(extra) w:horzAnchor=\"page\" w:vertAnchor=\"page\" w:tblpX=\"\(x)\" w:tblpY=\"\(y)\"/>"
         placed.preservedPropertiesXML = BodyWriter.defaultTableProperties.replacingOccurrences(
             of: "<w:tblW w:w=\"5000\" w:type=\"pct\"/>", with: position + "<w:tblW w:w=\"0\" w:type=\"auto\"/>"
         )
-        placed.position = Table.Position(horizontal: "page", vertical: "page", x: Double(x) / 20, y: Double(y) / 20)
+        placed.position = Table.Position(horizontal: "page", vertical: "page", x: Double(x) / 20, y: Double(y) / 20, rotation: angle)
         if x > margin { placed.indent = x - margin }
     }
 
@@ -641,9 +645,10 @@ public struct PagesConverter {
             let size = geometry?.message(2)
             var frame = InlineImage(relationshipID: "", width: size?.float(1) ?? 0, height: size?.float(2) ?? 0,
                                     horizontalOffset: origin.float(1) ?? 0, verticalOffset: origin.float(2) ?? 0)
+            frame.rotation = Self.rotation(geometry)
             for parent in parents.reversed() { Self.place(&frame, in: parent) }
-            if frame.rotation != 0 { document.unsupportedFeatures.insert(.shapes) }
-            Self.placeTable(&placed, atX: frame.horizontalOffset, y: frame.verticalOffset, margin: document.pageSetup.marginLeft)
+            Self.placeTable(&placed, atX: frame.horizontalOffset, y: frame.verticalOffset,
+                            margin: document.pageSetup.marginLeft, rotation: frame.rotation)
         }
         return placed
     }

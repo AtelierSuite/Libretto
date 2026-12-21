@@ -1085,14 +1085,15 @@ public sealed class TableRow
     public List<TableCell> Cells = new();
 }
 
-public sealed record TablePosition(string Horizontal, string Vertical, float X, float Y, string? XSpec, string? YSpec, float[] Gaps, bool Overlap)
+public sealed record TablePosition(string Horizontal, string Vertical, float X, float Y, string? XSpec, string? YSpec, float[] Gaps, bool Overlap, float Rotation = 0)
 {
     public static TablePosition Parse(JsonElement value) => new(
         value.GetProperty("horizontal").GetString()!, value.GetProperty("vertical").GetString()!,
         value.GetProperty("x").GetSingle(), value.GetProperty("y").GetSingle(),
         value.TryGetProperty("xSpec", out var x) ? x.GetString() : null,
         value.TryGetProperty("ySpec", out var y) ? y.GetString() : null,
-        value.GetProperty("gaps").EnumerateArray().Select(n => n.GetSingle()).ToArray(), value.GetProperty("overlap").GetBoolean());
+        value.GetProperty("gaps").EnumerateArray().Select(n => n.GetSingle()).ToArray(), value.GetProperty("overlap").GetBoolean(),
+        value.TryGetProperty("rotation", out var rotation) ? rotation.GetSingle() : 0);
 
     public (float X, float Y) Origin(float pageX, float pageTop, float pageWidth, float pageHeight,
         float left, float top, float width, float bottom, float cursor, float tableWidth, float height, bool even)

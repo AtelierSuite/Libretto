@@ -41,6 +41,7 @@ sealed class Placement
 
     public Rect? CellBounds;
     public Matrix3x2 Rotation = Matrix3x2.Identity;
+    public Matrix3x2 TableRotation = Matrix3x2.Identity;
 
     public Vector2 Local(Vector2 point) =>
         CellBounds != null && Matrix3x2.Invert(Rotation, out var inverse) ? Vector2.Transform(point, inverse) : point;
@@ -57,6 +58,7 @@ sealed class Placement
 
 sealed class Decoration
 {
+    public Matrix3x2 Rotation = Matrix3x2.Identity;
     public Shading? Pattern;
     public BorderLine? Border;
     public bool Vertical;
@@ -864,14 +866,30 @@ sealed class PageLayout
         }
         if (y < page.Top || y + height > page.Top + page.Height || x < page.X || x + shape.Width > page.X + page.Width + 0.5f) return false;
         var gaps = anchor.Gaps;
-        var exclusion = new Rect(x - gaps[2] * PX, y - gaps[0] * PX,
-            shape.Width + (gaps[2] + gaps[3]) * PX, height + (gaps[0] + gaps[1]) * PX);
+        var angle = anchor.Rotation * MathF.PI / 180;
+        var center = new Vector2(x + shape.Width / 2, y + height / 2);
+        var rotatedWidth = Math.Abs(MathF.Cos(angle)) * shape.Width + Math.Abs(MathF.Sin(angle)) * height;
+        var rotatedHeight = Math.Abs(MathF.Sin(angle)) * shape.Width + Math.Abs(MathF.Cos(angle)) * height;
+        var exclusion = new Rect(center.X - rotatedWidth / 2 - gaps[2] * PX, center.Y - rotatedHeight / 2 - gaps[0] * PX,
+            rotatedWidth + (gaps[2] + gaps[3]) * PX, rotatedHeight + (gaps[0] + gaps[1]) * PX);
+        var first = page.Placements.Count;
+        var decoration = page.Decorations.Count;
         exclusions.Add((exclusion, false));
         floatingTables.Add((exclusion, anchor.Overlap));
         for (var row = 0; row < table.Rows.Count; row++)
         {
             PlaceRow(table, shape, row, x, y);
             y += shape.RowHeights[row];
+        }
+        if (angle != 0)
+        {
+            var turn = Matrix3x2.CreateRotation(angle, center);
+            for (int i = first; i < page.Placements.Count; i++)
+            {
+                page.Placements[i].Rotation *= turn;
+                page.Placements[i].TableRotation = turn;
+            }
+            for (int i = decoration; i < page.Decorations.Count; i++) page.Decorations[i].Rotation = turn;
         }
         return true;
     }

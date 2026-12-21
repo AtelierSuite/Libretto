@@ -320,15 +320,20 @@ public sealed partial class PageView : Grid
         if (!doc!.IsCode) DrawMargins(session, page, pageIndex, isDark, with);
         foreach (var decoration in page.Decorations)
         {
-            if (decoration.Rect.Bottom < top || decoration.Rect.Top > bottom) continue;
+            if (decoration.Rotation.IsIdentity && (decoration.Rect.Bottom < top || decoration.Rect.Top > bottom)) continue;
+            var original = session.Transform;
+            session.Transform = decoration.Rotation * original;
             ParagraphBox.DrawDecoration(session, decoration, isDark);
+            session.Transform = original;
         }
         foreach (var set in page.Floats) if (set.Behind) with.DrawPicture(session, set.Picture, set.Rect);
         foreach (var placement in page.Placements)
         {
-            if ((placement.CellBounds?.Bottom ?? placement.Bottom) < top || (placement.CellBounds?.Top ?? placement.Top) > bottom) continue;
-            using var clip = placement.CellBounds is { } cell ? session.CreateLayer(1, cell) : null;
+            if (placement.TableRotation.IsIdentity &&
+                ((placement.CellBounds?.Bottom ?? placement.Bottom) < top || (placement.CellBounds?.Top ?? placement.Top) > bottom)) continue;
             var transform = session.Transform;
+            if (!placement.TableRotation.IsIdentity) session.Transform = placement.TableRotation * transform;
+            using var clip = placement.CellBounds is { } cell ? session.CreateLayer(1, cell) : null;
             if (clip != null) session.Transform = placement.Rotation * transform;
             (int, int)? selection = null;
             var paragraph = placement.Box.Paragraph;
@@ -735,7 +740,8 @@ public sealed partial class PageView : Grid
             if (placement.RepeatedHeader || !flatIndex.ContainsKey(placement.Box.Paragraph)) continue;
             if (placement.CellBounds is { } bounds)
             {
-                if (!bounds.Contains(new Point(point.X, point.Y))) continue;
+                var hit = Matrix3x2.Invert(placement.TableRotation, out var inverse) ? Vector2.Transform(point, inverse) : point;
+                if (!bounds.Contains(new Point(hit.X, hit.Y))) continue;
                 if (best?.CellBounds == null) bestScore = float.MaxValue;
             }
             else if (best?.CellBounds != null) continue;

@@ -769,12 +769,14 @@ foreach (var (amount, percentage, expected) in new[] { ("", "", "12.5%"), ("$42.
         throw new InvalidDataException("Pages input format or total changed");
 }
 
-foreach (var (placedName, left, top) in new[] { ("Placed09.pages", 144, 235.5), ("LayoutTable.pages", 99, 177.0), ("GroupedTable.pages", 124, 209.0) })
+foreach (var (placedName, left, top) in new[] { ("Placed09.pages", 144, 235.5), ("LayoutTable.pages", 99, 177.0), ("GroupedTable.pages", 124, 209.0), ("RotatedTable.pages", 124, 209.0) })
 {
     Open(placedName);
     var wordCopy = Call(new { cmd = "save", format = "docx" });
     Open("Placed.docx", wordCopy.Payload);
     var anchor = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("position");
+    if (placedName == "RotatedTable.pages" && anchor.GetProperty("rotation").GetDouble() != 30)
+        throw new InvalidDataException("Lost the table rotation");
     if (anchor.GetProperty("x").GetDouble() != left || anchor.GetProperty("y").GetDouble() != top ||
         anchor.GetProperty("horizontal").GetString() != "page" || anchor.GetProperty("vertical").GetString() != "page")
         throw new InvalidDataException($"Table placement changed in {placedName}");

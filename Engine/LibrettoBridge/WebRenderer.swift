@@ -692,6 +692,7 @@ struct WebRenderer {
                 "horizontal": position.horizontal, "vertical": position.vertical, "x": position.x, "y": position.y,
                 "gaps": [gaps.top, gaps.bottom, gaps.left, gaps.right], "overlap": position.allowsOverlap,
             ]
+            if position.rotation != 0 { anchor["rotation"] = position.rotation }
             if let x = position.xSpec { anchor["xSpec"] = x }
             if let y = position.ySpec { anchor["ySpec"] = y }
             output["position"] = anchor

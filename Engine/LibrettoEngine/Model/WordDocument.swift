@@ -1925,6 +1925,7 @@ public struct Table: Equatable, Sendable, Identifiable {
         public var y: Double
         public var xSpec: String?
         public var ySpec: String?
+        public var rotation: Double = 0
         public var distances = WrapDistances(left: 0, right: 0)
         public var allowsOverlap = true
     }

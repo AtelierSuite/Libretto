@@ -253,7 +253,7 @@ private final class FloatsView: UIView {
 
     override func draw(_ rect: CGRect) {
         for placed in floats where placed.behindText == behindText && placed.frame.intersects(rect) {
-            placed.image.drawUpright(in: placed.frame)
+            placed.draw()
         }
     }
 }

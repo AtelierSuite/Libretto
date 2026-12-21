@@ -42,7 +42,7 @@ final class DocumentTextView: NSTextView {
     }
 
     override func characterIndexForInsertion(at point: NSPoint) -> Int {
-        if let row = editor?.layoutManager.placedFloats.last(where: { $0.isTableRow && $0.frame.contains(point) }) {
+        if let row = editor?.layoutManager.placedFloats.last(where: { $0.isTableRow && $0.contains(point) }) {
             return row.location
         }
         return editor?.layoutManager.verticalInsertionIndex(at: point) ?? super.characterIndexForInsertion(at: point)

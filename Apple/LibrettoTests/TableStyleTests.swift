@@ -249,6 +249,25 @@ struct TableStyleTests {
         #expect(heights[0] - heights[1] == 5)
     }
 
+    @MainActor @Test func rotatedLayoutTable() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../Web/engine/tests/RotatedTable.pages")
+        let document = try PagesReader.document(from: Data(contentsOf: url))
+        let copy = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        for source in [document, copy] {
+            let controller = DocumentTextController(document: source, scheme: .light)
+            let rows = controller.layoutManager.placedFloats.filter(\.isTableRow)
+            #expect(rows.count == 4)
+            let first = try #require(rows.first)
+            #expect(abs(first.tableTransform.b - 0.5) < 0.001)
+            for row in rows {
+                let point = CGPoint(x: row.frame.minX + 20, y: row.frame.midY).applying(row.tableTransform)
+                #expect(rows.filter { $0.contains(point) }.map(\.location) == [row.location])
+                #expect(abs(row.tableTransform.ty - first.tableTransform.ty) < 0.001)
+            }
+        }
+    }
+
     @MainActor @Test func floatingTable() throws {
         let body = """
         <w:tbl><w:tblPr><w:tblpPr w:horzAnchor="margin" w:vertAnchor="text" w:tblpXSpec="right"
