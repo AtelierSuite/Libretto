@@ -67,6 +67,48 @@ struct ChartDrawingTests {
         return nil
     }
 
+    @Test func splitCharts() throws {
+        for (mode, parameters, second) in [
+            ("pos", #"<c:splitPos val="2"/>"#, [2, 3]),
+            ("percent", #"<c:splitPos val="20"/>"#, [1, 3]),
+            ("val", #"<c:splitPos val="5.5"/>"#, [1, 3]),
+            ("cust", #"<c:custSplit><c:secondPiePt val="0"/><c:secondPiePt val="2"/></c:custSplit>"#, [0, 2]),
+        ] {
+            for kind in ["pie", "bar"] {
+                let document = try chartDocument("""
+                    <c:ofPieChart><c:ofPieType val="\(kind)"/>\(series("Parts", [25, 5, 15, 5]))
+                    <c:dLbls><c:showPercent/></c:dLbls><c:splitType val="\(mode)"/>\(parameters)
+                    <c:secondPieSize val="70"/><c:serLines><c:spPr><a:ln><a:noFill/></a:ln></c:spPr></c:serLines></c:ofPieChart>
+                    """)
+                let (image, spec) = try #require(chart(document))
+                let split = try #require(spec.pieSplit)
+                #expect(split.lines.isEmpty)
+                #expect(spec.pieFaces.count == 5)
+                #expect(spec.pieFaces.suffix(second.count).map(\.index) == second)
+                #expect(spec.pieFaces.allSatisfy { $0.points.allSatisfy { (-0.001...1.001).contains($0) } })
+                #expect(spec.dataLabels.prefix(4).map(\.text) == ["50%", "10%", "30%", "10%"])
+                #expect(ImageStore().image(for: image, in: document.package) != nil)
+            }
+        }
+    }
+
+    @Test func invalidPieSplitsKeepTheOriginalSlices() throws {
+        for split in [
+            #"<c:splitType val="pos"/><c:splitPos val="2"/>"#,
+            #"<c:splitType val="pos"/><c:splitPos val="1e100"/>"#,
+            #"<c:splitType val="val"/><c:splitPos val="1"/>"#,
+            #"<c:splitType val="cust"/><c:custSplit><c:secondPiePt val="8"/></c:custSplit>"#,
+        ] {
+            let document = try chartDocument("""
+                <c:ofPieChart><c:ofPieType val="pie"/>\(series("Parts", [1, 3]))
+                <c:dLbls><c:showPercent/></c:dLbls>\(split)</c:ofPieChart>
+                """)
+            let spec = try #require(chart(document)?.1)
+            #expect(spec.pieSplit == nil)
+            #expect(spec.dataLabels.map(\.text) == ["25%", "75%"])
+        }
+    }
+
     @Test func projectedPies() throws {
         let offsets = """
             <c:explosion val="10"/><c:dPt><c:idx val="0"/><c:explosion val="25%"/></c:dPt>

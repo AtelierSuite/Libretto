@@ -131,6 +131,18 @@ if (gradientSeries.GetProperty("grad").GetProperty("lin")[0].GetDouble() != 90 |
     gradientSeries.GetProperty("pc").GetProperty("3").GetString() != "923583")
     throw new InvalidDataException("Chart series gradient or point override lost on reopen");
 
+foreach (var (splitName, part, sum) in new[] { ("PieOfPie.docx", 3, "12%"), ("BarOfPie.docx", 1, "23%") })
+{
+    Open(splitName);
+    Reopen(splitName);
+    var splitChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
+    var slices = splitChart.GetProperty("pieFaces");
+    if (slices.GetArrayLength() != 6 || slices[4][1].GetInt32() != part ||
+        splitChart.GetProperty("pieSplit").GetProperty("lines").GetArrayLength() != 2 ||
+        splitChart.GetProperty("labels")[5][0].GetString() != sum)
+        throw new InvalidDataException($"Lost secondary plot in {splitName}");
+}
+
 Open("Pie3D.docx");
 Reopen("Pie3D.docx");
 var pie = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");

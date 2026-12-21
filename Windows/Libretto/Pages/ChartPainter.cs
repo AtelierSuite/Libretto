@@ -272,7 +272,12 @@ static class ChartPainter
             var center = new Vector2((float)(area.X + area.Width / 2), (float)(area.Y + area.Height / 2));
             if (chart.PieFaces.Count > 0)
             {
-                var plot = new Rect(center.X - outer, center.Y - outer, outer * 2, outer * 2);
+                var height = Math.Min(area.Width / chart.PieAspect, area.Height);
+                var width = height * chart.PieAspect;
+                var plot = new Rect(center.X - width / 2, center.Y - height / 2, width, height);
+                foreach (var line in chart.PieLines)
+                    Line(plot.X + width * line[0], plot.Y + height * line[1], plot.X + width * line[2], plot.Y + height * line[3],
+                         chart.PieLineColor, chart.PieLineWidth);
                 foreach (var face in chart.PieFaces)
                 {
                     var data = chart.AllSeries[(int)face[0]];

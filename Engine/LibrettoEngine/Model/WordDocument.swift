@@ -1433,6 +1433,7 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
     public var isStacked = false
     public var percentAxis = false
     public var secondaryPercentAxis = false
+    public internal(set) var pieSplit: PieSplit?
     var pieProjection: PieProjection?
     public var holeSize = 50
 

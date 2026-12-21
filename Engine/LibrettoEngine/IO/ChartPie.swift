@@ -27,6 +27,7 @@ extension ChartSpec {
     ], kind: .linear(angle: 0, scaled: false))
 
     public var pieFaces: [PieFace] {
+        if let pieSplit { return pieSplit.faces }
         guard let projection = pieProjection else { return [] }
         let radii = ringRadii
         var tops: [PieFace] = []
@@ -109,6 +110,10 @@ extension DrawingObjectReader {
             let maximum = chart.series[ring].values.indices.reduce(0.0) { max($0, chart.series[ring].pieOffset($1)) }
             offset += maximum
         }
+        if group.name == "ofPieChart", let series = chart.series.first, let split = splitPie(series, group: group) {
+            chart.pieSplit = split
+            return
+        }
         guard threeD || rotation != 0 || offset > 0 || negative else { return }
         projection.angle += rotation.truncatingRemainder(dividingBy: 360) * .pi / 180
         projection.radius /= 1 + offset
@@ -122,5 +127,115 @@ extension DrawingObjectReader {
             projection.depth /= scale
         }
         chart.pieProjection = projection
+    }
+}
+
+extension ChartSpec {
+    public struct PieSplit: Equatable, Hashable, Sendable {
+        public let aspect: Double
+        public let lines: [[Double]]
+        public let color: String
+        public let lineWidth: Double
+        let faces: [PieFace]
+        let centers: [Int: [Double]]
+        let combined: Double
+    }
+}
+
+extension DrawingObjectReader {
+    static func splitPie(_ series: ChartSpec.Series, group: XMLElement) -> ChartSpec.PieSplit? {
+        func value(_ name: String) -> Double? {
+            guard let raw = group.firstChild(named: name)?.attribute("val"),
+                  let number = Double(raw.trimmingCharacters(in: CharacterSet(charactersIn: "%"))), number.isFinite else { return nil }
+            return number
+        }
+        let values = series.values.map(abs)
+        guard values.count > 1, let largest = values.max(), largest > 0 else { return nil }
+        let weights = values.map { $0 / largest }
+        let total = weights.reduce(0, +)
+        let position = value("splitPos")
+        let selected: Set<Int>
+        switch group.firstChild(named: "splitType")?.attribute("val") {
+        case "cust":
+            let points = group.firstChild(named: "custSplit")?.children(named: "secondPiePt") ?? []
+            selected = Set(points.compactMap { $0.attribute("val").flatMap(Int.init) })
+        case "percent":
+            guard let position, (0...100).contains(position) else { return nil }
+            selected = Set(weights.indices.filter { weights[$0] / total * 100 < position })
+        case "val":
+            guard let position else { return nil }
+            selected = Set(values.indices.filter { values[$0] < position })
+        case "pos":
+            guard let position, (0...32000).contains(position), position.rounded() == position else { return nil }
+            selected = Set(values.indices.suffix(Int(position)))
+        default:
+            selected = Set(values.indices.suffix(max(1, (values.count + 1) / 3)))
+        }
+        let primary = weights.indices.filter { !selected.contains($0) && weights[$0] > 0 }
+        let secondary = weights.indices.filter { selected.contains($0) && weights[$0] > 0 }
+        guard !primary.isEmpty, !secondary.isEmpty else { return nil }
+        let combined = secondary.reduce(0.0) { $0 + weights[$1] }
+        let bar = group.firstChild(named: "ofPieType")?.attribute("val") == "bar"
+        let diameter = min(2, max(0.05, (value("secondPieSize") ?? 75) / 100))
+        let gap = min(500, max(0, value("gapWidth") ?? 150)) / 400
+        let height = max(1, diameter)
+        let span = bar ? diameter * 0.45 : diameter
+        let width = 1 + gap + span
+        let right = width - span / 2
+        var faces: [ChartSpec.PieFace] = []
+        var centers: [Int: [Double]] = [:]
+        let allowance = 1 + values.indices.reduce(0.0) { max($0, series.pieOffset($1)) }
+        func wedge(_ index: Int, x: Double, radius available: Double, angle: Double, sweep: Double) {
+            let radius = available / allowance
+            let middle = angle + sweep / 2
+            let offset = min(4, series.pieOffset(index)) * radius
+            let cx = x + offset * cos(middle), cy = offset * sin(middle)
+            func point(_ a: Double, _ scale: Double) -> [Double] {
+                [(cx + radius * scale * cos(a)) / width, 0.5 + (cy + radius * scale * sin(a)) / height]
+            }
+            let steps = max(2, Int(ceil(sweep * 100 / .pi)))
+            var points = (0...steps).flatMap { point(angle + sweep * Double($0) / Double(steps), 1) }
+            if sweep < 2 * .pi { points += point(angle, 0) }
+            faces.append(.init(ring: 0, index: index, shade: 0, points: points))
+            centers[index] = point(middle, sweep >= 2 * .pi ? 0 : 0.63)
+        }
+        let half = .pi * combined / total
+        var angle = half
+        for index in primary {
+            let sweep = 2 * .pi * weights[index] / total
+            wedge(index, x: 0.5, radius: 0.5, angle: angle, sweep: sweep)
+            angle += sweep
+        }
+        wedge(values.count, x: 0.5, radius: 0.5, angle: -half, sweep: 2 * half)
+        var fraction = 0.0
+        for index in secondary {
+            let share = weights[index] / combined
+            if bar {
+                let x = (width - span) / width
+                let bottom = 0.5 + (0.5 - fraction) * diameter / height
+                let top = bottom - share * diameter / height
+                faces.append(.init(ring: 0, index: index, shade: 0, points: [x, top, 1, top, 1, bottom, x, bottom]))
+                centers[index] = [(1 + x) / 2, (top + bottom) / 2]
+            } else {
+                wedge(index, x: right, radius: diameter / 2, angle: (2 * fraction - 0.5) * .pi, sweep: 2 * .pi * share)
+            }
+            fraction += share
+        }
+        let style = group.firstDescendant(atPath: "serLines/spPr/ln")
+        let color = color(in: style?.firstChild(named: "solidFill")) ?? "888888"
+        let stroke = style?.attribute("w").flatMap(Double.init) ?? 9525
+        let lineWidth = stroke.isFinite ? min(10, max(0, stroke / 12700)) : 0.75
+        var lines: [[Double]] = []
+        if style?.firstChild(named: "noFill") == nil && lineWidth > 0 {
+            for sign in [-1.0, 1.0] {
+                let endX = bar ? width - span : right
+                let endRadius = bar ? diameter / 2 : diameter / (2 * allowance)
+                let startX = 0.5 + (cos(half) + series.pieOffset(values.count)) * 0.5 / allowance
+                lines.append([startX / width, 0.5 + sign * sin(half) * 0.5 / allowance / height,
+                              endX / width, 0.5 + sign * endRadius / height])
+            }
+        }
+        return .init(aspect: width / height, lines: lines, color: color, lineWidth: lineWidth,
+                     faces: faces, centers: centers, combined: secondary.reduce(0.0) { $0 + values[$1] })
     }
 }

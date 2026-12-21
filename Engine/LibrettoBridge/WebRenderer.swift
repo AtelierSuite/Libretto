@@ -375,6 +375,10 @@ struct WebRenderer {
                     },
                 ]
                 if chart.kind == .doughnut { described["radii"] = chart.ringRadii }
+                if let split = chart.pieSplit {
+                    described["pieSplit"] = ["aspect": split.aspect, "lines": split.lines,
+                                              "color": split.color, "width": split.lineWidth] as [String: Any]
+                }
                 let faces = chart.pieFaces
                 if !faces.isEmpty {
                     if faces.contains(where: { $0.shade > 0 }) { described["pieShading"] = Self.describe(ChartSpec.pieShading) }

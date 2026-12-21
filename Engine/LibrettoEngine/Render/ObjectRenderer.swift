@@ -896,7 +896,19 @@ private struct ChartDrawing {
         let center = CGPoint(x: area.midX, y: area.midY)
         let faces = chart.pieFaces
         if !faces.isEmpty {
-            let plot = CGRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2)
+            let aspect = chart.pieSplit?.aspect ?? 1
+            let height = min(area.width / aspect, area.height)
+            let plot = CGRect(x: center.x - height * aspect / 2, y: center.y - height / 2, width: height * aspect, height: height)
+            if let split = chart.pieSplit {
+                ObjectRenderer.color(split.color).setStroke()
+                for line in split.lines {
+                    let path = PlatformBezierPath()
+                    path.move(to: CGPoint(x: plot.minX + plot.width * line[0], y: plot.minY + plot.height * line[1]))
+                    path.addLine(to: CGPoint(x: plot.minX + plot.width * line[2], y: plot.minY + plot.height * line[3]))
+                    path.lineWidth = split.lineWidth
+                    path.stroke()
+                }
+            }
             for face in faces {
                 let series = chart.series[face.ring]
                 let color = ObjectRenderer.color(series.pointColorsHex[face.index] ?? Self.palette[face.index % Self.palette.count])

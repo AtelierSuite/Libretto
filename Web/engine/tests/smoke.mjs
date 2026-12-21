@@ -813,6 +813,26 @@ test("reads series and point gradients alongside solid overrides", () => {
   assert.equal(series.pc[3], "923583");
 });
 
+test("keeps Word pie and bar splits with category colors and percentages", () => {
+  for (const [name, indices, combined] of [
+    ["PieOfPie.docx", [0, 1, 2, 5, 3, 4], "12%"],
+    ["BarOfPie.docx", [0, 2, 3, 5, 1, 4], "23%"],
+  ]) {
+    call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+    const chart = render().blocks[1].r[0].chart;
+    assert.deepEqual(chart.pieFaces.map(f => f[1]), indices);
+    assert.equal(chart.pieSplit.color, "63676E");
+    assert.equal(chart.pieSplit.lines.length, 2);
+    assert.equal(chart.series[0].pc[4], "257F40");
+    assert.deepEqual(chart.labels.map(l => l[0]), ["40%", "18%", "30%", "7%", "5%", combined]);
+    assert.ok(chart.labels[4][1] > 0.6);
+    assert.equal(chart.pieFaces[5].length === 11, name === "BarOfPie.docx");
+    const saved = call("save", { keep: true });
+    call("open", { name }, saved.payload);
+    assert.deepEqual(render().blocks[1].r[0].chart.pieFaces, chart.pieFaces);
+  }
+});
+
 test("projects tilted, rotated and exploded Word pie slices with their labels", () => {
   const name = "Pie3D.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

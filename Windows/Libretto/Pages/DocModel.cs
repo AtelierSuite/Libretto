@@ -271,6 +271,10 @@ public sealed class Chart
     public List<string> Categories = new();
     public List<Series> AllSeries = new();
     public bool Stacked, PercentAxis, SecondaryPercentAxis;
+    public double PieAspect = 1;
+    public List<double[]> PieLines = new();
+    public Color PieLineColor;
+    public float PieLineWidth;
     public Shape? PieShading;
     public List<double[]> PieFaces = new();
     public float[] Radii = [];
@@ -304,6 +308,14 @@ public sealed class Chart
             foreach (var item in labels.EnumerateArray())
                 chart.DataLabels.Add((item[0].GetString() ?? "", item[1].GetDouble(), item[2].GetDouble(),
                     item[3].GetInt32(), item[4].GetInt32()));
+        if (e.TryGetProperty("pieSplit", out var split))
+        {
+            chart.PieAspect = split.GetProperty("aspect").GetDouble();
+            chart.PieLineColor = Tone.Hex(split.GetProperty("color").GetString());
+            chart.PieLineWidth = split.GetProperty("width").GetSingle();
+            foreach (var line in split.GetProperty("lines").EnumerateArray())
+                chart.PieLines.Add(line.EnumerateArray().Select(n => n.GetDouble()).ToArray());
+        }
         if (e.TryGetProperty("pieShading", out var shading))
         {
             chart.PieShading = new Shape();

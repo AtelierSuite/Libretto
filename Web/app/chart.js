@@ -154,7 +154,12 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     }
     for (const [x, y, text] of chart.surface.labels) label(text, ...point(x, y), 44);
   } else if (chart.pieFaces) {
-    const point = (x, y) => [cx + (x - 0.5) * size, cy + (y - 0.5) * size];
+    const split = chart.pieSplit;
+    const aspect = split?.aspect ?? 1;
+    const height = Math.min((right - left) / aspect, bottom - top), width = height * aspect;
+    const point = (x, y) => [cx + (x - 0.5) * width, cy + (y - 0.5) * height];
+    const frame = [cx - width / 2, cy - height / 2, width, height];
+    for (const [x, y, u, v] of split?.lines ?? []) path([point(x, y), point(u, v)], "#" + split.color, split.width);
     for (const face of chart.pieFaces) {
       const [ring, index, shade] = face;
       const ink = slice(index, ring);
@@ -162,9 +167,9 @@ export function chartImage({ chart, w, h, alt, decorative }) {
       ctx.moveTo(...point(face[3], face[4]));
       for (let i = 5; i < face.length; i += 2) ctx.lineTo(...point(face[i], face[i + 1]));
       ctx.closePath();
-      paint(ink, shade ? null : pointGradient(series[ring], index), [cx - size / 2, cy - size / 2, size, size]);
+      paint(ink, shade ? null : pointGradient(series[ring], index), frame);
       if (shade) {
-        paint(`rgba(0,0,0,${shade})`, face.length > 11 ? chart.pieShading : null, [cx - size / 2, cy - size / 2, size, size]);
+        paint(`rgba(0,0,0,${shade})`, face.length > 11 ? chart.pieShading : null, frame);
       } else {
         ctx.lineWidth = 1;
         ctx.strokeStyle = "white";

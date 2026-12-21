@@ -74,7 +74,8 @@ extension DrawingObjectReader {
             let settings = [source.firstChild(named: "dLbls"), groups[i]].compactMap { $0 }
             guard !settings.isEmpty else { continue }
             let values = source.firstChild(named: "val") ?? source.firstChild(named: "yVal")
-            let raw = points(in: values)
+            var raw = points(in: values)
+            if let combined = chart.pieSplit?.combined, combined.isFinite { raw.append(String(combined)) }
             let categories = points(in: source.firstChild(named: "cat") ?? source.firstChild(named: "xVal"))
             let sizes = points(in: source.firstChild(named: "bubbleSize"))
             let format = values.flatMap { descendant("formatCode", in: $0)?.text }
@@ -130,7 +131,11 @@ extension DrawingObjectReader {
                 guard !text.isEmpty else { continue }
                 var x = (Double(j) + 0.5) / Double(count), y = 0.0
                 var dx = 0, dy = 0
-                if round {
+                if let split = chart.pieSplit {
+                    guard let center = split.centers[j] else { continue }
+                    x = center[0]
+                    y = center[1]
+                } else if round {
                     guard fraction > 0 else { continue }
                     let low = radii.isEmpty ? 0 : radii[i]
                     let high = radii.isEmpty ? 1 : radii[i + 1]
