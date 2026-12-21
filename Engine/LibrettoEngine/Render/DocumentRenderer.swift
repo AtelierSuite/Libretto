@@ -553,11 +553,10 @@ public enum DocumentRenderer: Sendable {
             covered = NSUnionRange(covered, string.paragraphRange(for: NSRange(location: NSMaxRange(covered), length: 0)))
         }
 
-        func paragraph(in paragraphRange: NSRange) -> ParagraphProperties? {
+        func paragraph(in paragraphRange: NSRange) -> Paragraph? {
             if paragraphRange.length > 0,
                storage.attribute(.librettoBlock, at: NSMaxRange(paragraphRange) - 1, effectiveRange: nil) != nil { return nil }
-            let properties = (paragraphBox(in: storage, paragraphRange: paragraphRange)?.paragraph ?? finalParagraph).properties
-            return styles.resolvedParagraphProperties(properties)
+            return paragraphBox(in: storage, paragraphRange: paragraphRange)?.paragraph ?? finalParagraph
         }
         func paragraphRange(before range: NSRange) -> NSRange? {
             range.location > 0 ? string.paragraphRange(for: NSRange(location: range.location - 1, length: 0)) : nil
@@ -573,13 +572,13 @@ public enum DocumentRenderer: Sendable {
             guard current.length > 0, let own = paragraph(in: current),
                   let style = storage.attribute(.paragraphStyle, at: current.location, effectiveRange: nil) as? NSParagraphStyle
             else { continue }
-            let styleID = own.styleID ?? styles.defaultParagraphStyleID
-            func matches(_ neighbour: NSRange?) -> Bool {
-                guard own.contextualSpacing == true, let neighbour, let other = paragraph(in: neighbour) else { return false }
-                return (other.styleID ?? styles.defaultParagraphStyleID) == styleID
-            }
-            let before = matches(paragraphRange(before: current)) ? 0 : CGFloat(own.spacingBefore ?? 0) / 20
-            let after = matches(paragraphRange(after: current)) ? 0 : CGFloat(own.spacingAfter ?? 0) / 20
+            let spacing = styles.paragraphSpacing(
+                styles.resolvedParagraphProperties(own.properties),
+                previous: paragraphRange(before: current).flatMap(paragraph),
+                next: paragraphRange(after: current).flatMap(paragraph)
+            )
+            let before = CGFloat(spacing.before) / 20
+            let after = CGFloat(spacing.after) / 20
             guard style.paragraphSpacingBefore != before || style.paragraphSpacing != after,
                   let adjusted = style.mutableCopy() as? NSMutableParagraphStyle else { continue }
             adjusted.paragraphSpacingBefore = before

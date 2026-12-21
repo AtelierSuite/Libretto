@@ -180,6 +180,7 @@ private struct Pages09Converter {
     var document: WordDocument = {
         var document = WordDocument()
         document.importedFormat = .pages
+        document.styles.collapsesParagraphSpacing = false
         return document
     }()
 

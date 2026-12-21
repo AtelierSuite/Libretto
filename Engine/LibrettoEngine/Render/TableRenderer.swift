@@ -373,6 +373,7 @@ public enum TableRenderer: Sendable {
         _ cell: TableCell, context base: RenderContext, appearance: CellAppearance?, before: inout CGFloat, after: inout CGFloat
     ) -> NSAttributedString {
         var context = appearance.map { TableStyling.context(base, for: $0) } ?? base
+        let interiorStyles = context.styles
         let separateEdges = appearance != nil && cell.textDirection == .horizontal
         let output = NSMutableAttributedString()
         var labeler = ListLabeler(context: context)
@@ -398,14 +399,15 @@ public enum TableRenderer: Sendable {
                 let range = NSRange(location: 0, length: text.length)
                 let padding = text.emphasisPadding(in: range)
                 let resolved = context.styles.resolvedParagraphProperties(paragraph.properties)
-                let omit = context.styles.contextualSpacing(resolved, in: cell.blocks, at: index)
+                let spacing = interiorStyles.paragraphSpacing(resolved, in: cell.blocks, at: index)
+                let changesSpacing = spacing.before != (resolved.spacingBefore ?? 0) || spacing.after != (resolved.spacingAfter ?? 0)
                 let first = separateEdges && index == 0
                 let last = separateEdges && isLast
-                if text.length > 0, padding.above + padding.below > 0 || omit.before || omit.after || first || last,
+                if text.length > 0, padding.above + padding.below > 0 || changesSpacing || first || last,
                    let style = (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
                     as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
-                    if omit.before { style.paragraphSpacingBefore = 0 }
-                    if omit.after { style.paragraphSpacing = 0 }
+                    style.paragraphSpacingBefore = CGFloat(spacing.before) / 20
+                    style.paragraphSpacing = CGFloat(spacing.after) / 20
                     // Text drawing omits the spacing outside the first and last paragraphs.
                     if first {
                         before = style.paragraphSpacingBefore

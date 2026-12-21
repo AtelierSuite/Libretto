@@ -36,6 +36,13 @@ void CheckText(string expected)
 }
 
 Call(new { cmd = "init", locale = "en-US" });
+Open("ContextSpacing.docx");
+Reopen("ContextSpacing.docx");
+var spaced = Call(new { cmd = "render" }).Result.GetProperty("blocks");
+if (spaced[3].GetProperty("s").GetProperty("sa").GetDouble() != 18 ||
+    spaced[4].GetProperty("s").GetProperty("sb").GetDouble() != 0 ||
+    spaced[4].GetProperty("s").GetProperty("sa").GetDouble() != 18)
+    throw new InvalidDataException("Adjacent Word paragraph spacing changed after save");
 Open("ArcSector.docx");
 Reopen("ArcSector.docx");
 var sector = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0]

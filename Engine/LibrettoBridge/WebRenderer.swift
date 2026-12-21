@@ -116,9 +116,14 @@ struct WebRenderer {
         }
         let direct = paragraph.properties
         var resolved = styles.resolvedParagraphProperties(direct)
-        let omit = styles.contextualSpacing(resolved, in: blocks, at: index)
-        if omit.before { resolved.spacingBefore = 0 }
-        if omit.after { resolved.spacingAfter = 0 }
+        if let cell, index > 0, index == blocks.count - 1 {
+            styles.defaultParagraphProperties = cell.paragraphDefaults(
+                document.styles.defaultParagraphProperties, first: false, last: false
+            )
+        }
+        let spacing = styles.paragraphSpacing(resolved, in: blocks, at: index)
+        resolved.spacingBefore = spacing.before
+        resolved.spacingAfter = spacing.after
         var output: [String: Any] = ["k": "p", "id": paragraph.id.uuidString]
         let label = counter.label(for: direct)
         output["s"] = paragraphLook(direct: direct, resolved: resolved, isListItem: label != nil)

@@ -75,12 +75,13 @@ struct WordSpacingTests {
     static func wordPages(count: Int, line: Int, before: Int, after: Int, textHeight: Int) -> [Int] {
         var page = 0
         var y = 0
-        return (0..<count).map { _ in
-            if y + before + line > textHeight {
+        return (0..<count).map { index in
+            let gap = index == 0 ? before : max(before, after)
+            if y + gap + line > textHeight {
                 page += 1
-                y = line + after
+                y = line
             } else {
-                y += before + line + after
+                y += gap + line
             }
             return page
         }
@@ -106,6 +107,25 @@ struct WordSpacingTests {
         print("PAGINATION widow control \(widowControl) line \(line) before \(before) after \(after) height \(textHeight): "
             + "Word \(word.last! + 1) pages, Libretto \(pages.last! + 1); \(drifted) of \(count) paragraphs on another page")
         #expect(pages == word)
+    }
+
+    @Test func adjoiningGaps() throws {
+        var document = Self.document(count: 4, line: 20, before: 12, after: 8, textHeight: 240)
+        guard case .paragraph(var second) = document.body[1] else { return }
+        second.properties.spacingAfter = 360
+        document.body[1] = .paragraph(second)
+        let layout = Self.layOut(document)
+        let firstY = layout.line(of: "Paragraph 0").used.minY
+        let secondY = layout.line(of: "Paragraph 1").used.minY
+        let thirdY = layout.line(of: "Paragraph 2").used.minY
+        #expect(abs(secondY - firstY - 32) < 0.5)
+        #expect(abs(thirdY - secondY - 38) < 0.5)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(saved.allParagraphs[1].properties.spacingAfter == 360)
+        #expect(saved.allParagraphs[2].properties.spacingBefore == 240)
+        document.styles.collapsesParagraphSpacing = false
+        let separate = Self.layOut(document)
+        #expect(abs(separate.line(of: "Paragraph 1").used.minY - separate.line(of: "Paragraph 0").used.minY - 40) < 0.5)
     }
 
     @Test("The space after a paragraph runs off the foot of the page")

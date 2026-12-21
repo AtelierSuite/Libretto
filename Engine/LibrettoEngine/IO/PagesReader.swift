@@ -454,6 +454,7 @@ public struct PagesConverter {
     public var document: WordDocument = {
         var document = WordDocument()
         document.importedFormat = .pages
+        document.styles.collapsesParagraphSpacing = false
         return document
     }()
 

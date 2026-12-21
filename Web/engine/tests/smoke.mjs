@@ -1128,14 +1128,14 @@ test("omits spacing only between adjacent paragraphs of the same style within a 
   const spacing = p => [p.s.sb, p.s.sa];
   assert.deepEqual(blocks.slice(0, 2).map(spacing), [[12, 0], [0, 18]]);
   assert.deepEqual(blocks[2].rows[0].c[0].b.map(spacing), [[12, 0], [0, 18]]);
-  assert.deepEqual(blocks.slice(3).map(spacing), [[12, 18], [12, 18]]);
+  assert.deepEqual(blocks.slice(3).map(spacing), [[12, 18], [0, 18]]);
 });
 
 test("resolves automatic paragraph spacing and hyphenation overrides", () => {
   const name = "Spacing.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
   const [first, second] = render().blocks;
-  assert.deepEqual([first.s.sb, first.s.sa, second.s.sb], [5, 10, 3]);
+  assert.deepEqual([first.s.sb, first.s.sa, second.s.sb], [5, 10, 0]);
   assert.deepEqual([first.s.hyphens, first.s.hz, first.s.hl, first.s.noCaps], [true, 15, 2, true]);
   assert.equal(second.s.hyphens, undefined);
   call("open", { name }, call("save", { keep: true }).payload);

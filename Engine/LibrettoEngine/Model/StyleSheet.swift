@@ -4,6 +4,7 @@ import Foundation
 public struct StyleSheet: Equatable, Sendable {
     public var styles: [String: Style] = [:]
     public var themeColors: [String: String] = [:]
+    public var collapsesParagraphSpacing = true
     public var fixedAutomaticSpacing = false
     public var autoHyphenation = false
     public var hyphenationZone: Int?
@@ -122,13 +123,35 @@ public struct StyleSheet: Equatable, Sendable {
         return result
     }
 
-    public func contextualSpacing(_ properties: ParagraphProperties, in blocks: [Block], at index: Int) -> (before: Bool, after: Bool) {
-        guard properties.contextualSpacing == true else { return (false, false) }
-        func matches(_ other: Int) -> Bool {
-            guard blocks.indices.contains(other), case .paragraph(let paragraph) = blocks[other] else { return false }
+    public func paragraphSpacing(
+        _ properties: ParagraphProperties, in blocks: [Block], at index: Int
+    ) -> (before: Int, after: Int) {
+        func paragraph(_ i: Int) -> Paragraph? {
+            guard blocks.indices.contains(i), case .paragraph(let p) = blocks[i] else { return nil }
+            return p
+        }
+        return paragraphSpacing(properties, previous: paragraph(index - 1), next: paragraph(index + 1))
+    }
+
+    func paragraphSpacing(
+        _ properties: ParagraphProperties, previous: Paragraph?, next: Paragraph?
+    ) -> (before: Int, after: Int) {
+        func matches(_ paragraph: Paragraph?) -> Bool {
+            guard let paragraph else { return false }
             return (paragraph.properties.styleID ?? defaultParagraphStyleID) == (properties.styleID ?? defaultParagraphStyleID)
         }
-        return (matches(index - 1), matches(index + 1))
+        let contextual = properties.contextualSpacing == true
+        let after = contextual && matches(next) ? 0 : properties.spacingAfter ?? 0
+        let before = contextual && matches(previous) ? 0 : properties.spacingBefore ?? 0
+        guard collapsesParagraphSpacing, before > 0, properties.pageBreakBefore != true,
+              let previous, previous.section == nil else { return (before, after) }
+        switch previous.inlines.last?.content {
+        case .pageBreak, .columnBreak: return (before, after)
+        default: break
+        }
+        let preceding = resolvedParagraphProperties(previous.properties)
+        let gap = preceding.contextualSpacing == true && matches(previous) ? 0 : preceding.spacingAfter ?? 0
+        return (max(0, before - max(0, gap)), after)
     }
 
     /// Character formatting a run ends up with, in the same order Word
