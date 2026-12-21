@@ -1,5 +1,6 @@
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Windows.Foundation;
@@ -33,6 +34,17 @@ static class ChartPainter
     sealed class Drawing(CanvasDrawingSession session, Chart chart)
     {
         string KindOf(int index) => chart.AllSeries[index].Kind ?? chart.Kind;
+
+        ICanvasBrush? Gradient(Shape? style, Rect frame) =>
+            style?.Stops is { Count: > 0 } stops && frame.Width > 0 && frame.Height > 0
+                ? ShapePainter.GradientBrush(session, style, frame, stops, Matrix3x2.Identity) : null;
+
+        void DrawSeries(CanvasGeometry path, int index)
+        {
+            using var ink = Gradient(chart.AllSeries[index].Gradient, path.ComputeBounds());
+            if (ink != null) session.DrawGeometry(path, ink, 2);
+            else session.DrawGeometry(path, SeriesColor(index), 2);
+        }
 
         Color SeriesColor(int index) => chart.AllSeries[index].Color ?? Palette[index % Palette.Length];
 
@@ -88,7 +100,11 @@ static class ChartPainter
             var widths = names.Select(name => Measure(name, 8).Width + 16).ToList();
             void Key(int index, double x, double y)
             {
-                session.FillRectangle((float)x, (float)y + 2, 7, 7, chart.Kind == "surface" ? chart.BandColors[index] : round ? SliceColor(index) : SeriesColor(index));
+                var rect = new Rect(x, y + 2, 7, 7);
+                var style = round ? chart.AllSeries.FirstOrDefault()?.GradientAt(index) : chart.Kind == "surface" ? null : chart.AllSeries[index].Gradient;
+                using var brush = Gradient(style, rect);
+                if (brush != null) session.FillRectangle(rect, brush);
+                else session.FillRectangle(rect, chart.Kind == "surface" ? chart.BandColors[index] : round ? SliceColor(index) : SeriesColor(index));
                 using var format = Format(8);
                 session.DrawText(names[index], (float)x + 10, (float)y, Ink, format);
             }
@@ -208,7 +224,10 @@ static class ChartPainter
                     var color = series.PointColors.TryGetValue(m.Index, out var pointColor) ? pointColor : SeriesColor(i);
                     color.A = 204;
                     var center = new Vector2((float)(plot.X + plot.Width * m.X), (float)(plot.Bottom - plot.Height * m.Y));
-                    session.FillCircle(center, chart.Kind == "scatter" ? 2.5f : (float)(unit * m.Size), color);
+                    var radius = chart.Kind == "scatter" ? 2.5f : (float)(unit * m.Size);
+                    using var brush = Gradient(series.GradientAt(m.Index), new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2));
+                    if (brush != null) session.FillCircle(center, radius, brush);
+                    else session.FillCircle(center, radius, color);
                 }
             }
             DrawDataLabels(plot, area);
@@ -242,7 +261,7 @@ static class ChartPainter
                 var points = chart.AllSeries[seriesIndex].Values.Take(count).Select((value, index) => Point(index, Math.Max(0, value) / top)).ToList();
                 if (points.Count == 0) continue;
                 using var path = Path(points, true);
-                session.DrawGeometry(path, SeriesColor(seriesIndex), 2);
+                DrawSeries(path, seriesIndex);
             }
             DrawDataLabels(new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2), area);
         }
@@ -267,7 +286,9 @@ static class ChartPainter
                     var sweep = (float)(values[index] / total) * 2 * MathF.PI;
                     if (sweep <= 0) continue;
                     using var slice = sweep >= 2 * MathF.PI - 0.001f ? CanvasGeometry.CreateCircle(session, center, radius) : Slice(center, radius, angle, sweep);
-                    session.FillGeometry(slice, series.PointColors.TryGetValue(index, out var own) ? own : Palette[index % Palette.Length]);
+                    using var brush = Gradient(series.GradientAt(index), new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2));
+                    if (brush != null) session.FillGeometry(slice, brush);
+                    else session.FillGeometry(slice, series.PointColors.TryGetValue(index, out var own) ? own : Palette[index % Palette.Length]);
                     session.DrawGeometry(slice, White, 1);
                     angle += sweep;
                 }
@@ -349,7 +370,9 @@ static class ChartPainter
                         var rect = horizontal
                             ? new Rect(plot.X + plot.Width * Math.Min(a, b), plot.Y + start, plot.Width * length, barWidth)
                             : new Rect(plot.X + start, plot.Bottom - plot.Height * Math.Max(a, b), barWidth, plot.Height * length);
-                        session.FillRectangle(rect, series.PointColors.TryGetValue(index, out var ink) ? ink : SeriesColor(columns[order]));
+                        using var brush = Gradient(series.GradientAt(index), rect);
+                        if (brush != null) session.FillRectangle(rect, brush);
+                        else session.FillRectangle(rect, series.PointColors.TryGetValue(index, out var ink) ? ink : SeriesColor(columns[order]));
                         stacks[index] += value;
                     }
                 }
@@ -392,13 +415,15 @@ static class ChartPainter
                         outline.Add(new(points[j].X, (float)(plot.Bottom - plot.Height * start)));
                     }
                     using var path = Path(outline, true);
-                    session.FillGeometry(path, Color.FromArgb(166, color.R, color.G, color.B));
+                    using var brush = Gradient(series.Gradient, path.ComputeBounds());
+                    if (brush != null) session.FillGeometry(path, brush);
+                    else session.FillGeometry(path, Color.FromArgb(166, color.R, color.G, color.B));
                     continue;
                 }
                 if (kind == "line" && points.Count > 1)
                 {
                     using var path = Path(points, false);
-                    session.DrawGeometry(path, color, 2);
+                    DrawSeries(path, seriesIndex);
                 }
                 foreach (var point in points) session.FillCircle(point, 2.5f, color);
             }

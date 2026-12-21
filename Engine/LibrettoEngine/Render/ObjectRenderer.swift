@@ -26,7 +26,7 @@ public enum ObjectRenderer: Sendable {
             case .group(let group):
                 drawGroup(group, in: bounds, context: context, scheme: scheme)
             case .chart(let chart):
-                ChartDrawing(chart: chart, bounds: bounds).draw()
+                ChartDrawing(chart: chart, context: context, bounds: bounds).draw()
             }
         }
     }
@@ -188,7 +188,7 @@ public enum ObjectRenderer: Sendable {
         if case .chart(let chart) = shape.media {
             context.concatenate(mirror(shape, in: rect))
             context.translateBy(x: rect.minX, y: rect.minY)
-            ChartDrawing(chart: chart, bounds: CGRect(origin: .zero, size: rect.size)).draw()
+            ChartDrawing(chart: chart, context: context, bounds: CGRect(origin: .zero, size: rect.size)).draw()
             return
         }
         drawUnturned(shape, in: rect, context: context, scheme: scheme)
@@ -677,7 +677,26 @@ public enum ObjectRenderer: Sendable {
 /// A chart drawn from its cached values: title, plot, axes and legend.
 private struct ChartDrawing {
     let chart: ChartSpec
+    let context: CGContext
     let bounds: CGRect
+
+    private func paint(_ path: PlatformBezierPath, gradient: ShapeGradient?, in frame: CGRect? = nil, stroke: Bool = false) {
+        guard let gradient else {
+            if stroke { path.stroke() } else { path.fill() }
+            return
+        }
+        context.saveGState()
+        defer { context.restoreGState() }
+        if stroke {
+            context.addPath(path.cgPath)
+            context.setLineWidth(path.lineWidth)
+            context.replacePathWithStrokedPath()
+            context.clip()
+        } else {
+            path.addClip()
+        }
+        ObjectRenderer.fill(gradient, of: ShapeSpec(), in: frame ?? path.bounds, context: context)
+    }
 
     static let palette = ["4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "264478", "9E480E"]
 
@@ -737,7 +756,9 @@ private struct ChartDrawing {
         let widths = names.map { ($0 as NSString).size(withAttributes: legendAttributes).width + 16 }
         func key(_ index: Int, at point: CGPoint) {
             legendColor(index, round: round).setFill()
-            PlatformGraphics.fill(CGRect(x: point.x, y: point.y + 2, width: 7, height: 7))
+            let rect = CGRect(x: point.x, y: point.y + 2, width: 7, height: 7)
+            let gradient = round ? chart.series.first?.gradient(at: index) : chart.surface == nil ? chart.series[index].gradient : nil
+            paint(PlatformBezierPath(rect: rect), gradient: gradient)
             (names[index] as NSString).draw(at: CGPoint(x: point.x + 10, y: point.y), withAttributes: legendAttributes)
         }
         switch position {
@@ -816,7 +837,7 @@ private struct ChartDrawing {
             path.close()
             seriesColor(seriesIndex).setStroke()
             path.lineWidth = 2
-            path.stroke()
+            paint(path, gradient: series.gradient, stroke: true)
         }
         drawDataLabels(in: CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius), within: area)
     }
@@ -862,7 +883,8 @@ private struct ChartDrawing {
                 color.withAlphaComponent(0.8).setFill()
                 let x = plot.minX + plot.width * marker.x
                 let y = plot.maxY - plot.height * marker.y
-                PlatformBezierPath(ovalIn: CGRect(x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius)).fill()
+                let circle = PlatformBezierPath(ovalIn: CGRect(x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius))
+                paint(circle, gradient: series.gradient(at: marker.index))
             }
         }
         drawDataLabels(in: plot, within: area)
@@ -891,7 +913,8 @@ private struct ChartDrawing {
                 path.addArc(withCenter: center, radius: radius, startAngle: angle, endAngle: angle + sweep, clockwise: true)
                 path.close()
                 ObjectRenderer.color(series.pointColorsHex[index] ?? Self.palette[index % Self.palette.count]).setFill()
-                path.fill()
+                let frame = CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
+                paint(path, gradient: series.gradient(at: index), in: frame)
                 PlatformColor.white.setStroke()
                 path.lineWidth = 1
                 path.stroke()
@@ -1038,7 +1061,11 @@ private struct ChartDrawing {
                                  width: plot.width * length, height: barWidth)
                         : CGRect(x: plot.minX + start, y: plot.maxY - plot.height * max(span[0], span[1]),
                                  width: barWidth, height: plot.height * length)
-                    PlatformGraphics.fill(rect)
+                    if let gradient = series.gradient(at: index) {
+                        paint(PlatformBezierPath(rect: rect), gradient: gradient)
+                    } else {
+                        PlatformGraphics.fill(rect)
+                    }
                     stacks[index] += max(0, value)
                 }
             }
@@ -1084,11 +1111,11 @@ private struct ChartDrawing {
                 }
                 path.close()
                 color.withAlphaComponent(0.65).setFill()
-                path.fill()
+                paint(path, gradient: series.gradient)
             } else if kind == .line {
                 color.setStroke()
                 path.lineWidth = 2
-                path.stroke()
+                paint(path, gradient: series.gradient, stroke: true)
             }
             color.setFill()
             for point in points where kind != .area {

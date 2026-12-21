@@ -802,6 +802,17 @@ test("resolves point, series and chart data labels", () => {
   }
 });
 
+test("reads series and point gradients alongside solid overrides", () => {
+  const name = "Gradients.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const [series] = render().blocks[1].r[0].chart.series;
+  assert.deepEqual(series.grad.lin, [90, 1]);
+  assert.deepEqual(series.grad.stops[0], [0, "002AC4", 1]);
+  assert.deepEqual(series.pg[1].path, [0.5, 0.5, 0.5, 0.5]);
+  assert.deepEqual(series.pg[1].stops[1], [1, "FE4C10", 0.8]);
+  assert.equal(series.pc[3], "923583");
+});
+
 test("projects surface chart value bands using the document palette", () => {
   const name = "Surface.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

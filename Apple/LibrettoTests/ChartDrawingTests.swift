@@ -136,6 +136,38 @@ struct ChartDrawingTests {
         #expect(counts.values.allSatisfy { $0 == 2 })
     }
 
+    @Test func seriesGradient() throws {
+        let ink = """
+            <c:spPr><a:gradFill><a:gsLst>
+            <a:gs pos="0"><a:srgbClr val="102030"/></a:gs>
+            <a:gs pos="100000"><a:srgbClr val="3070FF"><a:alpha val="60000"/></a:srgbClr></a:gs>
+            </a:gsLst><a:lin ang="2700000" scaled="1"/></a:gradFill></c:spPr>
+            """
+        let overrides = """
+            <c:dPt><c:idx val="1"/><c:spPr><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></c:spPr></c:dPt>
+            <c:dPt><c:idx val="2"/>\(ink.replacingOccurrences(of: "102030", with: "00FF00"))</c:dPt>
+            """
+        let bars = series("Sales", [5, 6, 7], extra: ink + overrides)
+        let document = try chartDocument("<c:barChart><c:barDir val=\"col\"/>\(bars)</c:barChart>")
+        let (image, spec) = try #require(chart(document))
+        let data = try #require(spec.series.first)
+        #expect(data.gradient(at: 0)?.kind == .linear(angle: 45, scaled: true))
+        #expect(data.gradient(at: 0)?.stops.last?.alpha == 0.6)
+        #expect(data.gradient(at: 1) == nil)
+        #expect(data.pointColorsHex[1] == "FF0000")
+        #expect(data.gradient(at: 2)?.stops.first?.colorHex == "00FF00")
+        #expect(document.unsupportedFeatures.drawnDifferentlyFeatures.isEmpty)
+        let drawn = try #require(ImageStore().image(for: image, in: document.package)?.cgImage)
+        let pixels = PageSnapshots.pixels(drawn)
+        func channel(_ x: Int, _ y: Int, _ component: Int) -> Int {
+            Int(pixels[4 * (y * drawn.height / 200 * drawn.width + x * drawn.width / 300) + component])
+        }
+        #expect(channel(78, 160, 2) > channel(78, 90, 2) + 40)
+        #expect(channel(162, 100, 0) > 240)
+        #expect(channel(162, 100, 2) < 15)
+        #expect(channel(246, 85, 1) > channel(246, 85, 0) + 60)
+    }
+
     @Test func pointLabels() throws {
         let labels = """
             <c:dLbls><c:dLbl><c:idx val="1"/><c:delete val="1"/></c:dLbl>

@@ -634,11 +634,10 @@ public enum DrawingObjectReader: Sendable {
                 if groupKind == .surface { gaps.append(Set(raw.indices.filter { Double(raw[$0])?.isFinite != true })) }
                 let values = raw.map { Double($0).flatMap { $0.isFinite ? $0 : nil } ?? 0 }
                 let properties = series.firstChild(named: "spPr")
-                // A line's colour is its line's; a column's or area's, its fill's.
-                let seriesColor = groupKind == .line || groupKind == .radar || groupKind == .scatter
-                    ? properties?.firstChild(named: "ln").flatMap { color(in: $0.firstChild(named: "solidFill")) }
-                        ?? properties.flatMap { color(in: $0.firstChild(named: "solidFill")) }
-                    : properties.flatMap { color(in: $0.firstChild(named: "solidFill")) }
+                let line = [.line, .radar, .scatter].contains(groupKind) ? properties?.firstChild(named: "ln") : nil
+                let ink = line?.firstChild(named: "solidFill") != nil || line?.firstChild(named: "gradFill") != nil ? line : properties
+                let seriesGradient = ink?.firstChild(named: "gradFill").flatMap { gradient($0) }
+                let seriesColor = seriesGradient?.stops.first?.colorHex ?? color(in: ink?.firstChild(named: "solidFill"))
                 var read = ChartSpec.Series(
                     name: name, values: values, colorHex: seriesColor, kind: index > 0 && groupKind != chart.kind ? groupKind : nil
                 )
@@ -662,11 +661,17 @@ public enum DrawingObjectReader: Sendable {
                         read.markers.append(.init(index: i, x: x, y: y, size: size))
                     }
                 }
+                read.gradient = seriesGradient
                 for point in series.children(named: "dPt") {
-                    guard let index = point.firstChild(named: "idx")?.attribute("val").flatMap({ Int($0) }),
-                          let fill = point.firstChild(named: "spPr").flatMap({ Self.color(in: $0.firstChild(named: "solidFill")) })
-                    else { continue }
-                    read.pointColorsHex[index] = fill
+                    guard let index = point.firstChild(named: "idx")?.attribute("val").flatMap(Int.init),
+                          let style = point.firstChild(named: "spPr") else { continue }
+                    if let fill = style.firstChild(named: "gradFill").flatMap({ gradient($0) }) {
+                        read.pointGradients[index] = fill
+                        read.pointColorsHex[index] = fill.stops.first?.colorHex
+                    } else if let solid = color(in: style.firstChild(named: "solidFill")) {
+                        read.pointGradients[index] = nil
+                        read.pointColorsHex[index] = solid
+                    }
                 }
                 read.secondary = separate
                 labelGroups.append(group.firstChild(named: "dLbls"))
@@ -1084,10 +1089,14 @@ public enum DrawingObjectReader: Sendable {
             }
             for series in group.children(named: "ser") {
                 if series.firstChild(named: "trendline") != nil || series.firstChild(named: "errBars") != nil { return true }
-                // Points coloured one by one are drawn so only in a pie or doughnut.
-                if series.firstChild(named: "dPt") != nil, !["pieChart", "doughnutChart"].contains(group.name) { return true }
+                if series.firstChild(named: "dPt") != nil,
+                   !["pieChart", "doughnutChart", "barChart", "scatterChart", "bubbleChart"].contains(group.name) { return true }
+                for fill in descendants("gradFill", in: series) {
+                    if let path = fill.firstChild(named: "path"), path.attribute("path") != "circle" { return true }
+                    if gradient(fill) == nil { return true }
+                }
                 if let properties = series.firstChild(named: "spPr"),
-                   properties.children.contains(where: { ["gradFill", "pattFill", "blipFill", "effectLst"].contains($0.name) && !$0.children.isEmpty }) {
+                   properties.children.contains(where: { ["pattFill", "blipFill", "effectLst"].contains($0.name) && !$0.children.isEmpty }) {
                     return true
                 }
             }

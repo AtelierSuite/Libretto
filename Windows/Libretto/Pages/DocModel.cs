@@ -260,6 +260,10 @@ public sealed class Chart
         public Color? Color;
         public string? Kind;
         public Dictionary<int, Color> PointColors = new();
+        public Shape? Gradient;
+        public Dictionary<int, Shape> PointGradients = new();
+        public Shape? GradientAt(int index) =>
+            PointGradients.TryGetValue(index, out var style) ? style : PointColors.ContainsKey(index) ? null : Gradient;
     }
 
     public string Kind = "column";
@@ -322,6 +326,21 @@ public sealed class Chart
                 Color = item.TryGetProperty("c", out var color) ? Tone.Hex(color.GetString()) : null,
                 Kind = item.TryGetProperty("k", out var kind) ? kind.GetString() : null,
             };
+            if (item.TryGetProperty("grad", out var gradient))
+            {
+                series.Gradient = new Shape();
+                series.Gradient.ReadGradient(gradient);
+            }
+            if (item.TryGetProperty("pg", out var gradients))
+            {
+                foreach (var point in gradients.EnumerateObject())
+                {
+                    if (!int.TryParse(point.Name, out var index)) continue;
+                    var style = new Shape();
+                    style.ReadGradient(point.Value);
+                    series.PointGradients[index] = style;
+                }
+            }
             if (item.TryGetProperty("pc", out var points))
             {
                 foreach (var point in points.EnumerateObject()) if (int.TryParse(point.Name, out var index)) series.PointColors[index] = Tone.Hex(point.Value.GetString());

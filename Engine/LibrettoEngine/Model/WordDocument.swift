@@ -1383,8 +1383,13 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
         /// In a combined chart, how this series is drawn when it differs from the
         /// chart's own kind: a line or area over columns, say.
         public var kind: Kind?
-        /// Colours given to points one by one, by index: a pie's slices.
         public var pointColorsHex: [Int: String] = [:]
+        public var gradient: ShapeGradient?
+        public var pointGradients: [Int: ShapeGradient] = [:]
+
+        func gradient(at index: Int) -> ShapeGradient? {
+            pointGradients[index] ?? (pointColorsHex[index] == nil ? gradient : nil)
+        }
 
         public init(name: String, values: [Double], colorHex: String? = nil, kind: Kind? = nil, pointColorsHex: [Int: String] = [:]) {
             self.name = name

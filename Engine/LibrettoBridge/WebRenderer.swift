@@ -364,6 +364,10 @@ struct WebRenderer {
                         }
                         if let color = series.colorHex { described["c"] = color }
                         if let kind = series.kind { described["k"] = kind.rawValue }
+                        if let gradient = series.gradient { described["grad"] = Self.describe(gradient) }
+                        if !series.pointGradients.isEmpty {
+                            described["pg"] = Dictionary(uniqueKeysWithValues: series.pointGradients.map { (String($0.key), Self.describe($0.value)) })
+                        }
                         if !series.pointColorsHex.isEmpty {
                             described["pc"] = Dictionary(uniqueKeysWithValues: series.pointColorsHex.map { (String($0.key), $0.value) })
                         }

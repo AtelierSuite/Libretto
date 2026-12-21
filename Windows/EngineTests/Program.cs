@@ -123,6 +123,14 @@ foreach (var (file, expected) in new[] {
         throw new InvalidDataException($"Chart labels changed on reopen for {file}");
 }
 
+Open("Gradients.docx");
+Reopen("Gradients.docx");
+var gradientSeries = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("series")[0];
+if (gradientSeries.GetProperty("grad").GetProperty("lin")[0].GetDouble() != 90 ||
+    gradientSeries.GetProperty("pg").GetProperty("1").GetProperty("stops")[1][2].GetDouble() != 0.8 ||
+    gradientSeries.GetProperty("pc").GetProperty("3").GetString() != "923583")
+    throw new InvalidDataException("Chart series gradient or point override lost on reopen");
+
 Open("Surface.docx");
 Reopen("Surface.docx");
 var surface = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("surface");

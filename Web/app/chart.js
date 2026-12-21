@@ -16,30 +16,73 @@ export function chartImage({ chart, w, h, alt, decorative }) {
   const round = kind === "pie" || kind === "doughnut";
   const color = i => "#" + (series[i]?.c ?? palette[i % palette.length]);
   const slice = (i, ring = 0) => "#" + (series[ring].pc?.[i] ?? palette[i % palette.length]);
+  const pointGradient = (s, index) => s.pg?.[index] ?? (s.pc?.[index] ? null : s.grad);
+  function gradient(grad, x, y, width, height, stroke) {
+    if (grad.path) {
+      const [l, t, r, b] = grad.path;
+      const cx = (1 + l - r) / 2, cy = (1 + t - b) / 2;
+      const radius = Math.hypot(Math.max(cx, 1 - cx), Math.max(cy, 1 - cy));
+      if (stroke) {
+        const focusX = x + cx * width, focusY = y + cy * height;
+        return ctx.createRadialGradient(focusX, focusY, 0, focusX, focusY, radius * Math.max(width, height));
+      }
+      ctx.translate(x, y);
+      ctx.scale(width, height);
+      return ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    }
+    const angle = grad.lin[0] * Math.PI / 180;
+    let dx = Math.cos(angle), dy = Math.sin(angle);
+    if (grad.lin[1]) { dx /= width; dy /= height; }
+    const half = (Math.abs(dx) * width + Math.abs(dy) * height) / (2 * (dx * dx + dy * dy));
+    const cx = x + width / 2, cy = y + height / 2;
+    return ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
+  }
+  function paint(ink, grad, frame, stroke = false) {
+    if (grad) {
+      ctx.save();
+      const [x, y, width, height] = frame;
+      ink = gradient(grad, x, y, Math.max(0.01, width), Math.max(0.01, height), stroke);
+      for (const [offset, hex, alpha] of grad.stops) {
+        if (/^[0-9a-f]{6}$/i.test(hex)) ink.addColorStop(offset, "#" + hex + Math.round(alpha * 255).toString(16).padStart(2, "0"));
+      }
+    }
+    if (stroke) {
+      ctx.strokeStyle = ink;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = ink;
+      ctx.fill();
+    }
+    if (grad) ctx.restore();
+  }
   function label(text, x, y, width, align = "center") {
     ctx.fillStyle = "#444";
     ctx.textAlign = align;
     ctx.textBaseline = "middle";
     ctx.fillText(text, x, y, Math.max(1, width));
   }
-  function path(points, stroke, width = 0.5, fill) {
+  function path(points, stroke, width = 0.5, fill, grad) {
     if (!points.length) return;
     ctx.beginPath();
     for (const [x, y] of points) ctx.lineTo(x, y);
-    if (fill) {
-      ctx.fillStyle = fill;
-      ctx.fill();
+    let frame;
+    if (grad) {
+      let [l, t] = points[0], r = l, b = t;
+      for (const [x, y] of points) {
+        l = Math.min(l, x); r = Math.max(r, x);
+        t = Math.min(t, y); b = Math.max(b, y);
+      }
+      frame = [l, t, r - l, b - t];
     }
+    if (fill) paint(fill, grad, frame);
     if (!stroke) return;
-    ctx.strokeStyle = stroke;
     ctx.lineWidth = width;
-    ctx.stroke();
+    paint(stroke, grad, frame, true);
   }
-  function dot(x, y, radius, fill) {
+  function dot(x, y, radius, fill, grad) {
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
-    ctx.fillStyle = fill;
-    ctx.fill();
+    paint(fill, grad, [x - radius, y - radius, radius * 2, radius * 2]);
   }
   let left = 8, top = 8, right = w - 8, bottom = h - 8;
   if (chart.title) {
@@ -51,19 +94,27 @@ export function chartImage({ chart, w, h, alt, decorative }) {
   const names = chart.surface?.ranges ?? (round ? cats : series.map(s => s.n));
   if (legend && names.length) {
     const side = legend === "l" || legend === "r";
-    const width = side ? Math.min(w / 3, names.reduce((m, n) => Math.max(m, ctx.measureText(n).width + 18), 18)) : (right - left) / names.length;
-    const x = legend === "r" ? right - width : left;
-    const y = legend === "b" ? bottom - 12 : top;
+    const widths = names.map(name => ctx.measureText(name).width + 16);
+    const column = Math.min((right - left) / 3, widths.reduce((a, b) => Math.max(a, b), 0));
+    const total = widths.reduce((a, b) => a + b, 0);
+    const fit = Math.min(1, (right - left) / total);
+    let x = side ? (legend === "r" ? right - column : left) : (left + right - total * fit) / 2;
+    const y = side ? Math.max(top, (top + bottom - names.length * 13) / 2) : legend === "b" ? bottom - 12 : top;
     names.forEach((name, i) => {
-      const a = x + (side ? 0 : i * width), b = y + (side ? i * 13 : 0);
-      ctx.fillStyle = chart.surface ? "#" + chart.surface.colors[i] : round ? slice(i) : color(i);
-      ctx.fillRect(a, b + 2, 8, 8);
-      label(name, a + 11, b + 6, width - 14, "left");
+      const width = side ? column : widths[i] * fit;
+      const a = x, b = y + (side ? i * 13 : 0);
+      if (!side) x += width;
+      const ink = chart.surface ? "#" + chart.surface.colors[i] : round ? slice(i) : color(i);
+      const grad = round ? pointGradient(series[0], i) : series[i]?.grad;
+      ctx.beginPath();
+      ctx.rect(a, b + 2, 7, 7);
+      paint(ink, grad, [a, b + 2, 7, 7]);
+      label(name, a + 10, b + 5, width - 10, "left");
     });
-    if (legend === "l") left += width;
-    else if (legend === "r") right -= width;
-    else if (legend === "t") top += 16;
-    else bottom -= 16;
+    if (legend === "l") left += column + 6;
+    else if (legend === "r") right -= column + 6;
+    else if (legend === "t") top += 18;
+    else bottom -= 18;
   }
   const size = Math.min(right - left, bottom - top);
   if (size <= 0) return null;
@@ -115,8 +166,7 @@ export function chartImage({ chart, w, h, alt, decorative }) {
         ctx.beginPath();
         ctx.moveTo(cx, cy);
         ctx.arc(cx, cy, radius, angle, end);
-        ctx.fillStyle = slice(i, ring);
-        ctx.fill();
+        paint(slice(i, ring), pointGradient(series[ring], i), [cx - radius, cy - radius, radius * 2, radius * 2]);
         if (radii) { ctx.strokeStyle = "white"; ctx.stroke(); }
         angle = end;
       });
@@ -138,11 +188,13 @@ export function chartImage({ chart, w, h, alt, decorative }) {
       label(chart.xTickLabels?.[i] ?? number.format(chart.xTicks[i]), a, bottom - 7, width / 4);
       label(chart.yTickLabels?.[i] ?? number.format(chart.yTicks[i]), left + primaryWidth, b, primaryWidth, "right");
     }
-    ctx.globalAlpha = 0.8;
     series.forEach((s, i) => {
+      ctx.globalAlpha = 0.8;
       for (const [a, b, c, d] of s.segments ?? []) path([[x(a), y(b)], [x(c), y(d)]], color(i), 1);
       for (const [index, a, b, radius] of s.markers ?? []) {
-        dot(x(a), y(b), kind === "scatter" ? 2.5 : radius * unit, s.pc?.[index] ? "#" + s.pc[index] : color(i));
+        const grad = pointGradient(s, index);
+        ctx.globalAlpha = grad ? 1 : 0.8;
+        dot(x(a), y(b), kind === "scatter" ? 2.5 : radius * unit, s.pc?.[index] ? "#" + s.pc[index] : color(i), grad);
       }
     });
     dataLabels((a, b) => [x(a), y(1 - b)]);
@@ -160,7 +212,7 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     for (let j = 1; j <= 4; j++) path(Array.from({ length: count + 1 }, (_, i) => point(i, j / 4)), grid);
     series.forEach((s, i) => {
       const points = s.v.map((v, j) => point(j, Math.max(0, v) / high));
-      if (points.length) path([...points, points[0]], color(i), 1.5);
+      if (points.length) path([...points, points[0]], color(i), 1.5, null, s.grad);
     });
     dataLabels((x, y) => [cx + (x - 0.5) * size * 0.72, cy + (y - 0.5) * size * 0.72]);
   } else if (count) {
@@ -211,9 +263,11 @@ export function chartImage({ chart, w, h, alt, decorative }) {
         const a = pos(j) - band * 0.35 + (stacked ? 0 : width * index);
         const b = s.spans ? at(s.spans[j][0]) : value(start);
         const length = (s.spans ? at(s.spans[j][1]) : value(start + v)) - b;
-        ctx.fillStyle = s.pc?.[j] ? "#" + s.pc[j] : seriesColor;
-        if (horizontal) ctx.fillRect(b, a, length, width);
-        else ctx.fillRect(a, b, width, length);
+        const startEdge = Math.min(b, b + length);
+        const rect = horizontal ? [startEdge, a, Math.abs(length), width] : [a, startEdge, width, Math.abs(length)];
+        ctx.beginPath();
+        ctx.rect(...rect);
+        paint(s.pc?.[j] ? "#" + s.pc[j] : seriesColor, pointGradient(s, j), rect);
       });
     }
     for (const candle of chart.candles ?? []) {
@@ -233,9 +287,9 @@ export function chartImage({ chart, w, h, alt, decorative }) {
       const points = s.v.map((v, j) => [pos(j), s.spans ? at(s.spans[j][1]) : value(v)]);
       if ((s.k ?? kind) === "area") {
         const lower = points.map(([x], j) => [x, s.spans ? at(s.spans[j][0]) : value(0)]);
-        path([...points, ...lower.reverse()], null, 1, color(i) + "A6");
+        path([...points, ...lower.reverse()], null, 1, color(i) + "A6", s.grad);
       } else {
-        path(points, color(i), 1.5);
+        path(points, color(i), 1.5, null, s.grad);
         for (const p of points) dot(...p, 2, color(i));
       }
     });
