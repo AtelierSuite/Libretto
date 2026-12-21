@@ -225,6 +225,14 @@ final class Bridge {
         case "trackChanges":
             session.setTrackRevisions(r["on"] as? Bool ?? false)
         case "pageSetup":
+            if r["numberSection"] != nil || r["numberStart"] != nil {
+                guard let index = r["numberSection"] as? Int, let value = r["numberStart"],
+                      value is NSNull || value is Int,
+                      session.setPageNumberStart(value as? Int, section: index) else {
+                    throw Failure(message: "Malformed request.")
+                }
+                break
+            }
             session.setPageSetup { setup in
                 if let width = r["width"] as? Double { setup.width = Int(width * 20) }
                 if let height = r["height"] as? Double { setup.height = Int(height * 20) }
@@ -490,6 +498,7 @@ final class Bridge {
             "unsupported": document.unsupportedFeatures.readOnlyFeatures.map(\.label).sorted(),
             "drawnDifferently": document.unsupportedFeatures.drawnDifferentlyFeatures.map(\.label),
             "pageSetup": [
+                "numberStarts": session.pageNumberStarts,
                 "width": Double(document.pageSetup.width) / 20, "height": Double(document.pageSetup.height) / 20,
                 "top": Double(document.pageSetup.marginTop) / 20, "bottom": Double(document.pageSetup.marginBottom) / 20,
                 "vertical": document.pageSetup.verticalAlignment.rawValue,

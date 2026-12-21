@@ -1240,6 +1240,34 @@ final class WebSession {
         changed()
     }
 
+    private var sectionEnds: [Int] {
+        document.body.indices.filter {
+            if case .paragraph(let paragraph) = document.body[$0] { return paragraph.section != nil }
+            return false
+        }
+    }
+
+    var pageNumberStarts: [Int?] {
+        sectionEnds.map { index -> Int? in
+            if case .paragraph(let paragraph) = document.body[index] { return paragraph.section?.pageNumberStart }
+            return nil
+        } + [document.pageSetup.pageNumberStart]
+    }
+
+    func setPageNumberStart(_ start: Int?, section: Int) -> Bool {
+        let ends = sectionEnds
+        guard (0...ends.count).contains(section), (0...9999).contains(start ?? 0) else { return false }
+        if section == ends.count {
+            setPageSetup { $0.pageNumberStart = start }
+        } else if case .paragraph(var paragraph) = document.body[ends[section]] {
+            recordUndo()
+            paragraph.section?.pageNumberStart = start
+            document.body[ends[section]] = .paragraph(paragraph)
+            changed()
+        }
+        return true
+    }
+
     func setPageSetup(_ change: (inout PageSetup) -> Void) {
         recordUndo()
         change(&document.pageSetup)

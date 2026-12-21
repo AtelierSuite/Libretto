@@ -1977,6 +1977,38 @@ test("saves a placed table without creating body text in a Pages layout", () => 
   assert.equal(table.rows[4].c[4].b[0].r[0].t, "100198.5");
 });
 
+test("retains section number restarts and continuous numbering in Pages and Word", () => {
+  let name = "Criteria.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  for (const format of ["pages", "docx"]) {
+    for (const numberStart of [8, 0, null]) {
+      call("pageSetup", { numberSection: 0, numberStart });
+      assert.equal(render().sections[0].ns ?? null, numberStart);
+      const saved = call("save", { format, keep: true });
+      assert.equal(saved.result.format, format);
+      name = "Numbers." + format;
+      call("open", { name }, saved.payload);
+      assert.deepEqual(call("info").result.pageSetup.numberStarts, [numberStart]);
+    }
+  }
+  for (const edit of [{ numberSection: 1, numberStart: 1 }, { numberSection: 0, numberStart: -1 }]) {
+    assert.equal(engine.call({ cmd: "pageSetup", ...edit }).response.ok, false);
+  }
+});
+
+test("restarts Word section numbers independently and supports undo", () => {
+  const name = "VerticalSections.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("pageSetup", { numberSection: 0, numberStart: 6 });
+  call("pageSetup", { numberSection: 1, numberStart: 7 });
+  call("undo");
+  assert.deepEqual(call("info").result.pageSetup.numberStarts, [6, null]);
+  call("redo");
+  const saved = call("save", { keep: true });
+  call("open", { name }, saved.payload);
+  assert.deepEqual(call("info").result.pageSetup.numberStarts, [6, 7]);
+});
+
 test("keeps unsupported Pages setup edits in a Word copy", () => {
   const name = "Criteria.pages";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

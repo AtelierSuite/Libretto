@@ -444,6 +444,19 @@ if (NumericRun(layoutResult, 3, 4)["t"]!.GetValue<string>() != "100198.5" ||
 
 const string criteria = "Criteria.pages";
 Open(criteria);
+foreach (int? numberStart in new int?[] { 8, 0, null })
+{
+    Call(new { cmd = "pageSetup", numberSection = 0, numberStart });
+    var numbered = Call(new { cmd = "save", keep = true });
+    if (numbered.Result.GetProperty("format").GetString() != "pages")
+        throw new InvalidDataException("Page numbering forced a Word copy");
+    Open(criteria, numbered.Payload);
+    var start = Call(new { cmd = "info" }).Result.GetProperty("pageSetup").GetProperty("numberStarts")[0];
+    if (numberStart == null ? start.ValueKind != JsonValueKind.Null : start.GetInt32() != numberStart)
+        throw new InvalidDataException("Lost the section's page number start");
+}
+Console.WriteLine("Pages retained page number restarts and continuous numbering");
+Open(criteria);
 foreach (var (tag, expected) in new[] { ("B", "202666"), ("A", "101333") })
 {
     var edits = RenderBlocks();

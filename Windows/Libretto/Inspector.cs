@@ -37,6 +37,10 @@ public sealed class Inspector : Grid
     static readonly string[] PageAlignments = ["top", "center", "bottom", "both"];
     readonly ComboBox pageAlignment = Combo(), cellFormat = Combo();
     readonly TextBlock mirrored = Caption();
+    readonly ComboBox numberSection = Combo();
+    readonly CheckBox restartNumbers = new() { Content = Loc.T("PageSetup.Restart") };
+    readonly NumberBox numberStart = Number(1, 0, 9999);
+    readonly Grid numberSectionRow, numberStartRow;
     readonly NumberBox gutterBox = Number(1, 0, 200);
     readonly NumberBox topBox = Number(1, 0, 200), bottomBox = Number(1, 0, 200), leftBox = Number(1, 0, 200), rightBox = Number(1, 0, 200);
     readonly ToggleButton bold, italic, underline, strike, alignLeft, alignCenter, alignRight, alignJustified;
@@ -70,6 +74,8 @@ public sealed class Inspector : Grid
         alignCenter = Toggle("\uE8E3", "Mac.Menu.AlignCenter", "alignCenter");
         alignRight = Toggle("\uE8E2", "Mac.Menu.AlignRight", "alignRight");
         alignJustified = Toggle(Icons.Justify, "Mac.Menu.AlignJustified", "alignJustified");
+        numberSectionRow = Row(Loc.T("PageSetup.Section"), numberSection);
+        numberStartRow = Row(Loc.T("PageSetup.FirstNumber"), numberStart);
         BuildFormat();
         BuildPage();
         BuildReview();
@@ -292,6 +298,42 @@ public sealed class Inspector : Grid
         page.Children.Add(Section(Loc.T("PageSetup.Section.Margins") + " (mm)",
             Row(Loc.T("Mac.Page.Top"), topBox), Row(Loc.T("Mac.Page.Bottom"), bottomBox), Row(Loc.T("Mac.Page.Left"), leftBox), Row(Loc.T("Mac.Page.Right"), rightBox),
             Row(Loc.T("PageSetup.Gutter"), gutterBox), mirrored));
+        numberSection.SelectionChanged += (_, _) =>
+        {
+            if (!syncing) ShowNumbering(window.Info.GetProperty("pageSetup").GetProperty("numberStarts"));
+        };
+        restartNumbers.Click += (_, _) => ChangeNumbering(restartNumbers.IsChecked == true ? 1 : null);
+        numberStart.ValueChanged += (_, e) =>
+        {
+            if (!syncing && double.IsFinite(e.NewValue)) ChangeNumbering((int)Math.Round(e.NewValue));
+        };
+        page.Children.Add(Section(Loc.T("PageSetup.Numbering"), numberSectionRow, restartNumbers, numberStartRow));
+    }
+
+    void ChangeNumbering(int? value)
+    {
+        int section = numberSection.SelectedIndex;
+        if (section >= 0) Apply(() => view.PageSetup(new JsonObject { ["numberSection"] = section, ["numberStart"] = value }));
+    }
+
+    void ShowNumbering(JsonElement starts)
+    {
+        var wasSyncing = syncing;
+        syncing = true;
+        int count = starts.GetArrayLength();
+        int index = Math.Clamp(numberSection.SelectedIndex, 0, count - 1);
+        if (numberSection.Items.Count != count)
+        {
+            numberSection.Items.Clear();
+            for (int i = 1; i <= count; i++) numberSection.Items.Add(i.ToString());
+        }
+        numberSection.SelectedIndex = index;
+        numberSectionRow.Visibility = count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        bool restart = starts[index].ValueKind == JsonValueKind.Number;
+        restartNumbers.IsChecked = restart;
+        numberStart.Value = restart ? starts[index].GetInt32() : 1;
+        numberStartRow.Visibility = restart ? Visibility.Visible : Visibility.Collapsed;
+        syncing = wasSyncing;
     }
 
     readonly StackPanel formFields = new() { Spacing = 8 };
@@ -518,6 +560,7 @@ public sealed class Inspector : Grid
         }
 
         var setup = info.GetProperty("pageSetup");
+        ShowNumbering(setup.GetProperty("numberStarts"));
         pageAlignment.SelectedIndex = Array.IndexOf(PageAlignments, setup.GetProperty("vertical").GetString());
         mirrored.Text = Loc.T("PageSetup.Mirrored");
         mirrored.Visibility = setup.GetProperty("mirror").GetBoolean() ? Visibility.Visible : Visibility.Collapsed;

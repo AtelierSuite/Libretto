@@ -844,6 +844,11 @@ export class DocumentWindow {
       body = rows ? section(t("CodeEditor.TextFile"), rows) : "";
     } else {
       const setup = info.pageSetup;
+      const starts = setup.numberStarts;
+      this.numberSection = Math.min(this.numberSection ?? 0, starts.length - 1);
+      const start = starts[this.numberSection];
+      const numberOptions = starts.map((_, index) =>
+        `<option value="${index}"${index === this.numberSection ? " selected" : ""}>${index + 1}</option>`).join("");
       const portrait = setup.width <= setup.height;
       const short = Math.min(setup.width, setup.height);
       const long = Math.max(setup.width, setup.height);
@@ -860,6 +865,10 @@ export class DocumentWindow {
           `<option value="portrait"${portrait ? " selected" : ""}>${escapeHTML(t("PageSetup.Portrait"))}</option><option value="landscape"${portrait ? "" : " selected"}>${escapeHTML(t("PageSetup.Landscape"))}</option>`)))
         + section(t("PageSetup.Section.Margins"), margin("top", t("Mac.Page.Top")) + margin("bottom", t("Mac.Page.Bottom")) + margin("left", t("Mac.Page.Left")) + margin("right", t("Mac.Page.Right"))
           + margin("gutter", t("PageSetup.Gutter")) + (setup.mirror ? `<div class="ds-caption">${escapeHTML(t("PageSetup.Mirrored"))}</div>` : ""))
+        + section(t("PageSetup.Numbering"),
+          (starts.length > 1 ? row(t("PageSetup.Section"), popup("numberSection", t("PageSetup.Section"), numberOptions)) : "")
+          + check("restartNumbers", t("PageSetup.Restart"), start != null)
+          + (start == null ? "" : row(t("PageSetup.FirstNumber"), stepper("numberStart", t("PageSetup.FirstNumber"), start))))
         + section(t("Bookmarks.Title"), (info.protection ? "" :
           `<button class="ds-button" data-bookmark="add">${escapeHTML(t("Bookmarks.Add"))}</button>`)
           + (info.bookmarks ?? []).map(({ name }, index) =>
@@ -1053,6 +1062,15 @@ export class DocumentWindow {
         if (!paper || !setup) return;
         const landscape = setup.width > setup.height;
         return this.engine.call("pageSetup", landscape ? { width: paper.height, height: paper.width } : { width: paper.width, height: paper.height });
+      }
+      case "numberSection":
+        this.numberSection = Number(value);
+        return this.renderInspector();
+      case "numberStart":
+      case "restartNumbers": {
+        const numberStart = name === "restartNumbers" ? (value ? 1 : null) : Math.min(9999, Math.max(0, Math.round(Number(value))));
+        if (value === "" || numberStart === setup.numberStarts[this.numberSection]) return this.renderInspector();
+        return this.engine.call("pageSetup", { numberSection: this.numberSection, numberStart });
       }
       case "vertical": return this.engine.call("pageSetup", { vertical: value });
       case "orientation": {
@@ -1599,6 +1617,7 @@ export class DocumentWindow {
 
   showDocument(record) {
     this.document = record;
+    this.numberSection = 0;
     this.keptVersion = this.engine.state?.version;
     this.markdownView = this.engine.info?.isMarkdown ? (this.isText ? "source" : "rich") : null;
     this.root.classList.remove("is-empty");
