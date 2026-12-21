@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Libretto.Engine;
 
 var library = NativeLibrary.Load(Path.GetFullPath(args[0]));
@@ -85,6 +86,19 @@ if (savedRows[1].GetProperty("value").GetString() != "Ada" || savedRows[2].GetPr
 Fill("MappedName.docx", "Zoë & 小林", "By Zoë & 小林!");
 Fill("NestedInline.docx", "Zoë 🎼", "By Zoë 🎼!");
 Fill("LegacyDate.docx", "2024-02-29", "29/02/2024");
+
+const string shared = "SharedCells.pages";
+Open(shared, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + shared));
+JsonArray RenderBlocks() => JsonNode.Parse(Call(new { cmd = "render" }).Result.GetProperty("blocks").GetRawText())!.AsArray();
+JsonArray FirstRow(JsonArray content) => content.First(b => b?["rows"] != null)!["rows"]![0]!["c"]!.AsArray();
+var sharedBlocks = RenderBlocks();
+FirstRow(sharedBlocks)[1]!["b"]![0]!["r"]![0]!["t"] = "別の値";
+Call(new { cmd = "edit", blocks = sharedBlocks });
+var nativeSave = Call(new { cmd = "save", keep = true });
+if (nativeSave.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Expected native Pages save");
+Open(shared, nativeSave.Payload);
+var values = FirstRow(RenderBlocks()).Select(c => c!["b"]![0]!["r"]![0]!["t"]!.GetValue<string>());
+if (!values.SequenceEqual(new[] { "Shared", "別の値" })) throw new InvalidDataException("Shared cell edit affected another cell");
 
 const string pages = "TwoPages.pages";
 Open(pages, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + pages));

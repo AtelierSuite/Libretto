@@ -1588,7 +1588,7 @@ public struct PagesConverter {
         for tileEntry in tileStorage?.messages(1) ?? [] {
             let firstRow = Int(clamping: tileEntry.uint(1)).multipliedReportingOverflow(by: tileSize)
             guard !firstRow.overflow, let tile = archive[tileEntry.reference(2)]?.message else { continue }
-            for rowInfo in tile.messages(5) {
+            for (rowIndex, rowInfo) in tile.messages(5).enumerated() {
                 let position = firstRow.partialValue.addingReportingOverflow(Int(clamping: rowInfo.uint(1)))
                 // Pages has written both formats since 2019; older files have only the first.
                 let isNew = rowInfo.has(7)
@@ -1607,6 +1607,13 @@ public struct PagesConverter {
                         cells[row][column] = cell(
                             value, lists: lists, regionFill: regionFills[region], regionTextStyle: regionTextStyles[region]
                         )
+                        if value.type == 3, let key = value.stringKey, let list = store.reference(4),
+                           let tileID = tileEntry.reference(2), let entry = lists.strings[key], entry.uint(2) > 0,
+                           let positions = CellValue.stringOffsets(rowInfo, column: column, key: key) {
+                            body.stringCells[cells[row][column].id] = .init(
+                                list: list, key: key, tile: tileID, row: rowIndex, offsets: positions
+                            )
+                        }
                     }
                 }
             }
@@ -1787,6 +1794,30 @@ public struct PagesConverter {
                 if bit == 0 { numberFormatKey = key }
                 if bit == 3 { currencyFormatKey = key }
             }
+        }
+
+        static func stringOffsets(_ row: ProtoMessage, column: Int, key: UInt64) -> [Int: Int]? {
+            var positions: [Int: Int] = [:]
+            for field in [3, 6] where row.has(field) {
+                guard let offsets = row.bytes(field + 1), let buffer = row.bytes(field),
+                      let start = read(offsets, 2, at: column * 2), start != 0xffff else { return nil }
+                let base = Int(start) * (row.bool(8) == true ? 4 : 1)
+                guard let version = read(buffer, 1, at: base), let type = read(buffer, 1, at: base + 1) else { return nil }
+                let offset: Int
+                if field == 6 {
+                    guard version == 5, type == 3, let flags = read(buffer, 4, at: base + 8),
+                          flags & 8 != 0, flags & ~0x21068 == 0 else { return nil }
+                    offset = base + 12
+                } else {
+                    guard version == 4, let flags = read(buffer, 4, at: base + 4) else { return nil }
+                    if type == 0 && flags == 0 { continue }
+                    guard type == 3, flags & 0x10 != 0, flags & ~0x16 == 0 else { return nil }
+                    offset = base + 12 + (flags & 6).nonzeroBitCount * 4
+                }
+                guard read(buffer, 4, at: offset) == key else { return nil }
+                positions[field] = offset
+            }
+            return positions.isEmpty ? nil : positions
         }
 
         private static func read(_ bytes: ArraySlice<UInt8>, _ count: Int, at offset: Int) -> UInt64? {

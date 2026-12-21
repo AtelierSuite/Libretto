@@ -65,6 +65,39 @@ struct PagesWriterTests {
         #expect(try PagesReader.document(from: data).pagesSource != source)
     }
 
+    @Test func sharedStrings() throws {
+        var document = try PagesReader.document(from: Self.data("SharedCells.pages"))
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        var expected = ["Shared", "Shared"]
+        for (column, text) in [(1, "日本 🎼"), (0, "Other"), (1, "")] {
+            guard case .table(var table) = document.body[index],
+                  case .paragraph(var paragraph) = table.rows[0].cells[column].blocks.first else {
+                Issue.record("Missing shared string cell")
+                return
+            }
+            #expect(table.rows[0].cells.map(\.plainText) == expected)
+            expected[column] = text
+            paragraph.inlines[0].content = .text(text)
+            table.rows[0].cells[column].blocks = [.paragraph(paragraph)]
+            document.body[index] = .table(table)
+            try #require(!PagesWriter.hasUnsavableChanges(document))
+            let data = try PagesWriter.data(for: document)
+            document = try PagesReader.document(from: data)
+            guard case .table(let saved) = document.body[index] else { Issue.record("Missing table"); return }
+            #expect(saved.rows[0].cells.map(\.plainText) == expected)
+            let archive = try IWorkArchive(files: ZipArchive.entries(in: data))
+            let store = try #require(archive.objects(ofType: 6001).first?.1.message.message(4))
+            let strings = try #require(archive[store.reference(4)]?.message.messages(3))
+            #expect(strings.map { $0.uint(2) } == [1, 1])
+            let tile = try #require(store.message(3)?.messages(1).first?.reference(2))
+            let row = try #require(archive[tile]?.message.messages(5).first)
+            for field in [3, 6] {
+                let buffer = Array(try #require(row.bytes(field)))
+                #expect(buffer[12] == 1 && buffer[28] == 2)
+            }
+        }
+    }
+
     @Test("A page layout document, and one from Pages '09, keep their file but not where their text came from")
     func unwritable() throws {
         for name in ["Layout.pages", "Formats09.pages"] {

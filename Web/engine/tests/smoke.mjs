@@ -1532,6 +1532,20 @@ test("reports a malformed request rather than trapping", () => {
   assert.ok(response.error.includes("nonsense"));
 });
 
+test("detaches a shared Pages string when editing one cell", () => {
+  const name = "SharedCells.pages";
+  const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
+  call("open", { name }, new Uint8Array(bytes));
+  const { blocks } = render();
+  const row = blocks.find(b => b.rows).rows[0].c;
+  row[1].b[0].r[0].t = "別の値";
+  call("edit", { blocks });
+  const saved = call("save", { keep: true });
+  assert.equal(saved.result.format, "pages");
+  call("open", { name }, saved.payload);
+  assert.deepEqual(render().blocks.find(b => b.rows).rows[0].c.map(c => c.b[0].r[0].t), ["Shared", "別の値"]);
+});
+
 test("writes edited Pages cells natively and switches to Word for structural changes", () => {
   const name = "Sample.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

@@ -13,7 +13,7 @@ import Foundation
 /// formatting takes a style Pages already has, or a variation of one made
 /// for it, as Pages itself makes them.
 ///
-/// Changes to tables, replacement pictures,
+/// Structural table changes, replacement pictures,
 /// and to headers and footers, are not written; `hasUnsavableChanges` tells
 /// whether a document has any. A document Libretto cannot write back, such
 /// as a page layout one, is saved as it was read.
@@ -70,10 +70,15 @@ public enum PagesWriter: Sendable {
         return result
     }
 
-    static func cellEdits(_ table: Table, original: Table, body: PagesBody) -> [UInt64: [Block]]? {
-        if table == original { return [:] }
+    struct CellEdits {
+        var rich: [UInt64: [Block]] = [:]
+        var strings: [(PagesBody.StringCell, String)] = []
+    }
+
+    static func cellEdits(_ table: Table, original: Table, body: PagesBody) -> CellEdits? {
+        var edits = CellEdits()
+        if table == original { return edits }
         var comparable = table
-        var edits: [UInt64: [Block]] = [:]
         guard table.rows.count == original.rows.count else { return nil }
         for row in table.rows.indices {
             let cells = table.rows[row].cells
@@ -81,8 +86,25 @@ public enum PagesWriter: Sendable {
             guard cells.count == old.count else { return nil }
             for column in cells.indices where cells[column].blocks != old[column].blocks {
                 let cell = cells[column]
-                guard let storage = body.cellStorage[cell.id], cell.verticalMerge != .continue,
-                      edits[storage] == nil, !cell.blocks.isEmpty else { return nil }
+                guard cell.verticalMerge != .continue, !cell.blocks.isEmpty else { return nil }
+                comparable.rows[row].cells[column].blocks = old[column].blocks
+                if let source = body.stringCells[cell.id] {
+                    guard cell.blocks.count == 1, case .paragraph(var paragraph) = cell.blocks[0],
+                          case .paragraph(let before) = old[column].blocks.first, let run = before.inlines.first else { return nil }
+                    var text = ""
+                    for var inline in paragraph.inlines {
+                        guard case .text(let value) = inline.content else { return nil }
+                        inline.content = run.content
+                        guard inline == run else { return nil }
+                        text += value
+                    }
+                    paragraph.inlines = before.inlines
+                    paragraph.id = before.id
+                    guard paragraph == before else { return nil }
+                    edits.strings.append((source, text))
+                    continue
+                }
+                guard let storage = body.cellStorage[cell.id], edits.rich[storage] == nil else { return nil }
                 for block in cell.blocks + old[column].blocks {
                     guard case .paragraph(let paragraph) = block, paragraph.section == nil else { return nil }
                     for inline in paragraph.inlines {
@@ -93,8 +115,7 @@ public enum PagesWriter: Sendable {
                         }
                     }
                 }
-                comparable.rows[row].cells[column].blocks = old[column].blocks
-                edits[storage] = cell.blocks
+                edits.rich[storage] = cell.blocks
             }
         }
         return comparable == original ? edits : nil
@@ -425,21 +446,85 @@ private struct PagesBodyWriter {
     }
 
     private mutating func writeCells() throws -> Bool {
-        guard let original = body.original?.document, !body.cellStorage.isEmpty else { return false }
+        guard let original = body.original?.document, !body.cellStorage.isEmpty || !body.stringCells.isEmpty else { return false }
         var tables: [UUID: Table] = [:]
         for case .table(let table) in original.body { tables[table.id] = table }
         var changed = false
+        var strings: [(PagesBody.StringCell, String)] = []
         for case .table(let table) in document.body {
             guard let was = tables[table.id], let edits = PagesWriter.cellEdits(table, original: was, body: body) else { continue }
-            for id in edits.keys.sorted() {
-                guard let storage = archive[id]?.message, let blocks = edits[id] else { throw IWorkError.notAnIWorkDocument }
+            strings += edits.strings
+            for id in edits.rich.keys.sorted() {
+                guard let storage = archive[id]?.message, let blocks = edits.rich[id] else { throw IWorkError.notAnIWorkDocument }
                 let written = writeStorage(storage, blocks: blocks)
                 let links = try references(of: written, replacing: storage, id: id)
                 try replace(id, with: written, references: links)
                 changed = true
             }
         }
-        return changed
+        try writeStrings(strings)
+        return changed || !strings.isEmpty
+    }
+
+    private mutating func writeStrings(_ edits: [(PagesBody.StringCell, String)]) throws {
+        var tiles: [UInt64: [(PagesBody.StringCell, UInt64)]] = [:]
+        for (id, changes) in Dictionary(grouping: edits, by: { $0.0.list }) {
+            guard var list = archive[id]?.message else { throw IWorkError.notAnIWorkDocument }
+            var entries = list.messages(3)
+            var indices: [UInt64: Int] = [:]
+            var next = list.uint(2)
+            for (i, entry) in entries.enumerated() {
+                let key = entry.uint(1)
+                guard key <= UInt32.max, indices[key] == nil else { throw IWorkError.notAnIWorkDocument }
+                indices[key] = i
+                next = max(next, key + 1)
+            }
+            for (cell, text) in changes {
+                guard let index = indices[cell.key] else { throw IWorkError.notAnIWorkDocument }
+                var entry = entries[index]
+                let count = entry.uint(2)
+                entry.set(3, .bytes(Array(text.utf8)[...]))
+                if count == 1 {
+                    entries[index] = entry
+                } else {
+                    guard count > 1, next < UInt32.max else { throw IWorkError.notAnIWorkDocument }
+                    entries[index].set(2, .varint(count - 1))
+                    entry.set(1, .varint(next))
+                    entry.set(2, .varint(1))
+                    entries.append(entry)
+                    tiles[cell.tile, default: []].append((cell, next))
+                    next += 1
+                    list.set(2, .varint(next))
+                }
+            }
+            list.replace(3, withMessages: entries)
+            try replacePreservingReferences(id, list)
+        }
+        for (id, changes) in tiles {
+            guard var tile = archive[id]?.message else { throw IWorkError.notAnIWorkDocument }
+            var rows = tile.messages(5)
+            for (index, cells) in Dictionary(grouping: changes, by: { $0.0.row }) {
+                guard rows.indices.contains(index) else { throw IWorkError.notAnIWorkDocument }
+                for field in [3, 6] {
+                    guard let original = rows[index].bytes(field) else { continue }
+                    var bytes = Array(original)
+                    for (cell, key) in cells {
+                        guard let offset = cell.offsets[field] else { continue }
+                        guard offset + 4 <= bytes.count else { throw IWorkError.notAnIWorkDocument }
+                        for i in 0..<4 { bytes[offset + i] = UInt8(truncatingIfNeeded: key >> (i * 8)) }
+                    }
+                    rows[index].set(field, .bytes(bytes[...]))
+                }
+            }
+            tile.replace(5, withMessages: rows)
+            try replacePreservingReferences(id, tile)
+        }
+    }
+
+    private mutating func replacePreservingReferences(_ id: UInt64, _ message: ProtoMessage) throws {
+        guard let path = archive.locations[id] else { throw IWorkError.notAnIWorkDocument }
+        let refs = try file(at: path).references(id)
+        try replace(id, with: message, references: refs)
     }
 
     private mutating func writePictures() throws -> Bool {
