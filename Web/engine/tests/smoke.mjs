@@ -2548,6 +2548,32 @@ test("recalculates a Pages expression and dependent total across repeated saves"
   }
 });
 
+test("saves native Pages comments and replies, including reply edits and deletions", () => {
+  const name = "Sample.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url))));
+  const at = o => ({ p: render().blocks[0].id, o });
+  const reopen = () => {
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    return call("open", { name }, saved.payload).result.comments;
+  };
+  call("comment", { op: "add", author: "Ada", text: "Review", a: at(1), f: at(6) });
+  const [root] = reopen();
+  assert.equal(root.quote, "uarte");
+  call("comment", { op: "reply", id: root.id, author: "Bo", text: "Done" });
+  const [, reply] = reopen();
+  assert.equal(reply.reply, true);
+  assert.equal(reply.quote, root.quote);
+  call("comment", { op: "edit", id: reply.id, text: "Updated 🎼" });
+  const [, edited] = reopen();
+  assert.equal(edited.text, "Updated 🎼");
+  call("comment", { op: "delete", id: edited.id });
+  const remaining = reopen();
+  assert.equal(remaining.length, 1);
+  call("comment", { op: "add", author: "Ada", text: "Overlap", a: at(3), f: at(8) });
+  assert.equal(call("save", { keep: true }).result.format, "docx");
+});
+
 test("saves point and range bookmarks in Pages and keeps unsupported references in Word", () => {
   const name = "Sample.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

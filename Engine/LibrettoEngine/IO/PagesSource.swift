@@ -81,6 +81,8 @@ public struct PagesBody: Sendable {
     public var lists: [Int: UInt64] = [:]
     /// The comment each highlight became, by the highlight's identifier.
     public var comments: [UInt64: String] = [:]
+    var commentRecords: [String: UInt64] = [:]
+    var authorStorage: UInt64?
     /// The paragraphs and tables that carry on the Pages paragraph before
     /// them, as the text after a table set in a paragraph does.
     public var continuations: Set<UUID> = []

@@ -637,6 +637,25 @@ foreach (var target in new[] { "https://example.org/score?a=1&b=2", "mailto:scor
 }
 
 Open("Sample.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Sample.pages"));
+{
+    var paragraphID = RenderBlocks()[0]!["id"]!.GetValue<string>();
+    object PositionAt(int o) => new { p = paragraphID, o };
+    Call(new { cmd = "comment", op = "add", author = "Ada", text = "Review", a = PositionAt(1), f = PositionAt(6) });
+    JsonElement ReopenThread()
+    {
+        var saved = Call(new { cmd = "save", keep = true });
+        if (saved.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Expected native Pages comments");
+        return Open("Sample.pages", saved.Payload).GetProperty("comments");
+    }
+    var cmtCheck = ReopenThread();
+    Call(new { cmd = "comment", op = "reply", id = cmtCheck[0].GetProperty("id").GetString(), author = "Bo", text = "Done" });
+    cmtCheck = ReopenThread();
+    if (cmtCheck[1].GetProperty("quote").GetString() != "uarte" || !cmtCheck[1].GetProperty("reply").GetBoolean()
+        || cmtCheck[1].GetProperty("author").GetString() != "Bo") throw new InvalidDataException("Lost Pages reply");
+    Call(new { cmd = "comment", op = "delete", id = cmtCheck[1].GetProperty("id").GetString() });
+    if (ReopenThread().GetArrayLength() != 1) throw new InvalidDataException("Deleted reply returned");
+}
+Open("Sample.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Sample.pages"));
 var bookmarkParagraph = RenderBlocks()[0]!["id"]!.GetValue<string>();
 object MarkPosition(int offset) => new { p = bookmarkParagraph, o = offset };
 Call(new { cmd = "bookmark", op = "add", name = "Place", a = MarkPosition(1), f = MarkPosition(4) });

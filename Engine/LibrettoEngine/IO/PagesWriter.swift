@@ -472,8 +472,7 @@ public enum PagesWriter: Sendable {
         for note in document.notes where notes[note.key] != note.text {
             if note.kind != .footnote || body.notes[note.id] == nil || notes[note.key] == nil { return true }
         }
-        // Comments can be taken away, but not added or changed.
-        if document.comments.contains(where: { !original.comments.contains($0) }) { return true }
+        if document.comments != original.comments && !canWriteComments(document, body: body) { return true }
         var originalBlocks: [UUID: Block] = [:]
         var images: [String: InlineImage] = [:]
         // Compare placed objects after accounting for the edits written separately.
@@ -561,6 +560,45 @@ public enum PagesWriter: Sendable {
             }
         }
         return openBookmark != nil || keptNow != kept
+    }
+
+    fileprivate static func canWriteComments(_ document: WordDocument, body: PagesBody) -> Bool {
+        guard body.authorStorage != nil, body.storage != nil else { return false }
+        var roots: Set<String> = []
+        var parents: Set<String> = []
+        var ids: Set<String> = []
+        for comment in document.comments {
+            guard ids.insert(comment.id).inserted, !comment.isDone, comment.paragraphs.isEmpty else { return false }
+            if comment.parentParaID == nil {
+                roots.insert(comment.id)
+                if let key = comment.paraID, !parents.insert(key).inserted { return false }
+            }
+        }
+        guard document.comments.allSatisfy({ $0.parentParaID.map(parents.contains) ?? true }) else { return false }
+        var active: String?
+        var hasText = false
+        var closed: Set<String> = []
+        for block in document.body {
+            guard case .paragraph(let paragraph) = block else {
+                if active != nil { return false }
+                continue
+            }
+            for inline in paragraph.inlines {
+                if let marker = CommentAnchors.marker(inline) {
+                    guard roots.contains(marker.id) else { continue }
+                    if marker.kind == "commentRangeStart" {
+                        guard active == nil, !closed.contains(marker.id) else { return false }
+                        active = marker.id
+                        hasText = false
+                    } else if marker.kind == "commentRangeEnd" {
+                        guard active == marker.id, hasText else { return false }
+                        closed.insert(marker.id)
+                        active = nil
+                    }
+                } else if case .text(let value) = inline.content, !value.isEmpty { hasText = true }
+            }
+        }
+        return active == nil && closed == roots
     }
 
     /// Whether a file is one of the package's previews, which show the document as it was.
@@ -740,6 +778,7 @@ private struct PagesBodyWriter {
     private var archives: [String: IWorkArchiveFile] = [:]
     private var lastIdentifier: UInt64
     private var bookmarkChanged = false
+    private var commentsChanged: Bool { body.original.map { document.comments != $0.document.comments } ?? false }
     private let stylesheet: UInt64?
 
     /// Styles made for this save: their type, message, and the style each is a variation of.
@@ -800,7 +839,7 @@ private struct PagesBodyWriter {
         let cellsChanged = try writeCells()
         let margins = document.pagesMarginChanges() ?? [:]
         for (id, storage) in margins { try replacePreservingReferences(id, storage) }
-        guard bookmarkChanged || written?.encoded != storage?.encoded || pageSetupChanged || notesChanged || picturesChanged || cellsChanged || boxesChanged || !margins.isEmpty else { return files }
+        guard commentsChanged || bookmarkChanged || written?.encoded != storage?.encoded || pageSetupChanged || notesChanged || picturesChanged || cellsChanged || boxesChanged || !margins.isEmpty else { return files }
         if !body.isPageLayout, let id = body.storage, let storage, let written {
             try replace(id, with: written, references: references(of: written, replacing: storage, id: id))
         }
@@ -808,6 +847,18 @@ private struct PagesBodyWriter {
         let retired = Dictionary(grouping: Set(body.links.values).union(body.bookmarks)) { archive.locations[$0] }
         for (path, ids) in retired {
             if let path, archives[path] != nil { try removeUnused(Set(ids), in: path) }
+        }
+        if commentsChanged, let original = body.original?.document {
+            let roots = original.comments.filter { $0.parentParaID == nil }.compactMap { body.commentRecords[$0.id] }
+            let replies = original.comments.filter { $0.parentParaID != nil }.compactMap { body.commentRecords[$0.id] }
+            let retained = Set(document.comments.map(\.id))
+            let removed = Set(body.commentRecords.filter { !retained.contains($0.key) }.values)
+            let highlights = body.comments.filter { !retained.contains($0.value) }.keys
+            for ids in [Array(highlights), roots.filter(removed.contains), replies.filter(removed.contains)] {
+                for (path, keys) in Dictionary(grouping: ids, by: { archive.locations[$0] }) {
+                    if let path { try removeUnused(Set(keys), in: path) }
+                }
+            }
         }
         for (path, file) in archives { files[path] = file.data }
         return files.filter { !PagesWriter.isPreview($0.key) }
@@ -1144,6 +1195,8 @@ private struct PagesBodyWriter {
     }
 
     private struct NewText {
+        var commentStarts: [String: Int] = [:]
+        var commentEnds: [String: Int] = [:]
         var bookmarks: [(offset: Int, id: String, name: String?)] = []
         var units: [Unit] = []
         var inlines: [Inline] = []
@@ -1201,6 +1254,11 @@ private struct PagesBodyWriter {
         var fieldDepth = 0
         var fieldCode = ""
         for (position, inline) in paragraph.inlines.enumerated() {
+            if let marker = CommentAnchors.marker(inline) {
+                if marker.kind == "commentRangeStart" { text.commentStarts[marker.id] = text.units.count }
+                if marker.kind == "commentRangeEnd" { text.commentEnds[marker.id] = text.units.count }
+                continue
+            }
             if let marker = BookmarkAnchors.marker(inline) {
                 text.bookmarks.append((text.units.count, marker.id, marker.name))
                 continue
@@ -1372,6 +1430,90 @@ private struct PagesBodyWriter {
     }
 
     // MARK: The storage
+
+    private mutating func writeComments(_ new: NewText, text: [Final], storageID: UInt64, into written: inout ProtoMessage) throws {
+        guard PagesWriter.canWriteComments(document, body: body),
+              let path = archive.locations[storageID], let registry = body.authorStorage,
+              let authorPath = archive.locations[registry], var authors = archive[registry]?.message,
+              UInt64(document.comments.count) <= (UInt64.max - lastIdentifier) / 3 else {
+            throw CocoaError(.fileWriteUnsupportedScheme)
+        }
+        guard !document.comments.isEmpty else {
+            written.remove(23)
+            return
+        }
+        var authorIDs: [String: UInt64] = [:]
+        for ref in authors.messages(1) {
+            if let id = ref.optionalUInt(1), let name = archive[id]?.message.string(1) { authorIDs[name] = id }
+        }
+        var added: [UInt64] = []
+        for comment in document.comments where authorIDs[comment.author] == nil {
+            let id = nextIdentifier()
+            var author = ProtoMessage()
+            author.set(1, .bytes(Array(comment.author.utf8)[...]))
+            try saveAnnotation(id, type: 212, in: authorPath, message: author, references: [])
+            authors.append(1, message: .reference(id))
+            added.append(id)
+            authorIDs[comment.author] = id
+        }
+        if !added.isEmpty {
+            let refs = try file(at: authorPath).references(registry)
+            try replace(registry, with: authors, references: refs + added)
+        }
+        var records: [String: UInt64] = [:]
+        for comment in document.comments {
+            records[comment.id] = body.commentRecords[comment.id] ?? nextIdentifier()
+        }
+        let replies = Dictionary(grouping: document.comments.filter { $0.parentParaID != nil }, by: \.parentParaID)
+        var offsets = Array(repeating: text.count, count: new.units.count + 1)
+        for (index, unit) in text.enumerated() {
+            if let source = unit.new { offsets[source] = index }
+        }
+        var highlights = Array<UInt64?>(repeating: nil, count: text.count)
+        let existing = Dictionary(body.comments.map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        for comment in document.comments {
+            guard let id = records[comment.id], let author = authorIDs[comment.author] else { throw IWorkError.corrupt("comment") }
+            var record = archive[id]?.message ?? ProtoMessage()
+            record.set(1, .bytes(Array(comment.text.utf8)[...]))
+            if !record.has(2), let date = comment.dateValue {
+                var created = ProtoMessage()
+                created.set(1, .fixed64(date.timeIntervalSinceReferenceDate.bitPattern))
+                record.set(2, message: created)
+            }
+            if !record.has(5) {
+                var uuid = ProtoMessage()
+                uuid.set(1, .varint(UInt64.random(in: 0...UInt64.max)))
+                uuid.set(2, .varint(UInt64.random(in: 0...UInt64.max)))
+                record.set(5, message: uuid)
+            }
+            record.set(3, message: .reference(author))
+            let children = (replies[comment.paraID] ?? []).compactMap { records[$0.id] }
+            record.replace(4, withMessages: children.map(ProtoMessage.reference))
+            try saveAnnotation(id, type: 3056, in: path, message: record, references: [author] + children)
+            guard comment.parentParaID == nil else { continue }
+            guard let start = new.commentStarts[comment.id], let end = new.commentEnds[comment.id],
+                  offsets[start] < offsets[end] else { throw CocoaError(.fileWriteUnsupportedScheme) }
+            let highlight = existing[comment.id] ?? nextIdentifier()
+            var marker = archive[highlight]?.message ?? ProtoMessage()
+            marker.set(1, message: .reference(id))
+            if !marker.has(2) { marker.set(2, .bytes(Array(UUID().uuidString.utf8)[...])) }
+            try saveAnnotation(highlight, type: 2013, in: path, message: marker, references: [id])
+            for i in offsets[start]..<offsets[end] { highlights[i] = highlight }
+        }
+        written.set(23, message: ObjectEntries(runs(highlights)).message)
+        try updateMetadata(addedTo: authorPath, annotations: added)
+    }
+
+    private mutating func saveAnnotation(_ id: UInt64, type: UInt64, in path: String, message: ProtoMessage,
+                                         references: [UInt64]) throws {
+        if archive[id] != nil {
+            try replace(id, with: message, references: references)
+        } else {
+            var file = try file(at: path)
+            file.append(id, type: type, version: file.version(ofType: type) ?? [1, 0, 5], message: message, references: references)
+            archives[path] = file
+        }
+    }
 
     private mutating func writeBookmarks(_ new: NewText, text: [Final], storageID: UInt64, into written: inout ProtoMessage) throws {
         guard !new.bookmarks.isEmpty else {
@@ -1646,11 +1788,10 @@ private struct PagesBodyWriter {
             }
             written.set(number, message: ObjectEntries(runs(values)).message)
         }
-        // A comment taken away takes its highlight with it.
-        let commentIDs = Set(document.comments.map(\.id))
-        objectTable(23) { _, _, value in
-            guard let value, let id = body.comments[value] else { return value }
-            return commentIDs.contains(id) ? value : nil
+        if id == body.storage, commentsChanged {
+            try writeComments(new, text: text, storageID: id, into: &written)
+        } else {
+            objectTable(23)
         }
         for number in [19, 20] where storage.has(number) {
             let entries = ValueEntries(entries: (storage.message(number)?.messages(1) ?? []).map {
@@ -2174,7 +2315,7 @@ private struct PagesBodyWriter {
 
     /// Tells the package's metadata of the objects added: the last
     /// identifier in use, and that the body's component refers to them in another.
-    private mutating func updateMetadata(addedTo path: String) throws {
+    private mutating func updateMetadata(addedTo path: String, annotations: [UInt64]? = nil) throws {
         guard let identifier = archive.objects(ofType: Self.packageMetadataType).first?.identifier,
               let metadataPath = archive.locations[identifier],
               var metadata = try file(at: metadataPath).message(identifier) else { return }
@@ -2186,10 +2327,10 @@ private struct PagesBodyWriter {
         var components = metadata.messages(3)
         let target = components.first { componentPath($0) == path }?.uint(1)
         if let target, bodyPath != path, let index = components.firstIndex(where: { componentPath($0) == bodyPath }) {
-            for made in madeStyles {
+            for id in annotations ?? madeStyles.map(\.identifier) {
                 var reference = ProtoMessage()
                 reference.append(1, .varint(target))
-                reference.append(2, .varint(made.identifier))
+                reference.append(2, .varint(id))
                 components[index].append(6, message: reference)
             }
             metadata.replace(3, withMessages: components)

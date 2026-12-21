@@ -1310,6 +1310,46 @@ struct PagesSavingTests {
         #expect(Self.paragraphs(saved).first { $0.plainText == "Nested bullet" }?.properties.list?.level == 1)
     }
 
+    @Test("Pages threads keep their ranges, authors and dates and remove deleted records")
+    func nativeComments() throws {
+        let input = try PagesReader.document(from: PagesWriterTests.data("Sample.pages"))
+        var document = Self.editing(input, startingWith: "Quarterly Report") { paragraph in
+            paragraph.inlines = [Inline(.text("🎼 ")), CommentAnchors.start("0"), Inline(.text("Viola"))]
+                + CommentAnchors.end("0", referenceStyleID: nil) + [Inline(.text(" solo"))]
+        }
+        let date = "2026-12-21T01:02:03Z"
+        document.comments = [
+            Comment(id: "0", author: "Ada", date: date, text: "Review", paraID: "00000001"),
+            Comment(id: "1", author: "Bo", text: "Done", paraID: "00000002", parentParaID: "00000001")
+        ]
+        try #require(!PagesWriter.hasUnsavableChanges(document))
+        let first = try PagesWriter.files(for: document)
+        let archive = try IWorkArchive(files: first)
+        let storage = try #require(document.pagesSource?.body?.storage)
+        let entries = try #require(archive[storage]?.message.message(23)).messages(1)
+        #expect(entries.map { $0.uint(1) } == [0, 3, 8])
+        let highlight = try #require(entries[1].reference(2))
+        let root = try #require(archive[highlight]?.message.reference(1))
+        let reply = try #require(archive[root]?.message.messages(4).first?.optionalUInt(1))
+        let authors = try #require(archive.objects(ofType: 213).first?.object.message)
+        let ids = authors.messages(1).compactMap { $0.optionalUInt(1) }
+        for id in [root, reply] {
+            let author = try #require(archive[id]?.message.reference(3))
+            #expect(ids.contains(author))
+            #expect(archive[id]?.message.message(5)?.has(2) == true)
+        }
+        document = try PagesReader.document(fromFiles: first)
+        #expect(document.comments.map(\.author) == ["Ada", "Bo"])
+        #expect(document.comments.first?.date == date)
+        document.comments[0].isDone = true
+        #expect(PagesWriter.hasUnsavableChanges(document))
+        document.comments = []
+        let deleted = try PagesWriter.files(for: document)
+        let after = try IWorkArchive(files: deleted)
+        for id in [highlight, root, reply] { #expect(after[id] == nil) }
+        #expect(try PagesReader.document(fromFiles: deleted).comments.isEmpty)
+    }
+
     @Test("Native bookmarks follow UTF-16 edits and retain identity on rename")
     func nativeBookmarks() throws {
         let input = try PagesReader.document(from: PagesWriterTests.data("Sample.pages"))

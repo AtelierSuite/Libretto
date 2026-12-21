@@ -84,6 +84,18 @@ public enum PagesReader: Sendable {
         let storage = root.reference(4)
         if archive[storage]?.type == Types.storage || (converter.isPageLayout && !root.has(4)) {
             var body = converter.body
+            let authors = archive.objects(ofType: 213)
+            let highlights = archive[storage]?.message.message(23)?.messages(1).compactMap { $0.reference(2) } ?? []
+            let records = Set(body.commentRecords.values)
+            if authors.count == 1, highlights.count == body.comments.count, Set(highlights) == Set(body.comments.keys),
+               records.count == document.comments.count,
+               highlights.allSatisfy({ archive[$0]?.type == 2013 }),
+               records.allSatisfy({ id in
+                   guard let record = archive[id], record.type == 3056 else { return false }
+                   return record.message.messages(4).allSatisfy { records.contains($0.uint(1)) }
+               }) {
+                body.authorStorage = authors[0].identifier
+            }
             if let metadata = archive.objects(ofType: 11006).first?.object.message {
                 let assets = Set(metadata.messages(4).map { $0.uint(1) })
                 var references: [String: Set<UInt64>] = [:]
@@ -504,6 +516,7 @@ public struct PagesConverter {
     private var revisions: [UInt64: Revision] = [:]
     /// The comment each highlight became, by its identifier; `nil` for none.
     private var comments: [UInt64: String?] = [:]
+    private var replies: [String: [String]] = [:]
     /// How deep in text storages the conversion is: one in the body, more in its tables.
     private var storageDepth = 0
     /// The formatting of the body's first plain paragraph, and of its first
@@ -1130,11 +1143,15 @@ public struct PagesConverter {
                 if highlight != openComment?.highlight, index < end || highlight == nil {
                     flush()
                     if let open = openComment {
+                        for reply in (replies[open.id] ?? []).reversed() {
+                            paragraph.inlines += CommentAnchors.end(reply, referenceStyleID: nil)
+                        }
                         paragraph.inlines += CommentAnchors.end(open.id, referenceStyleID: nil)
                         openComment = nil
                     }
                     if index < end, let highlight, let id = comment(highlight) {
                         paragraph.inlines.append(CommentAnchors.start(id))
+                        for reply in replies[id] ?? [] { paragraph.inlines.append(CommentAnchors.start(reply)) }
                         openComment = (highlight, id)
                     }
                 }
@@ -1329,11 +1346,16 @@ public struct PagesConverter {
     private mutating func comment(_ identifier: UInt64) -> String? {
         if let known = comments[identifier] { return known }
         var id: String?
-        if let storage = archive[archive[identifier]?.message.reference(1)]?.message, storage.has(1) {
+        if let record = archive[identifier]?.message.reference(1),
+           let storage = archive[record]?.message, storage.has(1) {
             let comment = makeComment(storage, parentParaID: nil)
             id = comment.id
-            for reply in storage.messages(4).compactMap({ archive[$0.optionalUInt(1)]?.message }) {
-                _ = makeComment(reply, parentParaID: comment.paraID)
+            body.commentRecords[comment.id] = record
+            for child in storage.messages(4) {
+                guard let key = child.optionalUInt(1), let reply = archive[key]?.message else { continue }
+                let response = makeComment(reply, parentParaID: comment.paraID)
+                body.commentRecords[response.id] = key
+                replies[comment.id, default: []].append(response.id)
             }
         }
         comments[identifier] = .some(id)
