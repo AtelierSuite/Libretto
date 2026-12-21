@@ -141,19 +141,18 @@ public enum DocumentRenderer: Sendable {
             let piece = NSMutableAttributedString(string: string, attributes: attributes)
             guard !string.utf8.allSatisfy({ $0 < 128 }) else { return piece }
             let styleID = paragraph.properties.styleID ?? context.styles.defaultParagraphStyleID
-            var style = context.styles.resolvedRunStyle(format.style, paragraphStyleID: styleID)
+            let style = context.styles.resolvedRunStyle(format.style, paragraphStyleID: styleID)
             guard style.isHidden != true || context.showsHiddenText else { return piece }
-            var fonts: [String: PlatformFont] = [:]
+            var fonts: [FontScripts.Face: PlatformFont] = [:]
             var offset = 0
             for part in FontScripts.runs(string, style: style, styles: context.styles) {
                 let range = NSRange(location: offset, length: part.text.utf16.count)
                 offset += range.length
-                guard let family = part.family else { continue }
-                if fonts[family] == nil {
-                    style.fontName = family
-                    fonts[family] = Typography.font(for: style, styles: context.styles)
+                let face = part.face
+                if fonts[face] == nil {
+                    fonts[face] = Typography.font(for: face.applying(to: style), styles: context.styles)
                 }
-                if let font = fonts[family] { piece.addAttribute(.font, value: font, range: range) }
+                if let font = fonts[face] { piece.addAttribute(.font, value: font, range: range) }
             }
             return piece
         }

@@ -1664,9 +1664,18 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     /// The font of Arabic, Hebrew and other complex script text, when one is named.
     public var complexScriptFontName: String?
     /// Half-points, as `w:sz` measures them.
-    public var fontSize: Int?
-    public var isBold: Bool?
-    public var isItalic: Bool?
+    public var fontSize: Int? {
+        didSet { if complexScriptSize != nil { complexScriptSize = fontSize } }
+    }
+    public var isBold: Bool? {
+        didSet { if complexScriptBold != nil { complexScriptBold = isBold } }
+    }
+    public var isItalic: Bool? {
+        didSet { if complexScriptItalic != nil { complexScriptItalic = isItalic } }
+    }
+    public var complexScriptSize: Int?
+    public var complexScriptBold: Bool?
+    public var complexScriptItalic: Bool?
     public var underline: Bool?
     public var isStruckThrough: Bool?
     /// Six-digit RGB.
@@ -1761,6 +1770,9 @@ public struct RunStyle: Equatable, Hashable, Sendable {
             fontSize: other.fontSize ?? fontSize,
             isBold: other.isBold ?? isBold,
             isItalic: other.isItalic ?? isItalic,
+            complexScriptSize: other.complexScriptSize ?? complexScriptSize,
+            complexScriptBold: other.complexScriptBold ?? complexScriptBold,
+            complexScriptItalic: other.complexScriptItalic ?? complexScriptItalic,
             underline: other.underline ?? underline,
             isStruckThrough: other.isStruckThrough ?? isStruckThrough,
             colorHex: other.colorHex ?? colorHex,
@@ -1802,6 +1814,9 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         fontSize: Int? = nil,
         isBold: Bool? = nil,
         isItalic: Bool? = nil,
+        complexScriptSize: Int? = nil,
+        complexScriptBold: Bool? = nil,
+        complexScriptItalic: Bool? = nil,
         underline: Bool? = nil,
         isStruckThrough: Bool? = nil,
         colorHex: String? = nil,
@@ -1840,6 +1855,9 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         self.fontSize = fontSize
         self.isBold = isBold
         self.isItalic = isItalic
+        self.complexScriptSize = complexScriptSize
+        self.complexScriptBold = complexScriptBold
+        self.complexScriptItalic = complexScriptItalic
         self.underline = underline
         self.isStruckThrough = isStruckThrough
         self.colorHex = colorHex
@@ -2988,7 +3006,7 @@ extension WordDocument {
                 guard !text.utf8.allSatisfy({ $0 < 128 }) else { continue }
                 let style = styles.resolvedRunStyle(inline.format.style, paragraphStyleID: styleID)
                 for part in FontScripts.runs(text, style: style, styles: styles) {
-                    if let name = part.family { names.insert(name) }
+                    if let name = part.face.family { names.insert(name) }
                 }
             }
         }

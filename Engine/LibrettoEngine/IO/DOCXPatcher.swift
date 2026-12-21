@@ -260,8 +260,14 @@ public enum DOCXPatcher: Sendable {
                 }
                 if element.attributes.isEmpty { rPr.removeChild(element) }
             }
-            if new.isBold != old.isBold { set(["b", "bCs"], toggle(new.isBold)) }
-            if new.isItalic != old.isItalic { set(["i", "iCs"], toggle(new.isItalic)) }
+            if new.isBold != old.isBold { set(["b"], toggle(new.isBold)) }
+            if new.complexScriptBold != old.complexScriptBold || new.isBold != old.isBold {
+                set(["bCs"], toggle((new.complexScriptBold ?? new.isBold)))
+            }
+            if new.isItalic != old.isItalic { set(["i"], toggle(new.isItalic)) }
+            if new.complexScriptItalic != old.complexScriptItalic || new.isItalic != old.isItalic {
+                set(["iCs"], toggle((new.complexScriptItalic ?? new.isItalic)))
+            }
             if new.isStruckThrough != old.isStruckThrough { set(["strike"], toggle(new.isStruckThrough)) }
             if new.allCaps != old.allCaps { set(["caps"], toggle(new.allCaps)) }
             if new.isHidden != old.isHidden { set(["vanish"], toggle(new.isHidden)) }
@@ -292,7 +298,10 @@ public enum DOCXPatcher: Sendable {
                 set(["color"], new.colorHex.map { ["val": $0] })
                 rPr.children(named: "textFill").forEach(rPr.removeChild)
             }
-            if new.fontSize != old.fontSize { set(["sz", "szCs"], new.fontSize.map { ["val": String($0)] }) }
+            if new.fontSize != old.fontSize { set(["sz"], new.fontSize.map { ["val": String($0)] }) }
+            if new.complexScriptSize != old.complexScriptSize || new.fontSize != old.fontSize {
+                set(["szCs"], (new.complexScriptSize ?? new.fontSize).map { ["val": String($0)] })
+            }
             if new.highlight != old.highlight { set(["highlight"], new.highlight.map { ["val": $0] }) }
             if new.verticalAlignment != old.verticalAlignment {
                 set(["vertAlign"], new.verticalAlignment.map { ["val": $0.rawValue] })

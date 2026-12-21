@@ -515,12 +515,12 @@ public enum Typography: Sendable {
                 let style = cache[key] ?? document.styles.resolvedRunStyle(direct, paragraphStyleID: styleID)
                 cache[key] = style
                 let parts = FontScripts.runs(inline.plainText, style: style, styles: document.styles)
-                if parts.isEmpty || parts.contains(where: { $0.family == nil }),
+                if parts.isEmpty || parts.contains(where: { $0.face.family == nil }),
                    let name = requestedFamily(style.fontName, styles: document.styles), !name.isEmpty {
                     requested.insert(name)
                 }
                 for part in parts {
-                    if let name = part.family, !name.isEmpty { requested.insert(name) }
+                    if let name = part.face.family, !name.isEmpty { requested.insert(name) }
                 }
             }
         }

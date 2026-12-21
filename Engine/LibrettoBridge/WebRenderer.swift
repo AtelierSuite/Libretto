@@ -170,12 +170,9 @@ struct WebRenderer {
                 continue
             }
             var run: [String: Any] = ["r": reference]
-            func look(_ family: String? = nil) -> Int {
-                var style = inline.format.style
-                if let family {
-                    style.fontName = family
-                    style.eastAsianFontName = nil
-                }
+            func look(_ face: FontScripts.Face? = nil) -> Int {
+                var style = face?.applying(to: inline.format.style) ?? inline.format.style
+                if face?.family != nil { style.eastAsianFontName = nil }
                 return runStyle(style, paragraphStyleID: direct.styleID, styles: styles,
                                 hyperlink: inline.hyperlink, background: background)
             }
@@ -265,10 +262,10 @@ struct WebRenderer {
                 let resolved = styles.resolvedRunStyle(inline.format.style, paragraphStyleID: direct.styleID ?? styles.defaultParagraphStyleID)
                 let parts = FontScripts.runs(text, style: resolved, styles: styles)
                 if !parts.isEmpty {
-                    var indices: [String?: Int] = [:]
+                    var indices: [FontScripts.Face: Int] = [:]
                     for part in parts {
-                        if indices[part.family] == nil { indices[part.family] = look(part.family) }
-                        run["s"] = indices[part.family]
+                        if indices[part.face] == nil { indices[part.face] = look(part.face) }
+                        run["s"] = indices[part.face]
                         run["t"] = String(part.text)
                         runs.append(run)
                         run["m"] = nil

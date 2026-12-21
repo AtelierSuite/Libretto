@@ -55,6 +55,16 @@ var wideTables = Call(new { cmd = "render" }).Result.GetProperty("blocks").Enume
 if (wideTables[0].GetProperty("pageX").GetDouble() != -32 || wideTables[0].GetProperty("w")[0].GetDouble() != 336 ||
     wideTables[1].GetProperty("pageX").GetDouble() != -40 || wideTables[3].TryGetProperty("pageX", out _))
     throw new InvalidDataException("Wide table geometry changed after saving");
+Open("ScriptSizes.docx");
+Reopen("ScriptSizes.docx");
+var sizeDoc = Call(new { cmd = "render" }).Result;
+var sizeStyles = sizeDoc.GetProperty("blocks").EnumerateArray()
+    .SelectMany(p => p.GetProperty("r").EnumerateArray())
+    .Select(r => sizeDoc.GetProperty("runStyles")[r.GetProperty("s").GetInt32()]).ToArray();
+if (!sizeStyles.Select(s => s.GetProperty("z").GetDouble()).SequenceEqual(new double[] { 11, 20, 11, 11, 16 }) ||
+    !sizeStyles[0].GetProperty("b").GetBoolean() || sizeStyles[1].TryGetProperty("b", out _) ||
+    !sizeStyles[1].GetProperty("i").GetBoolean() || !sizeStyles[4].GetProperty("b").GetBoolean())
+    throw new InvalidDataException("Complex script size or emphasis changed after saving");
 Open("ScriptFonts.docx");
 Reopen("ScriptFonts.docx");
 var scripts = Call(new { cmd = "render" }).Result;

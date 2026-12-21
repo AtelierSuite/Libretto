@@ -1829,6 +1829,22 @@ test("mirrors table edges without reordering stored cells", () => {
   assert.equal(ltr.rows[0].c[0].bd.l.w, 2);
 });
 
+test("keeps independent complex script sizes and emphasis when editing a mixed run", () => {
+  const name = "ScriptSizes.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const [first, second] = render().blocks;
+  const runs = first.r.map(({ r, t }) => ({ r, t: t === "Start" ? "Begin" : t }));
+  call("edit", { blocks: [{ k: "p", id: first.id, r: runs }, { id: second.id }] });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const { blocks, runStyles } = render();
+  const parts = blocks.flatMap(p => p.r);
+  assert.deepEqual(parts.map(p => p.t), ["Begin", "שלום", "End", "ABC", "مَرْحَبًا"]);
+  assert.deepEqual(parts.map(p => runStyles[p.s].z), [11, 20, 11, 11, 16]);
+  assert.deepEqual(parts.map(p => !!runStyles[p.s].b), [true, false, true, false, true]);
+  assert.deepEqual(parts.map(p => !!runStyles[p.s].i), [false, true, false, false, false]);
+  assert.equal(parts[0].r, parts[2].r);
+});
+
 test("selects script fonts while keeping one editable Word run", () => {
   const name = "ScriptFonts.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

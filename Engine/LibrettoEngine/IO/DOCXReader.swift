@@ -1263,13 +1263,15 @@ public enum PropertyReader: Sendable {
             .flatMap { $0 > 0 ? $0 : nil }
         result.isBold = isOn(rPr.firstChild(named: "b"))
         result.isItalic = isOn(rPr.firstChild(named: "i"))
+        result.complexScriptBold = isOn(rPr.firstChild(named: "bCs"))
+        result.complexScriptItalic = isOn(rPr.firstChild(named: "iCs"))
+        result.complexScriptSize = rPr.firstChild(named: "szCs")?.attribute("val").flatMap { Int(Double($0) ?? 0) }
+            .flatMap { $0 > 0 ? $0 : nil }
         if isOn(rPr.firstChild(named: "rtl")) == true || isOn(rPr.firstChild(named: "cs")) == true {
-            result.isBold = isOn(rPr.firstChild(named: "bCs")) ?? result.isBold
-            result.isItalic = isOn(rPr.firstChild(named: "iCs")) ?? result.isItalic
+            result.isBold = result.complexScriptBold ?? result.isBold
+            result.isItalic = result.complexScriptItalic ?? result.isItalic
             result.fontName = result.complexScriptFontName ?? result.fontName
-            if let size = rPr.firstChild(named: "szCs")?.attribute("val").flatMap(Int.init), size > 0 {
-                result.fontSize = size
-            }
+            result.fontSize = result.complexScriptSize ?? result.fontSize
         }
         result.underline = isOn(rPr.firstChild(named: "u"))
         if result.underline == true, let kind = rPr.firstChild(named: "u")?.attribute("val"), kind != "single" {

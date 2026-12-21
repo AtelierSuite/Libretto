@@ -374,9 +374,9 @@ struct MobileTextBuilder {
         } else {
             for part in parts {
                 var segment = AttributedString(String(part.text))
-                var style = resolved
-                if let family = part.family { style.fontName = family }
-                segment.font = Font(Typography.font(for: style, styles: context.styles, scale: scale(forPointSize: size)))
+                let style = part.face.applying(to: resolved)
+                let pointSize = CGFloat(style.fontSize ?? 22) / 2
+                segment.font = Font(Typography.font(for: style, styles: context.styles, scale: scale(forPointSize: pointSize)))
                 piece.append(segment)
             }
         }

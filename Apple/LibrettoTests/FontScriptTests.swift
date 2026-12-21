@@ -84,6 +84,35 @@ struct FontScriptTests {
         #expect((text.attribute(.font, at: 2, effectiveRange: nil) as? UIFont)?.familyName == "Hiragino Mincho ProN")
     }
 
+    @Test("Complex script size and emphasis follow the script, even in one font")
+    func scriptSizes() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        var document = try DOCXReader.document(from: Data(contentsOf: root.appendingPathComponent("Web/engine/tests/ScriptSizes.docx")))
+        let context = RenderContext(document: document, scheme: .light, images: ImageStore())
+        let rendered = DocumentRenderer.render(document.body, context: context)
+        func font(_ substring: String) throws -> UIFont {
+            let range = (rendered.string.string as NSString).range(of: substring)
+            try #require(range.location != NSNotFound)
+            return try #require(rendered.string.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont)
+        }
+        let latin = try font("Start")
+        let hebrew = try font("שלום")
+        #expect(latin.pointSize == 11)
+        #expect(latin.fontDescriptor.symbolicTraits.contains(.traitBold))
+        #expect(hebrew.pointSize == 20)
+        #expect(!hebrew.fontDescriptor.symbolicTraits.contains(.traitBold))
+        #expect(hebrew.fontDescriptor.symbolicTraits.contains(.traitItalic))
+        #expect(try font("مَرْحَبًا").pointSize == 16)
+        let read = AttributedReader.blocks(from: rendered.string, finalParagraph: rendered.finalParagraph, trailingMarkers: [])
+        var paragraph = try #require(read.blocks.first?.paragraphs.first)
+        #expect(paragraph.inlines.count == 1)
+        paragraph.inlines[0].format.style.fontSize = 28
+        document.body[0] = .paragraph(paragraph)
+        let xml = Fixtures.text(try Fixtures.written(document), "word/document.xml")
+        #expect(xml.contains("<w:szCs w:val=\"28\""))
+        #expect(xml.contains("<w:bCs w:val=\"0\""))
+    }
+
     @Test("Mixed scripts keep the same Word formatting through the editor")
     func mixedFonts() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

@@ -31,7 +31,23 @@ public enum FontScripts: Sendable {
         }
     }
 
-    public static func runs(_ text: String, style: RunStyle, styles: StyleSheet) -> [(text: Substring, family: String?)] {
+    public struct Face: Hashable, Sendable {
+        public var family: String?
+        var size: Int?
+        var bold: Bool?
+        var italic: Bool?
+
+        public func applying(to original: RunStyle) -> RunStyle {
+            var style = original
+            if let family { style.fontName = family }
+            if let size { style.fontSize = size }
+            if let bold { style.isBold = bold }
+            if let italic { style.isItalic = italic }
+            return style
+        }
+    }
+
+    public static func runs(_ text: String, style: RunStyle, styles: StyleSheet) -> [(text: Substring, face: Face)] {
         func resolve(_ name: String?, major: String?, minor: String?) -> String? {
             switch name {
             case RunStyle.majorThemeFont: return major
@@ -39,22 +55,28 @@ public enum FontScripts: Sendable {
             default: return name
             }
         }
-        let east = resolve(style.eastAsianFontName, major: styles.majorEastAsianFont, minor: styles.minorEastAsianFont)
-        let complex = resolve(style.complexScriptFontName, major: styles.majorComplexScriptFont, minor: styles.minorComplexScriptFont)
-        guard east != nil || complex != nil else { return [] }
-        var runs: [(Substring, String?)] = []
+        let east = Face(family: resolve(style.eastAsianFontName, major: styles.majorEastAsianFont, minor: styles.minorEastAsianFont))
+        let complex = Face(
+            family: resolve(style.complexScriptFontName, major: styles.majorComplexScriptFont, minor: styles.minorComplexScriptFont),
+            size: style.complexScriptSize == style.fontSize ? nil : style.complexScriptSize,
+            bold: style.complexScriptBold == style.isBold ? nil : style.complexScriptBold,
+            italic: style.complexScriptItalic == style.isItalic ? nil : style.complexScriptItalic
+        )
+        let plain = Face()
+        guard east != plain || complex != plain else { return [] }
+        var runs: [(Substring, Face)] = []
         var start = text.startIndex
-        var current: String?
+        var current = plain
         for index in text.indices {
             let character = text[index]
             guard let scalar = character.unicodeScalars.first, !character.isWhitespace else { continue }
-            let family = isEastAsian(scalar) ? east : isComplex(scalar) ? complex : nil
-            if family == current { continue }
+            let face = isEastAsian(scalar) ? east : isComplex(scalar) ? complex : plain
+            if face == current { continue }
             if index > start { runs.append((text[start..<index], current)) }
-            current = family
+            current = face
             start = index
         }
-        if runs.isEmpty && current == nil { return [] }
+        if runs.isEmpty && current == plain { return [] }
         runs.append((text[start...], current))
         return runs
     }
