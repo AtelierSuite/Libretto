@@ -25,16 +25,18 @@ const accents = new Map([
   ["\u0300", "`"], ["\u20d7", "→"], ["\u030c", "ˇ"], ["\u0306", "˘"], ["\u0304", "\u0305"], ["¯", "\u0305"],
 ]);
 
-function textRun(text, p, normal) {
+const runText = node => node.glyphs ?? (node.c ?? []).map(t => t.t ?? "").join("");
+
+function textRun(text, p, normal, styled = false) {
   if (enabled(p.nor) || enabled(p.lit)) return [math("mtext", [text])];
   const result = [];
   for (const [part] of text.matchAll(/\p{N}+(?:[.,]\p{N}+)?|\s+|\P{M}\p{M}*|\p{M}/gu)) {
     if (/^\s/u.test(part)) result.push(math("mspace", [], { width: part.length * 0.25 + "em" }));
     else if (/^\p{N}/u.test(part)) result.push(math("mn", [part]));
     else if (/^\p{L}/u.test(part)) {
-      const plain = normal || p.sty === "p" || p.sty === "b";
+      const plain = styled || normal || p.sty === "p" || p.sty === "b";
       const letter = math("mi", [part], plain ? { mathvariant: "normal" } : {});
-      if (p.sty === "b" || p.sty === "bi") letter.style.fontWeight = "bold";
+      if (!styled && (p.sty === "b" || p.sty === "bi")) letter.style.fontWeight = "bold";
       result.push(letter);
     } else result.push(op(part === "-" ? "−" : part));
   }
@@ -49,10 +51,10 @@ function arrayCells(entry, display) {
       continue;
     }
     if (enabled(child.p?.aln)) cells.push([]);
-    const parts = (child.c ?? []).map(t => t.t ?? "").join("").split("&");
+    const parts = runText(child).split("&");
     parts.forEach((part, i) => {
       if (i) cells.push([]);
-      cells.at(-1).push(...textRun(part, child.p ?? {}));
+      cells.at(-1).push(...textRun(part, child.p ?? {}, false, !!child.glyphs));
     });
   }
   return cells.map((parts, i) => {
@@ -68,7 +70,7 @@ function expression(node, display, normal = false) {
   const part = key => get(key) ? expression(get(key), display, key === "fName") : row();
   const base = () => part("e");
   switch (k) {
-    case "r": return row(...textRun(c.map(t => t.t ?? "").join(""), p, normal));
+    case "r": return row(...textRun(runText(node), p, normal, !!node.glyphs));
     case "f": {
       const a = part("num"), b = part("den");
       if (p.type === "lin") return row(a, op("/"), b);
@@ -206,8 +208,7 @@ function displayLine(equation) {
       unary = false;
       continue;
     }
-    const text = (node.c ?? []).map(t => t.t ?? "").join("");
-    for (const item of textRun(text, node.p ?? {})) {
+    for (const item of textRun(runText(node), node.p ?? {}, false, !!node.glyphs)) {
       const op = operators.test(item.textContent);
       if (op && (!unary || !/^[+−±∓]$/.test(item.textContent))) startOperator();
       if (item.localName !== "mspace") unary = op || /^[([{⟨,;]$/.test(item.textContent);

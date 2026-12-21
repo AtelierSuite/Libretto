@@ -172,6 +172,22 @@ struct EquationTests {
         return (ends(0..<height / 2), ends(height / 2..<height))
     }
 
+    @Test func mathAlphabets() throws {
+        func alphabet(_ script: String, _ style: String = "p", extra: String = "") throws -> MathAlphabet {
+            let xml = "<m:r \(Self.m)><m:rPr><m:scr m:val=\"\(script)\"/><m:sty m:val=\"\(style)\"/>\(extra)</m:rPr></m:r>"
+            return MathAlphabet(try XMLLite.parse(Data(xml.utf8)))
+        }
+        #expect(try alphabet("double-struck").display("CHNPQRZx2") == "ℂℍℕℙℚℝℤ𝕩𝟚")
+        #expect(try alphabet("script").display("BEFHLIMRego") == "ℬℰℱℋℒℐℳℛℯℊℴ")
+        #expect(try alphabet("fraktur").display("CHIRZ") == "ℭℌℑℜℨ")
+        #expect(try alphabet("sans-serif", "bi").display("Ax1β") == "𝘼𝙭𝟭𝞫")
+        #expect(try alphabet("roman", "bi").display("x∂θ") == "𝒙𝝏𝜽")
+        #expect(try alphabet("monospace").display("Tx01") == "𝚃𝚡𝟶𝟷")
+        #expect(try alphabet("roman", "b").display("ZαΩ9") == "𝐙𝛂𝛀𝟗")
+        #expect(try alphabet("script", extra: "<m:nor/>").display("ABC") == "ABC")
+        #expect(try alphabet("double-struck").display("ℝ+変数") == "ℝ+変数")
+    }
+
     @Test func equationBorderStrokes() throws {
         let hidden = "<m:hideTop/><m:hideBot/><m:hideLeft/><m:hideRight/>"
         func edges(_ flags: String) throws -> (top: ClosedRange<Int>, bottom: ClosedRange<Int>) {

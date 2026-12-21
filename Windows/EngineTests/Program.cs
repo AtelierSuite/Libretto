@@ -116,6 +116,14 @@ if (lines[1][1].GetDouble() != 0.2 || lines[1][3].GetDouble() != 0.5 ||
     !lines.EnumerateArray().Skip(3).Any(line => Math.Abs(line[0].GetDouble() - 0.5) < 1e-8 && Math.Abs(line[1].GetDouble() - 0.4) < 1e-8))
     throw new InvalidDataException("Column chart trend or custom error bars changed on reopen");
 
+Open("MathAlphabets.docx");
+var mathLetters = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
+    .Select(block => Libretto.Pages.EquationBox.Layout(block.GetProperty("r")[0].GetProperty("math"), 16, 500, 500,
+        (text, size, italic) => (text.Length * 8, 12, 4))).ToArray();
+if (!mathLetters.Select(b => string.Concat(b.Marks.Select(m => m.Text))).SequenceEqual(new[] {
+    "ℂℍℕℙℚℝℤ𝕩𝟚", "ℬℰℱℋℒℐℳℛℯℊℴ", "ℭℌℑℜℨ𝔞𝔟𝔠", "𝘼𝙭𝟭𝞫", "𝚃𝚡𝟶𝟷", "𝐙𝛂𝛀𝟗", "𝒙𝝏𝜽", "a+b" }))
+    throw new InvalidDataException("Wrong Office Math alphabet");
+
 Open("EquationBorders.docx");
 var equationBoxes = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
     .Select(block => Libretto.Pages.EquationBox.Layout(block.GetProperty("r")[0].GetProperty("math"), 16, 500, 500,

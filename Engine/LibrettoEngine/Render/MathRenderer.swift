@@ -178,8 +178,11 @@ public enum MathRenderer: Sendable {
         /// - Parameter unary: whether a sign at its start begins its line or follows an operator, so stands as
         ///   the sign of what follows (`−b`, `=−1`), set close to it as Word does rather than spaced out.
         private func run(_ element: XMLElement, text content: String? = nil, unary: Bool = false) -> Box {
-            let content = content ?? Self.runText(element)
-            let plain = element.firstChild(named: "rPr")?.firstChild(named: "sty")?.attribute("val") == "p"
+            let alphabet = MathAlphabet(element)
+            let source = content ?? Self.runText(element)
+            if alphabet.normal { return text(source) }
+            let content = alphabet.display(source)
+            let plain = !alphabet.italic || source != content
             var boxes: [Box] = []
             var pending = ""
             var pendingItalic = false
@@ -674,7 +677,7 @@ public enum MathRenderer: Sendable {
             let width = stretch ? max(symbol.width, inner.width * 0.94) : symbol.width
             let base = element.firstChild(named: "e")?.children.filter { $0.name == "r" } ?? []
             let italic = base.count == 1 && Self.runText(base[0]).count == 1 && Self.runText(base[0]).first?.isLetter == true
-                && base[0].firstDescendant(atPath: "rPr/sty")?.attribute("val") != "p"
+                && MathAlphabet(base[0]).italic
             let slant = italic ? size * 0.08 : 0
             guard symbol.width > 0, width > symbol.width || italic else { return limit(inner, symbol, below: false) }
             let accent = Box(width: width, ascent: symbol.ascent, descent: symbol.descent) { origin in

@@ -268,6 +268,11 @@ struct WebRenderer {
     private static func math(_ node: LibrettoEngine.XMLElement) -> [String: Any] {
         var output: [String: Any] = ["k": node.name]
         if node.name == "t" { output["t"] = node.text }
+        if node.name == "r" {
+            let text = node.children(named: "t").map(\.text).joined()
+            let display = MathAlphabet(node).display(text)
+            if display != text { output["glyphs"] = display }
+        }
         if node.name == "m" || node.name == "eqArr" {
             let grid = MathGrid(node)
             output["grid"] = [

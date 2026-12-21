@@ -612,6 +612,19 @@ test("applies Word matrix alignment and explicit spacing to the actual column co
   assert.deepEqual(matrix.grid, { align: ["right", "left"], rowEm: 0, rowPt: 12, colEm: 0, colPt: 18, advance: 60 });
 });
 
+test("uses the Office math alphabet without rewriting the source letters", () => {
+  const name = "MathAlphabets.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const runs = () => render().blocks.map(b => b.r[0].math.c[0]);
+  const before = runs();
+  assert.deepEqual(before.map(r => r.glyphs), [
+    "ℂℍℕℙℚℝℤ𝕩𝟚", "ℬℰℱℋℒℐℳℛℯℊℴ", "ℭℌℑℜℨ𝔞𝔟𝔠", "𝘼𝙭𝟭𝞫", "𝚃𝚡𝟶𝟷", "𝐙𝛂𝛀𝟗", "𝒙𝝏𝜽", undefined,
+  ]);
+  assert.equal(before[0].c[0].t, "CHNPQRZx2");
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(runs(), before);
+});
+
 test("preserves hidden sides and all four strike directions on equation boxes", () => {
   const name = "EquationBorders.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

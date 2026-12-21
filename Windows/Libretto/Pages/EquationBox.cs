@@ -45,7 +45,7 @@ sealed class EquationBox
     static string? Property(JsonElement node, string key) =>
         node.TryGetProperty("p", out var props) && props.TryGetProperty(key, out var value) ? value.GetString() : null;
     static bool On(JsonElement node, string key) => Property(node, key) is not (null or "0" or "false" or "off");
-    static string Text(JsonElement run) => string.Concat(Children(run).Select(c => c.TryGetProperty("t", out var t) ? t.GetString() : ""));
+    static string Text(JsonElement run) => run.TryGetProperty("glyphs", out var glyphs) ? glyphs.GetString()! : string.Concat(Children(run).Select(c => c.TryGetProperty("t", out var t) ? t.GetString() : ""));
 
     public delegate (float Width, float Above, float Below) Measure(string text, float size, bool italic);
 
@@ -67,7 +67,7 @@ sealed class EquationBox
 
         EquationBox Run(JsonElement run, string text, float em, bool normal = false)
         {
-            bool upright = normal || On(run, "nor") || Property(run, "sty") is "p" or "b";
+            bool upright = normal || On(run, "nor") || On(run, "lit") || run.TryGetProperty("glyphs", out _) || Property(run, "sty") is "p" or "b";
             return Row(System.Text.RegularExpressions.Regex.Matches(text, @"\p{L}[\p{L}\p{M}]*|[^\p{L}]+")
                 .Select(match => Glyph(match.Value, em, !upright && char.IsLetter(match.Value[0]))));
         }
