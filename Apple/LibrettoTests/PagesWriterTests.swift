@@ -10,6 +10,19 @@ struct PagesWriterTests {
         try! Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/\(name)"))
     }
 
+    @Test func editFootnote() throws {
+        var document = try PagesReader.document(from: Self.data("Sample.pages"))
+        try #require(document.notes.count == 1)
+        for text in ["Updated 🎵\n二行目", "", "Again"] {
+            document.notes[0].text = text
+            #expect(!PagesWriter.hasUnsavableChanges(document))
+            let saved = try PagesReader.document(from: PagesWriter.data(for: document))
+            #expect(saved.notes.map(\.text) == [text])
+            #expect(saved.body.count == document.body.count)
+            document = saved
+        }
+    }
+
     @Test("Reading a Pages document keeps it, with where the body's pictures, tables, notes and lists came from")
     func source() throws {
         let data = Self.data("Sample.pages")

@@ -13,7 +13,7 @@ import Foundation
 /// formatting takes a style Pages already has, or a variation of one made
 /// for it, as Pages itself makes them.
 ///
-/// Edits to what is set in the body, such as tables, pictures and notes,
+/// Edits to what is set in the body, such as tables and pictures,
 /// and to headers and footers, are not written; `hasUnsavableChanges` tells
 /// whether a document has any. A document Libretto cannot write back, such
 /// as a page layout one, is saved as it was read.
@@ -74,7 +74,9 @@ public enum PagesWriter: Sendable {
         ]
         if pageChanges.contains(true) { return true }
         let notes = Dictionary(original.notes.map { ($0.key, $0.text) }, uniquingKeysWith: { first, _ in first }) as [String: String]
-        if document.notes.contains(where: { notes[$0.key] != $0.text }) { return true }
+        for note in document.notes where notes[note.key] != note.text {
+            if note.kind != .footnote || body.notes[note.id] == nil || notes[note.key] == nil { return true }
+        }
         // Comments can be taken away, but not added or changed.
         if document.comments.contains(where: { !original.comments.contains($0) }) { return true }
         var originalBlocks: [UUID: Block] = [:]
@@ -360,11 +362,35 @@ private struct PagesBodyWriter {
         guard let storage = archive[body.storage]?.message else { return files }
         let written = writeStorage(storage)
         let pageSetupChanged = try writePageSetup()
-        guard written.encoded != storage.encoded || pageSetupChanged else { return files }
+        let notesChanged = try writeNotes()
+        guard written.encoded != storage.encoded || pageSetupChanged || notesChanged else { return files }
         try replace(body.storage, with: written, references: references(of: written, replacing: storage))
         try registerMadeStyles()
         for (path, file) in archives { files[path] = file.data }
         return files.filter { !PagesWriter.isPreview($0.key) }
+    }
+
+    private mutating func writeNotes() throws -> Bool {
+        var changed = false
+        for note in document.notes where note.kind == .footnote {
+            guard let attachment = body.notes[note.id],
+                  let id = archive[attachment]?.message.reference(2),
+                  let storage = archive[id]?.message, let path = archive.locations[id],
+                  converter.plainText(of: storage) != note.text else { continue }
+            let codes = Array(storage.strings(3).joined().utf16)
+            let prefix = codes.prefix { $0 < 32 && $0 != 9 || $0 == 0xFFFC }
+            let suffix = codes.dropFirst(prefix.count).reversed().prefix { $0 == 10 || $0 == 0x2029 }
+            let replacement = Array(prefix) + Array(note.text.utf16) + Array(suffix.reversed())
+            var content = NewText()
+            for code in replacement {
+                content.units.append(Unit(code: code, key: code == 0x2029 ? 10 : Int(code), paragraph: 0))
+            }
+            let written = writeStorage(storage, replacement: content)
+            let references = try file(at: path).references(id)
+            try replace(id, with: written, references: references)
+            changed = true
+        }
+        return changed
     }
 
     // MARK: Archives
@@ -647,10 +673,16 @@ private struct PagesBodyWriter {
 
     // MARK: The storage
 
-    private mutating func writeStorage(_ storage: ProtoMessage) -> ProtoMessage {
+    private mutating func writeStorage(_ storage: ProtoMessage, replacement: NewText? = nil) -> ProtoMessage {
         let old = oldText(storage)
-        let new = newText()
-        let text = merged(old: old, new: new)
+        let new = replacement ?? newText()
+        let text: [Final]
+        if replacement != nil {
+            let matches = PagesTextAlignment.matches(old: old.codes.map(Int.init), new: new.units.map { Int($0.code) }, isBreak: Self.isBreak)
+            text = new.units.enumerated().map { Final(code: $0.element.code, old: matches[$0.offset], new: $0.offset) }
+        } else {
+            text = merged(old: old, new: new)
+        }
         var written = storage
 
         // Paragraphs: where each starts in the text written, and the one as read it most is.
