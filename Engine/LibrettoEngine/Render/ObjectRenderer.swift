@@ -849,6 +849,22 @@ private struct ChartDrawing {
         return max(26, min(area.width / 4, ceil(measured) + 2))
     }
 
+    private func drawLinePath(_ index: Int, in plot: CGRect) {
+        let series = chart.series[index]
+        guard let commands = series.linePath, !commands.isEmpty else { return }
+        let path = PlatformBezierPath()
+        for command in commands {
+            func point(_ i: Int) -> CGPoint {
+                CGPoint(x: plot.minX + command[i] * plot.width, y: plot.maxY - command[i + 1] * plot.height)
+            }
+            if command.count == 2 { path.move(to: point(0)) }
+            else if command.count == 6 { path.addCurve(to: point(4), controlPoint1: point(0), controlPoint2: point(2)) }
+        }
+        seriesColor(index).setStroke()
+        path.lineWidth = 2
+        paint(path, gradient: series.gradient, stroke: true)
+    }
+
     private func drawSymbol(_ i: Int, index: Int, at center: CGPoint) {
         let series = chart.series[i]
         let style = series.pointSymbols[index] ?? series.symbol ?? ChartSpec.PointSymbol()
@@ -916,6 +932,7 @@ private struct ChartDrawing {
             }
             seriesColor(i).setStroke()
             strokes.stroke()
+            drawLinePath(i, in: plot)
             for marker in series.markers {
                 let radius = unit * marker.size
                 let color = series.pointColorsHex[marker.index].map { ObjectRenderer.color($0) } ?? seriesColor(i)
@@ -1185,8 +1202,10 @@ private struct ChartDrawing {
             }
             guard let first = points.first else { continue }
             let path = PlatformBezierPath()
-            path.move(to: first)
-            points.dropFirst().forEach(path.addLine)
+            if series.linePath == nil {
+                path.move(to: first)
+                points.dropFirst().forEach(path.addLine)
+            }
             let color = seriesColor(seriesIndex)
             if kind == .area {
                 for index in points.indices.reversed() {
@@ -1196,12 +1215,14 @@ private struct ChartDrawing {
                 path.close()
                 color.withAlphaComponent(0.65).setFill()
                 paint(path, gradient: series.gradient)
+            } else if series.linePath != nil {
+                drawLinePath(seriesIndex, in: plot)
             } else if kind == .line && !series.hideLine {
                 color.setStroke()
                 path.lineWidth = 2
                 paint(path, gradient: series.gradient, stroke: true)
             }
-            for (index, point) in points.enumerated() where kind != .area {
+            for (index, point) in points.enumerated() where kind != .area && !series.missing.contains(index) {
                 drawSymbol(seriesIndex, index: index, at: point)
             }
         }

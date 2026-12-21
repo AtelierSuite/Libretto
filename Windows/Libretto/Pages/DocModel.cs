@@ -266,6 +266,8 @@ public sealed class Chart
         public PointSymbol? Symbol;
         public Dictionary<int, PointSymbol> Symbols = new();
         public bool HideLine;
+        public List<double[]>? LinePath;
+        public HashSet<int> Missing = new();
         public List<Marker> Markers = new();
         public List<(double Start, double End)> Spans = new();
         public List<double[]> Segments = new();
@@ -410,6 +412,10 @@ public sealed class Chart
             if (item.TryGetProperty("segments", out var segments))
                 foreach (var s in segments.EnumerateArray())
                     series.Segments.Add([s[0].GetDouble(), s[1].GetDouble(), s[2].GetDouble(), s[3].GetDouble()]);
+            if (item.TryGetProperty("linePath", out var linePath))
+                series.LinePath = linePath.EnumerateArray().Select(cmd => cmd.EnumerateArray().Select(n => n.GetDouble()).ToArray()).ToList();
+            if (item.TryGetProperty("missing", out var missing))
+                foreach (var index in missing.EnumerateArray()) series.Missing.Add(index.GetInt32());
             if (item.TryGetProperty("symbol", out var symbol))
             {
                 series.Symbol = PointSymbol.Read(symbol);

@@ -624,6 +624,7 @@ public enum DrawingObjectReader: Sendable {
             }
         }
         let primary = valueAxis(element) ?? axes.first
+        let blanks = descendant("dispBlanksAs", in: root)?.attribute("val") ?? "gap"
         var gaps: [Set<Int>] = []
         var sources: [XMLElement] = []
         var labelGroups: [XMLElement?] = []
@@ -667,12 +668,23 @@ public enum DrawingObjectReader: Sendable {
                     read.hideLine = line?.firstChild(named: "noFill") != nil ||
                         (groupKind == .scatter && ["marker", "none"].contains(scatter))
                 }
+                if groupKind == .line || groupKind == .scatter {
+                    if let setting = series.firstChild(named: "smooth") ?? group.firstChild(named: "smooth") {
+                        read.smooth = !["0", "false", "off"].contains(setting.attribute("val") ?? "1")
+                    } else {
+                        read.smooth = ["smooth", "smoothMarker"].contains(group.firstChild(named: "scatterStyle")?.attribute("val") ?? "")
+                    }
+                    if groupKind == .line && blanks != "zero" {
+                        read.missing = Set(raw.indices.filter { Double(raw[$0])?.isFinite != true })
+                    }
+                }
                 if groupKind == .bubble || groupKind == .scatter {
                     let xs = points(in: series.firstChild(named: "xVal"))
                     let sizes = points(in: series.firstChild(named: "bubbleSize"))
                     let negatives = ["1", "true", "on"].contains(group.firstChild(named: "showNegBubbles")?.attribute("val") ?? "0")
                     for i in raw.indices {
-                        guard let y = Double(raw[i]), y.isFinite else { continue }
+                        let zero = groupKind == .scatter && blanks == "zero" && raw[i].isEmpty
+                        guard let y = zero ? 0 : Double(raw[i]), y.isFinite else { continue }
                         var x = Double(i + 1)
                         if !xs.isEmpty {
                             guard xs.indices.contains(i), let value = Double(xs[i]), value.isFinite else { continue }
@@ -721,13 +733,23 @@ public enum DrawingObjectReader: Sendable {
             chart.surface = ChartSurface(chart: chart, group: element, axis: primary, view: descendant("view3D", in: root), missing: gaps)
             guard chart.surface != nil else { return nil }
         } else if kind == .scatter || kind == .bubble {
-            normalizeMarkers(&chart, group: element, plot: plot)
+            normalizeMarkers(&chart, group: element, plot: plot, span: blanks == "span")
         } else if combinable.contains(chart.kind) || chart.kind == .bar {
-            if hasLabels || !stockGroups.isEmpty || stacks.contains(where: { $0 != nil }) || sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||
+            if chart.series.contains(where: { $0.smooth || !$0.missing.isEmpty }) || hasLabels || !stockGroups.isEmpty || stacks.contains(where: { $0 != nil }) || sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||
                 secondary != nil || primary?.firstChild(named: "scaling") != nil || primary?.firstChild(named: "majorUnit") != nil ||
                 primary?.firstChild(named: "numFmt")?.attribute("formatCode")?.contains(where: { $0 == "0" || $0 == "#" }) == true ||
                 chart.series.contains(where: { $0.values.contains(where: { $0 < 0 }) }) {
                 scaleCategories(&chart, sources: sources, stacks: stacks, primary: primary, secondary: secondary)
+                let count = max(chart.categories.count, chart.series.map(\.values.count).max() ?? 0)
+                for i in chart.series.indices {
+                    let series = chart.series[i]
+                    guard !series.hideLine, series.smooth || !series.missing.isEmpty else { continue }
+                    let points: [ChartSpec.Marker] = series.spans.indices.compactMap { j in
+                        guard !series.missing.contains(j) else { return nil }
+                        return .init(index: j, x: (Double(j) + 0.5) / Double(count), y: series.spans[j][1], size: 0)
+                    }
+                    chart.series[i].linePath = linePath(points, smooth: series.smooth, span: blanks == "span")
+                }
             }
         }
         for (group, range) in stockGroups {
@@ -1051,7 +1073,33 @@ public enum DrawingObjectReader: Sendable {
         return style
     }
 
-    private static func normalizeMarkers(_ chart: inout ChartSpec, group: XMLElement, plot: XMLElement) {
+    private static func linePath(_ points: [ChartSpec.Marker], smooth: Bool, span: Bool) -> [[Double]] {
+        var commands: [[Double]] = []
+        func connected(_ index: Int) -> Bool {
+            index > 0 && index < points.count && (span || points[index].index == points[index - 1].index + 1)
+        }
+        // Limit tangents at local extrema so curves stay inside their neighbouring values.
+        func tangent(_ before: Double, _ after: Double) -> Double {
+            guard before * after > 0 else { return 0 }
+            return 2 * before * after / (before + after)
+        }
+        for i in points.indices where connected(i) {
+            let a = points[i - 1], b = points[i]
+            let first = !connected(i - 1), last = !connected(i + 1)
+            if first { commands.append([a.x, a.y]) }
+            func controls(_ key: KeyPath<ChartSpec.Marker, Double>) -> (Double, Double) {
+                let start = a[keyPath: key], end = b[keyPath: key], delta = end - start
+                let left = !smooth || first ? delta : tangent(start - points[i - 2][keyPath: key], delta)
+                let right = !smooth || last ? delta : tangent(delta, points[i + 1][keyPath: key] - end)
+                return (start + left / 3, end - right / 3)
+            }
+            let x = controls(\.x), y = controls(\.y)
+            commands.append([x.0, y.0, x.1, y.1, b.x, b.y])
+        }
+        return commands
+    }
+
+    private static func normalizeMarkers(_ chart: inout ChartSpec, group: XMLElement, plot: XMLElement, span: Bool) {
         let markers = chart.series.flatMap(\.markers)
         guard let largest = markers.map(\.size).max() else { return }
         let axes = plot.children(named: "valAx")
@@ -1085,7 +1133,11 @@ public enum DrawingObjectReader: Sendable {
             }
             if chart.kind == .scatter && !chart.series[i].hideLine {
                 let points = chart.series[i].markers
-                for (a, b) in zip(points, points.dropFirst()) where b.index == a.index + 1 {
+                if chart.series[i].smooth {
+                    chart.series[i].linePath = linePath(points, smooth: true, span: span)
+                    continue
+                }
+                for (a, b) in zip(points, points.dropFirst()) where span || b.index == a.index + 1 {
                     chart.series[i].segments.append([a.x, a.y, b.x, b.y])
                 }
             }

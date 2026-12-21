@@ -67,6 +67,35 @@ struct ChartDrawingTests {
         return nil
     }
 
+    @Test func smoothSeriesAndGaps() throws {
+        func read(_ blanks: String, smooth: Bool = true) throws -> ChartSpec.Series {
+            let override = smooth ? "" : #"<c:smooth val="0"/>"#
+            let source = """
+                <c:ser><c:val><c:numLit><c:ptCount val="4"/>
+                <c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>4</c:v></c:pt>
+                <c:pt idx="3"><c:v>2</c:v></c:pt></c:numLit></c:val>\(override)</c:ser>
+                """
+            let document = try chartDocument("<c:lineChart>\(source)<c:smooth/></c:lineChart>",
+                                             legend: #"<c:dispBlanksAs val="\#(blanks)"/>"#)
+            let (image, spec) = try #require(chart(document))
+            #expect(ImageStore().image(for: image, in: document.package) != nil)
+            return try #require(spec.series.first)
+        }
+        let gap = try read("gap")
+        #expect(gap.missing == [2])
+        #expect(gap.linePath?.map(\.count) == [2, 6])
+        let joined = try #require(read("span").linePath)
+        #expect(joined.map(\.count) == [2, 6, 6])
+        #expect(joined[1][3] == joined[1][5])
+        #expect(joined[2][1] == joined[1][5])
+        #expect(joined[2][4] == 0.875)
+        let zero = try read("zero")
+        #expect(zero.missing.isEmpty)
+        #expect(zero.linePath?[2][5] == 0)
+        let straight = try read("zero", smooth: false)
+        #expect(straight.linePath == nil)
+    }
+
     @Test func pointSymbols() throws {
         let style = """
             <c:spPr><a:ln><a:noFill/></a:ln></c:spPr>

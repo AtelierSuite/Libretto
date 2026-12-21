@@ -933,6 +933,26 @@ test("flows a linked Word story through both right-to-left columns after editing
   assert.deepEqual(last.previousBoxes.map(pair => pair.map(n => Math.round(10 * n))), [[920, 448], [920, 448]]);
 });
 
+test("keeps smooth scatter extrema and line chart gaps after a Word edit", () => {
+  for (const name of ["SmoothXY.docx", "SmoothGaps.docx"]) {
+    call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+    const { blocks } = render();
+    blocks[0].r[0].t = "Edited";
+    call("edit", { blocks });
+    call("open", { name }, call("save", { keep: true }).payload);
+    const s = render().blocks[1].r[0].chart.series[0];
+    if (name === "SmoothXY.docx") {
+      assert.equal(s.segments, undefined);
+      assert.equal(s.linePath.length, 6);
+      assert.equal(s.linePath[1][3], s.linePath[1][5]);
+      assert.deepEqual(s.linePath.map(v => v.slice(-2)), s.markers.map(m => m.slice(1, 3)));
+    } else {
+      assert.deepEqual(s.missing, [2]);
+      assert.deepEqual(s.linePath.map(v => v.length), [2, 6, 2, 6, 6]);
+    }
+  }
+});
+
 test("keeps line and scatter point shapes, hidden markers and outlines after saving", () => {
   for (const name of ["Symbols.docx", "PointStyles.docx"]) {
     call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

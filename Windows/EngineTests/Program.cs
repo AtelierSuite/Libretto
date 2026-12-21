@@ -152,6 +152,17 @@ if (firstBox.GetProperty("textColumns").GetInt32() != 2 || !firstBox.GetProperty
     priorColumns.GetArrayLength() != 2 || Math.Abs(priorColumns[0][0].GetDouble() - 92) > 0.01)
     throw new InvalidDataException("Lost linked column flow");
 
+foreach (var name in new[] { "SmoothXY.docx", "SmoothGaps.docx" })
+{
+    Open(name);
+    Reopen(name);
+    var data = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("series")[0];
+    var path = data.GetProperty("linePath");
+    if (name == "SmoothXY.docx" ? path.GetArrayLength() != 6 || path[1][3].GetDouble() != path[1][5].GetDouble()
+        : path.GetArrayLength() != 5 || path[2].GetArrayLength() != 2 || data.GetProperty("missing")[0].GetInt32() != 2)
+        throw new InvalidDataException("Lost curve or connected across a gap");
+}
+
 foreach (var name in new[] { "Symbols.docx", "PointStyles.docx" })
 {
     Open(name);

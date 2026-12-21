@@ -183,6 +183,28 @@ static class ChartPainter
         double TickWidth(string[] labels, Rect area) =>
             Math.Max(26, Math.Min(area.Width / 4, Math.Ceiling(labels.Select(label => Measure(label, 8).Width).DefaultIfEmpty().Max()) + 2));
 
+        void DrawLinePath(int index, Rect plot)
+        {
+            if (chart.AllSeries[index].LinePath is not { Count: > 0 } commands) return;
+            using var builder = new CanvasPathBuilder(session);
+            bool open = false;
+            foreach (var command in commands)
+            {
+                Vector2 Point(int i) => new((float)(plot.X + command[i] * plot.Width), (float)(plot.Bottom - command[i + 1] * plot.Height));
+                if (command.Length == 2)
+                {
+                    if (open) builder.EndFigure(CanvasFigureLoop.Open);
+                    builder.BeginFigure(Point(0));
+                    open = true;
+                }
+                else if (open && command.Length == 6) builder.AddCubicBezier(Point(0), Point(2), Point(4));
+            }
+            if (!open) return;
+            builder.EndFigure(CanvasFigureLoop.Open);
+            using var path = CanvasGeometry.CreatePath(builder);
+            DrawSeries(path, index);
+        }
+
         void DrawSymbol(int i, int index, Vector2 center)
         {
             var series = chart.AllSeries[i];
@@ -233,6 +255,7 @@ static class ChartPainter
                 foreach (var s in series.Segments)
                     session.DrawLine((float)(plot.X + plot.Width * s[0]), (float)(plot.Bottom - plot.Height * s[1]),
                                      (float)(plot.X + plot.Width * s[2]), (float)(plot.Bottom - plot.Height * s[3]), SeriesColor(i));
+                DrawLinePath(i, plot);
                 foreach (var m in series.Markers)
                 {
                     var color = series.PointColors.TryGetValue(m.Index, out var pointColor) ? pointColor : SeriesColor(i);
@@ -482,10 +505,15 @@ static class ChartPainter
                 }
                 if (kind == "line" && !series.HideLine && points.Count > 1)
                 {
-                    using var path = Path(points, false);
-                    DrawSeries(path, seriesIndex);
+                    if (series.LinePath != null) DrawLinePath(seriesIndex, plot);
+                    else
+                    {
+                        using var path = Path(points, false);
+                        DrawSeries(path, seriesIndex);
+                    }
                 }
-                for (int j = 0; j < points.Count; j++) DrawSymbol(seriesIndex, j, points[j]);
+                for (int j = 0; j < points.Count; j++)
+                    if (!series.Missing.Contains(j)) DrawSymbol(seriesIndex, j, points[j]);
             }
             var annotation = Color.FromArgb(255, 51, 51, 51);
             foreach (var series in chart.AllSeries)

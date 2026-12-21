@@ -89,6 +89,17 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     ctx.lineWidth = width;
     paint(stroke, grad, frame, true);
   }
+  function linePath(i, x, y) {
+    const s = series[i];
+    if (!s.linePath?.length) return;
+    ctx.beginPath();
+    for (const [a, b, c, d, e, f] of s.linePath) {
+      if (c == null) ctx.moveTo(x(a), y(b));
+      else ctx.bezierCurveTo(x(a), y(b), x(c), y(d), x(e), y(f));
+    }
+    ctx.lineWidth = 2;
+    paint(color(i), s.grad, [x(0), y(1), x(1) - x(0), y(0) - y(1)], true);
+  }
   function symbol(i, index, x, y) {
     const s = series[i], style = s.symbols?.[index] ?? s.symbol;
     if (style?.name === "none") return;
@@ -235,6 +246,7 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     series.forEach((s, i) => {
       ctx.globalAlpha = kind === "scatter" ? 1 : 0.8;
       for (const [a, b, c, d] of s.segments ?? []) path([[x(a), y(b)], [x(c), y(d)]], color(i), 1);
+      linePath(i, x, y);
       for (const [index, a, b, radius] of s.markers ?? []) {
         if (kind === "scatter") {
           symbol(i, index, x(a), y(b));
@@ -343,8 +355,10 @@ export function chartImage({ chart, w, h, alt, decorative }) {
         const lower = points.map(([x], j) => [x, s.spans ? at(s.spans[j][0]) : value(0)]);
         path([...points, ...lower.reverse()], null, 1, color(i) + "A6", s.grad);
       } else {
-        if (!s.hideLine) path(points, color(i), 1.5, null, s.grad);
-        points.forEach((p, j) => symbol(i, j, ...p));
+        if (s.linePath) linePath(i, t => left + (right - left) * t, at);
+        else if (!s.hideLine) path(points, color(i), 1.5, null, s.grad);
+        const missing = new Set(s.missing);
+        points.forEach((p, j) => { if (!missing.has(j)) symbol(i, j, ...p); });
       }
     });
     const point = (category, value) => horizontal

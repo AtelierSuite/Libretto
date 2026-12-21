@@ -1423,6 +1423,9 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
         public var symbol: PointSymbol?
         public var pointSymbols: [Int: PointSymbol] = [:]
         public var hideLine = false
+        public var smooth = false
+        public var missing: Set<Int> = []
+        public var linePath: [[Double]]?
         public var markers: [Marker] = []
         public var segments: [[Double]] = []
         public var secondary = false

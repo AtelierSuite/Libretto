@@ -358,6 +358,8 @@ struct WebRenderer {
                     "series": chart.series.map { series -> [String: Any] in
                         var described: [String: Any] = ["n": series.name, "v": series.values]
                         if !series.spans.isEmpty { described["spans"] = series.spans }
+                        if let path = series.linePath { described["linePath"] = path }
+                        if !series.missing.isEmpty { described["missing"] = series.missing.sorted() }
                         if !series.segments.isEmpty { described["segments"] = series.segments }
                         if let symbol = series.symbol {
                             func describeSymbol(_ item: ChartSpec.PointSymbol) -> [String: Any] {
