@@ -84,9 +84,14 @@ extension ChartSpec {
         }
     }
 
-    public struct HeadingLine: Hashable, Sendable {
+    public struct HeadingRun: Hashable, Sendable {
         public let value: String
         public let font: ChartText
+    }
+
+    public struct HeadingLine: Hashable, Sendable {
+        public let runs: [HeadingRun]
+        public var advance: Double { ceil((runs.map(\.font.size).max() ?? 11) * 1.3) }
     }
 
     public struct HeadingLayout: Sendable {
@@ -101,13 +106,21 @@ extension ChartSpec {
         let style = headingStyle
         var lines = headingLines
         if lines.isEmpty {
-            lines = title.components(separatedBy: .newlines).map { HeadingLine(value: $0, font: style.text) }
+            lines = title.components(separatedBy: .newlines).map { HeadingLine(runs: [.init(value: $0, font: style.text)]) }
         }
-        let naturalHeight = lines.reduce(0.0) { $0 + ceil($1.font.size * 1.3) }
+        let naturalHeight = lines.reduce(0.0) { $0 + $1.advance }
         let padding = style.fill != nil || style.border != nil ? 6.0 : 0
         let naturalWidth = lines.map { line in
-            let units = line.value.prefix(256).reduce(0.0) { $0 + ($1.isASCII ? 0.7 : 1.1) }
-            return max(1, units * line.font.size + 12)
+            var remaining = 256
+            var length = 12.0
+            for run in line.runs {
+                for character in run.value.prefix(remaining) {
+                    length += (character.isASCII ? 0.7 : 1.1) * run.font.size
+                    remaining -= 1
+                }
+                if remaining == 0 { break }
+            }
+            return length
         }.max() ?? width
         let proposed = style.values["w"].map { $0 * width } ?? min(width - 16, naturalWidth)
         let origin = (width - max(1, proposed)) / 2
@@ -116,9 +129,11 @@ extension ChartSpec {
         let scale = min(1, max(1, h - padding) / naturalHeight)
         if scale < 1 {
             lines = lines.map { line in
-                var font = line.font
-                font.size = max(1, font.size * scale)
-                return HeadingLine(value: line.value, font: font)
+                HeadingLine(runs: line.runs.map { run in
+                    var font = run.font
+                    font.size = max(1, font.size * scale)
+                    return HeadingRun(value: run.value, font: font)
+                })
             }
         }
         let inset = style.overlay ? 0 : min(height - 16, max(0, y + h - 3))
@@ -227,19 +242,21 @@ extension DrawingObjectReader {
         }
         for paragraph in rich.children(named: "p") {
             let defaults = paragraph.firstDescendant(atPath: "pPr/defRPr").map { chartFont($0, inheriting: base) } ?? base
-            var font = defaults
-            var value = ""
+            var runs: [ChartSpec.HeadingRun] = []
+            func endLine() {
+                if runs.isEmpty { runs.append(.init(value: "", font: defaults)) }
+                chart.headingLines.append(.init(runs: runs))
+                runs = []
+            }
             for child in paragraph.children {
                 if child.name == "br" {
-                    chart.headingLines.append(.init(value: value, font: font))
-                    value = ""
-                    font = defaults
-                } else if let text = child.firstChild(named: "t") {
-                    if value.isEmpty, let run = child.firstChild(named: "rPr") { font = chartFont(run, inheriting: defaults) }
-                    value += text.text
+                    endLine()
+                } else if let text = child.firstChild(named: "t"), !text.text.isEmpty {
+                    let font = child.firstChild(named: "rPr").map { chartFont($0, inheriting: defaults) } ?? defaults
+                    runs.append(.init(value: text.text, font: font))
                 }
             }
-            chart.headingLines.append(.init(value: value, font: font))
+            endLine()
         }
     }
 

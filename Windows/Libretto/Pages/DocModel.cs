@@ -298,7 +298,8 @@ public sealed class Chart
     public float LegendStroke;
     public sealed record LegendKey(int Index, double X, double Y, double Width, float Size, Color Ink, bool Bold, bool Italic, string Family);
     public List<LegendKey> LegendKeys = new();
-    public sealed record HeadingLine(string Text, float Size, Color Ink, bool Bold, bool Italic, string Family);
+    public sealed record HeadingRun(string Text, float Size, Color Ink, bool Bold, bool Italic, string Family);
+    public sealed record HeadingLine(double Advance, HeadingRun[] Runs);
     public List<HeadingLine> HeadingLines = new();
     public double[] HeadingFrame = [];
     public double HeadingInset;
@@ -355,8 +356,12 @@ public sealed class Chart
                 chart.HeadingStroke = heading.GetProperty("stroke").GetSingle();
             }
             foreach (var line in heading.GetProperty("lines").EnumerateArray())
-                chart.HeadingLines.Add(new(line[0].GetString() ?? "", line[1].GetSingle(), Tone.Hex(line[2].GetString()),
-                    line[3].GetBoolean(), line[4].GetBoolean(), line[5].GetString() ?? ""));
+            {
+                var runs = line.GetProperty("runs").EnumerateArray().Select(run => new HeadingRun(
+                    run[0].GetString() ?? "", run[1].GetSingle(), Tone.Hex(run[2].GetString()), run[3].GetBoolean(),
+                    run[4].GetBoolean(), run[5].GetString() ?? "")).ToArray();
+                chart.HeadingLines.Add(new(line.GetProperty("advance").GetDouble(), runs));
+            }
         }
         chart.XTickPositions = Positions("xTickPositions");
         chart.YTickPositions = Positions("yTickPositions");

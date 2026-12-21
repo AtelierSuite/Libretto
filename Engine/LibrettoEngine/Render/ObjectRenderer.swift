@@ -793,18 +793,20 @@ private struct ChartDrawing {
             box.lineWidth = layout.borderWidth
             box.stroke()
         }
-        var top = layout.y + (layout.height - layout.lines.reduce(0.0) { $0 + ceil($1.font.size * 1.3) }) / 2
+        var top = layout.y + (layout.height - layout.lines.reduce(0.0) { $0 + $1.advance }) / 2
         for line in layout.lines {
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: chartFont(line.font), .foregroundColor: ObjectRenderer.color(line.font.color),
-            ]
-            let text = line.value as NSString
-            let size = text.size(withAttributes: attributes)
-            let advance = ceil(line.font.size * 1.3)
+            let text = NSMutableAttributedString(string: "")
+            for run in line.runs {
+                text.append(NSAttributedString(string: run.value, attributes: [
+                    .font: chartFont(run.font), .foregroundColor: ObjectRenderer.color(run.font.color),
+                ]))
+            }
+            let size = text.size()
+            let advance = line.advance
             context.saveGState()
             context.translateBy(x: layout.x + layout.width / 2, y: top + advance / 2)
             context.scaleBy(x: min(1, max(1, layout.width - 6) / max(1, size.width)), y: 1)
-            text.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2), withAttributes: attributes)
+            text.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2))
             context.restoreGState()
             top += advance
         }

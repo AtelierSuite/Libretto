@@ -476,9 +476,12 @@ struct WebRenderer {
                 if let layout = chart.headingLayout(width: image.width, height: image.height) {
                     var heading: [String: Any] = [
                         "frame": [layout.x, layout.y, layout.width, layout.height], "inset": layout.inset,
-                        "lines": layout.lines.map { line -> [Any] in
-                            let font = line.font
-                            return [line.value, font.size, font.color, font.bold, font.italic, font.family]
+                        "lines": layout.lines.map { line -> [String: Any] in
+                            let runs = line.runs.map { run -> [Any] in
+                                let font = run.font
+                                return [run.value, font.size, font.color, font.bold, font.italic, font.family]
+                            }
+                            return ["advance": line.advance, "runs": runs]
                         },
                     ]
                     if let fill = layout.fill { heading["fill"] = fill }

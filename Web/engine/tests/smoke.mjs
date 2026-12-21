@@ -870,8 +870,11 @@ test("preserves styled Word chart title paragraphs and manual placement", () => 
   assert.equal(heading.fill, "F5F8FF");
   assert.equal(heading.border, "89A3D8");
   assert.deepEqual(heading.lines, [
-    ["Quarterly sales", 14, "254876", true, false, "Georgia"],
-    ["USD millions", 9, "873821", false, true, ""],
+    { advance: 19, runs: [
+      ["Quarterly ", 14, "254876", true, false, "Georgia"],
+      ["sales", 11, "1C7048", false, true, ""],
+    ] },
+    { advance: 12, runs: [["USD millions", 9, "873821", false, true, ""]] },
   ]);
   call("open", { name }, call("save", { keep: true }).payload);
   assert.deepEqual(render().blocks[1].r[0].chart.heading, heading);

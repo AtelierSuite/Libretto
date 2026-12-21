@@ -118,22 +118,33 @@ static class ChartPainter
             var box = new Rect(frame[0], frame[1], frame[2], frame[3]);
             if (chart.HeadingFill is { } fill) session.FillRectangle(box, fill);
             if (chart.HeadingBorder is { } border && chart.HeadingStroke > 0) session.DrawRectangle(box, border, chart.HeadingStroke);
-            var y = box.Y + (box.Height - chart.HeadingLines.Sum(line => Math.Ceiling(line.Size * 1.3))) / 2;
+            var y = box.Y + (box.Height - chart.HeadingLines.Sum(line => line.Advance)) / 2;
             foreach (var line in chart.HeadingLines)
             {
-                using var format = Format(line.Size, line.Bold);
-                if (line.Italic) format.FontStyle = FontStyle.Italic;
-                if (line.Family.Length > 0) format.FontFamily = line.Family;
-                using var layout = new CanvasTextLayout(session, line.Text, format, 0, 0);
+                var text = string.Concat(line.Runs.Select(run => run.Text));
+                using var format = Format(11);
+                using var layout = new CanvasTextLayout(session, text, format, 0, 0);
+                int at = 0;
+                foreach (var run in line.Runs)
+                {
+                    int length = run.Text.Length;
+                    if (length == 0) continue;
+                    if (run.Family.Length > 0) layout.SetFontFamily(at, length, run.Family);
+                    layout.SetFontSize(at, length, run.Size);
+                    if (run.Bold) layout.SetFontWeight(at, length, new FontWeight { Weight = 700 });
+                    if (run.Italic) layout.SetFontStyle(at, length, FontStyle.Italic);
+                    layout.SetColor(at, length, run.Ink);
+                    at += length;
+                }
                 var size = layout.LayoutBounds;
-                var height = Math.Ceiling(line.Size * 1.3);
+                var height = line.Advance;
                 var scale = Math.Min(1, Math.Max(1, box.Width - 6) / Math.Max(1, size.Width));
                 var saved = session.Transform;
                 try
                 {
                     session.Transform = Matrix3x2.CreateScale((float)scale, 1)
                         * Matrix3x2.CreateTranslation((float)(box.X + box.Width / 2), (float)(y + height / 2)) * saved;
-                    session.DrawText(line.Text, -(float)size.Width / 2, -(float)size.Height / 2, line.Ink, format);
+                    session.DrawTextLayout(layout, -(float)size.Width / 2, -(float)size.Height / 2, Black);
                 }
                 finally { session.Transform = saved; }
                 y += height;

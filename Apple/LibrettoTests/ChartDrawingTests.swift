@@ -217,16 +217,20 @@ struct ChartDrawingTests {
         let plot = "<c:barChart>\(series("North", [1, 2]))</c:barChart>"
         let title = """
             <c:title><c:tx><c:rich><a:p><a:pPr><a:defRPr sz="1600" b="0"/></a:pPr>
-            <a:r><a:t>Revenue</a:t></a:r><a:br/><a:r><a:rPr i="1" sz="900"/><a:t>Millions</a:t></a:r>
+            <a:r><a:t>Revenue </a:t></a:r><a:r><a:rPr b="1" sz="1800"/><a:t>2026</a:t></a:r>
+            <a:br/><a:r><a:rPr i="1" sz="900"/><a:t>Millions</a:t></a:r>
             </a:p></c:rich></c:tx><c:overlay val="1"/></c:title>
             """
         let document = try chartDocument(plot, legend: title)
         let (image, spec) = try #require(chart(document))
         let heading = try #require(spec.headingLayout(width: 300, height: 200))
         #expect(heading.inset == 0)
-        #expect(heading.lines.map(\.value) == ["Revenue", "Millions"])
-        #expect(heading.lines.map(\.font.size) == [16, 9])
-        #expect(heading.lines.last?.font.italic == true && heading.lines.first?.font.bold == false)
+        let runs = heading.lines.flatMap(\.runs)
+        #expect(runs.map(\.value) == ["Revenue ", "2026", "Millions"])
+        #expect(runs.map(\.font.size) == [16, 18, 9])
+        #expect(heading.lines.map(\.advance) == [24, 12])
+        #expect(runs.map(\.font.bold) == [false, true, false])
+        #expect(runs.last?.font.italic == true)
         #expect(ImageStore().image(for: image, in: document.package) != nil)
     }
 

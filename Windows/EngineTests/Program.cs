@@ -245,7 +245,9 @@ if (logChart.GetProperty("xTickPositions")[0].GetDouble() != 0.25 || logChart.Ge
 Open("Heading.docx");
 Reopen("Heading.docx");
 var chartHeading = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("heading");
-if (chartHeading.GetProperty("lines")[0][5].GetString() != "Georgia" || !chartHeading.GetProperty("lines")[1][4].GetBoolean() ||
+var headingRuns = chartHeading.GetProperty("lines")[0].GetProperty("runs");
+if (headingRuns[0][5].GetString() != "Georgia" || !chartHeading.GetProperty("lines")[1].GetProperty("runs")[0][4].GetBoolean() ||
+    headingRuns[1][0].GetString() != "sales" || headingRuns[1][2].GetString() != "1C7048" || !headingRuns[1][4].GetBoolean() ||
     Math.Abs(chartHeading.GetProperty("inset").GetDouble() - 45) > 0.001)
     throw new InvalidDataException("Lost Word chart title style or position");
 

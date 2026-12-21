@@ -471,15 +471,30 @@ export function chartImage(run, pictures) {
       ctx.lineWidth = stroke;
       ctx.strokeRect(...frame);
     }
-    let top = y + (height - lines.reduce((total, line) => total + Math.ceil(line[1] * 1.3), 0)) / 2;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    for (const [text, size, ink, bold, italic, family] of lines) {
-      const face = family ? JSON.stringify(family) + ", sans-serif" : "sans-serif";
-      ctx.font = (italic ? "italic " : "") + (bold ? "bold " : "") + size + "px " + face;
-      ctx.fillStyle = "#" + ink;
-      const advance = Math.ceil(size * 1.3);
-      ctx.fillText(text, x + width / 2, top + advance / 2, Math.max(1, width - 6));
+    let top = y + (height - lines.reduce((total, line) => total + line.advance, 0)) / 2;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    for (const { runs, advance } of lines) {
+      let length = 0, ascent = 0, descent = 0;
+      const pieces = runs.map(([text, size, ink, bold, italic, family]) => {
+        const face = family ? JSON.stringify(family) + ", sans-serif" : "sans-serif";
+        ctx.font = (italic ? "italic " : "") + (bold ? "bold " : "") + size + "px " + face;
+        const metrics = ctx.measureText(text);
+        const offset = length;
+        length += metrics.width;
+        ascent = Math.max(ascent, metrics.fontBoundingBoxAscent ?? size * 0.9);
+        descent = Math.max(descent, metrics.fontBoundingBoxDescent ?? size * 0.25);
+        return { text, ink, font: ctx.font, offset };
+      });
+      ctx.save();
+      ctx.translate(x + width / 2, top + (advance + ascent - descent) / 2);
+      ctx.scale(Math.min(1, Math.max(1, width - 6) / Math.max(1, length)), 1);
+      for (const piece of pieces) {
+        ctx.font = piece.font;
+        ctx.fillStyle = "#" + piece.ink;
+        ctx.fillText(piece.text, piece.offset - length / 2, 0);
+      }
+      ctx.restore();
       top += advance;
     }
   }
