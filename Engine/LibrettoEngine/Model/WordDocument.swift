@@ -1491,6 +1491,7 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
     public var secondaryTicks: [Double] = []
     public var kind: Kind = .column
     public var title: String?
+    public var axisTitles: [AxisTitle] = []
     public var categories: [String] = []
     public var series: [Series] = []
     public var isStacked = false

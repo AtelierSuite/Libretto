@@ -176,6 +176,24 @@ export function chartImage(run, pictures) {
     else if (legend === "t") top += layout.inset;
     else bottom -= layout.inset;
   }
+  if (chart.axisFrame) {
+    const [x, y, width, height] = chart.axisFrame;
+    left = x;
+    top = y;
+    right = x + width;
+    bottom = y + height;
+    for (const title of chart.axisTitles) {
+      ctx.save();
+      ctx.translate(title.x, title.y);
+      ctx.rotate(title.rotation * Math.PI / 180);
+      ctx.font = (title.bold ? "bold " : "") + title.size + "px sans-serif";
+      ctx.fillStyle = "#" + title.color;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(title.text, 0, 0, title.width);
+      ctx.restore();
+    }
+  }
   const size = Math.min(right - left, bottom - top);
   if (size <= 0) return null;
   const cx = (left + right) / 2, cy = (top + bottom) / 2;
@@ -433,7 +451,7 @@ export function chartImage(run, pictures) {
     image.dataset.chartPictures = "";
     pendingCharts.set(image, { run, ids });
   }
-  image.alt = decorative ? "" : alt || chart.title || names.join(", ");
+  image.alt = decorative ? "" : alt || [chart.title || names.join(", "), ...(chart.axisTitles ?? []).map(t => t.text)].filter(Boolean).join(", ");
   image.draggable = false;
   image.style.width = "100%";
   image.style.height = "100%";

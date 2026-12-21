@@ -284,6 +284,9 @@ public sealed class Chart
     }
 
     public string Kind = "column";
+    public sealed record AxisTitle(string Text, float X, float Y, float Width, float Size, float Rotation, bool Bold, Color Ink);
+    public List<AxisTitle> AxisTitles = new();
+    public double[] AxisFrame = [];
     public double[] LegendFrame = [];
     public double LegendInset;
     public Color? LegendFill, LegendBorder;
@@ -318,6 +321,12 @@ public sealed class Chart
             ? names.EnumerateArray().Select(name => name.GetString() ?? "").ToArray() : [];
         double[] Positions(string key) => e.TryGetProperty(key, out var values)
             ? values.EnumerateArray().Select(n => n.GetDouble()).ToArray() : [];
+        chart.AxisFrame = Positions("axisFrame");
+        if (e.TryGetProperty("axisTitles", out var axisTitles))
+            foreach (var item in axisTitles.EnumerateArray())
+                chart.AxisTitles.Add(new(item.GetProperty("text").GetString()!, item.GetProperty("x").GetSingle(),
+                    item.GetProperty("y").GetSingle(), item.GetProperty("width").GetSingle(), item.GetProperty("size").GetSingle(),
+                    item.GetProperty("rotation").GetSingle(), item.GetProperty("bold").GetBoolean(), Tone.Hex(item.GetProperty("color").GetString())));
         chart.XTickPositions = Positions("xTickPositions");
         chart.YTickPositions = Positions("yTickPositions");
         chart.SecondaryTickPositions = Positions("secondaryTickPositions");

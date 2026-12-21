@@ -609,9 +609,26 @@ public enum DrawingObjectReader: Sendable {
         if kind == .column, element.firstChild(named: "barDir")?.attribute("val") == "bar" { chart.kind = .bar }
         let grouping = element.firstChild(named: "grouping")?.attribute("val") ?? ""
         chart.isStacked = grouping == "stacked" || grouping == "percentStacked"
-        if let title = descendant("title", in: root) {
-            let text = descendants("t", in: title).map(\.text).joined()
-            chart.title = text.isEmpty ? nil : text
+        func titleText(_ title: XMLElement) -> String? {
+            guard let tx = title.firstChild(named: "tx") else { return nil }
+            let paragraphs = descendants("p", in: tx).map { descendants("t", in: $0).map(\.text).joined() }
+            let text = paragraphs.isEmpty ? descendants("v", in: tx).map(\.text).joined() : paragraphs.joined(separator: " ")
+            return text.isEmpty ? nil : text
+        }
+        chart.title = plot.parent?.firstChild(named: "title").flatMap(titleText)
+        for axis in plot.children where ["catAx", "dateAx", "valAx", "serAx"].contains(axis.name) {
+            guard let title = axis.firstChild(named: "title"), let text = titleText(title),
+                  let edge = axis.firstChild(named: "axPos")?.attribute("val"), ["l", "r", "t", "b"].contains(edge),
+                  !chart.axisTitles.contains(where: { $0.edge == edge }) else { continue }
+            if let deleted = axis.firstChild(named: "delete"), !["false", "0", "off"].contains(deleted.attribute("val") ?? "1") { continue }
+            let body = title.firstDescendant(atPath: "txPr/bodyPr") ?? descendant("bodyPr", in: title)
+            let angle = body?.attribute("rot").flatMap(Int32.init).map { Double($0) / 60_000 }
+            let rotation = angle ?? (edge == "l" ? -90.0 : edge == "r" ? 90.0 : 0)
+            let run = descendant("rPr", in: title) ?? descendant("defRPr", in: title)
+            let size = run?.attribute("sz").flatMap(UInt32.init).map { Double($0) / 100 } ?? 9
+            let ink = color(in: run?.firstChild(named: "solidFill")) ?? "444444"
+            let bold = ["true", "1", "on"].contains(run?.attribute("b") ?? "0")
+            chart.axisTitles.append(.init(text: text, edge: edge, color: ink, size: min(36, max(5, size)), rotation: rotation, bold: bold))
         }
         if let legend = descendant("legend", in: root) {
             let position = legend.firstChild(named: "legendPos")?.attribute("val") ?? "r"

@@ -747,6 +747,22 @@ private struct ChartDrawing {
                 if position == .top { area.origin.y += legend.inset }
             }
         }
+        if let layout = chart.titleLayout(width: bounds.width, height: bounds.height, legendInset: legend?.inset ?? 0) {
+            area = CGRect(x: layout.x, y: layout.y, width: layout.width, height: layout.height)
+            for label in layout.labels {
+                let title = label.title
+                let font = title.bold ? PlatformFont.boldSystemFont(ofSize: title.size) : PlatformFont.systemFont(ofSize: title.size)
+                let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ObjectRenderer.color(title.color)]
+                let text = title.text as NSString
+                let size = text.size(withAttributes: attributes)
+                context.saveGState()
+                context.translateBy(x: label.x, y: label.y)
+                context.rotate(by: title.rotation * .pi / 180)
+                context.scaleBy(x: min(1, label.width / max(1, size.width)), y: 1)
+                text.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2), withAttributes: attributes)
+                context.restoreGState()
+            }
+        }
         switch chart.kind {
         case .pie, .doughnut: drawPie(in: area)
         case .surface: drawSurface(in: area)

@@ -67,6 +67,29 @@ struct ChartDrawingTests {
         return nil
     }
 
+    @Test func axisTitles() throws {
+        let plot = """
+            <c:lineChart>\(series("Sales", [1, 2]))</c:lineChart>
+            <c:catAx><c:axPos val="b"/><c:title><c:tx><c:rich><a:p>
+            <a:r><a:t>Fiscal </a:t></a:r><a:r><a:t>year</a:t></a:r></a:p></c:rich></c:tx></c:title></c:catAx>
+            <c:valAx><c:axPos val="l"/><c:title><c:tx><c:strRef><c:f>A1</c:f>
+            <c:strCache><c:pt idx="0"><c:v>Units</c:v></c:pt></c:strCache></c:strRef></c:tx></c:title></c:valAx>
+            <c:valAx><c:delete/><c:axPos val="r"/><c:title><c:tx><c:v>Hidden</c:v></c:tx></c:title></c:valAx>
+            """
+        let document = try chartDocument(plot, legend: #"<c:legend><c:legendPos val="b"/></c:legend>"#)
+        let (image, spec) = try #require(chart(document))
+        #expect(spec.title == nil)
+        #expect(spec.axisTitles.map(\.text) == ["Fiscal year", "Units"])
+        let legend = try #require(spec.legendLayout(width: 300, height: 200))
+        let layout = try #require(spec.titleLayout(width: 300, height: 200, legendInset: legend.inset))
+        #expect(layout.labels[0].y < legend.y)
+        #expect(layout.labels[0].y > layout.y + layout.height)
+        #expect(layout.labels[1].x < layout.x)
+        #expect(layout.labels[1].title.rotation == -90)
+        #expect(spec.titleLayout(width: 30, height: 25, legendInset: 0) == nil)
+        #expect(ImageStore().image(for: image, in: document.package) != nil)
+    }
+
     @Test func pictureMarkers() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let data = try Data(contentsOf: root.appending(path: "Web/engine/tests/PictureMarkers.docx"))

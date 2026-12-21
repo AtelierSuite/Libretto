@@ -1,6 +1,61 @@
 import Foundation
 
 extension ChartSpec {
+    public struct AxisTitle: Equatable, Hashable, Sendable {
+        public let text, edge, color: String
+        public let size, rotation: Double
+        public let bold: Bool
+    }
+
+    public struct TitleLayout {
+        public struct Label {
+            public let title: AxisTitle
+            public let x, y, width: Double
+        }
+        public let x, y, width, height: Double
+        public let labels: [Label]
+    }
+
+    public func titleLayout(width: Double, height: Double, legendInset: Double) -> TitleLayout? {
+        guard !axisTitles.isEmpty, width.isFinite, height.isFinite else { return nil }
+        var left = 8.0, right = width - 8, top = title == nil ? 8.0 : 28.0, bottom = height - 8
+        switch legend {
+        case .left: left += legendInset
+        case .right, .topRight: right -= legendInset
+        case .top: top += legendInset
+        case .bottom: bottom -= legendInset
+        case nil: break
+        }
+        var placed: [(AxisTitle, Double, Double)] = []
+        for item in axisTitles {
+            let side = item.edge == "l" || item.edge == "r"
+            let angle = item.rotation * .pi / 180
+            let along = abs(side ? sin(angle) : cos(angle))
+            let across = abs(side ? cos(angle) : sin(angle))
+            let available = side ? right - left : bottom - top
+            let limit = max(0, min(available * 0.35, available - (side ? 70 : 44)))
+            let length = item.text.prefix(256).reduce(0.0) { $0 + ($1.isASCII ? 0.65 : 1) } * item.size
+            let line = item.size * 1.4
+            let inset = min(limit, 4 + length * across + line * along)
+            guard inset >= line else { continue }
+            var center = 0.0
+            switch item.edge {
+            case "l": center = left + inset / 2; left += inset
+            case "r": center = right - inset / 2; right -= inset
+            case "t": center = top + inset / 2; top += inset
+            default: center = bottom - inset / 2; bottom -= inset
+            }
+            placed.append((item, center, across > 0.001 ? max(1, (inset - line * along - 2) / across) : .infinity))
+        }
+        guard !placed.isEmpty, right > left, bottom > top else { return nil }
+        let labels = placed.map { item, center, limit in
+            let side = item.edge == "l" || item.edge == "r"
+            return TitleLayout.Label(title: item, x: side ? center : (left + right) / 2,
+                                     y: side ? (top + bottom) / 2 : center, width: min(limit, side ? bottom - top : right - left))
+        }
+        return TitleLayout(x: left, y: top, width: right - left, height: bottom - top, labels: labels)
+    }
+
     struct LegendStyle: Equatable, Hashable, Sendable {
         var overlay = false
         var hidden: Set<Int> = []

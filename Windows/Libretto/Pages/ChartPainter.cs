@@ -91,6 +91,24 @@ static class ChartPainter
                 area = new Rect(area.X + (chart.Legend == "l" ? inset : 0), area.Y, Math.Max(0, area.Width - inset), area.Height);
             else if (chart.Legend is "b" or "t")
                 area = new Rect(area.X, area.Y + (chart.Legend == "t" ? inset : 0), area.Width, Math.Max(0, area.Height - inset));
+            if (chart.AxisFrame is [var x, var y, var w, var h])
+            {
+                area = new Rect(x, y, w, h);
+                foreach (var label in chart.AxisTitles)
+                {
+                    var size = Measure(label.Text, label.Size, label.Bold);
+                    var scale = Math.Min(1, label.Width / Math.Max(1, (float)size.Width));
+                    using var format = Format(label.Size, label.Bold);
+                    var saved = session.Transform;
+                    try
+                    {
+                        session.Transform = Matrix3x2.CreateScale(scale, 1) * Matrix3x2.CreateRotation(label.Rotation * MathF.PI / 180)
+                            * Matrix3x2.CreateTranslation(label.X, label.Y) * saved;
+                        session.DrawText(label.Text, -(float)size.Width / 2, -(float)size.Height / 2, label.Ink, format);
+                    }
+                    finally { session.Transform = saved; }
+                }
+            }
             if (chart.Kind == "surface") DrawSurface(area);
             else if (round) DrawPie(area);
             else if (chart.Kind == "radar") DrawRadar(area);

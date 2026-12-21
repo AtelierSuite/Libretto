@@ -152,6 +152,17 @@ if (firstBox.GetProperty("textColumns").GetInt32() != 2 || !firstBox.GetProperty
     priorColumns.GetArrayLength() != 2 || Math.Abs(priorColumns[0][0].GetDouble() - 92) > 0.01)
     throw new InvalidDataException("Lost linked column flow");
 
+foreach (var name in new[] { "AxisTitles.docx", "AxisUnits.docx" })
+{
+    Open(name);
+    Reopen(name);
+    var graphData = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
+    var titles = graphData.GetProperty("axisTitles");
+    if (name == "AxisTitles.docx" ? titles.GetArrayLength() != 3 || graphData.TryGetProperty("title", out _) :
+        graphData.GetProperty("title").GetString() != "Road test" || titles[0].GetProperty("text").GetString() != "Time (s)")
+        throw new InvalidDataException("Chart or axis title changed during save");
+}
+
 Open("PictureMarkers.docx");
 Reopen("PictureMarkers.docx");
 var pictureSeries = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("series")[0];

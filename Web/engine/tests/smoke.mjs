@@ -933,6 +933,31 @@ test("flows a linked Word story through both right-to-left columns after editing
   assert.deepEqual(last.previousBoxes.map(pair => pair.map(n => Math.round(10 * n))), [[920, 448], [920, 448]]);
 });
 
+test("keeps cached chart headings separate from rich primary and secondary axis titles", () => {
+  for (const name of ["AxisTitles.docx", "AxisUnits.docx"]) {
+    call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+    const { blocks } = render();
+    blocks[0].r[0].t = "Edited";
+    call("edit", { blocks });
+    call("open", { name }, call("save", { keep: true }).payload);
+    const chart = render().blocks[1].r[0].chart;
+    const titles = Object.fromEntries(chart.axisTitles.map(t => [t.edge, t]));
+    const [x, y, w, h] = chart.axisFrame;
+    assert.ok(titles.l.x < x && titles.b.y > y + h);
+    assert.equal(titles.l.rotation, -90);
+    if (name === "AxisTitles.docx") {
+      assert.equal(chart.title, undefined);
+      assert.equal(titles.b.text, "Quarter");
+      assert.equal(titles.l.text, "Revenue (EUR)");
+      assert.equal(titles.r.text, "Return (%)");
+      assert.ok(titles.r.x > x + w && titles.r.bold);
+    } else {
+      assert.equal(chart.title, "Road test");
+      assert.equal(titles.b.text, "Time (s)");
+    }
+  }
+});
+
 test("resolves picture markers within the chart after editing a Word file", () => {
   const name = "PictureMarkers.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

@@ -439,7 +439,16 @@ struct WebRenderer {
                     described["yTicks"] = chart.yTicks
                 }
                 if let title = chart.title { described["title"] = title }
-                if let legend = chart.legend, let layout = chart.legendLayout(width: image.width, height: image.height) {
+                let legendLayout = chart.legendLayout(width: image.width, height: image.height)
+                if let layout = chart.titleLayout(width: image.width, height: image.height, legendInset: legendLayout?.inset ?? 0) {
+                    described["axisFrame"] = [layout.x, layout.y, layout.width, layout.height]
+                    described["axisTitles"] = layout.labels.map { label -> [String: Any] in
+                        let title = label.title
+                        return ["text": title.text, "edge": title.edge, "size": title.size, "bold": title.bold,
+                                "color": title.color, "rotation": title.rotation, "x": label.x, "y": label.y, "width": label.width]
+                    }
+                }
+                if let legend = chart.legend, let layout = legendLayout {
                     described["legend"] = legend.rawValue
                     var info: [String: Any] = [
                         "frame": [layout.x, layout.y, layout.width, layout.height], "inset": layout.inset,
