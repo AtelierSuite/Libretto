@@ -891,6 +891,7 @@ public sealed class Paragraph : Block
     public Picture? Bullet;
     public string? StyleId;
     public int Heading;
+    public int? RenderedPage;
     public bool PageBreakBefore, KeepNext, KeepLines, WidowControl = true, SuppressLineNumbers, MirrorIndents;
     public string? SectionBreak;
     public List<Run> Runs = new();
@@ -922,6 +923,7 @@ public sealed class Paragraph : Block
 
     public void Changed()
     {
+        RenderedPage = null;
         Box = null;
         Touch();
     }
@@ -1370,6 +1372,7 @@ public sealed class DocModel
         paragraph.MirrorIndents = e.TryGetProperty("mi", out _);
         paragraph.SuppressLineNumbers = e.TryGetProperty("sln", out _);
         paragraph.PageBreakBefore = e.TryGetProperty("pb", out _);
+        if (e.TryGetProperty("renderedPage", out var renderedPage)) paragraph.RenderedPage = renderedPage.GetInt32();
         paragraph.KeepNext = e.TryGetProperty("kn", out _);
         paragraph.KeepLines = e.TryGetProperty("kl", out _);
         paragraph.WidowControl = !e.TryGetProperty("wc", out var widow) || widow.GetBoolean();

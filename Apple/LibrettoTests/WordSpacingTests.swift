@@ -47,6 +47,40 @@ struct WordSpacingTests {
         return Laid(storage: storage, layoutManager: layoutManager, container: container, pages: pages)
     }
 
+    @Test("A nearby saved Word page start guides layout without creating a manual break")
+    func savedPageStarts() throws {
+        func read(at index: Int, pages: Int = 2, prefix: String = "") throws -> WordDocument {
+            let body = (0..<27).map { i in
+                let hint = i == index ? prefix + "<w:lastRenderedPageBreak/>" : ""
+                return """
+                <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="400" w:lineRule="exact"/></w:pPr>
+                <w:r>\(hint)<w:t>Line \(i + 1)</w:t></w:r></w:p>
+                """
+            }.joined()
+            var parts = Fixtures.parts(body: body)
+            parts["docProps/app.xml"] = Data("<Properties><Pages>\(pages)</Pages></Properties>".utf8)
+            var document = try DOCXReader.document(fromParts: parts)
+            document.pageSetup.height = 12000
+            document.pageSetup.marginTop = 1000
+            document.pageSetup.marginBottom = 1000
+            return document
+        }
+        var document = try read(at: 23)
+        let laid = Self.layOut(document)
+        #expect(laid.pages == 2)
+        #expect(laid.line(of: "Line 23").page == 0)
+        #expect(laid.line(of: "Line 24").page == 1)
+        guard case .paragraph(var marked) = document.body[23] else { Issue.record("Expected paragraph"); return }
+        #expect(marked.properties.pageBreakBefore != true)
+        #expect(marked.renderedPageHint == 1)
+        marked.inlines = [Inline(.text("Edited"))]
+        document.body[23] = .paragraph(marked)
+        #expect(Self.layOut(document).line(of: "Edited").page == 0)
+        #expect(try Self.layOut(read(at: 2)).line(of: "Line 3").page == 0)
+        #expect(try Self.layOut(read(at: 23, pages: 3)).line(of: "Line 24").page == 0)
+        #expect(try Self.layOut(read(at: 23, prefix: "<w:t>Earlier</w:t>")).line(of: "Line 24").page == 0)
+    }
+
     /// One-line paragraphs of exact height, on pages with `textHeight` points of text each.
     static func document(
         count: Int, line: Int, before: Int = 0, after: Int = 0, textHeight: Int, rule: LineSpacing.Rule = .exact,

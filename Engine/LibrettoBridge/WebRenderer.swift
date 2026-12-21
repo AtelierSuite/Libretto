@@ -154,6 +154,7 @@ struct WebRenderer {
         if resolved.mirrorsIndents == true { output["mi"] = true }
         if resolved.suppressesLineNumbers == true { output["sln"] = true }
         if resolved.pageBreakBefore == true { output["pb"] = true }
+        if let page = paragraph.renderedPageHint { output["renderedPage"] = page }
         if resolved.keepNext == true { output["kn"] = true }
         if resolved.keepLines == true { output["kl"] = true }
         if let control = resolved.widowControl { output["wc"] = control }

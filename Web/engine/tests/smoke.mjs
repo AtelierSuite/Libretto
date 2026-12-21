@@ -628,6 +628,22 @@ test("keeps active equation array points on boxed operators and runs across save
   verify();
 });
 
+test("uses a saved Word page start only on the unedited paragraph", () => {
+  const name = "SavedPagination.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  let { blocks } = render();
+  assert.equal(blocks[23].renderedPage, 1);
+  assert.equal(blocks[23].pb, undefined);
+  call("open", { name }, call("save", { keep: true }).payload);
+  blocks = render().blocks;
+  assert.equal(blocks[23].renderedPage, 1);
+  blocks[23].r[0].t = "Changed";
+  call("edit", { blocks });
+  assert.equal(render().blocks[23].renderedPage, undefined);
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.equal(render().blocks[23].renderedPage, undefined);
+});
+
 test("applies Word matrix alignment and explicit spacing to the actual column count", () => {
   const name = "Matrix.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

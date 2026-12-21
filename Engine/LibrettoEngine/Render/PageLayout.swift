@@ -1190,7 +1190,10 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                     bottom = columnBottom(section: nextSection, page: page, column: column, of: frames.count)
                 }
                 let left = bottom - rect.maxY
-                if left > 0, let needed = keptHeight(startingAt: last + 1, properties: next, available: left, width: rect.width),
+                if !inColumns, box.paragraph.renderedPageHint == page + 1,
+                   left <= min(72, (bottom - geometry.textTop(page)) * 0.1) {
+                    endsPage = true
+                } else if left > 0, let needed = keptHeight(startingAt: last + 1, properties: next, available: left, width: rect.width),
                    needed > left, needed < geometry.contentHeight * 0.9 {
                     if let column, column + 1 < frames.count {
                         // On to the next column: the line reaches the column's foot, and the container does the rest.

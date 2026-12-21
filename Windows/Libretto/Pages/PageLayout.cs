@@ -287,7 +287,9 @@ sealed class PageLayout
             switch (DisplayBlock(block))
             {
                 case Paragraph paragraph:
-                    if (paragraph.PageBreakBefore && (cursor > areaTop || columnIndex > 0)) NewPage();
+                    bool nearSavedBreak = paragraph.RenderedPage == Pages.Count && SectionAt(section).Columns.Length <= 1
+                        && areaBottom - cursor <= Math.Min(72 * PX, (areaBottom - areaTop) * 0.1f);
+                    if ((paragraph.PageBreakBefore || nearSavedBreak) && (cursor > areaTop || columnIndex > 0)) NewPage();
                     for (var i = 0; i + 1 < paragraph.Runs.Count; i++)
                     {
                         if (paragraph.Runs[i].Kind == RunKind.Page) NewPage();

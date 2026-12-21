@@ -299,6 +299,13 @@ public struct Paragraph: Equatable, Sendable, Identifiable {
     /// the content still matches, the paragraph is written back verbatim.
     public var originalXML: String?
     public var originalInlines: [Inline]?
+    var savedPageIndex: Int?
+
+    public var renderedPageHint: Int? {
+        guard let savedPageIndex, originalXML != nil, originalInlines == inlines,
+              (originalProperties ?? ParagraphProperties()) == properties else { return nil }
+        return savedPageIndex
+    }
     /// A tracked insertion or deletion of the paragraph's mark, from its
     /// `w:pPr/w:rPr`, and what it was when read.
     public var markRevision: Revision?

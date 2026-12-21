@@ -249,6 +249,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     if (block.m) p.dataset.m = block.m.join(",");
     if (block.sln) p.dataset.sln = "1";
     if (block.pb) p.dataset.pb = "1";
+    if (block.renderedPage) p.dataset.renderedPage = String(block.renderedPage);
     if (block.kn) p.dataset.kn = "1";
     if (block.kl) p.dataset.kl = "1";
     if (block.wc === false) p.dataset.wc = "0";
@@ -1143,7 +1144,9 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       };
       if (pendingColumn) advance();
       pendingColumn = false;
-      if (element.dataset.pb === "1" && (top > area.top || column)) startPage();
+      const nearSavedBreak = Number(element.dataset.renderedPage) === pages.length && !(setup.columns?.length > 1)
+        && area.bottom - top <= Math.min(72 * PT, (area.bottom - area.top) * 0.1);
+      if ((element.dataset.pb === "1" || nearSavedBreak) && (top > area.top || column)) startPage();
       const runs = element.tagName === "P" ? [...element.childNodes].filter((child) => !child.classList?.contains("pages__placeholder")) : [];
       let leading = 0;
       while (leading + 1 < runs.length) {
@@ -1392,7 +1395,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           && (!offsetRuns || (setup.columns?.every(c => c.w === setup.columns[0].w) !== false
             && runs.every(run => run.tagName === "SPAN" && !run.hasAttribute(KIND) && !run.children.length)));
         let layout = split ? this.paragraphLines(element) : null;
-        if (top + (firstBreak?.offsetTop ?? height) > area.bottom && top > area.top
+        if (top + (firstBreak?.offsetTop ?? height) > area.bottom + 0.5 && top > area.top
           && !layout?.canStart(area.bottom - top)) {
           flowToNext();
           if (layout) layout = this.paragraphLines(element);
@@ -2155,11 +2158,17 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     for (const record of records) {
       if (record.target === this.flow) {
         this.structureChanged = true;
-        for (const node of record.addedNodes) if (node.nodeType === Node.ELEMENT_NODE) this.dirty.add(node);
+        for (const node of record.addedNodes) if (node.nodeType === Node.ELEMENT_NODE) {
+          delete node.dataset.renderedPage;
+          this.dirty.add(node);
+        }
         continue;
       }
       const top = this.topLevel(record.target);
-      if (top) this.dirty.add(top);
+      if (top) {
+        delete top.dataset.renderedPage;
+        this.dirty.add(top);
+      }
       const p = this.paragraphOf(record.target);
       if (p?.dataset.autospace) p.dataset.respace = "1";
       if (record.type === "childList" && [...record.addedNodes, ...record.removedNodes].some((node) => node.nodeName === "P" || node.nodeName === "DIV")) {

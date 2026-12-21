@@ -6,6 +6,39 @@ public enum DOCXReader: Sendable {
         try document(fromParts: ZipArchive.entries(in: data))
     }
 
+    private static func applyPageHints(_ elements: [XMLElement], count: Int, blocks: inout [Block]) {
+        var breaks = 0
+        var paragraph = 0
+        var hints: [Int: Int] = [:]
+        for element in elements {
+            let before = breaks
+            var stack = [element]
+            while let node = stack.popLast() {
+                if node.name == "lastRenderedPageBreak" { breaks += 1 }
+                stack.append(contentsOf: node.children)
+            }
+            guard element.name == "p" else { continue }
+            defer { paragraph += 1 }
+            guard breaks == before + 1, paragraph > 0,
+                  let first = element.children.first(where: {
+                      !["pPr", "bookmarkStart", "bookmarkEnd", "proofErr", "commentRangeStart"].contains($0.name)
+                  }), first.name == "r",
+                  first.children.first(where: { $0.name != "rPr" })?.name == "lastRenderedPageBreak"
+            else { continue }
+            hints[paragraph] = breaks
+        }
+        guard breaks == count - 1, !hints.isEmpty else { return }
+        var index = 0
+        for i in blocks.indices {
+            guard case .paragraph(var p) = blocks[i] else { continue }
+            defer { index += 1 }
+            guard let page = hints[index], !p.plainText.isEmpty,
+                  !p.inlines.contains(where: { $0.content == .pageBreak || $0.content == .columnBreak }) else { continue }
+            p.savedPageIndex = page
+            blocks[i] = .paragraph(p)
+        }
+    }
+
     public static func document(fromParts parts: [String: Data]) throws -> WordDocument {
         let packageRelationships = relationships(at: "_rels/.rels", in: parts)
         let documentPath = packageRelationships.values
@@ -146,6 +179,10 @@ public enum DOCXReader: Sendable {
             let relationship = packageRelationships.values.first { $0.type.hasSuffix("/" + kind) && !$0.isExternal }
             let path = relationship.map { DOCXPaths.resolve($0.target, relativeTo: "") } ?? "docProps/\(fallback).xml"
             guard let data = parts[path], let root = try? XMLLite.parse(data) else { continue }
+            if kind == "extended-properties", let pages = root.firstChild(named: "Pages")?.text,
+               let count = Int(pages), count > 1 {
+                applyPageHints(children, count: count, blocks: &document.body)
+            }
             for (index, node) in root.children.enumerated() {
                 if kind == "custom-properties" {
                     guard node.name == "property", let name = node.attribute("name"), node.children.count == 1, let value = node.children.first, value.children.isEmpty else { continue }

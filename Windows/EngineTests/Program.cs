@@ -417,6 +417,11 @@ if (arrayBox.Width != 96 || !operators.SequenceEqual(new[] { 44f, 44f, 44f }) ||
     arrayBox.Marks.Single(mark => mark.Text == "9").X != 44 || arrayBox.Marks.Single(mark => mark.Text == "77").X != 40)
     throw new InvalidDataException("Equation array lost alignment or counted an unmarked line as a column");
 
+Open("SavedPagination.docx");
+var savedStart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[23];
+if (savedStart.GetProperty("renderedPage").GetInt32() != 1 || savedStart.TryGetProperty("pb", out _))
+    throw new InvalidDataException("Saved pagination became a manual break");
+
 Open("Matrix.docx");
 var equation = Call(new { cmd = "render" }).Result.GetProperty("blocks")[0].GetProperty("r")[0].GetProperty("math");
 var matrix = Libretto.Pages.EquationBox.Layout(equation, 16, 500, 500, (text, size, italic) => (text.Length * 8, 12, 4));
