@@ -371,6 +371,14 @@ struct WebRenderer {
                     },
                 ]
                 if chart.kind == .doughnut { described["radii"] = chart.ringRadii }
+                if !chart.candles.isEmpty {
+                    described["candles"] = chart.candles.map { candle -> [String: Any] in
+                        var mark: [String: Any] = ["index": candle.index, "high": candle.high, "low": candle.low,
+                                                  "close": candle.close, "width": candle.width, "fill": candle.fill]
+                        mark["open"] = candle.open
+                        return mark
+                    }
+                }
                 if chart.percentAxis { described["percentAxis"] = true }
                 if chart.secondaryPercentAxis { described["secondaryPercentAxis"] = true }
                 if !chart.secondaryTicks.isEmpty { described["secondaryTicks"] = chart.secondaryTicks }

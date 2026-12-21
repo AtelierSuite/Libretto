@@ -942,12 +942,12 @@ public struct InlineImage: Equatable, Sendable {
 ///   mixed), picture fills, stretched or skewed shadows, inner shadows and
 ///   other effects, 3-D, stacked text and complex free-form outlines are drawn more
 ///   simply.
-/// - Charts: column, bar, line, area, pie, doughnut, scatter, bubble and radar charts,
+/// - Charts: column, bar, line, area, pie, doughnut, scatter, bubble, stock and radar charts,
 ///   and column, line and area charts combined, from their cached values, with
 ///   their title, categories, solid series and slice colours, stacking and a
 ///   legend at a side. 3-D, data labels, gradient fills, trend lines, error bars,
-///   secondary axes, legends in a corner or over the plot, bubble styling, stock and
-///   bar-of-pie charts (drawn as line and pie charts) are drawn more simply.
+///   secondary axes, legends in a corner or over the plot, bubble and stock styling,
+///   and bar-of-pie charts are drawn more simply.
 /// - Groups include nested shapes, pictures and charts. Ink is omitted.
 /// - SmartArt uses the cached drawing or a grid of node labels.
 ///
@@ -1362,7 +1362,7 @@ public struct ShapeFrame: Equatable, Hashable, Sendable {
 /// A chart, from the values its chart part caches.
 public struct ChartSpec: Equatable, Hashable, Sendable {
     public enum Kind: String, Sendable {
-        case column, bar, line, area, pie, doughnut, scatter, bubble, radar
+        case column, bar, line, area, pie, doughnut, scatter, bubble, radar, stock
     }
 
     public struct Marker: Equatable, Hashable, Sendable {
@@ -1402,6 +1402,15 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
 
     public var xTicks: [Double] = []
     public var yTicks: [Double] = []
+    public struct Candle: Equatable, Hashable, Sendable {
+        public let index: Int
+        public let high, low, close: Double
+        public let open: Double?
+        public let width: Double
+        public let fill: String
+    }
+
+    public var candles: [Candle] = []
     public var secondaryTicks: [Double] = []
     public var kind: Kind = .column
     public var title: String?

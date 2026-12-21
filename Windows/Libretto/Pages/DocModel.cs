@@ -240,6 +240,8 @@ public sealed class Picture
 public sealed class Chart
 {
     public readonly record struct Marker(int Index, double X, double Y, double Size);
+    public readonly record struct Candle(int Index, double High, double Low, double Close, double? Open, double Width, Color Fill);
+    public List<Candle> Candles = new();
     public double[] XTicks = [], YTicks = [], SecondaryTicks = [];
 
     public sealed class Series
@@ -281,6 +283,12 @@ public sealed class Chart
         }
         if (e.TryGetProperty("secondaryTicks", out var ticks))
             chart.SecondaryTicks = ticks.EnumerateArray().Select(x => x.GetDouble()).ToArray();
+        if (e.TryGetProperty("candles", out var candles))
+            foreach (var c in candles.EnumerateArray())
+                chart.Candles.Add(new(c.GetProperty("index").GetInt32(), c.GetProperty("high").GetDouble(),
+                    c.GetProperty("low").GetDouble(), c.GetProperty("close").GetDouble(),
+                    c.TryGetProperty("open", out var open) ? open.GetDouble() : null,
+                    c.GetProperty("width").GetDouble(), Tone.Hex(c.GetProperty("fill").GetString())));
         foreach (var item in e.GetProperty("series").EnumerateArray())
         {
             var series = new Series

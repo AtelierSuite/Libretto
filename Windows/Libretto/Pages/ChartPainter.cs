@@ -300,7 +300,24 @@ static class ChartPainter
                     }
                 }
             }
-            var others = Enumerable.Range(0, chart.AllSeries.Count).Where(index => !columns.Contains(index)).OrderBy(index => KindOf(index) == "area" ? 0 : 1).ToList();
+            foreach (var candle in chart.Candles)
+            {
+                var x = plot.X + band * (candle.Index + 0.5);
+                var width = band * candle.Width;
+                var close = plot.Bottom - plot.Height * candle.Close;
+                var ink = Color.FromArgb(255, 51, 51, 51);
+                Line(x, plot.Bottom - plot.Height * candle.High, x, plot.Bottom - plot.Height * candle.Low, ink, 1);
+                if (candle.Open is not double value || value == candle.Close)
+                    Line(candle.Open == null ? x : x - width / 2, close, x + width / 2, close, ink, 1);
+                else
+                {
+                    var open = plot.Bottom - plot.Height * value;
+                    var body = new Rect(x - width / 2, Math.Min(open, close), width, Math.Abs(open - close));
+                    session.FillRectangle(body, candle.Fill);
+                    session.DrawRectangle(body, ink, 1);
+                }
+            }
+            var others = Enumerable.Range(0, chart.AllSeries.Count).Where(index => !columns.Contains(index) && KindOf(index) != "stock").OrderBy(index => KindOf(index) == "area" ? 0 : 1).ToList();
             foreach (var seriesIndex in others)
             {
                 var kind = KindOf(seriesIndex);

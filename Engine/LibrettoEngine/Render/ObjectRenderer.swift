@@ -979,7 +979,28 @@ private struct ChartDrawing {
                 }
             }
         }
-        let others = chart.series.indices.filter { !columns.contains($0) }.sorted { kind(of: $0) == .area && kind(of: $1) != .area }
+        for candle in chart.candles {
+            let x = plot.minX + band * (Double(candle.index) + 0.5)
+            let width = band * candle.width
+            let close = plot.maxY - plot.height * candle.close
+            let wick = PlatformBezierPath()
+            wick.move(to: CGPoint(x: x, y: plot.maxY - plot.height * candle.high))
+            wick.addLine(to: CGPoint(x: x, y: plot.maxY - plot.height * candle.low))
+            if candle.open == nil || candle.open == candle.close {
+                wick.move(to: CGPoint(x: candle.open == nil ? x : x - width / 2, y: close))
+                wick.addLine(to: CGPoint(x: x + width / 2, y: close))
+            }
+            PlatformColor(white: 0.2, alpha: 1).setStroke()
+            wick.stroke()
+            if let value = candle.open, value != candle.close {
+                let open = plot.maxY - plot.height * value
+                let body = PlatformBezierPath(rect: CGRect(x: x - width / 2, y: min(open, close), width: width, height: abs(open - close)))
+                ObjectRenderer.color(candle.fill).setFill()
+                body.fill()
+                body.stroke()
+            }
+        }
+        let others = chart.series.indices.filter { !columns.contains($0) && kind(of: $0) != .stock }.sorted { kind(of: $0) == .area && kind(of: $1) != .area }
         for seriesIndex in others {
             let series = chart.series[seriesIndex]
             let kind = kind(of: seriesIndex)

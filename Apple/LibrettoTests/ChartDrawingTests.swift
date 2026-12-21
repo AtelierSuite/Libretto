@@ -119,6 +119,25 @@ struct ChartDrawingTests {
         #expect(try samples("exp", [-1, 0, 1]).isEmpty)
     }
 
+    @Test func stockWithAndWithoutOpen() throws {
+        for includeOpen in [false, true] {
+            let open = includeOpen ? series("Open", [2, 6]) : ""
+            let document = try chartDocument("""
+                <c:stockChart>\(open)\(series("High", [8, 7]))\(series("Low", [1, 3]))\(series("Close", [6, 4]))
+                <c:hiLowLines/><c:axId val="1"/><c:axId val="2"/></c:stockChart>
+                <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="maxMin"/></c:scaling></c:valAx>
+                """)
+            let (image, spec) = try #require(chart(document))
+            #expect(spec.kind == .stock)
+            #expect(spec.candles.count == 2)
+            let first = try #require(spec.candles.first)
+            #expect(first.high == 0 && first.low == 0.875 && first.close == 0.25)
+            #expect(first.open == (includeOpen ? 0.75 : nil))
+            #expect(first.fill == "FFFFFF")
+            #expect(ImageStore().image(for: image, in: document.package) != nil)
+        }
+    }
+
     @Test func stackedAreaAndLine() throws {
         let document = try chartDocument("""
             <c:areaChart><c:grouping val="percentStacked"/>

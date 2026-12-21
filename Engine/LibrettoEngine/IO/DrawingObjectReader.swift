@@ -561,7 +561,7 @@ public enum DrawingObjectReader: Sendable {
         ("barChart", .column), ("bar3DChart", .column), ("lineChart", .line), ("line3DChart", .line),
         ("areaChart", .area), ("area3DChart", .area), ("pieChart", .pie), ("pie3DChart", .pie),
         ("doughnutChart", .doughnut), ("scatterChart", .scatter), ("radarChart", .radar),
-        ("bubbleChart", .bubble), ("stockChart", .line), ("ofPieChart", .pie),
+        ("bubbleChart", .bubble), ("stockChart", .stock), ("ofPieChart", .pie),
     ]
 
     /// The groups drawn only roughly: in 3-D, or as the nearest kind Libretto draws.
@@ -573,7 +573,10 @@ public enum DrawingObjectReader: Sendable {
     public static func chart(_ root: XMLElement) -> ChartSpec? {
         guard let plot = descendant("plotArea", in: root) else { return nil }
         let groups = plot.children.compactMap { element in
-            chartKinds.first { $0.0 == element.name }.map { (element, $0.1) }
+            chartKinds.first { $0.0 == element.name }.map { entry in
+                let invalidStock = entry.1 == .stock && !(3...4).contains(element.children(named: "ser").count)
+                return (element, invalidStock ? .line : entry.1)
+            }
         }
         guard let (element, kind) = groups.first else { return nil }
         var chart = ChartSpec(kind: kind)
@@ -595,7 +598,8 @@ public enum DrawingObjectReader: Sendable {
             chart.legend = nil
         }
         // A combined chart: lines or areas over columns. Groups of round or radar kinds don't combine.
-        let combinable: Set<ChartSpec.Kind> = [.column, .line, .area]
+        let combinable: Set<ChartSpec.Kind> = [.column, .line, .area, .stock]
+        var stockGroups: [(XMLElement, Range<Int>)] = []
         let axes = plot.children(named: "valAx")
         func valueAxis(_ group: XMLElement) -> XMLElement? {
             let ids = group.children(named: "axId").compactMap { $0.attribute("val") }
@@ -615,6 +619,10 @@ public enum DrawingObjectReader: Sendable {
             let axis = valueAxis(group)
             let separate = axis != nil && axis !== primary && chart.kind != .bar
             if separate { secondary = axis }
+            if groupKind == .stock {
+                let start = chart.series.count
+                stockGroups.append((group, start..<(start + group.children(named: "ser").count)))
+            }
             let mode = group.firstChild(named: "grouping")?.attribute("val")
             let stacked = mode == "stacked" || mode == "percentStacked"
             if groupKind == .column { chart.isStacked = stacked }
@@ -669,13 +677,39 @@ public enum DrawingObjectReader: Sendable {
         if kind == .scatter || kind == .bubble {
             normalizeMarkers(&chart, group: element, plot: plot)
         } else if combinable.contains(chart.kind) || chart.kind == .bar {
-            if stacks.contains(where: { $0 != nil }) || sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||
+            if !stockGroups.isEmpty || stacks.contains(where: { $0 != nil }) || sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||
                 secondary != nil || primary?.firstChild(named: "scaling") != nil ||
                 chart.series.contains(where: { $0.values.contains(where: { $0 < 0 }) }) {
                 scaleCategories(&chart, sources: sources, stacks: stacks, primary: primary, secondary: secondary)
             }
         }
+        for (group, range) in stockGroups {
+            chart.candles += candles(group, series: chart.series[range], sources: sources[range])
+        }
         return chart.series.isEmpty ? nil : chart
+    }
+
+    private static func candles(_ group: XMLElement, series: ArraySlice<ChartSpec.Series>,
+                                sources: ArraySlice<XMLElement>) -> [ChartSpec.Candle] {
+        let bars = group.firstChild(named: "upDownBars")
+        let gap = bars?.firstChild(named: "gapWidth")?.attribute("val").flatMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "%"))) } ?? 150
+        let width = 100 / (100 + Double(max(0, min(500, gap))))
+        func fill(_ name: String) -> String? {
+            color(in: bars?.firstChild(named: name)?.firstDescendant(atPath: "spPr/solidFill"))
+        }
+        let up = fill("upBars") ?? "FFFFFF", down = fill("downBars") ?? "333333"
+        let raw = sources.map { points(in: $0.firstChild(named: "val")) }
+        let high = series.endIndex - 3, low = high + 1, close = low + 1
+        let count = raw.map(\.count).min() ?? 0
+        return (0..<count).compactMap { i in
+            guard raw.allSatisfy({ Double($0[i])?.isFinite == true }),
+                  series.allSatisfy({ $0.spans.indices.contains(i) }) else { return nil }
+            let open = series.count == 4 ? series.startIndex : nil
+            let rising = open.map { series[close].values[i] >= series[$0].values[i] } ?? true
+            return ChartSpec.Candle(index: i, high: series[high].spans[i][1], low: series[low].spans[i][1],
+                                    close: series[close].spans[i][1], open: open.map { series[$0].spans[i][1] },
+                                    width: width, fill: rising ? up : down)
+        }
     }
 
     private static func scaleCategories(_ chart: inout ChartSpec, sources: [XMLElement], stacks: [(group: Int, percent: Bool)?],

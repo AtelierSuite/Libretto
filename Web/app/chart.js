@@ -180,8 +180,20 @@ export function chartImage({ chart, w, h, alt, decorative }) {
         else ctx.fillRect(a, b, width, length);
       });
     }
+    for (const candle of chart.candles ?? []) {
+      const x = pos(candle.index), width = band * candle.width, close = at(candle.close);
+      path([[x, at(candle.high)], [x, at(candle.low)]], "#333", 1);
+      if (candle.open == null || candle.open === candle.close) {
+        path([[candle.open == null ? x : x - width / 2, close], [x + width / 2, close]], "#333", 1);
+      } else {
+        const open = at(candle.open);
+        ctx.fillStyle = "#" + candle.fill;
+        ctx.fillRect(x - width / 2, open, width, close - open);
+        ctx.strokeRect(x - width / 2, open, width, close - open);
+      }
+    }
     series.forEach((s, i) => {
-      if (bars.includes(s) || !s.v.length) return;
+      if (bars.includes(s) || !s.v.length || (s.k ?? kind) === "stock") return;
       const points = s.v.map((v, j) => [pos(j), s.spans ? at(s.spans[j][1]) : value(v)]);
       if ((s.k ?? kind) === "area") {
         const lower = points.map(([x], j) => [x, s.spans ? at(s.spans[j][0]) : value(0)]);

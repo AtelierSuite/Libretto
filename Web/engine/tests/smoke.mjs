@@ -787,6 +787,19 @@ test("draws custom error bars and a quadratic trend on columns after saving", ()
   assert.ok(lines.slice(3).some(([x, y]) => Math.abs(x - 0.5) < 1e-8 && Math.abs(y - 0.4) < 1e-8));
 });
 
+test("keeps volume separate from stock prices and skips incomplete quotes", () => {
+  const name = "Stock.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const chart = render().blocks[1].r[0].chart;
+  assert.deepEqual(chart.yTicks, [0, 25, 50, 75, 100]);
+  assert.deepEqual(chart.secondaryTicks, [0, 2, 4, 6, 8]);
+  assert.equal(chart.series[1].k, "stock");
+  assert.equal(chart.candles.length, 3);
+  assert.deepEqual(chart.candles[0], { index: 0, high: 1, low: 0.125, open: 0.25, close: 0.75, width: 0.5, fill: "22AA66" });
+  assert.equal(chart.candles[1].fill, "CC3344");
+  assert.equal(chart.candles[2].open, chart.candles[2].close);
+});
+
 test("normalizes stacked areas per category independently of stacked lines", () => {
   const name = "ChartStacks.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
