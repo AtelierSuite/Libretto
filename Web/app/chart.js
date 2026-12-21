@@ -447,13 +447,19 @@ export function chartImage(run, pictures) {
       ctx.lineWidth = layout.stroke;
       ctx.strokeRect(...layout.frame);
     }
-    for (const [i, x, y, width] of layout.entries) {
+    for (const [i, x, y, width, size, colorHex, bold, italic, family] of layout.entries) {
       const ink = chart.surface ? "#" + chart.surface.colors[i] : round ? slice(i) : color(i);
       const grad = round ? pointGradient(series[0], i) : kind === "surface" ? null : series[i]?.grad;
       ctx.beginPath();
-      ctx.rect(x, y + 2, 7, 7);
-      paint(ink, grad, [x, y + 2, 7, 7]);
-      label(names[i], x + 10, y + 5, width - 10, "left");
+      const center = y + Math.max(11, Math.ceil(size * 1.4)) / 2;
+      ctx.rect(x, center - 3.5, 7, 7);
+      paint(ink, grad, [x, center - 3.5, 7, 7]);
+      const face = family ? JSON.stringify(family) + ", sans-serif" : "sans-serif";
+      ctx.font = (italic ? "italic " : "") + (bold ? "bold " : "") + size + "px " + face;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#" + colorHex;
+      ctx.fillText(names[i], x + 10, center, Math.max(1, width - 10));
     }
   }
   const image = document.createElement("img");

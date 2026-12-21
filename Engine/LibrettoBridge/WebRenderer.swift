@@ -486,7 +486,10 @@ struct WebRenderer {
                     described["legend"] = legend.rawValue
                     var info: [String: Any] = [
                         "frame": [layout.x, layout.y, layout.width, layout.height], "inset": layout.inset,
-                        "entries": layout.entries.map { [Double($0.index), $0.x, $0.y, $0.width] },
+                        "entries": layout.entries.map { entry -> [Any] in
+                            let text = entry.text
+                            return [entry.index, entry.x, entry.y, entry.width, text.size, text.color, text.bold, text.italic, text.family]
+                        },
                     ]
                     if let fill = layout.fill { info["fill"] = fill }
                     if let border = layout.border { info["border"] = border; info["stroke"] = layout.borderWidth }

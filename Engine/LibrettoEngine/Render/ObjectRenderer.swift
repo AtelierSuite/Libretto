@@ -774,8 +774,6 @@ private struct ChartDrawing {
         if let legend { drawLegend(names, layout: legend, round: isRound) }
     }
 
-    private var legendAttributes: [NSAttributedString.Key: Any] { [.font: labelFont, .foregroundColor: PlatformColor.darkGray] }
-
     private func legendColor(_ index: Int, round: Bool) -> PlatformColor {
         if let surface = chart.surface { return ObjectRenderer.color(surface.colors[index]) }
         return round ? sliceColor(index) : seriesColor(index)
@@ -795,11 +793,19 @@ private struct ChartDrawing {
         for entry in layout.entries {
             let index = entry.index
             legendColor(index, round: round).setFill()
-            let rect = CGRect(x: entry.x, y: entry.y + 2, width: 7, height: 7)
+            let text = entry.text
+            let height = max(11, ceil(text.size * 1.4))
+            let rect = CGRect(x: entry.x, y: entry.y + (height - 7) / 2, width: 7, height: 7)
             let gradient = round ? chart.series.first?.gradient(at: index) : chart.kind != .surface ? chart.series[index].gradient : nil
             paint(PlatformBezierPath(rect: rect), gradient: gradient)
-            let frame = CGRect(x: entry.x + 10, y: entry.y, width: max(1, entry.width - 10), height: 11)
-            (names[index] as NSString).draw(in: frame, withAttributes: legendAttributes)
+            var style = RunStyle()
+            style.fontName = text.family.isEmpty ? nil : text.family
+            style.fontSize = Int((text.size * 2).rounded())
+            style.isBold = text.bold
+            style.isItalic = text.italic
+            let font = Typography.font(for: style, styles: StyleSheet())
+            let frame = CGRect(x: entry.x + 10, y: entry.y, width: max(1, entry.width - 10), height: height)
+            (names[index] as NSString).draw(in: frame, withAttributes: [.font: font, .foregroundColor: ObjectRenderer.color(text.color)])
         }
     }
 

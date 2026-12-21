@@ -296,7 +296,8 @@ public sealed class Chart
     public double LegendInset;
     public Color? LegendFill, LegendBorder;
     public float LegendStroke;
-    public List<(int Index, double X, double Y, double Width)> LegendKeys = new();
+    public sealed record LegendKey(int Index, double X, double Y, double Width, float Size, Color Ink, bool Bold, bool Italic, string Family);
+    public List<LegendKey> LegendKeys = new();
     public string? Title, Legend;
     public List<string> Categories = new();
     public List<Series> AllSeries = new();
@@ -361,7 +362,8 @@ public sealed class Chart
                 chart.LegendStroke = keys.GetProperty("stroke").GetSingle();
             }
             foreach (var key in keys.GetProperty("entries").EnumerateArray())
-                chart.LegendKeys.Add((key[0].GetInt32(), key[1].GetDouble(), key[2].GetDouble(), key[3].GetDouble()));
+                chart.LegendKeys.Add(new(key[0].GetInt32(), key[1].GetDouble(), key[2].GetDouble(), key[3].GetDouble(),
+                    key[4].GetSingle(), Tone.Hex(key[5].GetString()), key[6].GetBoolean(), key[7].GetBoolean(), key[8].GetString() ?? ""));
         }
         if (e.TryGetProperty("labels", out var labels))
             foreach (var item in labels.EnumerateArray())

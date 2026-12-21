@@ -56,7 +56,17 @@ extension ChartSpec {
         return TitleLayout(x: left, y: top, width: right - left, height: bottom - top, labels: labels)
     }
 
+    public struct LegendText: Equatable, Hashable, Sendable {
+        public internal(set) var size = 8.0
+        public internal(set) var color = "444444"
+        public internal(set) var family = ""
+        public internal(set) var bold = false
+        public internal(set) var italic = false
+    }
+
     struct LegendStyle: Equatable, Hashable, Sendable {
+        var text = LegendText()
+        var overrides: [Int: LegendText] = [:]
         var overlay = false
         var hidden: Set<Int> = []
         var values: [String: Double] = [:]
@@ -69,6 +79,7 @@ extension ChartSpec {
     public struct LegendLayout: Sendable {
         public struct Entry: Sendable {
             public let index: Int
+            public let text: LegendText
             public let x, y, width: Double
         }
         public let x, y, width, height: Double
@@ -87,19 +98,22 @@ extension ChartSpec {
         let horizontal = legend == .top || legend == .bottom
         let top = title == nil ? 8.0 : 28.0
         let available = height - top - 8
+        let fonts = visible.map { style.overrides[$0] ?? style.text }
+        let line = max(13, ceil((fonts.map(\.size).max() ?? 8) * 1.4))
         guard available >= 13 else { return nil }
-        let widths = visible.map { index in
-            names[index].prefix(256).reduce(16.0) { $0 + ($1.isASCII ? 5.2 : 8.5) }
+        let widths = zip(visible, fonts).map { index, font in
+            let units = names[index].prefix(256).reduce(0.0) { $0 + ($1.isASCII ? 0.65 : 1.0625) }
+            return 16 + units * font.size * (font.bold ? 1.08 : 1)
         }
         let preferred = widths.max() ?? 16
         let padding = style.fill != nil || style.border != nil ? 4.0 : 0.0
         let maxWidth = width - 16
         let total = widths.reduce(0, +)
         let rowCount = ceil(total / (maxWidth - 2 * padding))
-        let columnCount = ceil(Double(visible.count) / max(1, floor((available - 2 * padding) / 13)))
+        let columnCount = ceil(Double(visible.count) / max(1, floor((available - 2 * padding) / line)))
         let naturalWidth = min(maxWidth, (horizontal ? total : min(width / 3, preferred * columnCount)) + padding * 2)
-        let naturalHeight = min(horizontal ? max(13 + 2 * padding, available / 2) : available,
-                                (horizontal ? rowCount : Double(visible.count)) * 13 + padding * 2)
+        let naturalHeight = min(horizontal ? max(line + 2 * padding, available / 2) : available,
+                                (horizontal ? rowCount : Double(visible.count)) * line + padding * 2)
         let defaultX = horizontal ? (width - naturalWidth) / 2 : legend == .left ? 8 : width - 8 - naturalWidth
         let defaultY = legend == .bottom ? height - 8 - naturalHeight :
             legend == .top || legend == .topRight ? top : top + (available - naturalHeight) / 2
@@ -115,11 +129,11 @@ extension ChartSpec {
         let contentWidth = w - padding * 2
         let contentHeight = h - padding * 2
         guard contentWidth >= 10, contentHeight >= 10 else { return nil }
-        let rowLimit = max(1, Int(min(Double(visible.count), contentHeight / 13)))
+        let rowLimit = max(1, Int(min(Double(visible.count), contentHeight / line)))
         let rows = horizontal ? min(rowLimit, max(1, Int(ceil(total / contentWidth)))) : rowLimit
         let columns = (visible.count + rows - 1) / rows
         let cell = contentWidth / Double(columns)
-        let originY = y + max(padding, (h - Double(rows) * 13) / 2)
+        let originY = y + max(padding, (h - Double(rows) * line) / 2)
         var entries: [LegendLayout.Entry] = []
         var cursor = x + padding
         let factor = min(1, contentWidth / total)
@@ -129,7 +143,8 @@ extension ChartSpec {
             let single = horizontal && rows == 1
             let span = single ? widths[i] * factor : cell
             let left = single ? cursor : x + padding + Double(column) * cell
-            entries.append(.init(index: index, x: left, y: originY + Double(row) * 13, width: span))
+            let top = originY + Double(row) * line + (line - max(13, ceil(fonts[i].size * 1.4))) / 2
+            entries.append(.init(index: index, text: fonts[i], x: left, y: top, width: span))
             cursor += span
         }
         let reserve: Double
@@ -153,8 +168,28 @@ extension DrawingObjectReader {
             return !["0", "false", "off"].contains(node.attribute("val") ?? "1")
         }
         style.overlay = enabled(legend.firstChild(named: "overlay"))
-        for entry in legend.children(named: "legendEntry") where enabled(entry.firstChild(named: "delete")) {
-            if let index = entry.firstChild(named: "idx")?.attribute("val").flatMap(Int.init) { style.hidden.insert(index) }
+        func text(_ element: XMLElement, inheriting base: ChartSpec.LegendText) -> ChartSpec.LegendText {
+            guard let properties = element.firstChild(named: "txPr") else { return base }
+            var font = base
+            for path in ["lstStyle/lvl1pPr/defRPr", "p/pPr/defRPr", "p/r/rPr"] {
+                guard let run = properties.firstDescendant(atPath: path) else { continue }
+                if let size = run.attribute("sz").flatMap(UInt32.init), size > 0 {
+                    font.size = min(72, max(4, Double(size) / 100))
+                }
+                if let bold = run.attribute("b") { font.bold = ["true", "1", "on"].contains(bold) }
+                if let italic = run.attribute("i") { font.italic = ["true", "1", "on"].contains(italic) }
+                if let ink = color(in: run.firstChild(named: "solidFill")) { font.color = ink }
+                if let family = run.firstChild(named: "latin")?.attribute("typeface"), !family.hasPrefix("+") {
+                    font.family = family
+                }
+            }
+            return font
+        }
+        style.text = text(legend, inheriting: style.text)
+        for entry in legend.children(named: "legendEntry") {
+            guard let index = entry.firstChild(named: "idx")?.attribute("val").flatMap(Int.init) else { continue }
+            if enabled(entry.firstChild(named: "delete")) { style.hidden.insert(index) }
+            else { style.overrides[index] = text(entry, inheriting: style.text) }
         }
         if let manual = legend.firstDescendant(atPath: "layout/manualLayout") {
             for key in ["x", "y", "w", "h"] {

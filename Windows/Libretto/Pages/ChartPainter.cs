@@ -123,14 +123,18 @@ static class ChartPainter
             var box = new Rect(frame[0], frame[1], frame[2], frame[3]);
             if (chart.LegendFill is { } fill) session.FillRectangle(box, fill);
             if (chart.LegendBorder is { } border && chart.LegendStroke > 0) session.DrawRectangle(box, border, chart.LegendStroke);
-            foreach (var (index, x, y, width) in chart.LegendKeys)
+            foreach (var (index, x, y, width, size, ink, bold, italic, family) in chart.LegendKeys)
             {
-                var rect = new Rect(x, y + 2, 7, 7);
+                var height = Math.Max(11, Math.Ceiling(size * 1.4));
+                var rect = new Rect(x, y + (height - 7) / 2, 7, 7);
                 var style = round ? chart.AllSeries.FirstOrDefault()?.GradientAt(index) : chart.Kind == "surface" ? null : chart.AllSeries[index].Gradient;
                 using var brush = Gradient(style, rect);
                 if (brush != null) session.FillRectangle(rect, brush);
                 else session.FillRectangle(rect, chart.Kind == "surface" ? chart.BandColors[index] : round ? SliceColor(index) : SeriesColor(index));
-                Label(names[index], x + 10, y, CanvasHorizontalAlignment.Left, Math.Max(1, width - 10));
+                using var format = Format(size, bold);
+                if (italic) format.FontStyle = FontStyle.Italic;
+                if (family.Length > 0) format.FontFamily = family;
+                session.DrawText(names[index], new Rect(x + 10, y, Math.Max(1, width - 10), height), ink, format);
             }
         }
 

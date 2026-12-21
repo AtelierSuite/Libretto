@@ -232,6 +232,20 @@ struct ChartDrawingTests {
         #expect(initial.x + initial.width == 392)
         #expect(initial.y == 8)
         #expect(initial.inset > 0)
+        let styled = try spec("", """
+            <c:txPr><a:p><a:pPr><a:defRPr sz="1400" b="1"><a:latin typeface="Georgia"/>
+              <a:solidFill><a:srgbClr val="235A91"/></a:solidFill></a:defRPr></a:pPr></a:p></c:txPr>
+            <c:legendEntry><c:idx val="2"/><c:txPr><a:p><a:pPr>
+              <a:defRPr b="0" i="1"><a:solidFill><a:srgbClr val="992244"/></a:solidFill></a:defRPr>
+            </a:pPr></a:p></c:txPr></c:legendEntry>
+            """)
+        let labels = try #require(styled.legendLayout(width: 400, height: 200))
+        #expect(labels.height > initial.height && labels.width > initial.width)
+        let first = try #require(labels.entries.first?.text)
+        let last = try #require(labels.entries.last?.text)
+        #expect(first.bold && !first.italic && first.color == "235A91")
+        #expect(!last.bold && last.italic && last.color == "992244")
+        #expect(last.family == "Georgia" && last.size == 14)
         let shifted = try spec(#"<c:x val="-0.2"/><c:y val="0.1"/>"#, #"<c:overlay val="true"/>"#)
         let relative = try #require(shifted.legendLayout(width: 400, height: 200))
         #expect(relative.x == initial.x - 80)

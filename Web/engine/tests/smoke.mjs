@@ -869,6 +869,9 @@ test("places Word legend overlays without renumbering hidden keys", () => {
   assert.equal(chart.series.length, 3);
   const layout = chart.legendLayout;
   assert.deepEqual(layout.entries.map(key => key[0]), [0, 2]);
+  assert.deepEqual(layout.entries.map(key => key.slice(4)), [
+    [10, "235A91", true, false, "Georgia"], [10, "992244", false, true, "Georgia"],
+  ]);
   assert.deepEqual(layout.frame.map(Math.round), [207, 20, 75, 38]);
   assert.equal(layout.inset, 0);
   assert.equal(layout.fill, "F4F5F9");

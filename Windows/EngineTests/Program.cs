@@ -246,6 +246,10 @@ Open("Legend.docx");
 Reopen("Legend.docx");
 var legendChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
 var legendLayout = legendChart.GetProperty("legendLayout");
+var keys = legendLayout.GetProperty("entries");
+if (keys[0][4].GetDouble() != 10 || !keys[0][6].GetBoolean() || keys[1][5].GetString() != "992244" ||
+    keys[1][6].GetBoolean() || !keys[1][7].GetBoolean() || keys[1][8].GetString() != "Georgia")
+    throw new InvalidDataException("Lost Word legend typography");
 if (legendChart.GetProperty("legend").GetString() != "tr" || legendChart.GetProperty("series").GetArrayLength() != 3 ||
     legendLayout.GetProperty("entries").GetArrayLength() != 2 || legendLayout.GetProperty("entries")[1][0].GetInt32() != 2 ||
     legendLayout.GetProperty("inset").GetDouble() != 0 || Math.Abs(legendLayout.GetProperty("frame")[0].GetDouble() - 207) > 0.001)
