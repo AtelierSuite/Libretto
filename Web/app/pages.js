@@ -2382,6 +2382,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   }
 
   keyDown(event) {
+    if ((event.key === "Home" || event.key === "End") && !event.metaKey && !event.ctrlKey && !event.altKey && !event.isComposing) {
+      const selection = document.getSelection();
+      if (selection?.modify && this.paragraphOf(selection.focusNode)?.closest("td")) {
+        event.preventDefault();
+        selection.modify(event.shiftKey ? "extend" : "move", event.key === "Home" ? "backward" : "forward", "lineboundary");
+        return;
+      }
+    }
     if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault();
       const paragraph = this.paragraphOf(document.getSelection()?.anchorNode);
