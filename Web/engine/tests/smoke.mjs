@@ -1594,6 +1594,24 @@ test("updates dependent Pages formulas while protecting calculated cells", () =>
   assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
 });
 
+test("recalculates a Pages expression and dependent total across repeated saves", () => {
+  const name = "Arithmetic.pages";
+  const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
+  call("open", { name }, new Uint8Array(bytes));
+  const run = (blocks, row, column) => blocks.find(b => b.rows).rows[row].c[column].b[0].r[0];
+  for (const [input, expected, total] of [["100", "3603.5", "102467.5"], ["2000", "3234.5", "102098.5"]]) {
+    const { blocks } = render();
+    run(blocks, 1, 1).t = input;
+    call("edit", { blocks });
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+    const reopened = render().blocks;
+    assert.equal(run(reopened, 1, 4).t, expected);
+    assert.equal(run(reopened, 3, 4).t, total);
+  }
+});
+
 test("edits a second-page text box without replacing the Pages body", () => {
   const name = "TwoPages.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

@@ -65,6 +65,96 @@ struct PagesWriterTests {
         #expect(try PagesReader.document(from: data).pagesSource != source)
     }
 
+    @Test func arithmeticArchive() throws {
+        let input = Self.data("Arithmetic.pages")
+        var document = try PagesReader.document(from: input)
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        guard case .table(var table) = document.body[index],
+              case .paragraph(var paragraph) = table.rows[1].cells[1].blocks.first else {
+            Issue.record("Missing numeric cell")
+            return
+        }
+        paragraph.inlines[0].content = .text("100")
+        table.rows[1].cells[1].blocks = [.paragraph(paragraph)]
+        document.body[index] = .table(table)
+        try #require(!PagesWriter.hasUnsavableChanges(document))
+        let saved = try PagesWriter.data(for: document)
+        let reopened = try PagesReader.document(from: saved)
+        guard case .table(let result) = reopened.body[index] else { Issue.record("Missing table"); return }
+        #expect(result.rows[1].cells[4].plainText == "3603.5")
+        #expect(result.rows[3].cells[4].plainText == "102467.5")
+        func formulas(_ file: Data) throws -> [UInt8] {
+            let archive = try IWorkArchive(files: ZipArchive.entries(in: file))
+            let store = try #require(archive.objects(ofType: 6001).first?.object.message.message(4))
+            return try #require(archive[store.reference(6)]?.message.encoded)
+        }
+        #expect(try formulas(input) == formulas(saved))
+    }
+
+    @Test func formulaOperators() {
+        func node(_ kind: UInt64) -> ProtoMessage {
+            var item = ProtoMessage()
+            item.set(1, .varint(kind))
+            return item
+        }
+        func number(_ value: Double) -> ProtoMessage {
+            var item = node(17)
+            item.set(4, .fixed64(value.bitPattern))
+            return item
+        }
+        func function(_ kind: UInt64, _ count: UInt64 = 1) -> ProtoMessage {
+            var item = node(16)
+            item.set(2, .varint(kind))
+            item.set(3, .varint(count))
+            return item
+        }
+        func evaluate(_ nodes: [ProtoMessage], limit: Int = 100) -> Decimal? {
+            var budget = limit
+            let formula = PagesNumbers.Formula(nodes, at: .init(row: 2, column: 2), budget: &budget)
+            return formula?.value { Decimal($0.row * 2 + $0.column + 1) }
+        }
+        var span = ProtoMessage()
+        span.set(1, .varint(UInt64(bitPattern: -2)))
+        span.set(2, .varint(UInt64(bitPattern: -1)))
+        var rectangle = ProtoMessage()
+        rectangle.set(1, message: span)
+        rectangle.set(2, message: span)
+        var range = node(67)
+        range.set(40, message: rectangle)
+        for (kind, expected) in [(15, 2.5), (30, 4), (84, 4), (86, 2.5), (88, 1), (113, 24), (168, 10)] {
+            #expect(evaluate([range, function(UInt64(kind))]) == Decimal(expected))
+        }
+        #expect(evaluate([range, function(168)], limit: 3) == nil)
+        #expect(evaluate([number(2), number(3), node(5), number(4), node(4)]) == 2)
+        #expect(evaluate([number(25), node(15), node(13), function(1)]) == Decimal(0.25))
+        #expect(evaluate([number(1.75), number(1), function(126, 2)]) == Decimal(string: "1.8"))
+        #expect(evaluate([number(1), number(0), node(4)]) == nil)
+        #expect(evaluate([number(1), number(2)]) == nil)
+        #expect(evaluate([node(1)]) == nil)
+        #expect(evaluate([function(168)]) == nil)
+        #expect(evaluate([range, function(999)]) == nil)
+        #expect(evaluate([node(36)]) == nil)
+    }
+
+    @Test func formulaCycleAndStaleCache() throws {
+        var numbers = PagesNumbers(locale: Locale(identifier: "en_US"))
+        let origin = PagesNumbers.Position(row: 0, column: 0)
+        let target = PagesNumbers.Position(row: 0, column: 1)
+        var offset = ProtoMessage()
+        offset.set(1, .varint(0))
+        var ref = ProtoMessage()
+        ref.set(1, .varint(36))
+        ref.set(26, message: offset)
+        ref.set(27, message: offset)
+        var budget = 20
+        let selfReference = try #require(PagesNumbers.Formula([ref], at: origin, budget: &budget))
+        numbers.cells[origin] = .init(tile: 1, row: 0, offset: 0, value: 2, format: nil, formula: selfReference)
+        #expect(numbers.updates([:]) == nil)
+        numbers.cells[origin]?.formula = nil
+        numbers.cells[target] = .init(tile: 1, row: 0, offset: 40, value: 3, format: nil, formula: selfReference)
+        #expect(numbers.updates([origin: 4]) == nil)
+    }
+
     @Test func formulaReferenceLimit() throws {
         let archive = try IWorkArchive(files: ZipArchive.entries(in: Self.data("Formats.pages")))
         let store = try #require(archive.objects(ofType: 6001).first?.1.message.message(4))

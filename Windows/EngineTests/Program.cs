@@ -142,6 +142,19 @@ var updated = RenderBlocks();
 if (NumericRun(updated, 3, 3)["t"]!.GetValue<string>() != "62.5%" || NumericRun(updated, 3, 4)["t"]!.GetValue<string>() != "100088")
     throw new InvalidDataException("Pages formula totals did not follow input changes");
 
+const string arithmetic = "Arithmetic.pages";
+Open(arithmetic, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + arithmetic));
+var calculations = RenderBlocks();
+NumericRun(calculations, 1, 1)["t"] = "100";
+Call(new { cmd = "edit", blocks = calculations });
+var calculated = Call(new { cmd = "save", keep = true });
+if (calculated.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Arithmetic needs native save");
+Open(arithmetic, calculated.Payload);
+var totals = RenderBlocks();
+if (NumericRun(totals, 1, 4)["t"]!.GetValue<string>() != "3603.5" || NumericRun(totals, 3, 4)["t"]!.GetValue<string>() != "102467.5")
+    throw new InvalidDataException("Dependent Pages totals are stale");
+Console.WriteLine("Recalculated the Pages expression and its dependent total");
+
 const string pages = "TwoPages.pages";
 var boxes = Open(pages, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + pages)).GetProperty("forms");
 var box = boxes.EnumerateArray().Single(f => f.GetProperty("value").GetString() == "Second page box");
