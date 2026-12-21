@@ -70,6 +70,36 @@ public enum PagesWriter: Sendable {
         return result
     }
 
+    static func cellEdits(_ table: Table, original: Table, body: PagesBody) -> [UInt64: [Block]]? {
+        if table == original { return [:] }
+        var comparable = table
+        var edits: [UInt64: [Block]] = [:]
+        guard table.rows.count == original.rows.count else { return nil }
+        for row in table.rows.indices {
+            let cells = table.rows[row].cells
+            let old = original.rows[row].cells
+            guard cells.count == old.count else { return nil }
+            for column in cells.indices where cells[column].blocks != old[column].blocks {
+                let cell = cells[column]
+                guard let storage = body.cellStorage[cell.id], cell.verticalMerge != .continue,
+                      edits[storage] == nil, !cell.blocks.isEmpty else { return nil }
+                for block in cell.blocks + old[column].blocks {
+                    guard case .paragraph(let paragraph) = block, paragraph.section == nil else { return nil }
+                    for inline in paragraph.inlines {
+                        guard inline.hyperlink == nil, inline.revision == nil else { return nil }
+                        switch inline.content {
+                        case .text, .tab, .lineBreak: break
+                        default: return nil
+                        }
+                    }
+                }
+                comparable.rows[row].cells[column].blocks = old[column].blocks
+                edits[storage] = cell.blocks
+            }
+        }
+        return comparable == original ? edits : nil
+    }
+
     /// Whether a document has changes saving it as a Pages document would
     /// not keep: to its tables, new pictures or notes, headers and footers,
     /// sections or comments, or formatting Pages has no place for.
@@ -112,7 +142,8 @@ public enum PagesWriter: Sendable {
         for block in document.body {
             switch block {
             case .table(let table):
-                guard case .table(let was) = originalBlocks[table.id], was == table else { return true }
+                guard case .table(let was) = originalBlocks[table.id],
+                      cellEdits(table, original: was, body: body) != nil else { return true }
             case .preserved:
                 return true
             case .paragraph(let paragraph):
@@ -385,11 +416,30 @@ private struct PagesBodyWriter {
         let pageSetupChanged = try writePageSetup()
         let notesChanged = try writeNotes()
         let picturesChanged = try writePictures()
-        guard written.encoded != storage.encoded || pageSetupChanged || notesChanged || picturesChanged else { return files }
-        try replace(body.storage, with: written, references: references(of: written, replacing: storage))
+        let cellsChanged = try writeCells()
+        guard written.encoded != storage.encoded || pageSetupChanged || notesChanged || picturesChanged || cellsChanged else { return files }
+        try replace(body.storage, with: written, references: references(of: written, replacing: storage, id: body.storage))
         try registerMadeStyles()
         for (path, file) in archives { files[path] = file.data }
         return files.filter { !PagesWriter.isPreview($0.key) }
+    }
+
+    private mutating func writeCells() throws -> Bool {
+        guard let original = body.original?.document, !body.cellStorage.isEmpty else { return false }
+        var tables: [UUID: Table] = [:]
+        for case .table(let table) in original.body { tables[table.id] = table }
+        var changed = false
+        for case .table(let table) in document.body {
+            guard let was = tables[table.id], let edits = PagesWriter.cellEdits(table, original: was, body: body) else { continue }
+            for id in edits.keys.sorted() {
+                guard let storage = archive[id]?.message, let blocks = edits[id] else { throw IWorkError.notAnIWorkDocument }
+                let written = writeStorage(storage, blocks: blocks)
+                let links = try references(of: written, replacing: storage, id: id)
+                try replace(id, with: written, references: links)
+                changed = true
+            }
+        }
+        return changed
     }
 
     private mutating func writePictures() throws -> Bool {
@@ -470,9 +520,9 @@ private struct PagesBodyWriter {
 
     /// The objects a rewritten storage refers to: those it did, less those
     /// only its tables did and no longer do, and those its tables now do.
-    private func references(of written: ProtoMessage, replacing storage: ProtoMessage) throws -> [UInt64] {
-        guard let path = archive.locations[body.storage], let data = files[path] else { return [] }
-        let original = try archives[path]?.references(body.storage) ?? IWorkArchiveFile(data, name: path).references(body.storage)
+    private func references(of written: ProtoMessage, replacing storage: ProtoMessage, id: UInt64) throws -> [UInt64] {
+        guard let path = archive.locations[id], let data = files[path] else { return [] }
+        let original = try archives[path]?.references(id) ?? IWorkArchiveFile(data, name: path).references(id)
         let before = Set(Self.tableReferences(storage))
         let after = Self.tableReferences(written)
         let kept = original.filter { !before.contains($0) || after.contains($0) }
@@ -520,10 +570,10 @@ private struct PagesBodyWriter {
 
     /// The body's text from the document, as Pages keeps it: paragraphs
     /// ended by a break, pictures and tables as attachments, notes as their marks.
-    private func newText() -> NewText {
+    private func newText(_ blocks: [Block]) -> NewText {
         var text = NewText()
         var owed: UInt16?
-        for block in document.body {
+        for block in blocks {
             switch block {
             case .preserved: continue
             case .table(let table) where body.tables[table.id] == nil: continue
@@ -731,9 +781,9 @@ private struct PagesBodyWriter {
 
     // MARK: The storage
 
-    private mutating func writeStorage(_ storage: ProtoMessage, replacement: NewText? = nil) -> ProtoMessage {
+    private mutating func writeStorage(_ storage: ProtoMessage, replacement: NewText? = nil, blocks: [Block]? = nil) -> ProtoMessage {
         let old = oldText(storage)
-        let new = replacement ?? newText()
+        let new = replacement ?? newText(blocks ?? document.body)
         let text: [Final]
         if replacement != nil {
             let matches = PagesTextAlignment.matches(old: old.codes.map(Int.init), new: new.units.map { Int($0.code) }, isBreak: Self.isBreak)

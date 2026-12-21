@@ -1815,9 +1815,12 @@ public struct PagesConverter {
         case 3:
             text = value.stringKey.flatMap { lists.strings[$0]?.string(3) }
         case 9:
-            if let payload = archive[value.richKey.flatMap { lists.richText[$0]?.reference(9) }],
-               let storage = archive[payload.message.reference(1)], storage.type == PagesReader.Types.storage {
-                return TableCell(blocks: blocks(from: storage.message), shadingHex: shading)
+            if let entry = value.richKey.flatMap({ lists.richText[$0] }),
+               let payload = archive[entry.reference(9)], let id = payload.message.reference(1),
+               let storage = archive[id], storage.type == PagesReader.Types.storage {
+                let cell = TableCell(blocks: blocks(from: storage.message), shadingHex: shading)
+                if entry.uint(2) == 1 { body.cellStorage[cell.id] = id }
+                return cell
             }
             text = nil
         case 2, 10:

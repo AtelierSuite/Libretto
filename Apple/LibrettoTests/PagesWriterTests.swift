@@ -266,6 +266,12 @@ struct PagesSavingTests {
         guard case .table(var edited) = table.body[index] else { return }
         edited.rows[0].cells[0].blocks = [.paragraph(Paragraph(text: "Changed"))]
         table.body[index] = .table(edited)
+        #expect(!PagesWriter.hasUnsavableChanges(table))
+        let saved = try PagesReader.document(from: PagesWriter.data(for: table))
+        guard case .table(let restored) = saved.body[index] else { Issue.record("Missing table"); return }
+        #expect(restored.rows.map { $0.cells.map(\.plainText) } == edited.rows.map { $0.cells.map(\.plainText) })
+        edited.rows.removeLast()
+        table.body[index] = .table(edited)
         #expect(PagesWriter.hasUnsavableChanges(table))
         var header = document
         if let id = header.headerFooters.keys.first { header.headerFooters[id]?.text = "Changed" }

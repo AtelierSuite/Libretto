@@ -40,6 +40,7 @@ public struct PagesBody: Sendable {
     public var storage: UInt64 = 0
     /// The attachment each picture came from, by its relationship ID.
     public var images: [String: UInt64] = [:]
+    var cellStorage: [UUID: UInt64] = [:]
     var pictureObjects: [String: UInt64] = [:]
     /// The attachment each table came from, by the table's ID.
     public var tables: [UUID: UInt64] = [:]
