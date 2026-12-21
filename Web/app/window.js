@@ -966,15 +966,9 @@ export class DocumentWindow {
         const op = button.dataset.bookmark;
         const entry = this.engine.info.bookmarks[Number(button.dataset.index)];
         try {
+          if (op === "go") return await this.pages.goToBookmark(entry.name);
           await this.pages.sync();
-          if (op === "go") {
-            const { bookmarks } = await this.engine.call("info");
-            const point = bookmarks.find((item) => item.name === entry.name);
-            if (!point) return;
-            this.pages.focus();
-            this.pages.select(point);
-            this.pages.point(point)?.node.parentElement?.scrollIntoView({ block: "center" });
-          } else if (op === "reference") {
+          if (op === "reference") {
             await this.withSelection(({ a }) => this.engine.call("bookmark", { op, name: entry.name, a }));
           } else if (op === "link") {
             await this.withSelection(({ a, f }) => this.engine.call("link", { a, f, address: "#" + entry.name,

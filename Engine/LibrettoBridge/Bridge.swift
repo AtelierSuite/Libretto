@@ -177,6 +177,12 @@ final class Bridge {
         case "unlink":
             let (start, end) = try selection(r)
             session.removeLink(from: start, to: end)
+        case "bookmarkTarget":
+            var targets: [String: [String: Any]] = [:]
+            for mark in session.bookmarks(includingHidden: true) {
+                if let name = mark["name"] as? String, targets[name] == nil { targets[name] = mark }
+            }
+            return BookmarkAnchors.destination(r["name"] as? String ?? "", in: targets) ?? [:]
         case "bookmark":
             let name = r["name"] as? String ?? ""
             let ok: Bool

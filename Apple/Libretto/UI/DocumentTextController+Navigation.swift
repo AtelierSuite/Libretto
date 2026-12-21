@@ -46,6 +46,13 @@ extension DocumentTextController {
 
     // MARK: - Bookmarks
 
+    @discardableResult
+    func followBookmark(_ name: String) -> Bool {
+        guard let target = BookmarkAnchors.destination(name, in: bookmarkRanges) else { return false }
+        goTo(target.location, length: target.length)
+        return true
+    }
+
     /// Each bookmark's text, by name.
     var bookmarkRanges: [String: NSRange] {
         BookmarkAnchors.ranges(in: storage, trailing: trailingMarkers)

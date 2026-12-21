@@ -77,14 +77,29 @@ public sealed partial class MainWindow
             CloseButtonText = Loc.T("Web.Common.Cancel"), DefaultButton = ContentDialogButton.Primary,
         };
         if (context.Address != null) dialog.SecondaryButtonText = Loc.T("Link.Remove");
+        var follow = false;
+        if (context.Address?.StartsWith('#') == true)
+        {
+            var go = new Button { Content = Loc.T("Bookmarks.Go") };
+            go.Click += (_, _) => { follow = true; dialog.Hide(); };
+            panel.Children.Add(go);
+        }
         var result = await Ask(dialog);
-        if (result == ContentDialogResult.Secondary) await view.RemoveLink();
+        if (follow) await OpenLink(context.Address);
+        else if (result == ContentDialogResult.Secondary) await view.RemoveLink();
         else if (result == ContentDialogResult.Primary && address.Text.Trim().Length > 0) await view.SetLink(address.Text, text.Text);
     }
 
-    void OpenLink()
+    async Task OpenLink(string? address)
     {
-        var address = view.LinkAddress;
+        if (address?.StartsWith('#') == true)
+        {
+            await view.Flush();
+            var target = (await engine.Call("bookmarkTarget", Set("name", address[1..]))).Result;
+            if (target.TryGetProperty("p", out var id))
+                view.GoToBookmark(id.GetString() ?? "", target.GetProperty("o").GetInt32());
+            return;
+        }
         if (address == null || !Uri.TryCreate(address, UriKind.Absolute, out var uri)) return;
         if (uri.Scheme is "http" or "https" or "mailto") _ = Launcher.LaunchUriAsync(uri);
     }

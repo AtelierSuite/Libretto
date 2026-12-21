@@ -547,7 +547,7 @@ MAC_REUSE = [
    "Format.Superscript", "Format.Text.Size", "Format.Text.Size.Decrease", "Format.Text.Size.Increase",
    "Highlight.None", "Highlight.blue", "Highlight.cyan", "Highlight.green", "Highlight.lightGray",
    "Highlight.magenta", "Highlight.red", "Highlight.yellow", "Insert.PageBreak", "Insert.Picture", "Insert.Table",
-   "InsertTable.Insert", "Link.Address", "Link.Insert", "Link.Remove", "Link.Text", "Link.Update",
+   "InsertTable.Insert", "Link.Address", "Link.Insert", "Link.Open", "Link.Remove", "Link.Text", "Link.Update",
    "Notice.DrawnDifferently.Message", "Notice.DrawnDifferently.Title", "Notice.Imported.Save", "Notice.MissingFonts.Message",
    "Notice.Pages.Unsaved",
    "Notice.UnsupportedFeatures.ImportedMessage",

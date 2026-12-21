@@ -1554,6 +1554,22 @@ test("resolves automatic paragraph spacing and hyphenation overrides", () => {
   assert.equal(render().blocks[0].s.sa, 10);
 });
 
+test("follows links to hidden Word bookmarks without exposing them in the inspector", () => {
+  const name = "Targets.docx";
+  call("new", { name });
+  const id = render().blocks[0].id;
+  call("edit", { blocks: [{ k: "p", id, r: [{ t: "Jump 🌐 here" }] }] });
+  const at = (o) => ({ p: id, o });
+  call("bookmark", { op: "add", name: "_Ref42", a: at(8), f: at(12) });
+  call("link", { a: at(0), f: at(4), address: "#_ref42" });
+  const info = call("open", { name }, call("save", { keep: true }).payload).result;
+  assert.deepEqual(info.bookmarks, []);
+  const p = render().blocks[0];
+  assert.equal(p.r[0].href, "#_ref42");
+  assert.deepEqual(call("bookmarkTarget", { name: "_ref42" }).result, { name: "_Ref42", p: p.id, o: 8 });
+  assert.deepEqual(call("bookmarkTarget", { name: "missing" }).result, {});
+});
+
 test("anchors bookmarks at selections and carets across edits and reopen", () => {
   const name = "Bookmarks.docx";
   call("new", { name });

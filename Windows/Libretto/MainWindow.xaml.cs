@@ -363,7 +363,7 @@ public sealed partial class MainWindow : Window
             case "previousChange": view.SelectChange(false); break;
             case "link": await EditLink(); break;
             case "removeLink": await view.RemoveLink(); break;
-            case "openLink": OpenLink(); break;
+            case "openLink": await OpenLink(view.LinkAddress); break;
             case "addComment": await AddComment(); break;
             case "print": await Print(); focus = false; break;
             case "exportPDF": await ExportPdf(); break;
@@ -623,6 +623,7 @@ public sealed partial class MainWindow : Window
             if (look?.Link == true)
             {
                 menu.Items.Add(new MenuFlyoutSeparator());
+                if (view.LinkAddress?.StartsWith('#') == true) menu.Items.Add(Command("Bookmarks.Go", "openLink"));
                 menu.Items.Add(Item(Loc.T("Mac.Menu.InsertLink"), () => Run("link"), "Ctrl+K"));
                 menu.Items.Add(Command("Link.Remove", "removeLink"));
             }

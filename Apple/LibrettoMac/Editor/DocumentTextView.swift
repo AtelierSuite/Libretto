@@ -176,6 +176,20 @@ final class DocumentTextView: NSTextView {
     @objc func rejectAllChanges(_ sender: Any?) { editor?.resolveAllChanges(accept: false) }
     @objc func selectNextChange(_ sender: Any?) { editor?.selectChange(forward: true) }
     @objc func selectPreviousChange(_ sender: Any?) { editor?.selectChange(forward: false) }
+    @objc func followLink(_ sender: Any?) {
+        guard let editor, let link = editor.selectedLink?.link else { return }
+        if let url = link.url {
+            if ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
+            return
+        }
+        guard let anchor = link.anchor else { return }
+        let ranges = BookmarkAnchors.ranges(in: editor.storage, trailing: editor.trailingMarkers)
+        guard let range = BookmarkAnchors.destination(anchor, in: ranges) else { NSSound.beep(); return }
+        editor.selection = range
+        editor.selectionDidChange()
+        scrollRangeToVisible(range)
+    }
+
     @objc func removeLink(_ sender: Any?) { editor?.removeLink() }
 
     // MARK: - Menus
@@ -201,7 +215,7 @@ final class DocumentTextView: NSTextView {
         case #selector(toggleTrackChanges(_:)): item.state = editor.document.trackRevisions ? .on : .off
         case #selector(acceptChange(_:)), #selector(rejectChange(_:)):
             return editor.state.isOnChange || selectedRange().length > 0
-        case #selector(removeLink(_:)): return editor.state.isOnLink
+        case #selector(followLink(_:)), #selector(removeLink(_:)): return editor.state.isOnLink
         case #selector(applyParagraphStyle(_:)):
             let id = item.representedObject as? String
             let styleID = ParagraphStyleChoice(rawValue: id ?? "").flatMap { editor.document.styles.styleID(for: $0) } ?? id

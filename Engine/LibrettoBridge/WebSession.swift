@@ -919,12 +919,12 @@ final class WebSession {
         changed()
     }
 
-    func bookmarks() -> [[String: Any]] {
+    func bookmarks(includingHidden: Bool = false) -> [[String: Any]] {
         var results: [[String: Any]] = []
         Self.forEachParagraph(in: document.body) { paragraph in
             var offset = 0
             for inline in paragraph.inlines {
-                if let name = BookmarkAnchors.marker(inline)?.name, !BookmarkAnchors.isHidden(name) {
+                if let name = BookmarkAnchors.marker(inline)?.name, includingHidden || !BookmarkAnchors.isHidden(name) {
                     results.append(["name": name, "p": paragraph.id.uuidString, "o": offset])
                 }
                 offset += length(of: inline)

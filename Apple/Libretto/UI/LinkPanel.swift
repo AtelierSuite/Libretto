@@ -32,7 +32,12 @@ struct LinkPanel: View {
                 }
                 .disabled(address.trimmed.isEmpty)
                 .accessibilityIdentifier("link.confirm")
-                if let url = existing?.url {
+                if let anchor = existing?.anchor, existing?.url == nil {
+                    Button(BookmarkAnchors.go, systemImage: "bookmark") {
+                        if controller?.followBookmark(anchor) == true { state.presentedPanel = nil }
+                    }
+                    .accessibilityIdentifier("link.bookmark")
+                } else if let url = existing?.url {
                     Button("Link.Open", systemImage: "safari") { openURL(url) }
                 }
                 if existing != nil {

@@ -2122,6 +2122,17 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     return { node: paragraph, offset: placeholderIndex >= 0 ? placeholderIndex : paragraph.childNodes.length };
   }
 
+  async goToBookmark(name) {
+    await this.sync();
+    const target = await this.engine.call("bookmarkTarget", { name });
+    const point = target.p && this.point(target);
+    if (!point) return;
+    this.focus();
+    this.select(target);
+    const element = point.node.nodeType === Node.ELEMENT_NODE ? point.node : point.node.parentElement;
+    element?.scrollIntoView({ block: "center" });
+  }
+
   select(anchor, focus = anchor) {
     const start = anchor && this.point(anchor);
     const end = focus && this.point(focus);
@@ -2329,7 +2340,12 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const mod = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? event.metaKey : event.ctrlKey;
       if (link && mod) {
         const href = link.dataset.href;
-        if (href.startsWith("#")) return;
+        if (href.startsWith("#")) {
+          event.preventDefault();
+          this.goToBookmark(href.slice(1)).catch((error) =>
+            this.dispatchEvent(new CustomEvent("message", { detail: error.message })));
+          return;
+        }
         window.open(href, "_blank", "noopener");
       }
     });

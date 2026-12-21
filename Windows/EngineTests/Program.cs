@@ -609,6 +609,9 @@ foreach (var expected in new[] { "Place", "Here" })
     var marked = Call(new { cmd = "save", keep = true });
     if (marked.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Expected native bookmarks");
     var marks = Open("Sample.pages", marked.Payload).GetProperty("bookmarks");
+    var target = Call(new { cmd = "bookmarkTarget", name = expected.ToLowerInvariant() }).Result;
+    if (target.GetProperty("p").GetString() != marks[0].GetProperty("p").GetString() || target.GetProperty("o").GetInt32() != 1)
+        throw new InvalidDataException("Wrong internal link destination");
     if (marks.GetArrayLength() != 2 || marks[0].GetProperty("name").GetString() != expected ||
         marks[0].GetProperty("o").GetInt32() != 1 || marks[1].GetProperty("o").GetInt32() != 7)
         throw new InvalidDataException("Moved or renamed Pages bookmark");

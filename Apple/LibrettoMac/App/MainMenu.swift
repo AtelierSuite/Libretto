@@ -216,6 +216,7 @@ enum MainMenu {
             item("Review.AcceptAll", #selector(DocumentTextView.acceptAllChanges(_:))),
             item("Review.RejectAll", #selector(DocumentTextView.rejectAllChanges(_:))),
             .separator(),
+            item("Link.Open", #selector(DocumentTextView.followLink(_:))),
             item("Link.Remove", #selector(DocumentTextView.removeLink(_:))),
             item("Toolbar.UnsupportedFeatures.Label", #selector(DocumentWindowController.showUnsupportedFeatures(_:))),
         ])

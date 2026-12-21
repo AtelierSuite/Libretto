@@ -240,6 +240,9 @@ struct FloatingActionBar: View {
     /// What can be done to the link the selection is in.
     private var linkGroup: some View {
         group {
+            if let link = controller?.selectedLink?.link, link.url == nil, let anchor = link.anchor {
+                action("bookmark", isOn: false, label: "Link.Open") { controller?.followBookmark(anchor) }
+            }
             panelAction("link", label: "ActionBar.EditLink", panel: .link)
                 .accessibilityIdentifier("editLink")
             action("link.badge.minus", isOn: false, label: "Link.Remove") { controller?.removeLink() }

@@ -112,6 +112,10 @@ public enum BookmarkAnchors: Sendable {
         Inline(.paragraphChild(xml: "<w:bookmarkEnd w:id=\"\(id)\"/>", display: nil))
     }
 
+    public static func destination<T>(_ name: String, in targets: [String: T]) -> T? {
+        targets[name] ?? targets.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value
+    }
+
     /// Whether Word made it for its own use: a table of contents' heading, a cross-reference's target, where it left off.
     public static func isHidden(_ name: String) -> Bool { name.hasPrefix("_") }
 
