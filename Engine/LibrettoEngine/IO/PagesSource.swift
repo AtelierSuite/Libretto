@@ -51,7 +51,12 @@ public struct PagesBody: Sendable {
     var margins: [String: [Int: PagesMargin]] = [:]
     var marginUses: [UInt64: Int] = [:]
     var isPageLayout = false
-    var tableDefaultFills: [UUID: String] = [:]
+    struct TableRegions: Sendable {
+        let headerColumns, footerRows: Int
+        let fills: [String?]
+    }
+
+    var tableRegions: [UUID: TableRegions] = [:]
     var tableFills: [UUID: [String: UInt64]] = [:]
     var mergeableTables: Set<UUID> = []
     var retileableTables: Set<UUID> = []

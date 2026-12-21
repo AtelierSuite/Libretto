@@ -83,6 +83,66 @@ struct PagesWriterTests {
         #expect(saved.rows[0].cells[0].plainText == "Shared")
     }
 
+    @Test func resizeTableRegions() throws {
+        let sample = try PagesReader.document(from: Self.data("Sample.pages"))
+        var files = try PagesWriter.files(for: sample)
+        let archive = try IWorkArchive(files: files)
+        let (id, object) = try #require(archive.objects(ofType: PagesReader.Types.tableModel).first)
+        let path = try #require(archive.locations[id])
+        var file = try IWorkArchiveFile(#require(files[path]), name: path)
+        var model = object.message
+        for field in [10, 11, 13] { model.set(field, .varint(1)) }
+        file.replace(id, with: model, references: file.references(id))
+        files[path] = file.data
+        var document = try PagesReader.document(fromFiles: files)
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        guard case .table(var table) = document.body[index] else { return }
+        func save(headers: UInt64, footers: UInt64) throws {
+            document.body[index] = .table(table)
+            try #require(!PagesWriter.hasUnsavableChanges(document))
+            let data = try PagesWriter.data(for: document)
+            let saved = try IWorkArchive(files: ZipArchive.entries(in: data))
+            let metadata = try #require(saved[id]?.message)
+            #expect(metadata.uint(10) == headers)
+            #expect(metadata.uint(11) == footers)
+            #expect(metadata.uint(13) == (headers == 0 ? 0 : 1))
+            document = try PagesReader.document(from: data)
+            guard case .table(let read) = document.body[index] else { Issue.record("Lost table"); return }
+            #expect(read.rows.map { $0.cells.map(\.plainText) } == table.rows.map { $0.cells.map(\.plainText) })
+            #expect(read.rows.map(\.isHeader) == table.rows.map(\.isHeader))
+            table = read
+        }
+
+        var bad = table
+        TableEditing.deleteColumn(in: &bad, at: 1)
+        document.body[index] = .table(bad)
+        #expect(PagesWriter.hasUnsavableChanges(document))
+        bad = table
+        TableEditing.merge(in: &bad, rows: 0...0, columns: 0...1)
+        document.body[index] = .table(bad)
+        #expect(PagesWriter.hasUnsavableChanges(document))
+        bad = table
+        TableEditing.merge(in: &bad, rows: 0...1, columns: 1...1)
+        document.body[index] = .table(bad)
+        #expect(PagesWriter.hasUnsavableChanges(document))
+
+        TableEditing.insertRow(in: &table, at: 0, below: true)
+        TableEditing.setHeader(in: &table, row: 0, true)
+        try save(headers: 1, footers: 1)
+        TableEditing.insertRow(in: &table, at: 0, below: false)
+        TableEditing.insertColumn(in: &table, at: 0, after: false)
+        TableEditing.insertRow(in: &table, at: 3, below: true)
+        TableEditing.setText("Total", row: 4, cell: 1, in: &table)
+        try save(headers: 2, footers: 2)
+        #expect(table.rows.map(\.isHeader) == [true, true, false, false, false])
+        for n in [1, 0] {
+            TableEditing.deleteRow(in: &table, at: 0)
+            TableEditing.deleteColumn(in: &table, at: 0)
+            TableEditing.deleteRow(in: &table, at: table.rows.count - 1)
+            try save(headers: UInt64(n), footers: UInt64(n))
+        }
+    }
+
     @Test func resizeAcrossTileBoundary() throws {
         var document = try PagesReader.document(from: Self.data("Sample.pages"))
         let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })

@@ -1996,6 +1996,28 @@ test("removes Pages rows and columns while preserving the remaining shared value
   assert.equal(rows()[0].c[0].b[0].r[0].t, "Shared");
 });
 
+test("retains Pages header columns and footer rows through table edits", () => {
+  const name = "TableRegions.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const rows = () => render().blocks.find(b => b.rows).rows;
+  const save = () => {
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+  };
+  for (const op of ["rowAbove", "columnBefore", "rowBelow"]) {
+    call("table", { cell: rows().at(op === "rowBelow" ? -1 : 0).c[0].id, op });
+  }
+  save();
+  const expanded = rows();
+  assert.deepEqual(expanded.map(r => !!r.hd), [true, true, false, false, false, false]);
+  assert.equal(expanded[4].c[4].b[0].r[0].t, "B2");
+  call("table", { cell: expanded[0].c[0].id, op: "deleteColumn" });
+  call("table", { cell: rows()[5].c[0].id, op: "deleteRow" });
+  save();
+  assert.equal(rows()[4].c[3].b[0].r[0].t, "B2");
+});
+
 test("moves Pages cells into a new tile and back without converting the file", () => {
   const name = "TableBoundary.pages";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

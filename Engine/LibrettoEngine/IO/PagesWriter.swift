@@ -76,7 +76,7 @@ public enum PagesWriter: Sendable {
         let rows: [Int?]
         let columns: [Int?]
         let widths: [Int]
-        let headerRows: Int
+        let headerRows, headerColumns, footerRows: Int
         var headerOnly = false
         var merges: [Merge]?
         var cleared: Set<PagesNumbers.Position> = []
@@ -169,7 +169,7 @@ public enum PagesWriter: Sendable {
     }
 
     private static func gridEdits(_ table: Table, original: Table, body: PagesBody) -> CellEdits? {
-        guard let id = body.resizableTables[table.id], !original.rows.isEmpty,
+        guard let id = body.resizableTables[table.id], let regions = body.tableRegions[table.id], !original.rows.isEmpty,
               !table.rows.isEmpty, !table.gridColumns.isEmpty, table.gridColumns.count <= 255,
               table.rows.count <= 100_000 / table.gridColumns.count,
               (table.rows.count - 1) / 256 == (original.rows.count - 1) / 256 || body.retileableTables.contains(table.id),
@@ -204,9 +204,18 @@ public enum PagesWriter: Sendable {
         }
         guard ordered(columns) else { return nil }
         let headers = table.rows.prefix(while: \.isHeader).count
-        guard headers <= 5, headers < table.rows.count,
-              !table.rows.dropFirst(headers).contains(where: \.isHeader) else { return nil }
-        var edit = GridEdit(model: id, rows: rows, columns: columns, widths: table.gridColumns, headerRows: headers)
+        let headerColumns = columns.lastIndex { $0.map { $0 < regions.headerColumns } ?? false }.map { $0 + 1 } ?? 0
+        let footerStart = rows.firstIndex { $0.map { $0 >= original.rows.count - regions.footerRows } ?? false } ?? rows.count
+        let footers = rows.count - footerStart
+        guard headers <= 5, footers <= 5, headers < footerStart, headerColumns <= 5, headerColumns < columns.count,
+              !table.rows.dropFirst(headers).contains(where: \.isHeader),
+              !merges.contains(where: { merge in
+                  (merge.left < headerColumns && merge.right >= headerColumns) ||
+                  (merge.top < headers && merge.bottom >= headers) ||
+                  (merge.top < footerStart && merge.bottom >= footerStart)
+              }) else { return nil }
+        var edit = GridEdit(model: id, rows: rows, columns: columns, widths: table.gridColumns,
+                            headerRows: headers, headerColumns: headerColumns, footerRows: footers)
         edit.headerOnly = table.gridColumns == original.gridColumns && rows.count == original.rows.count && !rows.contains(nil) && !columns.contains(nil)
         if merges != oldMerges {
             guard body.mergeableTables.contains(table.id) else { return nil }
@@ -279,7 +288,8 @@ public enum PagesWriter: Sendable {
                     plain.id = cell.id
                     plain.gridSpan = cell.gridSpan
                     plain.verticalMerge = cell.verticalMerge
-                    if cell.shadingHex != body.tableDefaultFills[table.id] {
+                    let region = r < headers ? 0 : c < headerColumns ? 1 : r >= footerStart ? 2 : 3
+                    if cell.shadingHex != regions.fills[region] {
                         let key = body.tableFills[table.id]?[cell.shadingHex ?? ""]
                         guard key != nil || cell.shadingHex == nil else { return nil }
                         edit.fills[cell.id] = key
@@ -2066,8 +2076,14 @@ extension PagesBodyWriter {
         guard var store = model.message(4), let rowHeaders = store.message(1)?.reference(2),
               let columnHeaders = store.reference(2), let storage = store.message(3),
               let stringsID = store.reference(4) else { throw IWorkError.notAnIWorkDocument }
+        if model.uint(10) != grid.headerColumns {
+            model.set(10, .varint(UInt64(grid.headerColumns)))
+            if grid.headerColumns == 0 { model.remove(13) }
+        }
+        if model.uint(11) != grid.footerRows { model.set(11, .varint(UInt64(grid.footerRows))) }
         if model.uint(9) != grid.headerRows {
             model.set(9, .varint(UInt64(grid.headerRows)))
+            if grid.headerRows == 0 { model.remove(12) }
             if grid.headerOnly {
                 try replacePreservingReferences(grid.model, model)
                 return

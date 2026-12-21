@@ -196,6 +196,21 @@ Fill("MappedName.docx", "Zoë & 小林", "By Zoë & 小林!");
 Fill("NestedInline.docx", "Zoë 🎼", "By Zoë 🎼!");
 Fill("LegacyDate.docx", "2024-02-29", "29/02/2024");
 
+Open("TableRegions.pages");
+foreach (var (operation, row) in new[] { ("rowAbove", 0), ("columnBefore", 0), ("rowBelow", 4) })
+{
+    var target = NativeRows()[row].GetProperty("c")[0].GetProperty("id").GetString();
+    Call(new { cmd = "table", cell = target, op = operation });
+}
+var regionSave = Call(new { cmd = "save", keep = true });
+if (regionSave.Result.GetProperty("format").GetString() != "pages")
+    throw new InvalidDataException("Converted a Pages table with header columns or footers");
+Open("TableRegions.pages", regionSave.Payload);
+var regionRows = NativeRows();
+if (regionRows.GetArrayLength() != 6 || !regionRows[1].GetProperty("hd").GetBoolean() ||
+    regionRows[4].GetProperty("c")[4].GetProperty("b")[0].GetProperty("r")[0].GetProperty("t").GetString() != "B2")
+    throw new InvalidDataException("Changed a Pages header or footer during insertion");
+
 Open("TableBoundary.pages");
 foreach (var (operation, rowIndex, expectedRows) in new[] { ("rowBelow", 254, 257), ("deleteRow", 255, 256) })
 {

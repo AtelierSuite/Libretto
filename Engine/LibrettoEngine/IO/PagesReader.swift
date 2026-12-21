@@ -1817,8 +1817,9 @@ public struct PagesConverter {
            archive[store.reference(2)]?.message.messages(2).count == columnCount,
            archive[store.reference(4)] != nil, !store.has(13),
            formulas.isEmpty || (numbers.supported && numbers.definitions.count == formulas.count),
-           headerRows <= 5, headerRows < rowCount,
-           ![10, 11, 14, 15, 40].contains(where: { model.message.uint($0) != 0 }),
+           headerRows <= 5, footerRows <= 5, headerRows + footerRows < rowCount,
+           headerColumns <= 5, headerColumns < columnCount,
+           ![14, 15, 40].contains(where: { model.message.uint($0) != 0 }),
            !model.message.has(85), (model.message.message(47)?.message(2)?.messages(3).count ?? 0) == regions.count,
            archive.objects(ofType: PagesReader.Types.tableInfo).filter({ $0.object.message.reference(2) == id }).count == 1 {
             body.resizableTables[table.id] = id
@@ -1826,7 +1827,7 @@ public struct PagesConverter {
             if model.message.message(47)?.message(2) != nil, let name = model.message.string(1), UUID(uuidString: name) != nil {
                 body.mergeableTables.insert(table.id)
             }
-            body.tableDefaultFills[table.id] = regionFills[3]
+            body.tableRegions[table.id] = .init(headerColumns: headerColumns, footerRows: footerRows, fills: regionFills)
             for key in lists.styles.keys.sorted() where key <= UInt32.max {
                 if let style = lists.styles[key]?.reference(4), let fill = cellFill(style) {
                     body.tableFills[table.id, default: [:]][fill ?? ""] = key
