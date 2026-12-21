@@ -95,10 +95,12 @@ public enum PagesReader: Sendable {
                 let maskUses = Dictionary(grouping: masks, by: { $0 })
                 for (key, id) in body.pictureObjects {
                     guard uses[id]?.count == 1, let path = archive.locations[id],
-                          let picture = archive[id]?.message, let asset = picture.reference(11),
-                          assets.contains(asset), references[path]?.contains(asset) == true,
+                          let picture = archive[id]?.message, let component = references[path],
                           !picture.has(5) || archive[picture.reference(5)]?.type == Types.mask,
-                          ![2, 6, 8, 10, 12, 13, 14, 15, 16, 17].contains(where: picture.has) else { continue }
+                          ![2, 6, 8].contains(where: picture.has) else { continue }
+                    let data = PagesPicture.assets(in: picture)
+                    guard !data.isEmpty, data.count == PagesPicture.dataFields.count(where: picture.has),
+                          data.allSatisfy({ assets.contains($0) && component.contains($0) }) else { continue }
                     body.replaceablePictures.insert(key)
                     if let maskID = picture.reference(5) {
                         guard maskUses[maskID]?.count == 1, let mask = archive[maskID]?.message.message(1)?.message(1),
@@ -1521,9 +1523,10 @@ public struct PagesConverter {
 
     /// A `TSD.ImageArchive`, at the size it is shown.
     private mutating func image(_ message: ProtoMessage) -> InlineImage? {
-        // The picture, or failing that, as a template may leave only that, its smaller copy.
-        for identifier in [message.reference(11), message.reference(12)].compactMap({ $0 }) {
-            guard let file = archive.dataFile(identifier), let image = Self.wordImage(file.data) else { continue }
+        // Prefer the visible adjustments, then the base picture and its fallback copies.
+        for field in [15, 17, 16, 11, 13, 12] {
+            guard let identifier = message.reference(field), let file = archive.dataFile(identifier),
+                  let image = Self.wordImage(file.data) else { continue }
             return picture(message, identifier: identifier, image: image)
         }
         return nil

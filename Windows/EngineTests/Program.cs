@@ -156,8 +156,20 @@ Fill("MappedName.docx", "Zoë & 小林", "By Zoë & 小林!");
 Fill("NestedInline.docx", "Zoë 🎼", "By Zoë 🎼!");
 Fill("LegacyDate.docx", "2024-02-29", "29/02/2024");
 
-const string picturePage = "MaskLayout.pages";
-Open(picturePage, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + picturePage));
+JsonElement FirstPicture() => Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
+    .Where(b => b.TryGetProperty("r", out _)).SelectMany(b => b.GetProperty("r").EnumerateArray())
+    .First(r => r.TryGetProperty("id", out var imageId) && imageId.GetString()!.StartsWith("rId"));
+const string picturePage = "Adjusted.pages";
+var adjustedPath = "Apple/LibrettoTests/Resources/" + picturePage;
+Open(picturePage, File.ReadAllBytes(adjustedPath));
+using (var source = System.IO.Compression.ZipFile.OpenRead(adjustedPath))
+using (var rendition = source.GetEntry("Data/Version-115.png")!.Open())
+using (var expected = new MemoryStream())
+{
+    rendition.CopyTo(expected);
+    var visible = Call(new { cmd = "media", id = FirstPicture().GetProperty("id").GetString() }).Payload;
+    if (!visible.SequenceEqual(expected.ToArray())) throw new InvalidDataException("Ignored the adjusted Pages image");
+}
 JsonElement PictureField(string key) => Call(new { cmd = "info" }).Result.GetProperty("forms").EnumerateArray()
     .First(f => f.GetProperty("id").GetString()!.StartsWith("picture/") && f.GetProperty("id").GetString()!.EndsWith("/" + key));
 void EditPicture(string key, string value) => Call(new { cmd = "fillForm", id = PictureField(key).GetProperty("id").GetString(), value });
@@ -169,9 +181,7 @@ EditPicture("rotation", "30");
 var pictureSave = Call(new { cmd = "save", keep = true });
 if (pictureSave.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Lost Pages image format");
 Open(picturePage, pictureSave.Payload);
-var replacedImage = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
-    .Where(b => b.TryGetProperty("r", out _)).SelectMany(b => b.GetProperty("r").EnumerateArray())
-    .First(r => r.TryGetProperty("id", out var imageId) && imageId.GetString()!.StartsWith("rId"));
+var replacedImage = FirstPicture();
 if (!replacedImage.GetProperty("crop").EnumerateArray().Select(x => x.GetDouble()).SequenceEqual(new[] { .125, .25, .125, .25 }) ||
     replacedImage.GetProperty("frameStyle").GetProperty("outline").GetProperty("e").GetArrayLength() != 5 ||
     replacedImage.GetProperty("fx").GetDouble() != 87 || replacedImage.GetProperty("fy").GetDouble() != 123)

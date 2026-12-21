@@ -1,6 +1,12 @@
 import Foundation
 
 struct PagesPicture {
+    static let dataFields = [11, 12, 13, 15, 16, 17]
+
+    static func assets(in image: ProtoMessage) -> [UInt64] {
+        dataFields.compactMap { image.reference($0) }
+    }
+
     let data: Data
     let fileExtension: String
     let width: Int

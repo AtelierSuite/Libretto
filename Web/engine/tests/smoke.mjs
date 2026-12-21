@@ -1710,7 +1710,8 @@ test("creates and clears a Pages crop and keeps it across Word export", () => {
 
 test("replaces Pages pictures while retaining their frames and native format", () => {
   const value = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgmMYAAAEwAJd8UM2mAAAAAElFTkSuQmCC";
-  for (const name of ["Sample.pages", "FloatingObjects.pages", "Layout.pages", "MaskLayout.pages", "MaskSample.pages"]) {
+  let samplePicture;
+  for (const name of ["Sample.pages", "FloatingObjects.pages", "Layout.pages", "MaskLayout.pages", "MaskSample.pages", "Adjusted.pages"]) {
     const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
     call("open", { name }, new Uint8Array(bytes));
     const field = call("info").result.forms.find(f => f.id.endsWith("/replace"));
@@ -1718,11 +1719,14 @@ test("replaces Pages pictures while retaining their frames and native format", (
     const before = picture();
     const data = () => Buffer.from(call("media", { id: picture().id }).payload).toString("base64");
     assert.equal(field.kind, "picture");
+    const original = data();
+    if (name === "Sample.pages") samplePicture = original;
+    if (name === "Adjusted.pages") assert.equal(original, samplePicture);
     assert.equal(engine.call({ cmd: "fillForm", id: field.id, value: "AAAA" }).response.ok, false);
     call("fillForm", { id: field.id, value });
     assert.equal(data(), value);
     call("undo");
-    assert.notEqual(data(), value);
+    assert.equal(data(), original);
     call("redo");
     const saved = call("save", { keep: true });
     assert.equal(saved.result.format, "pages");

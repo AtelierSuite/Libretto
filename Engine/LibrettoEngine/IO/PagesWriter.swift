@@ -674,15 +674,16 @@ private struct PagesBodyWriter {
             }
             var dataReferences: [UInt64]?
             if picture.pagesOriginalPicture != nil {
+                let previous = PagesPicture.assets(in: message)
                 guard let data = document.package.addedMedia[picture.relationshipID]?.data,
-                      let media = PagesPicture(data), let previous = message.reference(11) else { throw IWorkError.notAnIWorkDocument }
+                      let media = PagesPicture(data) else { throw IWorkError.notAnIWorkDocument }
                 let asset = try writeMedia(media, replacing: previous, object: id, path: path)
+                for field in [10, 12, 13, 14, 15, 16, 17, 19] { message.remove(field) }
                 message.set(11, message: .reference(asset))
                 message.set(9, message: media.size)
-                message.remove(19)
                 let header = try file(at: path).objects.first { $0.identifier == id }?.header
                 let refs = header?.message(2)?.uints(6) ?? []
-                dataReferences = refs.filter { $0 != previous } + [asset]
+                dataReferences = refs.filter { !previous.contains($0) } + [asset]
             }
             guard recropped || dataReferences != nil || drawable.encoded != item.message.message(1)?.encoded else { continue }
             message.set(1, message: drawable)
@@ -1796,44 +1797,58 @@ private struct PagesBodyWriter {
 }
 
 extension PagesBodyWriter {
-    private mutating func writeMedia(_ media: PagesPicture, replacing previous: UInt64, object: UInt64, path: String) throws -> UInt64 {
+    private mutating func writeMedia(_ media: PagesPicture, replacing previous: [UInt64], object: UInt64, path: String) throws -> UInt64 {
         guard let identifier = archive.objects(ofType: Self.packageMetadataType).first?.identifier,
               let metadataPath = archive.locations[identifier],
               var metadata = try file(at: metadataPath).message(identifier) else { throw IWorkError.notAnIWorkDocument }
         var components = metadata.messages(3)
         var assets = metadata.messages(4)
         guard let index = components.firstIndex(where: { ($0.string(3) ?? $0.string(2)).map { "Index/\($0).iwa" } == path }),
-              let slot = assets.firstIndex(where: { $0.uint(1) == previous }) else { throw IWorkError.notAnIWorkDocument }
+              let primary = previous.first, let largest = assets.map({ $0.uint(1) }).max() else { throw IWorkError.notAnIWorkDocument }
         var references = components[index].messages(7)
-        guard let entry = references.firstIndex(where: { $0.uint(1) == previous }) else { throw IWorkError.notAnIWorkDocument }
-        let owners = references[entry].messages(2)
+        guard var replacement = references.first(where: { $0.uint(1) == primary }) else { throw IWorkError.notAnIWorkDocument }
         let file = try file(at: path)
-        let shared = file.objects.contains { other in
-            other.identifier != object && other.header.messages(2).contains { $0.uints(6).contains(previous) }
-        } || owners.contains { $0.uint(1) != object }
-        let otherComponent = components.indices.contains { i in
-            i != index && components[i].messages(7).contains { $0.uint(1) == previous }
-        }
-        let asset: UInt64
-        if shared || otherComponent {
-            guard let largest = assets.map({ $0.uint(1) }).max(), largest < UInt64.max else { throw IWorkError.notAnIWorkDocument }
-            asset = largest + 1
-            var ref = references[entry]
-            ref.set(1, .varint(asset))
-            if !owners.isEmpty {
-                ref.replace(2, withMessages: owners.filter { $0.uint(1) == object })
-                references[entry].replace(2, withMessages: owners.filter { $0.uint(1) != object })
+        let elsewhere = Set(components.indices.filter { $0 != index }.flatMap { components[$0].messages(7).map { $0.uint(1) } })
+        let linked = Set(file.objects.filter { $0.identifier != object }.flatMap { $0.header.messages(2).flatMap { $0.uints(6) } })
+        let ids = Set(previous)
+        var obsolete = Set<UInt64>()
+        for i in references.indices.reversed() {
+            let id = references[i].uint(1)
+            guard ids.contains(id) else { continue }
+            let owners = references[i].messages(2)
+            let remaining = owners.filter { $0.uint(1) != object }
+            if linked.contains(id) || !remaining.isEmpty {
+                if owners.count != remaining.count { references[i].replace(2, withMessages: remaining) }
+            } else {
+                references.remove(at: i)
+                if !elsewhere.contains(id) { obsolete.insert(id) }
             }
-            if shared { references.append(ref) } else { references[entry] = ref }
-            components[index].replace(7, withMessages: references)
-            metadata.replace(3, withMessages: components)
+        }
+
+        let asset: UInt64
+        if obsolete.contains(primary) {
+            asset = primary
         } else {
-            asset = previous
+            guard largest < UInt64.max else { throw IWorkError.notAnIWorkDocument }
+            asset = largest + 1
+        }
+        replacement.set(1, .varint(asset))
+        if replacement.has(2) {
+            replacement.replace(2, withMessages: replacement.messages(2).filter { $0.uint(1) == object })
+        }
+        references.append(replacement)
+        components[index].replace(7, withMessages: references)
+        metadata.replace(3, withMessages: components)
+
+        func filename(_ record: ProtoMessage) -> String? { record.string(4) ?? record.string(3) }
+        let discarded = Set(assets.filter { obsolete.contains($0.uint(1)) }.compactMap(filename))
+        assets.removeAll { obsolete.contains($0.uint(1)) }
+        for old in discarded.subtracting(assets.compactMap(filename)) where !old.isEmpty {
+            files["Data/" + old] = nil
         }
         let name = "Picture-\(asset).\(media.fileExtension)"
-        let oldName = assets[slot].string(4) ?? assets[slot].string(3)
         let target = "Data/" + name
-        guard files[target] == nil || (asset == previous && oldName == name) else { throw IWorkError.corrupt(target) }
+        guard files[target] == nil else { throw IWorkError.corrupt(target) }
         var info = ProtoMessage()
         info.set(1, .varint(asset))
         info.set(2, .bytes(media.digest[...]))
@@ -1845,14 +1860,7 @@ extension PagesBodyWriter {
         var properties = ProtoMessage()
         properties.set(100, message: dimensions)
         info.set(10, message: properties)
-        if asset == previous {
-            if let oldName, !assets.indices.contains(where: { $0 != slot && (assets[$0].string(4) ?? assets[$0].string(3)) == oldName }) {
-                files["Data/" + oldName] = nil
-            }
-            assets[slot] = info
-        } else {
-            assets.append(info)
-        }
+        assets.append(info)
         metadata.replace(4, withMessages: assets)
         try replacePreservingReferences(identifier, metadata)
         files[target] = media.data

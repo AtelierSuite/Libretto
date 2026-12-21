@@ -171,8 +171,50 @@ struct PagesWriterTests {
         }
     }
 
-    @Test func sharedPictureData() throws {
-        let original = try PagesReader.document(from: Self.data("Layout.pages"))
+    @Test func adjustedPictureData() throws {
+        var document = try PagesReader.document(from: Self.data("Adjusted.pages"))
+        let source = try IWorkArchive(files: PagesWriter.files(for: document))
+        let image = try #require(source.objects(ofType: PagesReader.Types.image).first)
+        let display = try #require(image.object.message.reference(15))
+        let adjusted = try #require(source.dataFile(display)?.data)
+        #expect(document.package.addedMedia.values.first?.data == adjusted)
+        let word = try ZipArchive.entries(in: DOCXWriter.data(from: document))
+        #expect(word.values.contains(adjusted))
+        let alt = try #require(document.pictureFields.first { $0.id.hasSuffix("/alt") })
+        let edited = document.editInspectorField(alt.id, value: "Adjusted")
+        #expect(edited)
+        let preserved = try IWorkArchive(files: PagesWriter.files(for: document))
+        let versions = PagesPicture.assets(in: image.object.message)
+        for id in versions { #expect(preserved.dataFile(id)?.data == source.dataFile(id)?.data) }
+        #expect(preserved[image.identifier]?.message.message(14)?.bool(13) == true)
+        let replacement = try #require(PagesReader.document(from: Self.data("FloatingObjects.pages")).package.addedMedia.values.first?.data)
+        let field = try #require(document.pictureFields.first { $0.kind == .picture })
+        let replaced = document.editInspectorField(field.id, value: replacement.base64EncodedString())
+        #expect(replaced)
+        let saved = try IWorkArchive(files: PagesWriter.files(for: document))
+        let object = try #require(saved[image.identifier]?.message)
+        let current = try #require(object.reference(11))
+        #expect(saved.dataFile(current)?.data == replacement)
+        #expect(PagesPicture.assets(in: object) == [current])
+        #expect(!object.has(14))
+        let obsolete = Set(versions).subtracting([current])
+        let metadata = try #require(saved.objects(ofType: 11006).first?.object.message)
+        let referenced = metadata.messages(3).flatMap { $0.messages(7).map { $0.uint(1) } }
+        #expect(obsolete.isDisjoint(with: referenced))
+        #expect(obsolete.isDisjoint(with: metadata.messages(4).map { $0.uint(1) }))
+        for id in versions {
+            let name = try #require(source.dataFile(id)?.name)
+            #expect(saved.files["Data/" + name] == nil)
+        }
+        let path = try #require(saved.locations[image.identifier])
+        let file = try IWorkArchiveFile(#require(saved.files[path]), name: path)
+        let header = try #require(file.objects.first { $0.identifier == image.identifier }?.header)
+        #expect(header.message(2)?.uints(6) == [current])
+    }
+
+    @Test(arguments: ["Layout.pages", "Adjusted.pages"])
+    func sharedPictureData(_ name: String) throws {
+        let original = try PagesReader.document(from: Self.data(name))
         var files = try PagesWriter.files(for: original)
         let archive = try IWorkArchive(files: files)
         let first = try #require(archive.objects(ofType: PagesReader.Types.image).first)
@@ -182,7 +224,8 @@ struct PagesWriterTests {
         let other = (archive.objects.keys.max() ?? 0) + 1
         let refs = file.references(first.identifier)
         file.append(other, type: UInt64(PagesReader.Types.image), version: [1], message: first.object.message, references: refs)
-        file.replace(other, with: first.object.message, references: refs, dataReferences: [asset])
+        let shared = PagesPicture.assets(in: first.object.message)
+        file.replace(other, with: first.object.message, references: refs, dataReferences: shared)
         let root = try #require(archive.objects(ofType: PagesReader.Types.document).first?.object.message)
         let id = try #require(root.reference(3))
         var placement = try #require(file.message(id))
@@ -203,7 +246,7 @@ struct PagesWriterTests {
         let replacement = try #require(saved[first.identifier]?.message.reference(11))
         #expect(replacement != asset)
         #expect(saved[other]?.message.reference(11) == asset)
-        #expect(saved.dataFile(asset)?.data == archive.dataFile(asset)?.data)
+        for id in shared { #expect(saved.dataFile(id)?.data == archive.dataFile(id)?.data) }
         #expect(saved.dataFile(replacement)?.data == data)
         let written = try IWorkArchiveFile(#require(saved.files[path]), name: path)
         let header = try #require(written.objects.first { $0.identifier == first.identifier }?.header)
