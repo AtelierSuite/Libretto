@@ -480,6 +480,52 @@ struct ChartDrawingTests {
         #expect(spec.dataLabels.map(\.x) == [0.125, 0.625])
     }
 
+    @Test func keepProjectedChartPartsWhenEditingText() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("Web/engine/tests/DepthCharts.docx"))
+        let parts = try ZipArchive.entries(in: data)
+        var document = try DOCXReader.document(from: data)
+        var paragraph = try #require(document.body.first?.paragraphs.first)
+        paragraph.inlines = [Inline(.text("After"))]
+        document.body[0] = .paragraph(paragraph)
+        let saved = try Fixtures.written(document)
+        #expect(Fixtures.text(saved, "word/document.xml").contains("After"))
+        for i in 1...4 {
+            let part = "word/charts/chart\(i).xml"
+            let original = try #require(parts[part])
+            #expect(saved[part] == original)
+        }
+        let reopened = try DOCXReader.document(fromParts: saved)
+        let charts = images(reopened).compactMap { image -> ChartSurface? in
+            guard case .chart(let spec) = image.object else { return nil }
+            return spec.surface
+        }
+        #expect(charts.count == 4)
+        #expect(charts[1].labels.contains { $0.text == "-2" && $0.y > 0 })
+    }
+
+    @Test func projectedCharts() throws {
+        for group in ["bar3DChart", "line3DChart", "area3DChart"] {
+            func drawing(_ gap: Int) throws -> ChartSurface {
+                let document = try chartDocument("""
+                    <c:\(group)><c:grouping val="standard"/>
+                    \(series("Near", [1, 4, 3]))\(series("Far", [2, 4, 6]))
+                    <c:gapDepth val="\(gap)"/></c:\(group)>
+                    """)
+                let (image, spec) = try #require(chart(document))
+                let surface = try #require(spec.surface)
+                #expect(surface.ranges == ["Near", "Far"])
+                #expect(surface.marks.contains { $0.points.count == 8 })
+                #expect(surface.marks.allSatisfy { surface.colors.indices.contains($0.band) })
+                #expect(ImageStore().image(for: image, in: document.package) != nil)
+                return surface
+            }
+            let wide = try drawing(0)
+            let narrow = try drawing(200)
+            #expect(wide.marks != narrow.marks)
+        }
+    }
+
     @Test func surfaceCharts() throws {
         for group in ["surfaceChart", "surface3DChart"] {
             for wire in [0, 1] {

@@ -161,3 +161,155 @@ public struct ChartSurface: Equatable, Hashable, Sendable {
         }
     }
 }
+
+extension ChartSurface {
+    init?(projecting chart: ChartSpec, group: XMLElement, view: XMLElement?, span: Bool) {
+        let count = max(chart.categories.count, chart.series.map(\.values.count).max() ?? 0)
+        guard count > 0, !chart.series.isEmpty, chart.series.reduce(0, { $0 + $1.values.count }) <= 20_000 else { return nil }
+        func number(_ node: XMLElement?, _ key: String, _ fallback: Double, _ bounds: ClosedRange<Double>) -> Double {
+            guard let text = node?.firstChild(named: key)?.attribute("val"),
+                  let value = Double(text.trimmingCharacters(in: CharacterSet(charactersIn: "%"))), bounds.contains(value) else { return fallback }
+            return value
+        }
+        let horizontal = chart.kind == .bar
+        let bars = horizontal || chart.kind == .column
+        let mode = group.firstChild(named: "grouping")?.attribute("val") ?? (bars ? "clustered" : "standard")
+        let layered = mode == "standard" || chart.kind == .line
+        let layers = layered ? chart.series.count : 1
+        let gap = number(group, "gapDepth", 150, 0...500) / 100
+        let depth = number(view, "depthPercent", 100, 20...2000) / 100 * min(0.7, 0.22 * Double(layers))
+        let yaw = number(view, "rotY", 20, 0...360) * .pi / 180
+        let tilt = number(view, "rotX", 15, -90...90) * .pi / 180
+        let rightAngle = !["false", "0", "off"].contains(view?.firstChild(named: "rAngAx")?.attribute("val") ?? "1")
+        let perspective = rightAngle ? 0 : number(view, "perspective", 30, 0...240) / 240
+        let height = number(view, "hPercent", 100, 5...500) / 100
+        typealias XY = (x: Double, y: Double)
+        func project(_ x: Double, _ y: Double, _ z: Double) -> XY {
+            let u = x - 0.5, v = (y - 0.5) * height, w = (z - 0.5) * depth
+            if rightAngle { return (u + w * sin(yaw), v - w * sin(tilt)) }
+            let away = w * cos(yaw) - u * sin(yaw)
+            let scale = 1 + perspective * (away * cos(tilt) + v * sin(tilt)) / (1 + depth + height)
+            return ((u * cos(yaw) + w * sin(yaw)) / scale, (v * cos(tilt) - away * sin(tilt)) / scale)
+        }
+        var left = Double.infinity, top = left, right = -left, bottom = right
+        for x in [0.0, 1.0] {
+            for y in [0.0, 1.0] {
+                for z in [0.0, 1.0] {
+                    let p = project(x, y, z)
+                    left = min(left, p.x); right = max(right, p.x)
+                    top = min(top, p.y); bottom = max(bottom, p.y)
+                }
+            }
+        }
+        func point(_ p: XY, _ z: Double) -> XY {
+            let q = project(p.x, p.y, z)
+            return ((q.x - left) / max(0.001, right - left), (q.y - top) / max(0.001, bottom - top))
+        }
+        func position(_ category: Double, _ value: Double) -> XY {
+            horizontal ? (value, category) : (category, 1 - value)
+        }
+        let palette = ["4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "264478", "9E480E"]
+        var inks = chart.series.enumerated().map { $1.colorHex ?? palette[$0 % palette.count] }
+        var indices: [String: Int] = [:]
+        func ink(_ hex: String, _ shade: Double = 1) -> Int {
+            let key = hex + String(shade)
+            if let i = indices[key] { return i }
+            let rgb = UInt32(hex, radix: 16) ?? 0x4472C4
+            let color = [16, 8, 0].map { shift in
+                let c = Double((rgb >> shift) & 255)
+                return String(format: "%02X", Int((shade > 1 ? c + (255 - c) * (shade - 1) : c * shade).rounded()))
+            }.joined()
+            indices[key] = inks.count
+            inks.append(color)
+            return inks.count - 1
+        }
+        var faces: [Mark] = []
+        func draw(_ band: Int, _ vertices: [XY]) {
+            faces.append(Mark(band: band, points: vertices.flatMap { [$0.x, $0.y] }))
+        }
+        let reverse = !rightAngle && cos(yaw) < 0
+        let far = reverse ? 0.0 : 1.0
+        let grid = ink("D9DEE6")
+        for (i, level) in chart.yTickPositions.enumerated() where chart.yTicks.indices.contains(i) {
+            let a = position(0, level), b = position(1, level)
+            draw(grid, [point(a, far), point(b, far)])
+            let anchor = point(a, 1 - far)
+            draw(grid, [anchor, point(a, far)])
+            let text = chart.yTickLabels.indices.contains(i) ? chart.yTickLabels[i] :
+                (chart.percentAxis ? String(format: "%.4g%%", chart.yTicks[i] * 100) : String(format: "%.5g", chart.yTicks[i]))
+            let tick = horizontal && tilt > 0 ? point(a, far) : anchor
+            labels.append(Label(x: tick.x - (horizontal ? 0 : 0.055), y: tick.y - (horizontal ? 0.06 : 0), text: text))
+        }
+        if chart.categoryLabelInterval > 0 {
+            let step = max(chart.categoryLabelInterval, (count + 9) / 10)
+            for j in stride(from: 0, to: chart.categories.count, by: step) {
+                let t = chart.categoryPosition(j, count: count)
+                let p = point(horizontal ? (0, t) : (t, 1), 1 - far)
+                labels.append(Label(x: p.x - (horizontal ? 0.055 : 0), y: p.y + (horizontal ? 0 : 0.065), text: chart.categories[j]))
+            }
+        }
+        func planes(_ i: Int) -> (near: Double, back: Double) {
+            let middle = (Double(layered ? i : 0) + 0.5) / Double(layers)
+            let radius = (reverse ? -0.5 : 0.5) / (1 + gap) / Double(layers)
+            return (middle - radius, middle + radius)
+        }
+        var fronts: [Mark] = []
+        for index in chart.series.indices {
+            let i = reverse || !layered ? index : chart.series.count - 1 - index
+            let series = chart.series[i]
+            let (near, back) = planes(i)
+            func prism(_ corners: [XY], _ color: String, _ band: Int) {
+                let front = corners.map { point($0, near) }
+                let rear = corners.map { point($0, back) }
+                draw(ink(color, 0.7), rear)
+                for k in corners.indices {
+                    let next = (k + 1) % corners.count
+                    let shade = abs(corners[next].x - corners[k].x) > 0.00001 ? 1.25 : 0.72
+                    draw(ink(color, shade), [front[k], rear[k], rear[next], front[next]])
+                }
+                fronts.append(Mark(band: band, points: front.flatMap { [$0.x, $0.y] }))
+            }
+            let width = (series.barWidth ?? 0.7) / Double(count) / 2
+            var previous: (t: Double, base: Double, end: Double)?
+            for j in series.spans.indices {
+                guard !series.missing.contains(j) else {
+                    if !span { previous = nil }
+                    continue
+                }
+                let pair = series.spans[j]
+                let t = chart.categoryPosition(j, count: count, offset: series.barOffset)
+                let color = series.pointColorsHex[j] ?? inks[i]
+                let band = series.pointColorsHex[j] == nil ? i : ink(color)
+                if bars {
+                    guard pair[0] != pair[1] else { continue }
+                    prism([position(t - width, pair[0]), position(t - width, pair[1]),
+                           position(t + width, pair[1]), position(t + width, pair[0])], color, band)
+                } else if let last = previous {
+                    let a = position(last.t, last.end), b = position(t, pair[1])
+                    if chart.kind == .line {
+                        if !series.hideLine {
+                            draw(band, [point(a, near), point(a, back), point(b, back), point(b, near)])
+                            draw(ink(color, 0.7), [point(a, near), point(b, near)])
+                        }
+                    } else {
+                        prism([position(last.t, last.base), a, b, position(t, pair[0])], color, band)
+                    }
+                }
+                previous = (t, pair[0], pair[1])
+            }
+            if layered || index == chart.series.count - 1 {
+                faces.append(contentsOf: fronts)
+                fronts.removeAll(keepingCapacity: true)
+            }
+        }
+        for label in chart.dataLabels {
+            let p = point((label.x, label.y), planes(label.seriesIndex).near)
+            let x = (label.edgeX ? 0 : p.x + Double(label.dx) * 0.04) + label.shiftX
+            let y = (label.edgeY ? 0 : p.y + Double(label.dy) * 0.05) + label.shiftY
+            labels.append(Label(x: x, y: y, text: label.text))
+        }
+        colors = inks
+        ranges = chart.series.map(\.name)
+        marks = faces
+    }
+}

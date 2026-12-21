@@ -709,7 +709,7 @@ public enum DrawingObjectReader: Sendable {
                 )
                 if groupKind == .column || groupKind == .bar {
                     let steps = Double(members.count - 1)
-                    let spacing = 1 - (overlap ?? (stacked ? 1 : 0))
+                    let spacing = group.name == "bar3DChart" && mode == "standard" ? 0 : 1 - (overlap ?? (stacked ? 1 : 0))
                     let extent = 1 + steps * spacing
                     let width = gap.map { 1 / (extent + $0) } ?? (0.7 / extent)
                     read.barWidth = width
@@ -786,6 +786,7 @@ public enum DrawingObjectReader: Sendable {
         if kind == .pie || kind == .doughnut {
             projectPie(&chart, group: element, view: descendant("view3D", in: root))
         }
+        let projected = groups.count == 1 && ["bar3DChart", "area3DChart", "line3DChart"].contains(element.name)
         let hasLabels = labelGroups.contains { $0 != nil } || sources.contains { $0.firstChild(named: "dLbls") != nil }
         if kind == .surface {
             chart.surface = ChartSurface(chart: chart, group: element, axis: primary, view: descendant("view3D", in: root), missing: gaps)
@@ -793,7 +794,7 @@ public enum DrawingObjectReader: Sendable {
         } else if kind == .scatter || kind == .bubble {
             normalizeMarkers(&chart, group: element, plot: plot, span: blanks == "span")
         } else if combinable.contains(chart.kind) || chart.kind == .bar {
-            if chart.series.contains(where: { $0.smooth || !$0.missing.isEmpty }) || hasLabels || !stockGroups.isEmpty || stacks.contains(where: { $0 != nil }) || sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||
+            if projected || chart.series.contains(where: { $0.smooth || !$0.missing.isEmpty }) || hasLabels || !stockGroups.isEmpty || stacks.contains(where: { $0 != nil }) || sources.contains(where: { $0.firstChild(named: "trendline") != nil || $0.firstChild(named: "errBars") != nil }) ||
                 secondary != nil || primary?.firstChild(named: "scaling") != nil || primary?.firstChild(named: "majorUnit") != nil ||
                 primary?.firstChild(named: "numFmt")?.attribute("formatCode")?.contains(where: { $0 == "0" || $0 == "#" }) == true ||
                 chart.series.contains(where: { $0.values.contains(where: { $0 < 0 }) }) {
@@ -814,6 +815,9 @@ public enum DrawingObjectReader: Sendable {
             chart.candles += candles(group, series: chart.series[range], sources: sources[range])
         }
         if hasLabels { chart.dataLabels = chartLabels(chart, sources: sources, groups: labelGroups) }
+        if projected {
+            chart.surface = ChartSurface(projecting: chart, group: element, view: descendant("view3D", in: root), span: blanks == "span")
+        }
         return chart.series.isEmpty ? nil : chart
     }
 

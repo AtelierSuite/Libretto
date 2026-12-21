@@ -954,6 +954,22 @@ test("keeps volume separate from stock prices and skips incomplete quotes", () =
   assert.equal(chart.candles[2].open, chart.candles[2].close);
 });
 
+test("projects Word 3D columns, stacked bars, line ribbons and areas on reopen", () => {
+  const name = "DepthCharts.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const charts = render().blocks.slice(1).map(p => p.r[0].chart);
+  assert.deepEqual(charts.map(c => c.kind), ["column", "bar", "line", "area"]);
+  assert.deepEqual(charts.map(c => c.surface.marks.filter(m => m.length > 5).length), [48, 48, 6, 36]);
+  for (const { surface } of charts) {
+    assert.deepEqual(surface.ranges, ["North", "South"]);
+    assert.deepEqual(surface.colors.slice(0, 2), ["147C97", "EC843D"]);
+    assert.ok(surface.marks.every(([band, ...coords]) => surface.colors[band] && coords.every(n => n >= 0 && n <= 1)));
+    assert.ok(surface.labels.some(label => label[2] === "Q4"));
+  }
+  assert.ok(charts[1].surface.labels.some(label => label[2] === "5"));
+});
+
 test("normalizes stacked areas per category independently of stacked lines", () => {
   const name = "ChartStacks.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

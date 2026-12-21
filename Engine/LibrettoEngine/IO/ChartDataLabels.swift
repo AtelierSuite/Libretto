@@ -6,6 +6,7 @@ extension ChartSpec {
         public let x: Double
         public var y: Double
         public let dx, dy: Int
+        var seriesIndex = 0
         var outside = false
         public internal(set) var shiftX = 0.0, shiftY = 0.0
         public internal(set) var edgeX = false, edgeY = false
@@ -227,6 +228,7 @@ extension DrawingObjectReader {
                 default: break
                 }
                 var label = ChartSpec.DataLabel(text: String(text.prefix(160)), x: x, y: y, dx: dx, dy: dy)
+                label.seriesIndex = i
                 label.outside = outside
                 func adjustment(_ axis: String) -> (Double, Bool) {
                     guard let value = manual?.firstChild(named: axis)?.attribute("val").flatMap(Double.init),

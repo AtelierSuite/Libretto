@@ -109,7 +109,7 @@ static class ChartPainter
                     finally { session.Transform = saved; }
                 }
             }
-            if (chart.Kind == "surface") DrawSurface(area);
+            if (chart.BandColors.Count > 0) DrawSurface(area);
             else if (round) DrawPie(area);
             else if (chart.Kind == "radar") DrawRadar(area);
             else if (chart.Kind is "scatter" or "bubble") DrawMarkers(area);
@@ -169,7 +169,14 @@ static class ChartPainter
                 var points = new List<Vector2>();
                 for (int i = 1; i < mark.Length; i += 2) points.Add(Point(mark[i], mark[i + 1]));
                 using var path = Path(points, points.Count > 2);
-                if (points.Count > 2) session.FillGeometry(path, ink);
+                if (points.Count > 2)
+                {
+                    var band = (int)mark[0];
+                    var style = chart.Kind != "surface" && band < chart.AllSeries.Count ? chart.AllSeries[band].Gradient : null;
+                    using var brush = Gradient(style, path.ComputeBounds());
+                    if (brush is null) session.FillGeometry(path, ink);
+                    else session.FillGeometry(path, brush);
+                }
                 session.DrawGeometry(path, ink, points.Count > 2 ? 1.25f : 1, edges);
             }
             foreach (var label in chart.SurfaceLabels)

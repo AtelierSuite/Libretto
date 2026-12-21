@@ -232,7 +232,7 @@ export function chartImage(run, pictures) {
       const points = [];
       for (let i = 1; i < mark.length; i += 2) points.push(point(mark[i], mark[i + 1]));
       if (points.length === 2) path(points, ink, 1);
-      else path([...points, points[0]], ink, 0.4, ink);
+      else path([...points, points[0]], ink, 0.4, ink, kind === "surface" ? null : series[mark[0]]?.grad);
     }
     for (const [x, y, text] of chart.surface.labels) label(text, ...point(x, y), 44);
   } else if (chart.pieFaces) {
@@ -449,7 +449,7 @@ export function chartImage(run, pictures) {
     }
     for (const [i, x, y, width] of layout.entries) {
       const ink = chart.surface ? "#" + chart.surface.colors[i] : round ? slice(i) : color(i);
-      const grad = round ? pointGradient(series[0], i) : chart.surface ? null : series[i]?.grad;
+      const grad = round ? pointGradient(series[0], i) : kind === "surface" ? null : series[i]?.grad;
       ctx.beginPath();
       ctx.rect(x, y + 2, 7, 7);
       paint(ink, grad, [x, y + 2, 7, 7]);

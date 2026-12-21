@@ -281,6 +281,15 @@ if (candles.GetArrayLength() != 3 || candles[0].GetProperty("open").GetDouble() 
     candles[1].GetProperty("fill").GetString() != "CC3344" || candles[2].GetProperty("close").GetDouble() != 0.5)
     throw new InvalidDataException("Stock prices or colors changed on reopen");
 
+Open("DepthCharts.docx");
+Reopen("DepthCharts.docx");
+var projectedCharts = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray().Skip(1)
+    .Select(b => b.GetProperty("r")[0].GetProperty("chart")).ToArray();
+if (!projectedCharts.Select(c => c.GetProperty("kind").GetString()).SequenceEqual(new[] { "column", "bar", "line", "area" }) ||
+    !projectedCharts.Select(c => c.GetProperty("surface").GetProperty("marks").EnumerateArray().Count(m => m.GetArrayLength() > 5))
+        .SequenceEqual(new[] { 48, 48, 6, 36 }))
+    throw new InvalidDataException("The projected chart faces changed on reopen");
+
 Open("ChartStacks.docx");
 Reopen("ChartStacks.docx");
 var stackChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");

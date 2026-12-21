@@ -768,7 +768,8 @@ private struct ChartDrawing {
         case .surface: drawSurface(in: area)
         case .radar: drawRadar(in: area)
         case .bubble, .scatter: drawMarkers(in: area)
-        default: drawAxes(in: area)
+        default:
+            if chart.surface != nil { drawSurface(in: area) } else { drawAxes(in: area) }
         }
         if let legend { drawLegend(names, layout: legend, round: isRound) }
     }
@@ -795,7 +796,7 @@ private struct ChartDrawing {
             let index = entry.index
             legendColor(index, round: round).setFill()
             let rect = CGRect(x: entry.x, y: entry.y + 2, width: 7, height: 7)
-            let gradient = round ? chart.series.first?.gradient(at: index) : chart.surface == nil ? chart.series[index].gradient : nil
+            let gradient = round ? chart.series.first?.gradient(at: index) : chart.kind != .surface ? chart.series[index].gradient : nil
             paint(PlatformBezierPath(rect: rect), gradient: gradient)
             let frame = CGRect(x: entry.x + 10, y: entry.y, width: max(1, entry.width - 10), height: 11)
             (names[index] as NSString).draw(in: frame, withAttributes: legendAttributes)
@@ -1110,7 +1111,8 @@ private struct ChartDrawing {
             if mark.points.count > 4 {
                 path.close()
                 colors[mark.band].setFill()
-                path.fill()
+                let gradient = chart.kind != .surface && chart.series.indices.contains(mark.band) ? chart.series[mark.band].gradient : nil
+                paint(path, gradient: gradient)
                 path.lineWidth = 0.4
             }
             path.stroke()
