@@ -125,6 +125,7 @@ static class ShapePainter
                 foreach (var shape in frames)
                 {
                     var rect = new Rect(shape.Frame![0] * scale, shape.Frame[1] * scale, shape.Frame[2] * scale, shape.Frame[3] * scale);
+                    if (shape.IsLine) rect = Grown(rect, shape.LineWidth / 2 + 0.5);
                     DrawShape(session, shape, rect, dark, scale);
                 }
                 return;

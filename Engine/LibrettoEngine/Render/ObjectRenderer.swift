@@ -664,8 +664,12 @@ public enum ObjectRenderer: Sendable {
             guard let frame = shape.frame else { continue }
             var scaled = shape
             scaled.fontSize = (shape.fontSize ?? 11) * scale
-            draw(scaled, in: CGRect(x: frame.x * scale, y: frame.y * scale, width: frame.width * scale, height: frame.height * scale),
-                 context: context)
+            var rect = CGRect(x: frame.x * scale, y: frame.y * scale, width: frame.width * scale, height: frame.height * scale)
+            if isLine(scaled) {
+                let margin = scaled.lineWidth / 2 + 0.5
+                rect = rect.insetBy(dx: -margin, dy: -margin)
+            }
+            draw(scaled, in: rect, context: context)
         }
     }
 }

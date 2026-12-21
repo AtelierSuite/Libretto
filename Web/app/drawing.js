@@ -213,6 +213,10 @@ function drawShape(shape, [x, y, w, h], scale) {
     return frame;
   }
   const root = svg("svg", { width: "100%", height: "100%", viewBox: "0 0 " + w + " " + h, overflow: "visible" });
+  if (lines.has(shape.g)) {
+    root.setAttribute("preserveAspectRatio", "none");
+    root.style.display = "block";
+  }
   const path = outline(shape, w, h);
   path.setAttribute("fill", paint(root, shape, w, h));
   path.setAttribute("fill-opacity", shape.fa ?? 1);
