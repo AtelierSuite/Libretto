@@ -20,6 +20,34 @@ struct FormTests {
         """
     }
 
+    @Test func mappedRepeatingRows() throws {
+        func row(_ index: Int, name: String) -> String {
+            let field = control("<w:text/><w:dataBinding w:storeItemID=\"{test}\" w:xpath=\"/form/person[\(index)]/@name\"/>", text: name)
+            return """
+                <w:sdt><w:sdtPr><w15:repeatingSectionItem/></w:sdtPr>
+                <w:sdtContent>\(field)\(control("<w:text/>"))</w:sdtContent></w:sdt>
+                """
+        }
+        let body = """
+            <w:sdt xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">
+            <w:sdtPr><w15:repeatingSection/><w:dataBinding w:storeItemID="{test}" w:xpath="/form/person"/></w:sdtPr>
+            <w:sdtContent>\(row(1, name: "Ada"))\(row(2, name: "Leo"))</w:sdtContent></w:sdt>
+            """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        document.package.relationships["custom"] = .init(type: "urn:test/customXml", target: "../customXml/item1.xml", isExternal: false)
+        document.package.parts["customXml/item1.xml"] = Data(#"<form><person name="Ada"/><person name="Leo"/></form>"#.utf8)
+        document.package.parts["customXml/_rels/item1.xml.rels"] = Data(#"<Relationships><Relationship Id="p" Type="urn:test/customXmlProps" Target="itemProps1.xml"/></Relationships>"#.utf8)
+        document.package.parts["customXml/itemProps1.xml"] = Data(#"<datastoreItem itemID="{test}"/>"#.utf8)
+        let fields = document.formFields
+        try #require(fields.map(\.locked) == [true, false, true, false, true])
+        #expect(document.fillForm(fields[0].id, value: "1") == false)
+        #expect(document.fillForm(fields[3].id, value: "Mia") == true)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let xml = try XMLLite.parse(#require(saved.package.parts["customXml/item1.xml"]))
+        #expect(xml.children.compactMap { $0.attribute("name") } == ["Ada", "Mia"])
+        #expect(saved.formFields.map(\.value) == ["2", "Ada", "Placeholder", "Mia", "Placeholder"])
+    }
+
     @Test func mappedAttributes() throws {
         let list = #"<w:dropDownList><w:listItem w:displayText="Red" w:value="R"/><w:listItem w:displayText="Blue" w:value="B"/></w:dropDownList>"#
         let choice = control(list + #"<w:dataBinding w:storeItemID="{test}" w:prefixMappings="xmlns:a='urn:color'" w:xpath="/form/@a:color"/>"#)

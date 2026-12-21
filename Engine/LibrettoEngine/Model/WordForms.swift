@@ -242,9 +242,12 @@ private struct FormScan {
             collect(content)
             return nested
         }
-        func visit(_ root: XMLElement, _ key: String, _ title: String, _ inheritedLock: Bool) {
+        func visit(_ root: XMLElement, _ key: String, _ title: String, _ inheritedLock: Bool, mappedSection: Bool = false) {
             guard let properties = root.firstChild(named: "sdtPr"), let content = root.firstChild(named: "sdtContent") else { return }
-            let restricted = inheritedLock || FormTarget.locked(properties)
+            let repeating = properties.firstChild(named: "repeatingSection") != nil
+            let bound = properties.firstChild(named: "dataBinding") != nil
+            let requiresMapping = mappedSection || (repeating && bound)
+            let restricted = inheritedLock || FormTarget.locked(properties, includeBinding: !repeating)
             var prefix = title
             if let repeatInfo = properties.firstChild(named: "repeatingSection") {
                 let items = content.children
@@ -254,7 +257,7 @@ private struct FormScan {
                 prefix += name + " · "
                 let label = String(localized: "Forms.ItemCount", bundle: .engine)
                 let fixed = PropertyReader.isOn(repeatInfo.firstChild(named: "doNotAllowInsertDeleteSection")) == true
-                let disabled = restricted || fixed || !FormTarget.canResize(items)
+                let disabled = restricted || requiresMapping || fixed || !FormTarget.canResize(items)
                 fields.append(WordFormField(id: key, title: prefix + label, kind: .number,
                                             value: String(items.count), locked: disabled))
                 targets[key] = FormTarget(block: id, index: index, legacy: nil, root: root, outer: outer,
@@ -265,11 +268,11 @@ private struct FormScan {
                 let nestedPicture = !blockControl && root !== outer && properties.firstChild(named: "picture") != nil
                 register(root, outer: outer, properties: properties, bindings: bindings, id: id, index: index,
                          key: key, display: root === outer ? display : HeaderFooterReader.plainText(of: content),
-                         legacy: nil, locked: inheritedLock || nestedPicture, prefix: prefix)
+                         legacy: nil, locked: inheritedLock || nestedPicture || (requiresMapping && !bound), prefix: prefix)
             } else {
                 for (offset, child) in nested.enumerated() {
                     let number = properties.firstChild(named: "repeatingSection") == nil ? "" : "\(offset + 1) · "
-                    visit(child, key + "/\(offset)", prefix + number, restricted)
+                    visit(child, key + "/\(offset)", prefix + number, restricted, mappedSection: requiresMapping)
                 }
             }
         }

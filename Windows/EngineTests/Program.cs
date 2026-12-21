@@ -74,6 +74,14 @@ void Fill(string file, string value, string expected)
     CheckText(expected);
 }
 
+const string rowsFile = "MappedRows.docx";
+var rowFields = Open(rowsFile).GetProperty("forms");
+if (!rowFields[0].GetProperty("locked").GetBoolean()) throw new InvalidDataException("Bound row count must be fixed");
+Call(new { cmd = "fillForm", id = rowFields[2].GetProperty("id").GetString(), value = "Mia" });
+var savedRows = Reopen(rowsFile).GetProperty("forms");
+if (savedRows[1].GetProperty("value").GetString() != "Ada" || savedRows[2].GetProperty("value").GetString() != "Mia")
+    throw new InvalidDataException("Mapped rows did not retain distinct values");
+
 Fill("MappedName.docx", "Zoë & 小林", "By Zoë & 小林!");
 Fill("NestedInline.docx", "Zoë 🎼", "By Zoë 🎼!");
 Fill("LegacyDate.docx", "2024-02-29", "29/02/2024");
