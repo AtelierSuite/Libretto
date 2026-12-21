@@ -1207,7 +1207,7 @@ sealed class TextPainter : ICanvasTextRenderer
         }
         if (picture.Chart != null)
         {
-            ChartPainter.Draw(session, picture, rect);
+            ChartPainter.Draw(session, picture, rect, PictureSource);
             return;
         }
         if (picture.Object != null)

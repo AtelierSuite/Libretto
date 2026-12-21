@@ -19,6 +19,14 @@ public enum DrawingObjectReader: Sendable {
             part(data: id).flatMap { try? XMLLite.parse($0) }
         }
 
+        func chart(_ id: String) -> ChartSpec? {
+            guard let relationship = relationships[id], let root = part(id) else { return nil }
+            let path = DOCXPaths.resolve(relationship.target, relativeTo: documentPath)
+            let links = DOCXReader.relationships(at: DOCXPaths.relationshipsPath(for: path), in: parts)
+            let local = Package(parts: parts, relationships: links, documentPath: path)
+            return DrawingObjectReader.chart(root, package: local)
+        }
+
         func diagramDrawing(for model: String, data: XMLElement) -> XMLElement? {
             guard let relationship = relationships[model], !relationship.isExternal else { return nil }
             let path = DOCXPaths.resolve(relationship.target, relativeTo: documentPath)
@@ -119,8 +127,8 @@ public enum DrawingObjectReader: Sendable {
         case groupURI?:
             return data.firstChild(named: "wgp").flatMap { group($0, package: package, text: text) }.map { .group($0) }
         case chartURI?:
-            guard let id = data.firstChild(named: "chart")?.attribute("id"), let chart = package.part(id) else { return nil }
-            return self.chart(chart).map { .chart($0) }
+            guard let id = data.firstChild(named: "chart")?.attribute("id") else { return nil }
+            return package.chart(id).map { .chart($0) }
         case diagramURI?:
             guard let ids = data.firstChild(named: "relIds"), let model = ids.attribute("dm"),
                   let dataPart = package.part(model) else { return nil }
@@ -258,7 +266,7 @@ public enum DrawingObjectReader: Sendable {
                         shape.text = child.firstDescendant(atPath: "nvPicPr/cNvPr")?.attribute("descr") ?? ""
                     } else if child.name == "graphicFrame" {
                         guard let id = descendant("chart", in: child)?.attribute("id"),
-                              let part = package?.part(id), let spec = chart(part) else { continue }
+                              let spec = package?.chart(id) else { continue }
                         shape.media = .chart(spec)
                         shape.text = spec.title ?? ""
                     }
@@ -584,7 +592,7 @@ public enum DrawingObjectReader: Sendable {
         "surfaceChart", "surface3DChart",
     ]
 
-    public static func chart(_ root: XMLElement) -> ChartSpec? {
+    public static func chart(_ root: XMLElement, package: Package? = nil) -> ChartSpec? {
         guard let plot = descendant("plotArea", in: root) else { return nil }
         let groups = plot.children.compactMap { element in
             chartKinds.first { $0.0 == element.name }.map { entry in
@@ -664,7 +672,7 @@ public enum DrawingObjectReader: Sendable {
                     var base = ChartSpec.PointSymbol()
                     if (groupKind == .radar && radar != "marker") || ["line", "smooth", "none"].contains(scatter) ||
                         ["0", "false", "off"].contains(visible) { base.name = "none" }
-                    read.symbol = symbol(series.firstChild(named: "marker"), over: base)
+                    read.symbol = symbol(series.firstChild(named: "marker"), over: base, package: package)
                     read.hideLine = line?.firstChild(named: "noFill") != nil ||
                         (groupKind == .scatter && ["marker", "none"].contains(scatter))
                 }
@@ -704,7 +712,7 @@ public enum DrawingObjectReader: Sendable {
                     guard let index = point.firstChild(named: "idx")?.attribute("val").flatMap(Int.init),
                           values.indices.contains(index) else { continue }
                     if let base = read.symbol, let marker = point.firstChild(named: "marker") {
-                        read.pointSymbols[index] = symbol(marker, over: base)
+                        read.pointSymbols[index] = symbol(marker, over: base, package: package)
                     }
                     guard let style = point.firstChild(named: "spPr") else { continue }
                     if let fill = style.firstChild(named: "gradFill").flatMap({ gradient($0) }) {
@@ -1052,10 +1060,20 @@ public enum DrawingObjectReader: Sendable {
         return result
     }
 
-    private static func symbol(_ marker: XMLElement?, over base: ChartSpec.PointSymbol) -> ChartSpec.PointSymbol {
+    private static func symbol(_ marker: XMLElement?, over base: ChartSpec.PointSymbol, package: Package?) -> ChartSpec.PointSymbol {
         guard let marker else { return base }
         var style = base
-        if let name = marker.firstChild(named: "symbol")?.attribute("val") { style.name = name }
+        if let name = marker.firstChild(named: "symbol")?.attribute("val") {
+            style.name = name
+            if name != "picture" { style.picture = nil }
+        }
+        if style.name == "picture", let fill = marker.firstDescendant(atPath: "spPr/blipFill") {
+            style.picture = nil
+            if let id = fill.firstChild(named: "blip")?.attribute("embed"), let package,
+               package.relationships[id]?.type == OOXML.imageType, let data = package.part(data: id), !data.isEmpty {
+                style.picture = .init(chartPath: package.documentPath, id: id, data: data)
+            }
+        }
         if let size = marker.firstChild(named: "size")?.attribute("val").flatMap(Int.init), (2...72).contains(size) {
             style.size = Double(size)
         }

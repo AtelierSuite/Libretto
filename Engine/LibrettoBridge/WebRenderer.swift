@@ -367,6 +367,12 @@ struct WebRenderer {
                                                              "hollow": item.hollow, "stroke": item.stroke]
                                 result["fill"] = item.fill
                                 result["outline"] = item.outline
+                                if let picture = item.picture {
+                                    let path = picture.chartPath
+                                    let key = "@chart/\(path.utf8.count)/\(path)/\(picture.id)"
+                                    marginMedia[key] = (path, picture.id)
+                                    result["picture"] = key
+                                }
                                 return result
                             }
                             described["symbol"] = describeSymbol(symbol)

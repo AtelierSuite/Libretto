@@ -16,14 +16,14 @@ static class ChartPainter
     static readonly Color White = Color.FromArgb(255, 255, 255, 255), Black = Color.FromArgb(255, 0, 0, 0), Ink = Color.FromArgb(255, 85, 85, 85);
     static readonly Color Grid = Color.FromArgb(255, 217, 217, 217), Axis = Color.FromArgb(255, 128, 128, 128);
 
-    public static void Draw(CanvasDrawingSession session, Picture picture, Rect frame)
+    public static void Draw(CanvasDrawingSession session, Picture picture, Rect frame, Func<Picture, CanvasBitmap?> source)
     {
         if (picture.Chart is not { } chart || picture.Width <= 0 || picture.Height <= 0) return;
         var before = session.Transform;
         session.Transform = Matrix3x2.CreateScale((float)(frame.Width / picture.Width), (float)(frame.Height / picture.Height)) * Matrix3x2.CreateTranslation((float)frame.X, (float)frame.Y) * before;
         try
         {
-            new Drawing(session, chart).Draw(new Rect(0, 0, picture.Width, picture.Height));
+            new Drawing(session, chart, source).Draw(new Rect(0, 0, picture.Width, picture.Height));
         }
         finally
         {
@@ -31,7 +31,7 @@ static class ChartPainter
         }
     }
 
-    sealed class Drawing(CanvasDrawingSession session, Chart chart)
+    sealed class Drawing(CanvasDrawingSession session, Chart chart, Func<Picture, CanvasBitmap?> source)
     {
         string KindOf(int index) => chart.AllSeries[index].Kind ?? chart.Kind;
 
@@ -211,6 +211,11 @@ static class ChartPainter
             var style = series.Symbols.GetValueOrDefault(index) ?? series.Symbol;
             if (style is { Name: "none" }) return;
             var radius = (style?.Size ?? 5) / 2;
+            if (style?.Image is Picture image && source(image) is { } bitmap)
+            {
+                session.DrawImage(bitmap, new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2), bitmap.Bounds);
+                return;
+            }
             var ink = series.PointColors.GetValueOrDefault(index, SeriesColor(i));
             using var path = style is { Vertices.Length: > 0 }
                 ? Path(style.Vertices.Select(v => center + v * radius).ToArray(), true)

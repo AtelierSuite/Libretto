@@ -67,6 +67,29 @@ struct ChartDrawingTests {
         return nil
     }
 
+    @Test func pictureMarkers() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appending(path: "Web/engine/tests/PictureMarkers.docx"))
+        let document = try DOCXReader.document(from: data)
+        let (image, spec) = try #require(chart(document))
+        let series = try #require(spec.series.first)
+        let first = try #require(series.symbol?.picture)
+        let second = try #require(series.pointSymbols[1]?.picture)
+        #expect(first.chartPath == "word/charts/chart1.xml")
+        #expect(first.data != second.data)
+        #expect(series.pointSymbols[2]?.picture == nil)
+        #expect(series.pointSymbols[3]?.picture == nil)
+        let drawn = try #require(ImageStore().image(for: image, in: document.package)?.cgImage)
+        let pixels = PageSnapshots.pixels(drawn)
+        var yellow = 0, purple = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            if pixels[i] > 225 && pixels[i + 1] > 180 && pixels[i + 2] < 70 { yellow += 1 }
+            if pixels[i] > 80 && pixels[i] < 120 && pixels[i + 1] < 75 && pixels[i + 2] > 160 { purple += 1 }
+        }
+        #expect(purple > 50)
+        #expect(yellow > purple * 2)
+    }
+
     @Test func smoothSeriesAndGaps() throws {
         func read(_ blanks: String, smooth: Bool = true) throws -> ChartSpec.Series {
             let override = smooth ? "" : #"<c:smooth val="0"/>"#

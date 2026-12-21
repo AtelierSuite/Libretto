@@ -933,6 +933,29 @@ test("flows a linked Word story through both right-to-left columns after editing
   assert.deepEqual(last.previousBoxes.map(pair => pair.map(n => Math.round(10 * n))), [[920, 448], [920, 448]]);
 });
 
+test("resolves picture markers within the chart after editing a Word file", () => {
+  const name = "PictureMarkers.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  function markers() {
+    const { symbol, symbols } = render().blocks[1].r[0].chart.series[0];
+    assert.equal(symbols[2].picture, undefined);
+    assert.equal(symbols[3].picture, undefined);
+    const bytes = [symbol.picture, symbols[1].picture].map(id => {
+      const { result, payload } = call("media", { id });
+      assert.equal(result.mime, "image/png");
+      return Buffer.from(payload).toString("base64");
+    });
+    assert.notEqual(bytes[0], bytes[1]);
+    return bytes;
+  }
+  const original = markers();
+  const { blocks } = render();
+  blocks[0].r[0].t = "Changed";
+  call("edit", { blocks });
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(markers(), original);
+});
+
 test("keeps smooth scatter extrema and line chart gaps after a Word edit", () => {
   for (const name of ["SmoothXY.docx", "SmoothGaps.docx"]) {
     call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

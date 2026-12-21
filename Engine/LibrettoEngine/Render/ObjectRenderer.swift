@@ -679,6 +679,7 @@ public enum ObjectRenderer: Sendable {
 
 /// A chart drawn from its cached values: title, plot, axes and legend.
 private struct ChartDrawing {
+    private let pictures = NSCache<NSString, PlatformImage>()
     let chart: ChartSpec
     let context: CGContext
     let bounds: CGRect
@@ -870,6 +871,19 @@ private struct ChartDrawing {
         let style = series.pointSymbols[index] ?? series.symbol ?? ChartSpec.PointSymbol()
         guard style.name != "none" else { return }
         let radius = style.size / 2
+        if let picture = style.picture {
+            let key = picture.id as NSString
+            if let image = pictures.object(forKey: key) ?? PlatformImage(data: picture.data) {
+                pictures.setObject(image, forKey: key)
+                let rect = CGRect(x: center.x - radius, y: center.y - radius, width: style.size, height: style.size)
+                #if canImport(UIKit)
+                image.draw(in: rect)
+                #else
+                image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                #endif
+                return
+            }
+        }
         let color = ObjectRenderer.color(series.pointColorsHex[index], fallback: seriesColor(i))
         let path: PlatformBezierPath
         let vertices = style.vertices

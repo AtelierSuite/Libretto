@@ -1386,6 +1386,13 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
     }
 
     public struct PointSymbol: Equatable, Hashable, Sendable {
+        public struct Picture: Equatable, Hashable, Sendable {
+            public let chartPath: String
+            public let id: String
+            public let data: Data
+        }
+
+        public var picture: Picture?
         public var name = "circle"
         public var size = 5.0
         public var fill: String?

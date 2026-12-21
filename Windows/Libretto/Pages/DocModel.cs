@@ -251,13 +251,14 @@ public sealed class Chart
     public double[] XTicks = [], YTicks = [], SecondaryTicks = [];
     public double[] XTickPositions = [], YTickPositions = [], SecondaryTickPositions = [];
 
-    public sealed record PointSymbol(string Name, float Size, bool Hollow, float Stroke, Color? Fill, Color? Outline, System.Numerics.Vector2[] Vertices)
+    public sealed record PointSymbol(string Name, float Size, bool Hollow, float Stroke, Color? Fill, Color? Outline, Picture? Image, System.Numerics.Vector2[] Vertices)
     {
         public static PointSymbol Read(JsonElement item) => new(
             item.GetProperty("name").GetString()!, item.GetProperty("size").GetSingle(),
             item.GetProperty("hollow").GetBoolean(), item.GetProperty("stroke").GetSingle(),
             item.TryGetProperty("fill", out var fill) ? Tone.Hex(fill.GetString()) : null,
             item.TryGetProperty("outline", out var outline) ? Tone.Hex(outline.GetString()) : null,
+            item.TryGetProperty("picture", out var media) ? new Picture { Id = media.GetString() } : null,
             item.GetProperty("vertices").EnumerateArray().Select(p => new System.Numerics.Vector2(p[0].GetSingle(), p[1].GetSingle())).ToArray());
     }
 

@@ -611,13 +611,24 @@ public sealed partial class PageView : Grid
                 paragraphs.AddRange(doc.MarginContent(part, setup.Width, setup.Height, value => value).Flatten());
         foreach (var paragraph in paragraphs)
             if (paragraph.Bullet is Picture bullet) PictureFor(bullet);
+        void Preload(Picture item)
+        {
+            PictureFor(item);
+            if (item.Chart == null) return;
+            foreach (var series in item.Chart.AllSeries)
+            {
+                if (series.Symbol?.Image is Picture image) PictureFor(image);
+                foreach (var marker in series.Symbols.Values)
+                    if (marker.Image is Picture point) PictureFor(point);
+            }
+        }
         foreach (var run in paragraphs.SelectMany(paragraph => paragraph.Runs))
             if (run.Picture is Picture picture)
             {
-                PictureFor(picture);
+                Preload(picture);
                 if (picture.Shapes != null)
                     foreach (var shape in picture.Shapes)
-                        if (shape.Media is Picture member) PictureFor(member);
+                        if (shape.Media is Picture member) Preload(member);
             }
         await Task.WhenAll(loading.Values.ToArray());
         loading.Clear();

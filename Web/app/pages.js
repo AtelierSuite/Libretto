@@ -18,7 +18,7 @@
 // counting a tab, break or picture as one, a field as what it shows, and the
 // list label not at all, as the engine counts them.
 
-import { chartImage } from "./chart.js";
+import { chartImage, loadChartPictures } from "./chart.js";
 import { loadDocumentFonts } from "./fonts.js";
 import { drawObject, outline } from "./drawing.js";
 import { alignEquations, drawEquation, loadMathFont } from "./equation.js";
@@ -644,6 +644,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       p.classList.add("pages__p--picture-bullet");
     }
     if (bullets.size) this.fitLabels(root);
+    if (root.querySelector("img[data-chart-pictures]")) await loadChartPictures(root, id => this.pictureURL(id));
     for (const image of root.querySelectorAll("img[data-picture]:not([src])")) {
       for (const id of new Set([image.dataset.svg, image.dataset.picture])) {
         if (!id) continue;

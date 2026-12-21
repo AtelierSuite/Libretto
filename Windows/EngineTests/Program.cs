@@ -152,6 +152,18 @@ if (firstBox.GetProperty("textColumns").GetInt32() != 2 || !firstBox.GetProperty
     priorColumns.GetArrayLength() != 2 || Math.Abs(priorColumns[0][0].GetDouble() - 92) > 0.01)
     throw new InvalidDataException("Lost linked column flow");
 
+Open("PictureMarkers.docx");
+Reopen("PictureMarkers.docx");
+var pictureSeries = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("series")[0];
+var pointMarkers = pictureSeries.GetProperty("symbols");
+var seriesIcon = pictureSeries.GetProperty("symbol").GetProperty("picture").GetString();
+var pointIcon = pointMarkers.GetProperty("1").GetProperty("picture").GetString();
+if (pointMarkers.GetProperty("2").TryGetProperty("picture", out _) || pointMarkers.GetProperty("3").TryGetProperty("picture", out _) ||
+    Call(new { cmd = "media", id = seriesIcon }).Payload is not [137, 80, 78, 71, ..] ||
+    Call(new { cmd = "media", id = pointIcon }).Payload is not [137, 80, 78, 71, ..] || pointIcon == seriesIcon)
+    throw new InvalidDataException("Chart-local marker images did not survive save");
+Console.WriteLine("Resolved embedded chart pictures and excluded external and missing markers");
+
 foreach (var name in new[] { "SmoothXY.docx", "SmoothGaps.docx" })
 {
     Open(name);

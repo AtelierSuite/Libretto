@@ -11,7 +11,36 @@ export function automaticTicks(maximum) {
   return Array.from({ length: count + 1 }, (_, i) => i * step);
 }
 
-export function chartImage({ chart, w, h, alt, decorative }) {
+const pendingCharts = new WeakMap();
+
+export async function loadChartPictures(root, pictureURL) {
+  const pictures = new Map();
+  for (const image of root.querySelectorAll("img[data-chart-pictures]")) {
+    const pending = pendingCharts.get(image);
+    if (!pending) continue;
+    pendingCharts.delete(image);
+    for (const id of pending.ids) {
+      if (pictures.has(id)) continue;
+      const url = await pictureURL(id);
+      if (!url) continue;
+      const marker = new Image();
+      marker.src = url;
+      try {
+        await marker.decode();
+        pictures.set(id, marker);
+      } catch {
+        pictures.set(id, null);
+      }
+    }
+    const rendered = chartImage(pending.run, pictures);
+    if (rendered) image.src = rendered.src;
+    delete image.dataset.chartPictures;
+  }
+}
+
+export function chartImage(run, pictures) {
+  const { chart, w, h, alt, decorative } = run;
+  const ids = new Set();
   if (!(w > 0 && h > 0) || !chart.series.length) return null;
   const canvas = document.createElement("canvas");
   const scale = Math.min(3, 2048 / Math.max(w, h));
@@ -104,6 +133,14 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     const s = series[i], style = s.symbols?.[index] ?? s.symbol;
     if (style?.name === "none") return;
     const size = style?.size ?? 5, radius = size / 2;
+    if (style?.picture) {
+      const image = pictures?.get(style.picture);
+      if (image) {
+        ctx.drawImage(image, x - radius, y - radius, size, size);
+        return;
+      }
+      if (!pictures) ids.add(style.picture);
+    }
     const ink = s.pc?.[index] ? "#" + s.pc[index] : color(i);
     ctx.beginPath();
     if (style?.vertices.length) {
@@ -392,6 +429,10 @@ export function chartImage({ chart, w, h, alt, decorative }) {
   }
   const image = document.createElement("img");
   image.src = canvas.toDataURL();
+  if (ids.size) {
+    image.dataset.chartPictures = "";
+    pendingCharts.set(image, { run, ids });
+  }
   image.alt = decorative ? "" : alt || chart.title || names.join(", ");
   image.draggable = false;
   image.style.width = "100%";
