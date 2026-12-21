@@ -7,6 +7,12 @@ import AppKit
 
 /// Draws tables, row by row, as pictures for the page view's text.
 public enum TableRenderer: Sendable {
+    #if os(macOS)
+    private static let textOptions: NSString.DrawingOptions = [.usesLineFragmentOrigin]
+    #else
+    private static let textOptions: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+    #endif
+
     /// Word's default cell margins.
     public static let horizontalPadding: CGFloat = 5.4
     public static let verticalPadding: CGFloat = 1.5
@@ -79,6 +85,9 @@ public enum TableRenderer: Sendable {
     static func slices(_ text: NSAttributedString, size: CGSize) -> [CellSlice] {
         let storage = NSTextStorage(attributedString: text)
         let manager = NSLayoutManager()
+        #if os(macOS)
+        manager.usesFontLeading = false
+        #endif
         storage.addLayoutManager(manager)
         var result: [CellSlice] = []
         var next = 0
@@ -96,7 +105,7 @@ public enum TableRenderer: Sendable {
         return result
     }
 
-    static func renderedRows(_ table: Table, context: RenderContext, onPage: Bool = false) -> [(rowID: TableRow.ID, image: PlatformImage, widths: [CGFloat])] {
+    static func renderedRows(_ table: Table, context: RenderContext, onPage: Bool = false, depth: Int = 0) -> [(rowID: TableRow.ID, image: PlatformImage, widths: [CGFloat])] {
         let appearances = TableStyling.resolvedAppearances(of: table, styles: context.styles)
         let widths = fittedWidths(table, appearances: appearances, context: context)
         let tableWidth = widths.reduce(0, +)
@@ -117,7 +126,17 @@ public enum TableRenderer: Sendable {
             let gap = min(CGFloat(row.spacing(in: table)), max(0, (widths.min() ?? 1) - 1))
             var height: CGFloat = 14
             for (cellIndex, cell) in row.cells.enumerated() {
-                let appearance = appearances[rowIndex][cellIndex]
+                var appearance = appearances[rowIndex][cellIndex]
+                if gap > 0 {
+                    func strokeWidth(_ side: TableBorders.Side) -> Double {
+                        guard let line = appearance.borders[side] else { return 0 }
+                        return max(0.25, Double(line.size) / 8)
+                    }
+                    appearance.margins.top += strokeWidth(.top)
+                    appearance.margins.bottom += strokeWidth(.bottom)
+                    appearance.margins.left += strokeWidth(.left)
+                    appearance.margins.right += strokeWidth(.right)
+                }
                 let margins = appearance.margins
                 let span = max(1, cell.gridSpan)
                 let bounds = cellBounds(table, widths: widths, column: column, span: span)
@@ -126,7 +145,8 @@ public enum TableRenderer: Sendable {
                 column += span
                 let continues = cell.verticalMerge == .continue
                 var before: CGFloat = 0, after: CGFloat = 0
-                let text = continues ? nil : cellText(cell, context: context, appearance: appearance, before: &before, after: &after)
+                let text = continues ? nil : cellText(cell, context: context, appearance: appearance, before: &before, after: &after,
+                                                     width: max(1, width - margins.left - margins.right), depth: depth)
                 var textHeight: CGFloat = 0
                 var lineWidth: CGFloat?
                 if let text {
@@ -135,16 +155,21 @@ public enum TableRenderer: Sendable {
                     if !vertical && (cell.noWrap || cell.fitText) {
                         let natural = text.boundingRect(
                             with: CGSize(width: 100_000, height: CGFloat.greatestFiniteMagnitude),
-                            options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
+                            options: textOptions, context: nil
                         )
                         lineWidth = max(measure, ceil(natural.width) + 1)
                     }
                     let bounds = text.boundingRect(
                         with: CGSize(width: lineWidth ?? measure, height: .greatestFiniteMagnitude),
-                        options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
+                        options: textOptions, context: nil
                     )
                     let padding = text.emphasisPadding(in: NSRange(location: 0, length: text.length))
-                    textHeight = ceil(bounds.height) + padding.above + padding.below + before + after
+                    var measuredHeight = ceil(bounds.height)
+                    if !vertical, text.string.contains(TextCharacters.attachment) {
+                        let size = CGSize(width: lineWidth ?? measure, height: 1_000_000)
+                        measuredHeight = slices(text, size: size).first?.height ?? measuredHeight
+                    }
+                    textHeight = measuredHeight + padding.above + padding.below + before + after
                     height = max(height, (vertical ? ceil(bounds.width) : textHeight) + margins.top + margins.bottom)
                 }
                 let fill = appearance.fillHex.flatMap { AdaptiveColor.platformColor(hex: $0, for: context.scheme, isText: false) }
@@ -224,6 +249,7 @@ public enum TableRenderer: Sendable {
             let canSplit = onPage && table.position == nil && !row.cannotSplit && !row.isHeader
                 && !row.isHeightExact && row.cells.allSatisfy { cell in
                     cell.verticalMerge == nil && cell.textDirection == .horizontal && cell.blocks.allSatisfy {
+                        if case .table = $0 { return true }
                         guard case .paragraph(let paragraph) = $0 else { return false }
                         let properties = context.styles.resolvedParagraphProperties(paragraph.properties)
                         return properties.keepLines != true && properties.keepNext != true
@@ -232,8 +258,18 @@ public enum TableRenderer: Sendable {
             var lines: [CGRect] = []
             func record(_ manager: NSLayoutManager, _ range: NSRange, _ origin: CGPoint) {
                 guard canSplit else { return }
-                manager.enumerateLineFragments(forGlyphRange: range) { _, used, _, _, _ in
-                    lines.append(used.offsetBy(dx: 0, dy: origin.y))
+                manager.enumerateLineFragments(forGlyphRange: range) { frame, used, _, glyphs, _ in
+                    var extent = used
+                    let characters = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+                    manager.textStorage?.enumerateAttribute(.attachment, in: characters) { value, span, _ in
+                        guard let attachment = value as? NSTextAttachment else { return }
+                        let glyph = manager.glyphIndexForCharacter(at: span.location)
+                        let baseline = frame.minY + manager.location(forGlyphAt: glyph).y
+                        let bounds = attachment.bounds
+                        let ink = CGRect(x: 0, y: baseline - bounds.maxY, width: bounds.width, height: bounds.height)
+                        extent = extent.union(ink.offsetBy(dx: 0, dy: -0.5)).union(ink)
+                    }
+                    lines.append(extent.offsetBy(dx: 0, dy: origin.y))
                 }
             }
             let image = PlatformImage.drawn(size: size) { graphics in
@@ -262,7 +298,7 @@ public enum TableRenderer: Sendable {
                                                width: textFrame.height, height: textFrame.width)
                             cellTextHeight = ceil(text.boundingRect(
                                 with: CGSize(width: max(1, textFrame.width), height: .greatestFiniteMagnitude),
-                                options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
+                                options: textOptions, context: nil
                             ).height)
                         }
                         // Text shorter than its cell sits where the cell says.
@@ -300,6 +336,9 @@ public enum TableRenderer: Sendable {
                         } else if canSplit || bordered || padding.above + padding.below > 0 {
                             let storage = NSTextStorage(attributedString: text)
                             let manager = NSLayoutManager()
+                            #if os(macOS)
+                            manager.usesFontLeading = false
+                            #endif
                             let container = NSTextContainer(size: textFrame.size)
                             container.lineFragmentPadding = 0
                             manager.addTextContainer(container)
@@ -311,7 +350,7 @@ public enum TableRenderer: Sendable {
                             manager.drawGlyphs(forGlyphRange: glyphs, at: textFrame.origin)
                             manager.drawEmphasis(for: glyphs, at: textFrame.origin)
                         } else {
-                            text.draw(with: textFrame, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+                            text.draw(with: textFrame, options: textOptions, context: nil)
                         }
                         graphics.restoreGState()
                     }
@@ -409,9 +448,11 @@ public enum TableRenderer: Sendable {
     }
 
     private static func cellText(
-        _ cell: TableCell, context base: RenderContext, appearance: CellAppearance?, before: inout CGFloat, after: inout CGFloat
+        _ cell: TableCell, context base: RenderContext, appearance: CellAppearance?, before: inout CGFloat, after: inout CGFloat,
+        width: CGFloat? = nil, depth: Int = 0
     ) -> NSAttributedString {
         var context = appearance.map { TableStyling.context(base, for: $0) } ?? base
+        if let width { context.contentWidth = width }
         let interiorStyles = context.styles
         let separateEdges = appearance != nil && cell.textDirection == .horizontal
         let output = NSMutableAttributedString()
@@ -463,6 +504,32 @@ public enum TableRenderer: Sendable {
                 }
                 output.append(text)
             case .table(let nested):
+                if let width, depth < 4, width >= 2 {
+                    var inner = context
+                    inner.contentWidth = width - 1
+                    let rows = renderedRows(nested, context: inner, depth: depth + 1)
+                    let size = CGSize(width: rows.map { $0.image.size.width }.max() ?? 0,
+                                      height: rows.reduce(0) { $0 + $1.image.size.height })
+                    if size.width > 0, size.width <= 4096, size.height > 0, size.height < inner.contentHeight * 0.9 {
+                        let attachment = NSTextAttachment()
+                        attachment.image = PlatformImage.drawn(size: size) { _ in
+                            var y: CGFloat = 0
+                            for row in rows {
+                                row.image.drawUpright(in: CGRect(origin: CGPoint(x: 0, y: y), size: row.image.size))
+                                y += row.image.size.height
+                            }
+                        }
+                        let scale = min(1, width / size.width)
+                        attachment.bounds = CGRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale)
+                        let style = NSMutableParagraphStyle()
+                        style.alignment = nested.visualAlignment == .center ? .center : nested.visualAlignment == .trailing ? .right : .left
+                        let attributes: [NSAttributedString.Key: Any] = [.font: DocumentRenderer.blockFont, .paragraphStyle: style]
+                        output.append(NSAttributedString(string: TextCharacters.attachment,
+                            attributes: attributes.merging([.attachment: attachment]) { _, value in value }))
+                        if index + 1 < cell.blocks.count { output.append(NSAttributedString(string: "\n", attributes: attributes)) }
+                        continue
+                    }
+                }
                 output.append(NSAttributedString(
                     string: nested.rows.map { $0.cells.map(\.plainText).joined(separator: " | ") }.joined(separator: "\n")
                         + "\n",
@@ -480,10 +547,10 @@ public enum TableRenderer: Sendable {
                 output.append(text)
             }
         }
-        // An equation in a cell reads as its text: the cell is drawn as plain text, not laid out.
+
         var equations: [(NSRange, String)] = []
         output.enumerateAttribute(.librettoToken, in: NSRange(location: 0, length: output.length)) { value, range, _ in
-            guard let box = value as? InlineBox, case .paragraphChild(let xml, let display) = box.inline.content,
+            guard width == nil, let box = value as? InlineBox, case .paragraphChild(let xml, let display) = box.inline.content,
                   MathRenderer.isEquation(xml) else { return }
             equations.append((range, display ?? ""))
         }
@@ -502,8 +569,7 @@ public enum TableRenderer: Sendable {
                 string: kept, attributes: output.attributes(at: range.location, effectiveRange: nil)
             ))
         }
-        // Drawn text has no use for attachments it cannot show.
-        output.removeAttribute(.attachment, range: NSRange(location: 0, length: output.length))
+        if width == nil { output.removeAttribute(.attachment, range: NSRange(location: 0, length: output.length)) }
         return output
     }
 }

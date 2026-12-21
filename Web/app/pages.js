@@ -1241,7 +1241,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         };
         const canFlow = row => !(setup.columns?.length > 1) && !setup.mirror && [...row.cells].every(cell =>
           cell.rowSpan === 1 && !cell.style.writingMode && getComputedStyle(cell).verticalAlign === "top"
-          && [...cell.children].every(child => child.tagName === "P"));
+          && [...cell.children].every(child => child.tagName === "P"
+            || (child.tagName === "TABLE" && heightOf(child) <= area.bottom - area.top)));
         const canStart = (row, y) => row && !row.dataset.keepWhole && !row.dataset.header && !row.dataset.keepRows
           && canFlow(row) && [...row.cells].every(cell => {
             if (cell.querySelector("p[data-kn], p[data-kl]")) return false;
@@ -1249,7 +1250,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
             if (!p) return true;
             const room = area.bottom - y - (p.getBoundingClientRect().top - cell.getBoundingClientRect().top) / this.zoom
               - parseFloat(getComputedStyle(cell).paddingBottom);
-            return heightOf(p) <= room + 0.5 || this.paragraphLines(p)?.canStart(room);
+            return heightOf(p) <= room + 0.5 || (p.tagName === "P" && this.paragraphLines(p)?.canStart(room));
           });
         const headers = Math.max(0, rows.findIndex(row => !row.dataset.header));
         const headerHeight = measured.slice(0, headers).reduce((sum, height) => sum + height, 0);
@@ -1582,7 +1583,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       let area = areaAt(index);
       let start = y + shift;
       if (start + height + bottom <= area.bottom + 0.5) continue;
-      const layout = this.paragraphLines(p);
+      const layout = p.tagName === "P" ? this.paragraphLines(p) : null;
       if (start > area.top + 0.5 && height <= area.bottom - area.top
         && (p.dataset.kl || !layout?.canStart(area.bottom - start - bottom))) {
         area = areaAt(++index);

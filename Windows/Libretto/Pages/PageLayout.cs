@@ -892,22 +892,29 @@ sealed class PageLayout
         var row = table.Rows[rowIndex];
         if (row.ExactHeight != null || row.Cells.Any(cell => cell.Merge != null || cell.RowSpan > 1 ||
             Rotated(cell) || shape.LineWidths.ContainsKey(cell) || cell.Blocks.Any(block =>
-                block is not Paragraph paragraph || paragraph.Runs.Any(run => run.Picture is { Floats: true })))) return false;
+                block is not Table && (block is not Paragraph paragraph || paragraph.Runs.Any(run => run.Picture is { Floats: true }))))) return false;
 
         var gap = shape.Gaps[rowIndex];
-        var cells = new List<(TableCell Cell, float X, Queue<ParagraphBox> Boxes)>();
+        var cells = new List<(TableCell Cell, float X, Queue<(ParagraphBox? Text, Table? Nested, float Height, float Width)> Boxes)>();
         int column = 0;
         float offset = gap / 2;
         foreach (var cell in row.Cells)
         {
             var width = CellWidth(shape, column, cell.Span) - gap;
             var inner = Math.Max(24, width - (cell.Padding[1] + cell.Padding[3]) * PX);
-            var boxes = new Queue<ParagraphBox>();
-            foreach (Paragraph paragraph in cell.Blocks)
+            var boxes = new Queue<(ParagraphBox?, Table?, float, float)>();
+            foreach (var block in cell.Blocks)
             {
-                var box = Ensure(paragraph, inner);
+                if (block is Table nested)
+                {
+                    var extent = Measure(nested, inner).RowHeights.Sum();
+                    if (extent + gap + (cell.Padding[0] + cell.Padding[2]) * PX > areaBottom - areaTop) return false;
+                    boxes.Enqueue((null, nested, extent, inner));
+                    continue;
+                }
+                var box = Ensure((Paragraph)block, inner);
                 box.Wrap([]);
-                boxes.Enqueue(box);
+                boxes.Enqueue((box, null, 0, inner));
             }
             cells.Add((cell, table.CellOffset(shape.Width, offset, width) + cell.Padding[3] * PX, boxes));
             column += cell.Span;
@@ -919,9 +926,10 @@ sealed class PageLayout
             var fits = false;
             foreach (var (cell, _, boxes) in cells)
             {
-                if (!boxes.TryPeek(out var box) || box.LineCount == 0) continue;
-                var available = areaBottom - cursor - gap - (cell.Padding[0] + cell.Padding[2]) * PX - box.Before;
-                if (box.LineHeight[0] > available + 0.5f) return false;
+                if (!boxes.TryPeek(out var item) || item.Text?.LineCount == 0) continue;
+                var available = areaBottom - cursor - gap - (cell.Padding[0] + cell.Padding[2]) * PX;
+                var first = item.Text is { } box ? box.Before + box.LineHeight[0] : item.Height;
+                if (first > available + 0.5f) return false;
                 fits = true;
             }
             if (!fits) return false;
@@ -931,14 +939,25 @@ sealed class PageLayout
         {
             var x = TableX(table, shape, areaX, areaWidth);
             float height = 0;
+            List<(Table Table, float X, float Y, float Width)>? nestedTables = null;
             for (int i = 0; i < cells.Count; i++)
             {
                 var (cell, left, boxes) = cells[i];
                 var top = cursor + gap / 2 + cell.Padding[0] * PX;
                 var bottom = areaBottom - gap / 2 - cell.Padding[2] * PX;
                 var placed = false;
-                while (boxes.TryPeek(out var box))
+                while (boxes.TryPeek(out var item))
                 {
+                    if (item.Nested is { } nested)
+                    {
+                        if (placed && top + item.Height > bottom + 0.5f) break;
+                        (nestedTables ??= []).Add((nested, x + left, top, item.Width));
+                        top += item.Height;
+                        placed = true;
+                        boxes.Dequeue();
+                        continue;
+                    }
+                    var box = item.Text!;
                     int start = starts[i], end = start;
                     var y = top + (start == 0 ? box.Before : 0);
                     while (end < box.LineCount && y + box.LineTop[end] - box.LineTop[start] + box.LineHeight[end] <= bottom + 0.5f) end++;
@@ -967,15 +986,17 @@ sealed class PageLayout
             bool more = cells.Any(cell => cell.Boxes.Count > 0);
             height = more ? areaBottom - cursor : Math.Max(14 * PX, height);
             PlaceRow(table, shape, rowIndex, x, cursor, height);
+            if (nestedTables != null)
+                foreach (var item in nestedTables) PlaceBlocks([item.Table], item.X, item.Y, item.Width);
             cursor += height;
             if (!more) return true;
             float needed = 14 * PX;
             for (int i = 0; i < cells.Count; i++)
             {
                 var (cell, _, boxes) = cells[i];
-                if (!boxes.TryPeek(out var box) || starts[i] >= box.LineCount) continue;
-                needed = Math.Max(needed, gap + (cell.Padding[0] + cell.Padding[2]) * PX +
-                    (starts[i] == 0 ? box.Before : 0) + box.LineHeight[starts[i]]);
+                if (!boxes.TryPeek(out var item) || starts[i] >= item.Text?.LineCount) continue;
+                var first = item.Text is { } box ? (starts[i] == 0 ? box.Before : 0) + box.LineHeight[starts[i]] : item.Height;
+                needed = Math.Max(needed, gap + (cell.Padding[0] + cell.Padding[2]) * PX + first);
             }
             advance(needed);
         }

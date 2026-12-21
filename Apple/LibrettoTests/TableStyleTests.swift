@@ -65,6 +65,37 @@ struct TableStyleTests {
         #expect(PrintedPages(document: saved).count == (keep ? 3 : 2))
     }
 
+    @Test func nestedTableOnPage() throws {
+        let paragraph = #"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="320" w:lineRule="exact"/></w:pPr><w:r><w:t>Line</w:t></w:r></w:p>"#
+        let nested = """
+        <w:tbl><w:tblGrid><w:gridCol w:w="2800"/></w:tblGrid><w:tr><w:tc>
+        <w:tcPr><w:shd w:val="clear" w:fill="FF0000"/></w:tcPr>\(paragraph)\(paragraph)
+        </w:tc></w:tr></w:tbl>
+        """
+        let five = String(repeating: paragraph, count: 5)
+        let body = """
+        <w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>
+        <w:tr><w:tc>\(five)</w:tc></w:tr>
+        <w:tr><w:tc>\(paragraph)\(paragraph)\(nested)\(five)</w:tc></w:tr>
+        <w:tr><w:tc>\(String(repeating: paragraph, count: 4))</w:tc></w:tr></w:tbl>
+        """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        document.pageSetup.height = 4800
+        document.pageSetup.marginTop = 720
+        document.pageSetup.marginBottom = 720
+        guard case .table(let table) = document.body.first else { Issue.record("Missing table"); return }
+        let context = RenderContext(document: document, scheme: .light, images: ImageStore())
+        let rows = TableRenderer.renderedRows(table, context: context, onPage: true).filter { $0.rowID == table.rows[1].id }
+        try #require(rows.count > 1)
+        let shaded = rows.filter { part in
+            guard let image = part.image.cgImage else { return false }
+            let pixels = PageSnapshots.pixels(image)
+            return stride(from: 0, to: pixels.count, by: 4).contains { pixels[$0] > 200 && pixels[$0 + 1] < 50 && pixels[$0 + 2] < 50 }
+        }
+        #expect(shaded.count == 1)
+        #expect(PrintedPages(document: document).count == 2)
+    }
+
     @Test func oversizedRow() throws {
         var document = WordDocument()
         let paragraphs = (1...140).map { Block.paragraph(Paragraph(text: "Line \($0) — 日本語")) }
