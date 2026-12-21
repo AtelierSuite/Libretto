@@ -1813,6 +1813,31 @@ public struct Table: Equatable, Sendable, Identifiable {
         return counts
     }
 
+    public func pageSpan(in setup: PageSetup) -> (offset: Double, width: Double)? {
+        let room = setup.contentWidth
+        guard position == nil, !setup.hasColumns, room > 0 else { return nil }
+        let margins = setup.layoutMargins
+        let left = max(0, (setup.mirrorMargins ? min(margins.left, margins.right) : margins.left) / 20)
+        let right = max(0, (setup.mirrorMargins ? min(margins.left, margins.right) : margins.right) / 20)
+        let inset = alignment == nil ? Double(indent ?? 0) / 20 : 0
+        let requested = preferredWidth ?? preferredFraction.map { $0 * room } ?? min(room, gridColumns.reduce(0.0) { $0 + Double($1) / 20 })
+        guard requested > 0, requested > room || inset < 0 else { return nil }
+        switch visualAlignment {
+        case .center:
+            let width = min(requested, room + 2 * min(left, right))
+            return ((room - width) / 2, width)
+        case .trailing:
+            let end = min(room + right, room - inset)
+            guard end > 0 else { return nil }
+            let width = min(requested, left + end)
+            return (end - width, width)
+        default:
+            let start = max(-left, inset)
+            guard start < room else { return nil }
+            return (start, min(requested, room + right - start))
+        }
+    }
+
     public func layoutWidths(available: Double) -> [Double] {
         let count = max(1, columnCount)
         let room = max(1, available)

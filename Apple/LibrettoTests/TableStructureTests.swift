@@ -118,6 +118,33 @@ struct TableStructureTests {
 @MainActor
 @Suite("Tables across pages")
 struct TablePagesTests {
+    @Test func tablesInPageMargins() throws {
+        let body = """
+            <w:tbl><w:tblPr><w:tblW w:type="pct" w:w="6000"/><w:tblInd w:type="dxa" w:w="-640"/></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="5600"/></w:tblGrid>
+            <w:tr><w:tc><w:p><w:r><w:t>Wide row</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        document.pageSetup.width = 8000
+        document.pageSetup.marginLeft = 1200
+        document.pageSetup.marginRight = 1200
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        guard case .table(var table) = saved.body[0] else { Issue.record("Missing table"); return }
+        let controller = DocumentTextController(document: saved, scheme: .light)
+        let row = try #require(controller.textView.textStorage.attribute(.attachment, at: 0, effectiveRange: nil) as? BlockAttachment)
+        #expect(row.columnWidths == [336])
+        let rect = controller.layoutManager.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        #expect(abs(rect.minX + 32) < 0.5)
+        table.alignment = .center
+        #expect(table.pageSpan(in: saved.pageSetup)?.offset == -28)
+        table.preferredFraction = 3
+        #expect(table.pageSpan(in: saved.pageSetup)?.width == 400)
+        var columns = saved.pageSetup
+        columns.columns = 2
+        #expect(table.pageSpan(in: columns) == nil)
+        #expect(table.layoutWidths(available: 100) == [100])
+    }
+
     @Test("Header rows are drawn again at the top of each page a table runs on to")
     func repeatsHeader() throws {
         var table = Table(

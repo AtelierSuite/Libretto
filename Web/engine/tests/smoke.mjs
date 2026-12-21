@@ -1457,6 +1457,14 @@ test("uses the document font table after reopening without changing the requeste
   assert.ok(faces[3].startsWith('"Times", "Times New Roman"'));
 });
 
+test("fits overwide tables to the paper and keeps negative indents on save", () => {
+  const name = "WideTables.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const tables = render().blocks.filter(block => block.k === "t");
+  assert.deepEqual(tables.map(table => [table.pageX, table.w[0]]), [[-32, 336], [-40, 360], [-40, 320], [undefined, 280]]);
+});
+
 test("keeps only the original heading rows when saving a multipage table", () => {
   const name = "RepeatRows.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

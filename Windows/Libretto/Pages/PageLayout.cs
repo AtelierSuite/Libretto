@@ -703,6 +703,7 @@ sealed class PageLayout
 
     TableShape Measure(Table table, float available)
     {
+        if (table.PageX != null) available = (float)table.Columns.Sum() * PX;
         var shape = new TableShape();
         var count = Math.Max(table.Columns.Length, table.Rows.Count == 0 ? 0 : table.Rows.Max(row => row.Cells.Sum(cell => cell.Span)));
         shape.Columns = new float[count];
@@ -799,6 +800,7 @@ sealed class PageLayout
 
     float TableX(Table table, TableShape shape, float x, float available) => table.Align switch
     {
+        _ when table.PageX is double offset => x + (float)offset * PX,
         "center" => x + Math.Max(0, available - shape.Width) / 2,
         "right" => x + Math.Max(0, available - shape.Width - (float)table.Indent * PX),
         _ => x + (float)table.Indent * PX,

@@ -46,9 +46,17 @@ struct WebRenderer {
         pictureSetup = setups.next() ?? document.pageSetup
         let blocks = document.body.enumerated().map { index, block in
             let rendered: [String: Any]
-            if case .table(let table) = block, pictureSetup.hasColumns {
+            if case .table(var table) = block {
                 let columns = pictureSetup.columnFrames(width: pictureSetup.contentWidth)
-                rendered = self.table(table, available: columns.map(\.width).min())
+                if let span = table.pageSpan(in: pictureSetup) {
+                    table.preferredWidth = span.width
+                    table.preferredFraction = nil
+                    var result = self.table(table, available: span.width)
+                    result["pageX"] = span.offset
+                    rendered = result
+                } else {
+                    rendered = self.table(table, available: columns.map(\.width).min())
+                }
             } else {
                 rendered = self.block(document.body, at: index)
             }

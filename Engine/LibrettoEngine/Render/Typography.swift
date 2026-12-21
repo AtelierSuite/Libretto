@@ -19,6 +19,7 @@ public struct RenderContext: Sendable {
     public var package: DocumentPackage
     public var scheme: ColorScheme
     /// Points.
+    public var pageSetup: PageSetup
     public var contentWidth: CGFloat
     public var contentHeight: CGFloat
     public var images: ImageStore
@@ -40,6 +41,7 @@ public struct RenderContext: Sendable {
         fieldProperties = document.fieldProperties
         package = document.package
         self.scheme = scheme
+        pageSetup = document.pageSetup
         contentWidth = document.pageSetup.contentWidth
         contentHeight = document.pageSetup.contentHeight
         self.images = images

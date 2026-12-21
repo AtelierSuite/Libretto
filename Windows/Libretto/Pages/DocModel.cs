@@ -914,6 +914,7 @@ public sealed record TablePosition(string Horizontal, string Vertical, float X, 
 public sealed class Table : Block
 {
     public TablePosition? Position;
+    public double? PageX;
     public double[] Columns = [];
     public bool AutoFit;
     public bool RightToLeft;
@@ -1093,6 +1094,7 @@ public sealed class DocModel
             case "t":
                 var table = new Table { Id = id, Container = container, Cell = cell };
                 if (e.TryGetProperty("position", out var position)) table.Position = TablePosition.Parse(position);
+                if (e.TryGetProperty("pageX", out var pageX)) table.PageX = pageX.GetDouble();
                 table.Columns = e.GetProperty("w").EnumerateArray().Select(width => width.GetDouble()).ToArray();
                 table.Borders = e.GetProperty("b").GetBoolean();
                 table.RightToLeft = e.TryGetProperty("rtl", out var rtlTable) && rtlTable.GetBoolean();

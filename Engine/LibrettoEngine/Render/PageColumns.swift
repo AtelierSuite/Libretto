@@ -36,9 +36,15 @@ public final class PageTextContainer: NSTextContainer {
                   let placed = layout.columnPlacement(proposing: proposedRect, at: characterIndex) {
             proposed = placed
         }
-        let rect = super.lineFragmentRect(
+        var rect = super.lineFragmentRect(
             forProposedRect: proposed, at: characterIndex, writingDirection: baseWritingDirection, remaining: remainingRect
         )
+        if let storage = layoutManager?.textStorage, characterIndex < storage.length,
+           let row = storage.attribute(.attachment, at: characterIndex, effectiveRange: nil) as? BlockAttachment,
+           let offset = row.tableOffset {
+            rect.origin.x += offset
+            rect.size.width = row.bounds.width + 1
+        }
         if let remaining = remainingRect?.pointee, !remaining.isEmpty { remainder = remaining } else { remainder = nil }
         return rect
     }
@@ -64,6 +70,7 @@ extension PageLayoutManager {
         guard sections.indices.contains(index) else { return context }
         let setup = sections[index].setup
         var result = context
+        result.pageSetup = setup
         let columns = setup.columnFrames(width: setup.contentWidth)
         result.contentWidth = CGFloat(columns.map(\.width).min() ?? setup.contentWidth)
         return result

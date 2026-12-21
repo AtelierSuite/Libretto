@@ -170,6 +170,7 @@ public final class BlockAttachment: NSTextAttachment {
     /// The table row this line draws, for tables.
     public var rowID: TableRow.ID?
     public internal(set) var columnWidths: [CGFloat] = []
+    var tableOffset: CGFloat?
     var mergedHeight: CGFloat = 0
     var floatingRow = false
 }

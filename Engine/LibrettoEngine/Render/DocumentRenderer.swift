@@ -35,21 +35,30 @@ public enum DocumentRenderer: Sendable {
         var labeler = ListLabeler(context: baseContext)
         var finalParagraph = Paragraph()
         var trailing: [Inline] = []
-        let columnWidths = finalSection.map { columnWidths(of: blocks, finalSection: $0) } ?? []
-        let linePitches = finalSection.map { linePitches(of: blocks, finalSection: $0) } ?? []
+        var sections = blocks.compactMap { block -> PageSetup? in
+            guard finalSection != nil, case .paragraph(let paragraph) = block else { return nil }
+            return paragraph.section
+        }.makeIterator()
+        var context = baseContext
+        func setSection(_ setup: PageSetup?) {
+            guard let setup else { return }
+            context.pageSetup = setup
+            context.linePitch = setup.linePitch.map { CGFloat($0) / 20 }
+            context.contentWidth = baseContext.contentWidth
+            if setup.hasColumns, let width = setup.columnFrames(width: setup.contentWidth).map(\.width).min() {
+                context.contentWidth = min(context.contentWidth, width)
+            }
+        }
+        setSection(sections.next() ?? finalSection)
 
         for (index, block) in blocks.enumerated() {
             let isLast = index == blocks.count - 1
-            var context = baseContext
-            if index < columnWidths.count, let width = columnWidths[index] {
-                context.contentWidth = min(context.contentWidth, width)
-            }
-            if index < linePitches.count { context.linePitch = linePitches[index] }
             switch block {
             case .paragraph(let paragraph):
                 let label = labeler.label(for: paragraph.properties)
                 let (text, leftover) = render(paragraph, label: label, context: context, withMark: !isLast)
                 output.append(text)
+                if paragraph.section != nil { setSection(sections.next() ?? finalSection) }
                 if isLast {
                     finalParagraph = paragraph
                     trailing = leftover
@@ -62,30 +71,6 @@ public enum DocumentRenderer: Sendable {
         }
         respace(output, around: NSRange(location: 0, length: output.length), finalParagraph: finalParagraph, styles: baseContext.styles)
         return RenderedText(string: output, finalParagraph: finalParagraph, trailingMarkers: trailing)
-    }
-
-    /// The narrowest column of each block's section, for blocks in sections set in columns.
-    private static func columnWidths(of blocks: [Block], finalSection: PageSetup) -> [CGFloat?] {
-        var section = finalSection
-        var widths = [CGFloat?](repeating: nil, count: blocks.count)
-        // A section ends with the paragraph that holds its break.
-        for index in blocks.indices.reversed() {
-            if case .paragraph(let paragraph) = blocks[index], let own = paragraph.section { section = own }
-            guard section.hasColumns else { continue }
-            widths[index] = section.columnFrames(width: section.contentWidth).map { CGFloat($0.width) }.min()
-        }
-        return widths
-    }
-
-    /// The line pitch of each block's section's document grid, where it has one.
-    private static func linePitches(of blocks: [Block], finalSection: PageSetup) -> [CGFloat?] {
-        var section = finalSection
-        var pitches = [CGFloat?](repeating: nil, count: blocks.count)
-        for index in blocks.indices.reversed() {
-            if case .paragraph(let paragraph) = blocks[index], let own = paragraph.section { section = own }
-            pitches[index] = section.linePitch.map { CGFloat($0) / 20 }
-        }
-        return pitches
     }
 
     // MARK: - Paragraphs
@@ -462,11 +447,21 @@ public enum DocumentRenderer: Sendable {
         var lineAttributes: [NSAttributedString.Key: Any] = [
             .font: blockFont, .paragraphStyle: blockParagraphStyle(for: block),
         ]
+        var tableOffset: CGFloat?
         var counts: [Int] = []
         let pictures: [(image: PlatformImage, rowID: TableRow.ID?, widths: [CGFloat])]
         switch block {
         case .table(let table):
-            let rows = TableRenderer.renderedRows(table, context: context, onPage: onPage)
+            var fitted = table
+            var rowContext = context
+            if onPage, let span = table.pageSpan(in: context.pageSetup) {
+                rowContext.contentWidth = span.width
+                fitted.preferredWidth = span.width
+                fitted.preferredFraction = nil
+                tableOffset = span.offset
+                lineAttributes[.paragraphStyle] = blockParagraphStyle()
+            }
+            let rows = TableRenderer.renderedRows(fitted, context: rowContext, onPage: onPage)
             let merges = table.mergedRowCounts
             var source = 0
             for (index, row) in rows.enumerated() {
@@ -491,6 +486,7 @@ public enum DocumentRenderer: Sendable {
             let attachment = BlockAttachment()
             attachment.block = block
             attachment.rowID = picture.rowID
+            attachment.tableOffset = tableOffset
             attachment.columnWidths = picture.widths
             attachment.floatingRow = floating
             if !floating, counts.indices.contains(index), counts[index] > 1 {

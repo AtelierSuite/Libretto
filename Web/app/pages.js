@@ -663,6 +663,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     table.style.width = `${block.w.reduce((sum, width) => sum + width, 0)}pt`;
     if (block.rtl) table.dir = "rtl";
     if (block.autoFit) table.dataset.autoFit = "1";
+    if (block.pageX != null) table.dataset.pageX = block.pageX;
     if (block.position) table.dataset.position = JSON.stringify(block.position);
     table.setAttribute(KIND, "t");
     if (block.b) table.classList.add("pages__table--bordered");
@@ -1057,7 +1058,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         }
         if (element.dataset.autoFit && !notePass) {
           const available = section.columns?.length ? Math.min(...section.columns.map(c => c.w)) * PT : width;
-          this.fitColumns(element, available);
+          this.fitColumns(element, element.dataset.pageX === undefined ? available : element.offsetWidth);
         }
         element.style.marginLeft = `${start}px`;
       } else {
@@ -1240,6 +1241,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         const tableWidth = element.offsetWidth;
         const indent = Number(element.dataset.indent ?? 0) * PT;
         const offset = () => {
+          if (element.dataset.pageX !== undefined) return Number(element.dataset.pageX) * PT;
           const width = setup.columns?.length ? setup.columns[column].w * PT : setup.width - setup.left - setup.right;
           const room = Math.max(0, width - tableWidth);
           return element.dataset.align === "center" ? room / 2

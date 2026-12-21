@@ -36,6 +36,13 @@ void CheckText(string expected)
 }
 
 Call(new { cmd = "init", locale = "en-US" });
+Open("WideTables.docx");
+Reopen("WideTables.docx");
+var wideTables = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
+    .Where(b => b.GetProperty("k").GetString() == "t").ToArray();
+if (wideTables[0].GetProperty("pageX").GetDouble() != -32 || wideTables[0].GetProperty("w")[0].GetDouble() != 336 ||
+    wideTables[1].GetProperty("pageX").GetDouble() != -40 || wideTables[3].TryGetProperty("pageX", out _))
+    throw new InvalidDataException("Wide table geometry changed after saving");
 Open("FontTable.docx");
 Reopen("FontTable.docx");
 var fontDoc = Call(new { cmd = "render" }).Result;
