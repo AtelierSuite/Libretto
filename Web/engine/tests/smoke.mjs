@@ -1457,6 +1457,17 @@ test("uses the document font table after reopening without changing the requeste
   assert.ok(faces[3].startsWith('"Times", "Times New Roman"'));
 });
 
+test("keeps only the original heading rows when saving a multipage table", () => {
+  const name = "RepeatRows.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  for (let pass = 0; pass < 2; pass++) {
+    const { rows } = render().blocks[0];
+    assert.equal(rows.length, 14);
+    assert.deepEqual(rows.filter(row => row.hd).map(row => row.c[0].b[0].r[0].t), ["Item 1", "Item 2"]);
+    if (!pass) call("open", { name }, call("save", { keep: true }).payload);
+  }
+});
+
 test("round trips Word row splitting without splitting the stored cells", () => {
   for (const [name, keep] of [["FlowRows.docx", false], ["KeepRows.docx", true]]) {
     call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

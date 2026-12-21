@@ -332,7 +332,7 @@ public sealed partial class PageView : Grid
             if (clip != null) session.Transform = placement.Rotation * transform;
             (int, int)? selection = null;
             var paragraph = placement.Box.Paragraph;
-            if (!collapsed && flatIndex.TryGetValue(paragraph, out var index) && index >= startIndex && index <= endIndex)
+            if (!placement.RepeatedHeader && !collapsed && flatIndex.TryGetValue(paragraph, out var index) && index >= startIndex && index <= endIndex)
             {
                 selection = (index == startIndex ? start.Offset : 0, index == endIndex ? end.Offset : paragraph.Length + 1);
             }
@@ -552,6 +552,7 @@ public sealed partial class PageView : Grid
         {
             foreach (var placement in layout.Pages[i].Placements)
             {
+                if (placement.RepeatedHeader) continue;
                 var paragraph = placement.Box.Paragraph;
                 if (placement.FirstLine != 0 || !(string.Equals(paragraph.StyleId, reference.Style, StringComparison.OrdinalIgnoreCase)
                     || (paragraph.Heading > 0 && paragraph.Heading.ToString() == reference.Style))) continue;
@@ -720,7 +721,7 @@ public sealed partial class PageView : Grid
         var bestScore = float.MaxValue;
         foreach (var placement in page.Placements)
         {
-            if (!flatIndex.ContainsKey(placement.Box.Paragraph)) continue;
+            if (placement.RepeatedHeader || !flatIndex.ContainsKey(placement.Box.Paragraph)) continue;
             if (placement.CellBounds is { } bounds)
             {
                 if (!bounds.Contains(new Point(point.X, point.Y))) continue;

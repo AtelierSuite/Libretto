@@ -529,6 +529,15 @@ body {
   table-layout: fixed;
 }
 
+.pages__table-repeat {
+  position: absolute;
+  user-select: none;
+  line-height: 1.15;
+  font-size: 11pt;
+  tab-size: 36pt;
+  overflow-wrap: break-word;
+}
+
 .pages__table td[data-line-mode] > p,
 .pages__table td[data-line-mode] > .pages__cell-exact > p {
   white-space: pre;

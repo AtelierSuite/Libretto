@@ -1231,7 +1231,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
               - parseFloat(getComputedStyle(cell).paddingBottom);
             return heightOf(p) <= room + 0.5 || this.paragraphLines(p)?.canStart(room);
           });
-        if (top + required(0) > area.bottom + 0.5 && top > area.top && !canStart(rows[0], top)) advance();
+        const headers = Math.max(0, rows.findIndex(row => !row.dataset.header));
+        const headerHeight = measured.slice(0, headers).reduce((sum, height) => sum + height, 0);
+        const group = headerHeight + required(headers);
+        const firstHeight = headers && group <= area.bottom - area.top ? group : required(0);
+        if (top + firstHeight > area.bottom + 0.5 && top > area.top && !canStart(rows[0], top)) advance();
         align();
         const tableWidth = element.offsetWidth;
         const indent = Number(element.dataset.indent ?? 0) * PT;
@@ -1246,6 +1250,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         const rowLeft = () => pages.at(-1).left + columnX() + offset();
         const firstLeft = rowLeft();
         const frame = height - measured.reduce((sum, rowHeight) => sum + rowHeight, 0);
+        const repeatHeader = (index, needed) => {
+          if (!headers || index < headers || headerHeight + needed > area.bottom - area.top + 0.5) return area.top;
+          const page = pages.at(-1);
+          (page.tableHeaders ??= []).push({
+            element, rows: rows.slice(0, headers), top: area.top - page.top, left: rowLeft(),
+          });
+          return area.top + headerHeight;
+        };
         let rowY = top;
         let shiftY = 0;
         measured.forEach((rowHeight, rowIndex) => {
@@ -1256,21 +1268,23 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
             previous.split = true;
             previous.textBottom = Math.max(previous.textBottom ?? 0, rowY - previous.top);
             advance();
+            if (previous !== pages.at(-1)) top = repeatHeader(rowIndex, required(rowIndex));
             shiftY += top - rowY;
             rowY = top;
             pages.at(-1).split = true;
           } else if (overflow) {
             area = newPage();
+            const start = repeatHeader(rowIndex, required(rowIndex));
             const spacer = document.createElement("tr");
             spacer.className = "pages__spacer";
             spacer.contentEditable = "false";
             spacer.setAttribute("aria-hidden", "true");
             const cell = document.createElement("td");
             cell.colSpan = Math.max(1, element.querySelector("colgroup")?.children.length ?? 1);
-            cell.style.height = `${area.top - rowY}px`;
+            cell.style.height = `${start - rowY}px`;
             spacer.append(cell);
             rows[rowIndex].before(spacer);
-            rowY = area.top;
+            rowY = start;
           }
           const row = rows[rowIndex];
           if (rowY + rowHeight > area.bottom + 0.5 && canFlow(row)) {
@@ -1280,7 +1294,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
                 pages.at(-1).split = true;
                 area = newPage();
                 pages.at(-1).split = true;
-                areas.push(area);
+                areas.push({ ...area, top: repeatHeader(rowIndex, 14 * PT) });
               }
               return areas[index];
             };
@@ -1736,6 +1750,24 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       sheet.style.left = `${(widest - page.width) / 2}px`;
       sheet.style.width = `${page.width}px`;
       sheet.style.height = `${page.height}px`;
+      for (const { element, rows, top, left } of page.tableHeaders ?? []) {
+        const copy = element.cloneNode(false);
+        copy.classList.add("pages__table-repeat", "ds-document-content");
+        copy.style.margin = "0";
+        copy.style.top = top + "px";
+        copy.style.left = left + "px";
+        copy.removeAttribute("data-id");
+        const columns = element.querySelector("colgroup");
+        if (columns) copy.append(columns.cloneNode(true));
+        const body = copy.createTBody();
+        for (const row of rows) {
+          const clone = row.cloneNode(true);
+          clone.style.transform = "";
+          body.append(clone);
+        }
+        for (const node of copy.querySelectorAll("[data-id]")) node.removeAttribute("data-id");
+        sheet.append(copy);
+      }
       if (page.notes) {
         if (page.beneath && !setup.va) page.notes.style.top = `${page.textBottom ?? setup.top}px`;
         else page.notes.style.bottom = `${setup.bottom}px`;

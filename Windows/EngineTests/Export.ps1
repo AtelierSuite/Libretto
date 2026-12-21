@@ -26,7 +26,7 @@ try {
         Write-Host 'Microsoft Print to PDF unavailable. Skipping PDF rendering.'
         return
     }
-    foreach ($name in 'Web/engine/tests/FlowRows.docx', 'Web/engine/tests/KeepRows.docx', 'Web/engine/tests/TallRow.docx', 'Web/engine/tests/PageLayout.docx', 'Apple/LibrettoTests/Resources/TwoPages.pages',
+    foreach ($name in 'Web/engine/tests/RepeatRows.docx', 'Web/engine/tests/FlowRows.docx', 'Web/engine/tests/KeepRows.docx', 'Web/engine/tests/TallRow.docx', 'Web/engine/tests/PageLayout.docx', 'Apple/LibrettoTests/Resources/TwoPages.pages',
                       'Apple/LibrettoTests/Resources/Equations.docx', 'Web/engine/tests/EquationBreaks.docx',
                       'Web/engine/tests/MixedGroup.docx', 'Web/engine/tests/Matrix.docx', 'Web/engine/tests/CellParagraphSpacing.docx') {
         $source = (Resolve-Path $name).Path

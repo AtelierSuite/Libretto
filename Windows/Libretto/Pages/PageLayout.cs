@@ -36,6 +36,7 @@ sealed class Placement
 {
     public ParagraphBox Box = null!;
     public int Page, FirstLine, LineCount;
+    public bool RepeatedHeader;
     public float X, Top;
 
     public Rect? CellBounds;
@@ -80,6 +81,7 @@ sealed class PageLayout
     PageInfo page = null!;
     float areaTop, areaBottom, areaX, areaWidth, cursor, across;
     int columnIndex;
+    bool repeatingHeader;
     /// Where text keeps clear of the floating pictures on the page being filled; `Across` keeps it from either side.
     readonly List<(Rect Rect, bool Across)> exclusions = new();
     readonly List<(Rect Rect, bool Overlap)> floatingTables = new();
@@ -457,6 +459,11 @@ sealed class PageLayout
     {
         var placement = new Placement { Box = box, Page = Pages.Count - 1, FirstLine = firstLine, LineCount = lineCount, X = x, Top = top };
         page.Placements.Add(placement);
+        if (repeatingHeader)
+        {
+            placement.RepeatedHeader = true;
+            return;
+        }
         if (!Placed.TryGetValue(box.Paragraph, out var list)) Placed[box.Paragraph] = list = new List<Placement>(1);
         list.Add(placement);
         if (doc.IsCode || box.WritingDirection != null || box.Paragraph.Cell != null || !ReferenceEquals(box.Paragraph.Container, doc.Blocks)) return;
@@ -837,8 +844,29 @@ sealed class PageLayout
         if (table.Position is { } anchor && FloatTable(table, shape, anchor)) return;
         foreach (var (prior, _) in floatingTables)
             if (prior.Bottom > cursor && prior.Y < cursor + shape.RowHeights.Sum()) cursor = (float)prior.Bottom;
+        int headers = table.Rows.TakeWhile(row => row.Header).Count();
+        float headerHeight = shape.RowHeights.Take(headers).Sum();
+        if (headers > 0 && headers < table.Rows.Count && cursor > areaTop &&
+            headerHeight + shape.RowHeights[headers] <= areaBottom - areaTop &&
+            cursor + headerHeight + shape.RowHeights[headers] > areaBottom + 0.5f) NextColumn();
+
         for (var rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
         {
+            void Advance(float needed)
+            {
+                var previous = page;
+                NextColumn();
+                if (previous == page || headers == 0 || rowIndex < headers ||
+                    headerHeight + needed > areaBottom - areaTop + 0.5f) return;
+                repeatingHeader = true;
+                for (int h = 0; h < headers; h++)
+                {
+                    PlaceRow(table, shape, h, TableX(table, shape, areaX, areaWidth), cursor);
+                    cursor += shape.RowHeights[h];
+                }
+                repeatingHeader = false;
+            }
+
             var height = shape.RowHeights[rowIndex];
             var required = RequiredHeight(shape.RowHeights, rowIndex, table.Rows[rowIndex].KeepRows, areaBottom - areaTop);
             if (cursor + required > areaBottom + 0.5f && cursor > areaTop)
@@ -847,17 +875,17 @@ sealed class PageLayout
                 if (!row.CannotSplit && !row.Header && row.KeepRows == 1 && row.Height == null &&
                     row.Cells.All(cell => cell.Vertical is not ("center" or "bottom") &&
                         !cell.Blocks.OfType<Paragraph>().Any(p => p.KeepNext || p.KeepLines)) &&
-                    FlowTallRow(table, shape, rowIndex)) continue;
-                NextColumn();
+                    FlowTallRow(table, shape, rowIndex, Advance)) continue;
+                Advance(required);
             }
-            if (height > areaBottom - areaTop && FlowTallRow(table, shape, rowIndex)) continue;
+            if (height > areaBottom - areaTop && FlowTallRow(table, shape, rowIndex, Advance)) continue;
             PlaceRow(table, shape, rowIndex, TableX(table, shape, areaX, areaWidth), cursor);
             cursor += height;
         }
         cursor += TableAfter;
     }
 
-    bool FlowTallRow(Table table, TableShape shape, int rowIndex)
+    bool FlowTallRow(Table table, TableShape shape, int rowIndex, Action<float> advance)
     {
         var row = table.Rows[rowIndex];
         if (row.ExactHeight != null || row.Cells.Any(cell => cell.Merge != null || cell.RowSpan > 1 ||
@@ -939,7 +967,15 @@ sealed class PageLayout
             PlaceRow(table, shape, rowIndex, x, cursor, height);
             cursor += height;
             if (!more) return true;
-            NextColumn();
+            float needed = 14 * PX;
+            for (int i = 0; i < cells.Count; i++)
+            {
+                var (cell, _, boxes) = cells[i];
+                if (!boxes.TryPeek(out var box) || starts[i] >= box.LineCount) continue;
+                needed = Math.Max(needed, gap + (cell.Padding[0] + cell.Padding[2]) * PX +
+                    (starts[i] == 0 ? box.Before : 0) + box.LineHeight[starts[i]]);
+            }
+            advance(needed);
         }
     }
 
