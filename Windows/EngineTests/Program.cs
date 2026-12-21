@@ -414,6 +414,22 @@ var updated = RenderBlocks();
 if (NumericRun(updated, 3, 3)["t"]!.GetValue<string>() != "62.5%" || NumericRun(updated, 3, 4)["t"]!.GetValue<string>() != "100088")
     throw new InvalidDataException("Pages formula totals did not follow input changes");
 
+const string conditional = "Conditional.pages";
+Open(conditional);
+foreach (var (input, expected, sum) in new[] { ("100", "1135", "99999"), ("2000", "3234.5", "102098.5") })
+{
+    var edited = RenderBlocks();
+    NumericRun(edited, 1, 1)["t"] = input;
+    Call(new { cmd = "edit", blocks = edited });
+    var output = Call(new { cmd = "save", keep = true });
+    if (output.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Converted a Pages IF formula");
+    Open(conditional, output.Payload);
+    var rowsAfterEdit = RenderBlocks();
+    if (NumericRun(rowsAfterEdit, 1, 4)["t"]!.GetValue<string>() != expected ||
+        NumericRun(rowsAfterEdit, 3, 4)["t"]!.GetValue<string>() != sum)
+        throw new InvalidDataException("Stale Pages IF result or dependent sum");
+}
+
 const string arithmetic = "Arithmetic.pages";
 Open(arithmetic, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + arithmetic));
 var calculations = RenderBlocks();

@@ -6,22 +6,36 @@ extension PagesNumbers {
             case reference(Position)
             case range([Position])
             case literal(Decimal)
+            case boolean(Bool)
+            case branch([Token])
             case operation(UInt64)
             case function(UInt64, Int)
         }
 
-        private var tokens: [Token] = []
+        private let tokens: [Token]
+        let nodeCount: Int
 
         init?(_ nodes: [ProtoMessage], at origin: Position, budget: inout Int) {
-            guard !nodes.isEmpty, nodes.count <= 1024 else { return nil }
+            var remaining = 1024
+            guard let parsed = Self.parse(nodes, at: origin, budget: &budget, remaining: &remaining, depth: 0) else { return nil }
+            tokens = parsed
+            nodeCount = 1024 - remaining
+        }
+
+        private static func parse(_ nodes: [ProtoMessage], at origin: Position, budget: inout Int,
+                                  remaining: inout Int, depth: Int) -> [Token]? {
+            guard !nodes.isEmpty, nodes.count <= remaining, depth <= 12 else { return nil }
+            remaining -= nodes.count
+            var tokens: [Token] = []
+            var branches: [[Token]] = []
             for node in nodes {
                 let kind = node.uint(1)
                 switch kind {
-                case 1...5, 13...15:
+                case 1...5, 7...15:
                     tokens.append(.operation(kind))
                 case 16:
                     let function = node.uint(2)
-                    guard [1, 15, 30, 84, 86, 88, 113, 126, 168].contains(function),
+                    guard [1, 7, 15, 30, 62, 65, 74, 84, 86, 88, 92, 96, 102, 113, 126, 127, 128, 133, 138, 147, 157, 168].contains(function),
                           let count = Int(exactly: node.uint(3)), count > 0, count <= tokens.count else { return nil }
                     tokens.append(.function(function, count))
                 case 17:
@@ -35,6 +49,22 @@ extension PagesNumbers {
                               let value = Decimal(string: String(number), locale: Locale(identifier: "en_US_POSIX")) else { return nil }
                         tokens.append(.literal(value))
                     }
+                case 18:
+                    guard let flag = node.bool(5) else { return nil }
+                    tokens.append(.boolean(flag))
+                case 26:
+                    guard let nested = node.message(14),
+                          let body = parse(nested.messages(1), at: origin, budget: &budget, remaining: &remaining,
+                                           depth: depth + branches.count + 1) else { return nil }
+                    tokens.append(.branch(body))
+                case 34:
+                    guard depth + branches.count < 12 else { return nil }
+                    branches.append(tokens)
+                    tokens = []
+                case 35:
+                    guard !tokens.isEmpty, var parent = branches.popLast() else { return nil }
+                    parent.append(.branch(tokens))
+                    tokens = parent
                 case 36:
                     guard budget > 0, !node.has(28), !node.has(16),
                           let column = Self.coordinate(node.message(26), origin.column),
@@ -54,6 +84,7 @@ extension PagesNumbers {
                 default: return nil
                 }
             }
+            return branches.isEmpty ? tokens : nil
         }
 
         private static func coordinate(_ ref: ProtoMessage?, _ base: Int) -> Int? {
@@ -84,44 +115,105 @@ extension PagesNumbers {
             }
         }
 
+        private enum Operand {
+            case numbers([Decimal])
+            case boolean(Bool)
+            case branch([Token])
+
+            var number: Decimal? {
+                guard case .numbers(let values) = self, values.count == 1 else { return nil }
+                return values[0]
+            }
+        }
+
         func value(skipping nonnumeric: Set<Position> = [], _ lookup: (Position) -> Decimal?) -> Decimal? {
-            var stack: [[Decimal]] = []
-            for token in tokens {
+            var stack: [Operand] = []
+            var pending: [(ArraySlice<Token>, Int)] = []
+            var code = tokens[...]
+            var base = 0
+            while true {
+                guard let token = code.popFirst() else {
+                    guard stack.count == base + 1 else { return nil }
+                    guard let parent = pending.popLast() else { return stack[0].number }
+                    (code, base) = parent
+                    continue
+                }
                 switch token {
-                case .literal(let value): stack.append([value])
+                case .literal(let value): stack.append(.numbers([value]))
+                case .boolean(let value): stack.append(.boolean(value))
+                case .branch(let body): stack.append(.branch(body))
                 case .reference(let position):
                     guard let value = lookup(position) else { return nil }
-                    stack.append([value])
+                    stack.append(.numbers([value]))
                 case .range(let cells):
                     var values: [Decimal] = []
                     for position in cells where !nonnumeric.contains(position) {
                         guard let value = lookup(position) else { return nil }
                         values.append(value)
                     }
-                    stack.append(values)
+                    stack.append(.numbers(values))
                 case .operation(let kind):
-                    guard let right = stack.popLast(), right.count == 1 else { return nil }
+                    guard stack.count > base, let right = stack.popLast()?.number else { return nil }
                     if kind >= 13 {
                         switch kind {
-                        case 13: stack.append([-right[0]])
-                        case 14: stack.append(right)
+                        case 13: stack.append(.numbers([-right]))
+                        case 14: stack.append(.numbers([right]))
                         default:
-                            guard let result = Self.binary(4, right[0], 100) else { return nil }
-                            stack.append([result])
+                            guard let result = Self.binary(4, right, 100) else { return nil }
+                            stack.append(.numbers([result]))
                         }
                     } else {
-                        guard let left = stack.popLast(), left.count == 1,
-                              let result = Self.binary(kind, left[0], right[0]) else { return nil }
-                        stack.append([result])
+                        guard stack.count > base, let left = stack.popLast()?.number else { return nil }
+                        switch kind {
+                        case 7: stack.append(.boolean(left > right))
+                        case 8: stack.append(.boolean(left >= right))
+                        case 9: stack.append(.boolean(left < right))
+                        case 10: stack.append(.boolean(left <= right))
+                        case 11: stack.append(.boolean(left == right))
+                        case 12: stack.append(.boolean(left != right))
+                        default:
+                            guard let result = Self.binary(kind, left, right) else { return nil }
+                            stack.append(.numbers([result]))
+                        }
                     }
                 case .function(let kind, let count):
-                    guard count <= stack.count, let result = Self.function(kind, stack.suffix(count).flatMap({ $0 })) else { return nil }
+                    guard count <= stack.count - base else { return nil }
+                    let arguments = stack.suffix(count)
+                    let result: Operand
+                    switch kind {
+                    case 62:
+                        guard count == 3, case .boolean(let condition) = arguments.first else { return nil }
+                        let selected = arguments[arguments.startIndex + (condition ? 1 : 2)]
+                        if case .branch(let body) = selected {
+                            pending.append((code, base))
+                            stack.removeLast(count)
+                            base = stack.count
+                            code = body[...]
+                            continue
+                        } else {
+                            result = selected
+                        }
+                    case 7, 96, 102:
+                        var flags: [Bool] = []
+                        for argument in arguments {
+                            guard case .boolean(let flag) = argument else { return nil }
+                            flags.append(flag)
+                        }
+                        if kind == 96 && count != 1 { return nil }
+                        result = .boolean(kind == 102 ? flags.contains(true) : kind == 96 ? !flags[0] : !flags.contains(false))
+                    default:
+                        var values: [Decimal] = []
+                        for argument in arguments {
+                            guard case .numbers(let numbers) = argument else { return nil }
+                            values += numbers
+                        }
+                        guard let output = Self.function(kind, values, count: count) else { return nil }
+                        result = .numbers([output])
+                    }
                     stack.removeLast(count)
-                    stack.append([result])
+                    stack.append(result)
                 }
             }
-            guard stack.count == 1, stack[0].count == 1 else { return nil }
-            return stack[0][0]
         }
 
         private static func binary(_ kind: UInt64, _ left: Decimal, _ right: Decimal) -> Decimal? {
@@ -142,8 +234,15 @@ extension PagesNumbers {
             return status == .noError && !result.isNaN ? result : nil
         }
 
-        private static func function(_ kind: UInt64, _ values: [Decimal]) -> Decimal? {
-            guard let first = values.first else { return nil }
+        private static func rounded(_ value: Decimal, digits: Int, mode: Decimal.RoundingMode) -> Decimal? {
+            guard (-34...34).contains(digits) else { return nil }
+            var input = value, result = Decimal.zero
+            NSDecimalRound(&result, &input, digits, mode)
+            return result.isNaN ? nil : result
+        }
+
+        private static func function(_ kind: UInt64, _ values: [Decimal], count: Int) -> Decimal? {
+            guard let first = values.first else { return kind == 30 || kind == 168 ? 0 : nil }
             switch kind {
             case 1: return values.count == 1 ? abs(first) : nil
             case 30: return Decimal(values.count)
@@ -154,11 +253,34 @@ extension PagesNumbers {
                 if sorted.count % 2 == 1 { return sorted[mid] }
                 guard let pair = binary(1, sorted[mid - 1], sorted[mid]) else { return nil }
                 return binary(4, pair, 2)
-            case 126:
-                guard values.count == 2, let digits = Int(values[1].description), (-34...34).contains(digits) else { return nil }
-                var input = first, result = Decimal.zero
-                NSDecimalRound(&result, &input, digits, .plain)
-                return result.isNaN ? nil : result
+            case 65: return values.count == 1 ? rounded(first, digits: 0, mode: .down) : nil
+            case 74, 138:
+                guard count == 2, values.count >= 2, let last = values.last, let rank = Int(last.description),
+                      rank > 0, rank < values.count else { return nil }
+                let sorted = values.dropLast().sorted()
+                return sorted[kind == 74 ? sorted.count - rank : rank - 1]
+            case 92:
+                guard count == 2, values.count == 2, let quotient = binary(4, first, values[1]),
+                      let whole = rounded(quotient, digits: 0, mode: .down),
+                      let product = binary(3, whole, values[1]) else { return nil }
+                return binary(2, first, product)
+            case 126, 127, 128, 157:
+                guard values.count == count else { return nil }
+                let digits: Int
+                if count == 1 && kind == 157 { digits = 0 }
+                else if count == 2, let places = Int(values[1].description) { digits = places }
+                else { return nil }
+                if kind == 126 { return rounded(first, digits: digits, mode: .plain) }
+                let awayFromZero = kind == 128
+                return rounded(first, digits: digits, mode: awayFromZero == (first >= 0) ? .up : .down)
+            case 133: return values.count == 1 ? (first == 0 ? 0 : first < 0 ? -1 : 1) : nil
+            case 147:
+                var sum = Decimal.zero
+                for value in values {
+                    guard let square = binary(3, value, value), let next = binary(1, sum, square) else { return nil }
+                    sum = next
+                }
+                return sum
             case 15, 113, 168:
                 var total = first
                 for item in values.dropFirst() {
@@ -174,7 +296,8 @@ extension PagesNumbers {
 
 extension PagesNumbers.Formula {
     static func relocated(_ nodes: [ProtoMessage], from old: PagesNumbers.Position, to new: PagesNumbers.Position,
-                          rows: [Int: Int], columns: [Int: Int]) -> [ProtoMessage]? {
+                          rows: [Int: Int], columns: [Int: Int], depth: Int = 0) -> [ProtoMessage]? {
+        guard depth <= 12 else { return nil }
         var result = nodes
         func span(_ first: Int, _ last: Int, _ map: [Int: Int]) -> (Int, Int)? {
             guard first >= 0, first <= last, last - first < 4096 else { return nil }
@@ -184,6 +307,12 @@ extension PagesNumbers.Formula {
         }
         for index in nodes.indices {
             switch nodes[index].uint(1) {
+            case 26:
+                guard var branch = nodes[index].message(14),
+                      let moved = relocated(branch.messages(1), from: old, to: new, rows: rows, columns: columns, depth: depth + 1)
+                else { return nil }
+                branch.replace(1, withMessages: moved)
+                result[index].set(14, message: branch)
             case 36:
                 let end = index + 2 < nodes.count && nodes[index + 2].uint(1) == 29 ? index + 1 : index
                 if index + 1 < nodes.count && nodes[index + 1].uint(1) == 29 { continue }

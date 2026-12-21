@@ -1952,6 +1952,30 @@ test("moves Pages formula ranges and refuses to delete a direct dependency", () 
   assert.equal(call("save", { keep: true }).result.format, "docx");
 });
 
+test("keeps both Pages IF branches live after moving formula cells", () => {
+  const name = "Conditional.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const cell = (blocks, r, c) => blocks.find(b => b.rows).rows[r].c[c];
+  const save = () => {
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+  };
+  for (const op of ["rowBelow", "columnAfter"]) {
+    call("table", { cell: cell(render().blocks, 1, 1).id, op });
+    save();
+  }
+  for (const [input, expected, total] of [["100", "1135", "99999"], ["2000", "3234.5", "102098.5"]]) {
+    const { blocks } = render();
+    cell(blocks, 1, 1).b[0].r[0].t = input;
+    call("edit", { blocks });
+    save();
+    const reopened = render().blocks;
+    assert.equal(cell(reopened, 1, 5).b[0].r[0].t, expected);
+    assert.equal(cell(reopened, 4, 5).b[0].r[0].t, total);
+  }
+});
+
 test("recalculates a Pages expression and dependent total across repeated saves", () => {
   const name = "Arithmetic.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

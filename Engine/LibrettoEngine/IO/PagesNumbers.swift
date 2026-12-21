@@ -42,11 +42,12 @@ struct PagesNumbers: Sendable {
             let key = keyBytes.reversed().reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
             guard keyBytes.count == 4, let archive = formulas[key]?.message(5)?.message(1),
                   archive.fields.count <= min(remainingNodes, 1024),
-                  let expression = Formula(archive.messages(1), at: position, budget: &remainingReferences) else {
+                  let expression = Formula(archive.messages(1), at: position, budget: &remainingReferences),
+                  expression.nodeCount <= remainingNodes else {
                 supported = false
                 return
             }
-            remainingNodes -= archive.fields.count
+            remainingNodes -= max(archive.fields.count, expression.nodeCount)
             formula = expression
             formulaKey = key
             definitions[key] = formulas[key]
