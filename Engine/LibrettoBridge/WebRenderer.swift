@@ -169,11 +169,16 @@ struct WebRenderer {
                 markers.append(reference)
                 continue
             }
-            var run: [String: Any] = [
-                "r": reference,
-                "s": runStyle(inline.format.style, paragraphStyleID: direct.styleID, styles: styles,
-                              hyperlink: inline.hyperlink, background: background),
-            ]
+            var run: [String: Any] = ["r": reference]
+            func look(_ family: String? = nil) -> Int {
+                var style = inline.format.style
+                if let family {
+                    style.fontName = family
+                    style.eastAsianFontName = nil
+                }
+                return runStyle(style, paragraphStyleID: direct.styleID, styles: styles,
+                                hyperlink: inline.hyperlink, background: background)
+            }
             if !markers.isEmpty {
                 run["m"] = markers
                 markers = []
@@ -256,6 +261,22 @@ struct WebRenderer {
             if let revision = inline.revision {
                 run["rev"] = ["k": revision.kind.adds ? "ins" : "del", "a": revision.author ?? ""]
             }
+            if case .text = inline.content, let text = run["t"] as? String, !text.utf8.allSatisfy({ $0 < 128 }) {
+                let resolved = styles.resolvedRunStyle(inline.format.style, paragraphStyleID: direct.styleID ?? styles.defaultParagraphStyleID)
+                let parts = FontScripts.runs(text, style: resolved, styles: styles)
+                if !parts.isEmpty {
+                    var indices: [String?: Int] = [:]
+                    for part in parts {
+                        if indices[part.family] == nil { indices[part.family] = look(part.family) }
+                        run["s"] = indices[part.family]
+                        run["t"] = String(part.text)
+                        runs.append(run)
+                        run["m"] = nil
+                    }
+                    continue
+                }
+            }
+            if run["s"] == nil { run["s"] = look() }
             runs.append(run)
         }
         output["r"] = runs

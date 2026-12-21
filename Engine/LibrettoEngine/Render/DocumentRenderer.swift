@@ -137,6 +137,27 @@ public enum DocumentRenderer: Sendable {
             output.append(piece)
         }
 
+        func styled(_ string: String, _ format: RunFormat, _ attributes: [NSAttributedString.Key: Any]) -> NSMutableAttributedString {
+            let piece = NSMutableAttributedString(string: string, attributes: attributes)
+            guard !string.utf8.allSatisfy({ $0 < 128 }) else { return piece }
+            let styleID = paragraph.properties.styleID ?? context.styles.defaultParagraphStyleID
+            var style = context.styles.resolvedRunStyle(format.style, paragraphStyleID: styleID)
+            guard style.isHidden != true || context.showsHiddenText else { return piece }
+            var fonts: [String: PlatformFont] = [:]
+            var offset = 0
+            for part in FontScripts.runs(string, style: style, styles: context.styles) {
+                let range = NSRange(location: offset, length: part.text.utf16.count)
+                offset += range.length
+                guard let family = part.family else { continue }
+                if fonts[family] == nil {
+                    style.fontName = family
+                    fonts[family] = Typography.font(for: style, styles: context.styles)
+                }
+                if let font = fonts[family] { piece.addAttribute(.font, value: font, range: range) }
+            }
+            return piece
+        }
+
         for inline in paragraph.inlines {
             if inline.content.isMarker {
                 pending.append(inline)
@@ -212,7 +233,7 @@ public enum DocumentRenderer: Sendable {
                             )
                         ) { _, run in run }
                         look[.librettoToken] = box
-                        piece.append(NSAttributedString(string: run.text, attributes: look))
+                        piece.append(styled(run.text, run.format, look))
                     }
                     append(piece)
                     lastFormat = pieces.last?.format ?? inline.format
@@ -224,7 +245,7 @@ public enum DocumentRenderer: Sendable {
                 string = shown
             }
             guard !string.isEmpty else { continue }
-            append(NSMutableAttributedString(string: string, attributes: attributes))
+            append(styled(string, inline.format, attributes))
             lastFormat = inline.format
         }
 

@@ -1257,7 +1257,7 @@ public enum PropertyReader: Sendable {
             }
             result.fontName = font(["asciiTheme", "hAnsiTheme"], ["ascii", "hAnsi"])
             result.eastAsianFontName = font(["eastAsiaTheme"], ["eastAsia"])
-            result.complexScriptFontName = font(["cstheme"], ["cs"])
+            result.complexScriptFontName = font(["cstheme", "csTheme"], ["cs"])
         }
         result.fontSize = rPr.firstChild(named: "sz")?.attribute("val").flatMap { Int(Double($0) ?? 0) }
             .flatMap { $0 > 0 ? $0 : nil }
@@ -1564,7 +1564,10 @@ public enum StyleReader: Sendable {
             ("zh", "Hans"),
         ])
         let complex = script(language?.attribute("bidi"), [
-            ("ar", "Arab"), ("fa", "Arab"), ("ur", "Arab"), ("he", "Hebr"), ("th", "Thai"), ("hi", "Deva"),
+            ("ar", "Arab"), ("fa", "Arab"), ("ur", "Arab"), ("ps", "Arab"), ("he", "Hebr"), ("yi", "Hebr"),
+            ("th", "Thai"), ("hi", "Deva"), ("mr", "Deva"), ("ne", "Deva"), ("bn", "Beng"), ("pa", "Guru"),
+            ("gu", "Gujr"), ("or", "Orya"), ("ta", "Taml"), ("te", "Telu"), ("kn", "Knda"), ("ml", "Mlym"),
+            ("si", "Sinh"), ("km", "Khmr"), ("lo", "Laoo"), ("my", "Mymr"), ("bo", "Tibt"),
         ])
         func font(_ role: String, _ kind: String, _ script: String?) -> String? {
             guard let fonts = theme.firstDescendant(atPath: "themeElements/fontScheme/\(role)") else { return nil }

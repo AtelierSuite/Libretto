@@ -365,8 +365,21 @@ struct MobileTextBuilder {
             format.style, paragraph: paragraph.properties, hyperlink: nil, revision: revision, context: context,
             fontScale: scale(forPointSize: size)
         )
-        var piece = AttributedString(resolved.allCaps == true ? string.uppercased() : string)
-        if let font = attributes[.font] as? UIFont { piece.font = Font(font) }
+        let text = resolved.allCaps == true ? string.uppercased() : string
+        let parts = FontScripts.runs(text, style: resolved, styles: context.styles)
+        var piece = AttributedString()
+        if parts.isEmpty {
+            piece = AttributedString(text)
+            if let font = attributes[.font] as? UIFont { piece.font = Font(font) }
+        } else {
+            for part in parts {
+                var segment = AttributedString(String(part.text))
+                var style = resolved
+                if let family = part.family { style.fontName = family }
+                segment.font = Font(Typography.font(for: style, styles: context.styles, scale: scale(forPointSize: size)))
+                piece.append(segment)
+            }
+        }
         if let color = attributes[.foregroundColor] as? UIColor { piece.foregroundColor = Color(uiColor: color) }
         if let background = attributes[.backgroundColor] as? UIColor { piece.backgroundColor = Color(uiColor: background) }
         if attributes[.underlineStyle] != nil { piece.underlineStyle = .single }

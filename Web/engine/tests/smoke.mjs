@@ -1829,6 +1829,24 @@ test("mirrors table edges without reordering stored cells", () => {
   assert.equal(ltr.rows[0].c[0].bd.l.w, 2);
 });
 
+test("selects script fonts while keeping one editable Word run", () => {
+  const name = "ScriptFonts.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const [first, ...others] = render().blocks;
+  const runs = first.r.map(({ r, t }) => ({ r, t: t === "Hello" ? "Welcome" : t }));
+  call("edit", { blocks: [{ k: "p", id: first.id, r: runs }, ...others.map(({ id }) => ({ id }))] });
+  call("open", { name }, call("save", { keep: true }).payload);
+  const { blocks, runStyles } = render();
+  const parts = blocks[0].r;
+  assert.deepEqual(parts.map(p => p.t), ["Welcome", "مَرْحَبًا", "世界"]);
+  assert.equal(new Set(parts.map(p => p.r)).size, 1);
+  assert.ok(parts.every(p => runStyles[p.s].b));
+  assert.ok(runStyles[parts[1].s].f.startsWith('"MissingArabic575", "Arial"'));
+  assert.ok(runStyles[parts[2].s].f.startsWith('"MS Mincho"'));
+  assert.equal(blocks[1].r[0].s, parts[1].s);
+  assert.ok(!runStyles.some(style => style.f?.includes("Unused575")));
+});
+
 test("uses the document font table after reopening without changing the requested faces", () => {
   const name = "FontTable.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

@@ -2981,15 +2981,19 @@ extension WordDocument {
     public var fontNames: [String] {
         var names: Set<String> = []
         for paragraph in allParagraphs {
-            for inline in paragraph.inlines { if let name = inline.format.style.fontName { names.insert(name) } }
+            let styleID = paragraph.properties.styleID ?? styles.defaultParagraphStyleID
+            for inline in paragraph.inlines {
+                if let name = inline.format.style.fontName { names.insert(name) }
+                let text = inline.plainText
+                guard !text.utf8.allSatisfy({ $0 < 128 }) else { continue }
+                let style = styles.resolvedRunStyle(inline.format.style, paragraphStyleID: styleID)
+                for part in FontScripts.runs(text, style: style, styles: styles) {
+                    if let name = part.family { names.insert(name) }
+                }
+            }
         }
         for style in styles.styles.values { if let name = style.runStyle.fontName { names.insert(name) } }
         if let name = styles.defaultRunStyle.fontName { names.insert(name) }
-        for paragraph in allParagraphs {
-            for inline in paragraph.inlines where FontScripts.hasEastAsian(inline.plainText) {
-                if let name = inline.format.style.eastAsianFontName { names.insert(name) }
-            }
-        }
         names.remove(RunStyle.minorThemeFont)
         names.remove(RunStyle.majorThemeFont)
         return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }

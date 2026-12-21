@@ -255,6 +255,7 @@ public enum DOCXPatcher: Sendable {
                     let theme = name == RunStyle.majorThemeFont ? "major" + role
                         : name == RunStyle.minorThemeFont ? "minor" + role : nil
                     for slot in slots { element.setWordAttribute(slot, theme == nil ? name : nil) }
+                    if role == "Bidi" { element.setWordAttribute("csTheme", nil) }
                     for slot in themes { element.setWordAttribute(slot, theme) }
                 }
                 if element.attributes.isEmpty { rPr.removeChild(element) }

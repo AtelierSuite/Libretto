@@ -506,23 +506,21 @@ public enum Typography: Sendable {
     /// what is drawn in their place, in alphabetical order.
     public static func fontSubstitutions(in document: WordDocument) -> [FontSubstitution] {
         var requested: Set<String> = []
-        // A run's font is down to its paragraph's style, its own character style and its own font.
-        var seen: Set<[String?]> = []
+        var cache: [[String?]: RunStyle] = [:]
         for paragraph in document.allParagraphs {
             let styleID = paragraph.properties.styleID ?? document.styles.defaultParagraphStyleID
             for inline in paragraph.inlines where !inline.plainText.isEmpty {
                 let direct = inline.format.style
-                let isEastAsian = FontScripts.hasEastAsian(inline.plainText)
-                guard seen.insert([
-                    styleID, direct.characterStyleID, direct.fontName, direct.eastAsianFontName, isEastAsian ? "ea" : nil,
-                ]).inserted else { continue }
-                let style = document.styles.resolvedRunStyle(direct, paragraphStyleID: styleID)
-                if let name = requestedFamily(style.fontName, styles: document.styles), !name.isEmpty {
+                let key = [styleID, direct.characterStyleID, direct.fontName, direct.eastAsianFontName, direct.complexScriptFontName]
+                let style = cache[key] ?? document.styles.resolvedRunStyle(direct, paragraphStyleID: styleID)
+                cache[key] = style
+                let parts = FontScripts.runs(inline.plainText, style: style, styles: document.styles)
+                if parts.isEmpty || parts.contains(where: { $0.family == nil }),
+                   let name = requestedFamily(style.fontName, styles: document.styles), !name.isEmpty {
                     requested.insert(name)
                 }
-                if isEastAsian, let name = requestedFamily(style.eastAsianFontName, styles: document.styles, script: .eastAsian),
-                   !name.isEmpty {
-                    requested.insert(name)
+                for part in parts {
+                    if let name = part.family, !name.isEmpty { requested.insert(name) }
                 }
             }
         }

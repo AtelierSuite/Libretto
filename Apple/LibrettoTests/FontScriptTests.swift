@@ -84,11 +84,46 @@ struct FontScriptTests {
         #expect((text.attribute(.font, at: 2, effectiveRange: nil) as? UIFont)?.familyName == "Hiragino Mincho ProN")
     }
 
+    @Test("Mixed scripts keep the same Word formatting through the editor")
+    func mixedFonts() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let document = try DOCXReader.document(from: Data(contentsOf: root.appendingPathComponent("Web/engine/tests/ScriptFonts.docx")))
+        let context = RenderContext(document: document, scheme: .light, images: ImageStore())
+        let rendered = DocumentRenderer.render(document.body, context: context)
+        let text = rendered.string
+        let index = (text.string as NSString).range(of: "مَرْحَبًا").location
+        let font = try #require(text.attribute(.font, at: index, effectiveRange: nil) as? UIFont)
+        #expect(font.familyName == "Arial")
+        #expect(font.fontDescriptor.symbolicTraits.contains(.traitBold))
+        let missing = Typography.fontSubstitutions(in: document).map(\.requested)
+        #expect(missing.contains("MissingArabic575"))
+        #expect(!missing.contains("Unused575"))
+        let read = AttributedReader.blocks(from: text, finalParagraph: rendered.finalParagraph, trailingMarkers: rendered.trailingMarkers)
+        let paragraph = try #require(read.blocks.first?.paragraphs.first)
+        #expect(paragraph.inlines.count == 1)
+        #expect(paragraph.inlines.first?.format.style.complexScriptFontName == "MissingArabic575")
+    }
+
     @Test("A missing East Asian font is reported only where there is East Asian text")
     func reported() throws {
         #expect(Typography.fontSubstitutions(in: try document()).map(\.requested) == ["MS Mincho"])
         let latin = try DOCXReader.document(fromParts: Fixtures.parts(body: Self.mixed.replacingOccurrences(of: " 報告書", with: "")))
         #expect(Typography.fontSubstitutions(in: latin).isEmpty)
+    }
+
+    @Test("Choosing a font clears either spelling of the complex script theme")
+    func complexTheme() throws {
+        for attribute in ["csTheme", "cstheme"] {
+            let body = Self.mixed.replacingOccurrences(of: "w:cs=\"Arial\"", with: "w:\(attribute)=\"minorBidi\"")
+            var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+            guard case .paragraph(var paragraph) = doc.body[0] else { throw CocoaError(.fileReadCorruptFile) }
+            #expect(paragraph.inlines[0].format.style.complexScriptFontName == RunStyle.minorThemeFont)
+            paragraph.inlines[0].format.style.setFont("Georgia")
+            doc.body[0] = .paragraph(paragraph)
+            let xml = Fixtures.text(try Fixtures.written(doc), "word/document.xml")
+            #expect(!xml.contains("minorBidi"))
+            #expect(xml.contains("w:cs=\"Georgia\""))
+        }
     }
 
     @Test("Choosing a Latin font keeps the East Asian one, and choosing an East Asian font sets it")

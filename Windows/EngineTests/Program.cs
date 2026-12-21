@@ -55,6 +55,15 @@ var wideTables = Call(new { cmd = "render" }).Result.GetProperty("blocks").Enume
 if (wideTables[0].GetProperty("pageX").GetDouble() != -32 || wideTables[0].GetProperty("w")[0].GetDouble() != 336 ||
     wideTables[1].GetProperty("pageX").GetDouble() != -40 || wideTables[3].TryGetProperty("pageX", out _))
     throw new InvalidDataException("Wide table geometry changed after saving");
+Open("ScriptFonts.docx");
+Reopen("ScriptFonts.docx");
+var scripts = Call(new { cmd = "render" }).Result;
+var mixedRuns = scripts.GetProperty("blocks")[0].GetProperty("r").EnumerateArray().ToArray();
+var mixedFonts = mixedRuns.Select(run => scripts.GetProperty("runStyles")[run.GetProperty("s").GetInt32()].GetProperty("f").GetString()!).ToArray();
+if (mixedRuns.Length != 3 || mixedRuns.Select(run => run.GetProperty("r").GetInt32()).Distinct().Count() != 1 ||
+    !mixedFonts[0].StartsWith("\"Times New Roman\"") || !mixedFonts[1].StartsWith("\"MissingArabic575\", \"Arial\"") ||
+    !mixedFonts[2].StartsWith("\"MS Mincho\"") || mixedRuns[1].GetProperty("t").GetString() != "مَرْحَبًا")
+    throw new InvalidDataException("Mixed-script fonts or combining marks lost after save");
 Open("FontTable.docx");
 Reopen("FontTable.docx");
 var fontDoc = Call(new { cmd = "render" }).Result;
