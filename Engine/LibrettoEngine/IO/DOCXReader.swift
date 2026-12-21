@@ -942,8 +942,9 @@ private final class ReadContext {
                 cells: Self.unwrapped(row.children).filter { $0.name == "tc" }.map(cell),
                 exceptionsXML: row.firstChild(named: "tblPrEx").flatMap { serialize($0) },
                 preservedPropertiesXML: row.firstChild(named: "trPr").flatMap { serialize($0) },
-                isHeader: row.firstChild(named: "trPr")?.firstChild(named: "tblHeader") != nil
+                isHeader: PropertyReader.isOn(row.firstChild(named: "trPr")?.firstChild(named: "tblHeader")) == true
             )
+            result.cannotSplit = PropertyReader.isOn(row.firstChild(named: "trPr")?.firstChild(named: "cantSplit")) == true
             result.cellSpacing = spacing(row.firstChild(named: "trPr")) ?? spacing(row.firstChild(named: "tblPrEx"))
             result.borders = row.firstChild(named: "tblPrEx")?.firstChild(named: "tblBorders").map { PropertyReader.tableBorders($0, colors: colors) }
             if let height = row.firstChild(named: "trPr")?.firstChild(named: "trHeight"),

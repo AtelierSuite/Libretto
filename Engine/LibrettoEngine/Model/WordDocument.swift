@@ -1929,6 +1929,7 @@ public struct TableRow: Equatable, Sendable, Identifiable {
     public var exceptionsXML: String?
     public var preservedPropertiesXML: String?
     public var isHeader = false
+    public internal(set) var cannotSplit = false
     /// `w:trHeight`, in twips: the least the row is, or, when exact, all it is.
     public var height: Int?
     public var isHeightExact = false

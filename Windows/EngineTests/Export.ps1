@@ -26,7 +26,7 @@ try {
         Write-Host 'Microsoft Print to PDF unavailable. Skipping PDF rendering.'
         return
     }
-    foreach ($name in 'Web/engine/tests/TallRow.docx', 'Web/engine/tests/PageLayout.docx', 'Apple/LibrettoTests/Resources/TwoPages.pages',
+    foreach ($name in 'Web/engine/tests/FlowRows.docx', 'Web/engine/tests/KeepRows.docx', 'Web/engine/tests/TallRow.docx', 'Web/engine/tests/PageLayout.docx', 'Apple/LibrettoTests/Resources/TwoPages.pages',
                       'Apple/LibrettoTests/Resources/Equations.docx', 'Web/engine/tests/EquationBreaks.docx',
                       'Web/engine/tests/MixedGroup.docx', 'Web/engine/tests/Matrix.docx', 'Web/engine/tests/CellParagraphSpacing.docx') {
         $source = (Resolve-Path $name).Path
@@ -36,6 +36,11 @@ try {
         if ($bytes.Length -lt 1024 -or [Text.Encoding]::ASCII.GetString($bytes, 0, 5) -ne '%PDF-' -or
             ![Text.Encoding]::ASCII.GetString($bytes, $bytes.Length - 64, 64).Contains('%%EOF')) {
             throw "Invalid PDF for $name"
+        }
+        if ($name.EndsWith('Rows.docx')) {
+            $pages = [regex]::Matches([Text.Encoding]::ASCII.GetString($bytes), '/Type\s*/Page\b').Count
+            $expected = if ($name.EndsWith('FlowRows.docx')) { 2 } else { 3 }
+            if ($pages -ne $expected) { throw "$name exported $pages pages, expected $expected" }
         }
         if ($name.EndsWith('TallRow.docx') -or $name.EndsWith('CellParagraphSpacing.docx')) {
             $pages = [regex]::Matches([Text.Encoding]::ASCII.GetString($bytes), '/Type\s*/Page\b').Count

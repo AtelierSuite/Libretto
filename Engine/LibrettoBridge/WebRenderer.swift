@@ -552,6 +552,7 @@ struct WebRenderer {
         let counts = table.mergedRowCounts
         output["rows"] = table.rows.enumerated().map { rowIndex, row -> [String: Any] in
             var rowOutput: [String: Any] = ["id": row.id.uuidString]
+            if row.cannotSplit { rowOutput["cantSplit"] = true }
             if row.isHeader { rowOutput["hd"] = true }
             if counts[rowIndex] > 1 { rowOutput["keepRows"] = counts[rowIndex] }
             if row.spacing(in: table) > 0 { rowOutput["gap"] = row.spacing(in: table) }

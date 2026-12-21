@@ -841,7 +841,15 @@ sealed class PageLayout
         {
             var height = shape.RowHeights[rowIndex];
             var required = RequiredHeight(shape.RowHeights, rowIndex, table.Rows[rowIndex].KeepRows, areaBottom - areaTop);
-            if (cursor + required > areaBottom + 0.5f && cursor > areaTop) NextColumn();
+            if (cursor + required > areaBottom + 0.5f && cursor > areaTop)
+            {
+                var row = table.Rows[rowIndex];
+                if (!row.CannotSplit && !row.Header && row.KeepRows == 1 && row.Height == null &&
+                    row.Cells.All(cell => cell.Vertical is not ("center" or "bottom") &&
+                        !cell.Blocks.OfType<Paragraph>().Any(p => p.KeepNext || p.KeepLines)) &&
+                    FlowTallRow(table, shape, rowIndex)) continue;
+                NextColumn();
+            }
             if (height > areaBottom - areaTop && FlowTallRow(table, shape, rowIndex)) continue;
             PlaceRow(table, shape, rowIndex, TableX(table, shape, areaX, areaWidth), cursor);
             cursor += height;
@@ -876,6 +884,18 @@ sealed class PageLayout
             offset += width + gap;
         }
         if (cells.All(cell => cell.Boxes.Count == 0)) return false;
+        if (cursor > areaTop)
+        {
+            var fits = false;
+            foreach (var (cell, _, boxes) in cells)
+            {
+                if (!boxes.TryPeek(out var box) || box.LineCount == 0) continue;
+                var available = areaBottom - cursor - gap - (cell.Padding[0] + cell.Padding[2]) * PX - box.Before;
+                if (box.LineHeight[0] > available + 0.5f) return false;
+                fits = true;
+            }
+            if (!fits) return false;
+        }
         var starts = new int[cells.Count];
         while (true)
         {

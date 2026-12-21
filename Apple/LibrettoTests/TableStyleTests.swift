@@ -42,6 +42,29 @@ struct TableStyleTests {
         #expect(try height(before: 80, after: 240, exact: true) == height(before: 0, after: 0, exact: true))
     }
 
+    @Test(arguments: [false, true])
+    func rowBreaks(_ keep: Bool) throws {
+        let rows = (0..<3).map { row in
+            let paragraphs = (0..<6).map { index in
+                """
+                <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="320" w:lineRule="exact"/></w:pPr>
+                <w:r><w:t>Item \(6 * row + index + 1)</w:t></w:r></w:p>
+                """
+            }.joined()
+            return "<w:tr><w:trPr><w:cantSplit w:val=\"\(keep ? 1 : 0)\"/></w:trPr><w:tc>\(paragraphs)</w:tc></w:tr>"
+        }.joined()
+        let xml = "<w:tbl><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid>\(rows)</w:tbl>"
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: xml))
+        document.pageSetup.height = 4800
+        document.pageSetup.marginTop = 720
+        document.pageSetup.marginBottom = 720
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        guard case .table(let table) = saved.body.first else { Issue.record("Lost table"); return }
+        #expect(table.rows.map(\.cannotSplit) == Array(repeating: keep, count: 3))
+        #expect(table.rows.flatMap(\.cells).flatMap(\.blocks).count == 18)
+        #expect(PrintedPages(document: saved).count == (keep ? 3 : 2))
+    }
+
     @Test func oversizedRow() throws {
         var document = WordDocument()
         let paragraphs = (1...140).map { Block.paragraph(Paragraph(text: "Line \($0) — 日本語")) }

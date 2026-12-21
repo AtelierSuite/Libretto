@@ -693,6 +693,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       const tr = document.createElement("tr");
       tr.dataset.id = row.id;
       if (row.keepRows) tr.dataset.keepRows = row.keepRows;
+      if (row.cantSplit || row.h || row.hx) tr.dataset.keepWhole = "1";
       if (row.hd) tr.dataset.header = "1";
       const gap = Math.max(0, Math.min(row.gap ?? 0, row.hx ?? Infinity, ...block.w.map(width => width - 1)));
       if (row.h) tr.style.height = `${row.h}pt`;
@@ -1209,7 +1210,6 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         }
       } else if (element.tagName === "TABLE") {
         across = 0;
-        // A table breaks between its rows.
         const rows = [...element.rows];
         const measured = rowHeights.get(element);
         const required = index => {
@@ -1219,7 +1219,19 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
           const group = measured.slice(index, index + count).reduce((sum, h) => sum + h, 0);
           return group <= area.bottom - area.top ? group : height;
         };
-        if (top + required(0) > area.bottom + 0.5 && top > area.top) advance();
+        const canFlow = row => !(setup.columns?.length > 1) && !setup.mirror && [...row.cells].every(cell =>
+          cell.rowSpan === 1 && !cell.style.writingMode && getComputedStyle(cell).verticalAlign === "top"
+          && [...cell.children].every(child => child.tagName === "P"));
+        const canStart = (row, y) => row && !row.dataset.keepWhole && !row.dataset.header && !row.dataset.keepRows
+          && canFlow(row) && [...row.cells].every(cell => {
+            if (cell.querySelector("p[data-kn], p[data-kl]")) return false;
+            const p = cell.firstElementChild;
+            if (!p) return true;
+            const room = area.bottom - y - (p.getBoundingClientRect().top - cell.getBoundingClientRect().top) / this.zoom
+              - parseFloat(getComputedStyle(cell).paddingBottom);
+            return heightOf(p) <= room + 0.5 || this.paragraphLines(p)?.canStart(room);
+          });
+        if (top + required(0) > area.bottom + 0.5 && top > area.top && !canStart(rows[0], top)) advance();
         align();
         const tableWidth = element.offsetWidth;
         const indent = Number(element.dataset.indent ?? 0) * PT;
@@ -1237,7 +1249,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         let rowY = top;
         let shiftY = 0;
         measured.forEach((rowHeight, rowIndex) => {
-          const overflow = rowY + required(rowIndex) > area.bottom + 0.5 && rowY > area.top;
+          const overflow = rowY + required(rowIndex) > area.bottom + 0.5 && rowY > area.top
+            && !canStart(rows[rowIndex], rowY);
           if (overflow && setup.columns?.length > 1) {
             const previous = pages.at(-1);
             previous.split = true;
@@ -1260,9 +1273,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
             rowY = area.top;
           }
           const row = rows[rowIndex];
-          if (rowHeight > area.bottom - area.top && !(setup.columns?.length > 1) && !setup.mirror
-            && [...row.cells].every(cell => cell.rowSpan === 1 && !cell.style.writingMode
-              && getComputedStyle(cell).verticalAlign === "top" && [...cell.children].every(child => child.tagName === "P"))) {
+          if (rowY + rowHeight > area.bottom + 0.5 && canFlow(row)) {
             const areas = [area];
             const nextArea = index => {
               if (!areas[index]) {
@@ -1536,7 +1547,9 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       let area = areaAt(index);
       let start = y + shift;
       if (start + height + bottom <= area.bottom + 0.5) continue;
-      if (start > area.top + 0.5 && height <= area.bottom - area.top) {
+      const layout = this.paragraphLines(p);
+      if (start > area.top + 0.5 && height <= area.bottom - area.top
+        && (p.dataset.kl || !layout?.canStart(area.bottom - start - bottom))) {
         area = areaAt(++index);
         const gap = area.top - start;
         const spacer = document.createElement("div");
@@ -1548,7 +1561,6 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         shift += gap;
         continue;
       }
-      const layout = this.paragraphLines(p);
       if (!layout) continue;
       start += layout.padding;
       const spacers = document.createDocumentFragment();

@@ -96,7 +96,7 @@ public enum TableRenderer: Sendable {
         return result
     }
 
-    static func renderedRows(_ table: Table, context: RenderContext) -> [(rowID: TableRow.ID, image: PlatformImage, widths: [CGFloat])] {
+    static func renderedRows(_ table: Table, context: RenderContext, onPage: Bool = false) -> [(rowID: TableRow.ID, image: PlatformImage, widths: [CGFloat])] {
         let appearances = TableStyling.resolvedAppearances(of: table, styles: context.styles)
         let widths = fittedWidths(table, appearances: appearances, context: context)
         let tableWidth = widths.reduce(0, +)
@@ -192,7 +192,8 @@ public enum TableRenderer: Sendable {
                 offset += ceil(measured[part.row].height)
             }
         }
-        func render(_ rowIndex: Int, part: Int, last: Bool) -> (TableRow.ID, PlatformImage, [CGFloat]) {
+        typealias Picture = (TableRow.ID, PlatformImage, [CGFloat])
+        func render(_ rowIndex: Int, part: Int, last: Bool) -> [Picture] {
             let row = table.rows[rowIndex]
             var cells = measured[rowIndex].cells
             var height = measured[rowIndex].height
@@ -220,6 +221,21 @@ public enum TableRenderer: Sendable {
             let inset = min(gap, max(0, height - 1)) / 2
 
             let size = CGSize(width: ceil(tableWidth) + 1, height: ceil(height) + (isLastRow ? 1 : 0))
+            let canSplit = onPage && table.position == nil && !row.cannotSplit && !row.isHeader
+                && !row.isHeightExact && row.cells.allSatisfy { cell in
+                    cell.verticalMerge == nil && cell.textDirection == .horizontal && cell.blocks.allSatisfy {
+                        guard case .paragraph(let paragraph) = $0 else { return false }
+                        let properties = context.styles.resolvedParagraphProperties(paragraph.properties)
+                        return properties.keepLines != true && properties.keepNext != true
+                    }
+                }
+            var lines: [CGRect] = []
+            func record(_ manager: NSLayoutManager, _ range: NSRange, _ origin: CGPoint) {
+                guard canSplit else { return }
+                manager.enumerateLineFragments(forGlyphRange: range) { _, used, _, _, _ in
+                    lines.append(used.offsetBy(dx: 0, dy: origin.y))
+                }
+            }
             let image = PlatformImage.drawn(size: size) { graphics in
                 for (cellIndex, cell) in cells.enumerated() {
                     let frame = CGRect(x: cell.frame.minX + 0.5, y: cell.frame.minY + inset, width: cell.frame.width,
@@ -276,11 +292,12 @@ public enum TableRenderer: Sendable {
                         }
                         if let piece {
                             let manager = piece.manager
+                            record(manager, piece.glyphs, textFrame.origin)
                             manager.drawBackground(forGlyphRange: piece.glyphs, at: textFrame.origin)
                             manager.drawCharacterBorders(for: piece.glyphs, at: textFrame.origin, scheme: context.scheme)
                             manager.drawGlyphs(forGlyphRange: piece.glyphs, at: textFrame.origin)
                             manager.drawEmphasis(for: piece.glyphs, at: textFrame.origin)
-                        } else if bordered || padding.above + padding.below > 0 {
+                        } else if canSplit || bordered || padding.above + padding.below > 0 {
                             let storage = NSTextStorage(attributedString: text)
                             let manager = NSLayoutManager()
                             let container = NSTextContainer(size: textFrame.size)
@@ -288,6 +305,7 @@ public enum TableRenderer: Sendable {
                             manager.addTextContainer(container)
                             storage.addLayoutManager(manager)
                             let glyphs = manager.glyphRange(for: container)
+                            record(manager, glyphs, textFrame.origin)
                             manager.drawBackground(forGlyphRange: glyphs, at: textFrame.origin)
                             manager.drawCharacterBorders(for: glyphs, at: textFrame.origin, scheme: context.scheme)
                             manager.drawGlyphs(forGlyphRange: glyphs, at: textFrame.origin)
@@ -320,11 +338,32 @@ public enum TableRenderer: Sendable {
                     }
                 }
             }
-            return (row.id, image, widths)
+            let whole: [Picture] = [(row.id, image, widths)]
+            guard lines.count > 1, let pixels = image.cgImage else { return whole }
+            let scale = CGFloat(pixels.height) / size.height
+            // A break must clear the text in every column.
+            var edges: [CGFloat] = [0]
+            var bottom: CGFloat = 0
+            for line in lines.sorted(by: { $0.minY < $1.minY }) {
+                let edge = (line.minY * scale).rounded() / scale
+                if bottom > 0, edge * scale >= (bottom * scale).rounded(), edge - (edges.last ?? 0) >= 14, size.height - edge >= 14 {
+                    edges.append(edge)
+                }
+                bottom = max(bottom, line.maxY)
+            }
+            guard edges.count > 1 else { return whole }
+            edges.append(size.height)
+            var pictures: [Picture] = []
+            for (top, end) in zip(edges, edges.dropFirst()) {
+                let rect = CGRect(x: 0, y: (top * scale).rounded(), width: CGFloat(pixels.width), height: ((end - top) * scale).rounded())
+                guard let strip = image.cropped(toPixels: rect) else { return whole }
+                pictures.append((row.id, strip, widths))
+            }
+            return pictures
         }
         return table.rows.indices.flatMap { index in
             let count = overflow[index]?.map(\.count).max() ?? 1
-            return (0..<count).map { render(index, part: $0, last: $0 == count - 1) }
+            return (0..<count).flatMap { render(index, part: $0, last: $0 == count - 1) }
         }
     }
 

@@ -1445,6 +1445,17 @@ test("mirrors table edges without reordering stored cells", () => {
   assert.equal(ltr.rows[0].c[0].bd.l.w, 2);
 });
 
+test("round trips Word row splitting without splitting the stored cells", () => {
+  for (const [name, keep] of [["FlowRows.docx", false], ["KeepRows.docx", true]]) {
+    call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+    call("open", { name }, call("save", { keep: true }).payload);
+    const { rows } = render().blocks[0];
+    assert.deepEqual(rows.map(row => !!row.cantSplit), [keep, keep, keep]);
+    assert.deepEqual(rows.flatMap(row => row.c[0].b.map(p => p.r[0].t)),
+      Array.from({ length: 18 }, (_, i) => "Item " + (i + 1)));
+  }
+});
+
 test("keeps explicit cell paragraph spacing without padding cells with body defaults", () => {
   for (const [file, before, after] of [
     ["CellParagraphSpacing.docx", 4, 12],
