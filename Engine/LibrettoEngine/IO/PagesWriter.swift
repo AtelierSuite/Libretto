@@ -110,16 +110,22 @@ public enum PagesWriter: Sendable {
         }
         let numbers = body.numberTables[table.id]
         var values: [PagesNumbers.Position: Decimal] = [:]
+        var textChanges: [PagesNumbers.Position: String] = [:]
         var comparable = table
         guard table.rows.count == original.rows.count else { return nil }
         for row in table.rows.indices {
             let cells = table.rows[row].cells
             let old = original.rows[row].cells
             guard cells.count == old.count else { return nil }
+            let starts = TableEditing.gridStarts(of: table.rows[row])
             for column in cells.indices where cells[column].blocks != old[column].blocks {
                 let cell = cells[column]
                 guard cell.verticalMerge != .continue, !cell.blocks.isEmpty else { return nil }
                 comparable.rows[row].cells[column].blocks = old[column].blocks
+                let address = PagesNumbers.Position(row: row, column: starts[column])
+                if numbers?.definitions.isEmpty == false, let before = numbers?.text[address], before != cell.plainText {
+                    textChanges[address] = cell.plainText
+                }
                 if body.stringCells[cell.id] != nil || numbers?.positions[cell.id] != nil {
                     guard cell.blocks.count == 1, case .paragraph(var paragraph) = cell.blocks[0],
                           case .paragraph(let before) = old[column].blocks.first, let run = before.inlines.first else { return nil }
@@ -160,8 +166,8 @@ public enum PagesWriter: Sendable {
                 edits.rich[storage] = cell.blocks
             }
         }
-        if !values.isEmpty {
-            guard let updates = numbers?.updates(values) else { return nil }
+        if !values.isEmpty || !textChanges.isEmpty {
+            guard let updates = numbers?.updates(values, textChanges: textChanges) else { return nil }
             edits.inputs = values
             edits.numbers = updates
         }
@@ -223,6 +229,7 @@ public enum PagesWriter: Sendable {
             edit.headerOnly = false
         }
         let calculated = body.numberTables[table.id]?.definitions.isEmpty == false
+        var textChanges: [PagesNumbers.Position: String] = [:]
         var projected = table
         projected.rows = original.rows
         projected.gridColumns = original.gridColumns
@@ -231,6 +238,12 @@ public enum PagesWriter: Sendable {
             kept.cells = rows[r].map { original.rows[$0].cells } ?? []
             for (index, cell) in row.cells.enumerated() {
                 let c = starts[r][index]
+                if calculated {
+                    let old = rows[r].flatMap { i in columns[c].map { PagesNumbers.Position(row: i, column: $0) } }
+                    if old == nil || old.flatMap({ body.numberTables[table.id]?.text[$0] }) != nil {
+                        textChanges[.init(row: r, column: c)] = cell.plainText
+                    }
+                }
                 if let i = rows[r] {
                     for k in c..<(c + cell.gridSpan) {
                         guard let old = columns[k] else { continue }
@@ -240,6 +253,7 @@ public enum PagesWriter: Sendable {
                         if covered != wasCovered {
                             guard body.numberTables[table.id]?.cells[.init(row: i, column: old)] == nil else { return nil }
                             edit.cleared.insert(.init(row: i, column: old))
+                            if covered { textChanges[.init(row: r, column: k)] = "" }
                         }
                     }
                 }
@@ -314,7 +328,8 @@ public enum PagesWriter: Sendable {
         }
         guard var result = cellEdits(projected, original: original, body: body, projected: true) else { return nil }
         if !edit.headerOnly, let numbers = body.numberTables[table.id], !numbers.definitions.isEmpty {
-            guard let moved = numbers.relocate(rows: rows, columns: columns, changes: result.inputs, additions: edit.additions) else { return nil }
+            guard let moved = numbers.relocate(rows: rows, columns: columns, changes: result.inputs, additions: edit.additions,
+                                                textChanges: textChanges) else { return nil }
             edit.formulas = moved
             result.numbers = moved.values
         }

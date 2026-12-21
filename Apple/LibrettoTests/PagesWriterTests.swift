@@ -822,6 +822,56 @@ struct PagesWriterTests {
         #expect(evaluate([node(36)]) == nil)
     }
 
+    @Test func formulaCriteria() {
+        typealias Position = PagesNumbers.Position
+        func node(_ kind: UInt64) -> ProtoMessage {
+            var item = ProtoMessage()
+            item.set(1, .varint(kind))
+            return item
+        }
+        func range(_ column: Int, _ rows: Int = 3) -> ProtoMessage {
+            var cols = ProtoMessage(), span = ProtoMessage(), rectangle = ProtoMessage()
+            cols.set(1, .varint(UInt64(column)))
+            span.set(1, .varint(0))
+            span.set(2, .varint(UInt64(rows - 1)))
+            rectangle.set(3, message: cols)
+            rectangle.set(4, message: span)
+            var item = node(67)
+            item.set(40, message: rectangle)
+            return item
+        }
+        func criterion(_ text: String) -> ProtoMessage {
+            var item = node(19)
+            item.set(6, .bytes(Array(text.utf8)[...]))
+            return item
+        }
+        let tags = [Position(row: 0, column: 0): "North", Position(row: 1, column: 0): "East", Position(row: 2, column: 0): "N*"]
+        func evaluate(_ kind: UInt64, _ args: [ProtoMessage]) -> Decimal? {
+            var call = node(16), budget = 100
+            call.set(2, .varint(kind))
+            call.set(3, .varint(UInt64(args.count)))
+            let formula = PagesNumbers.Formula(args + [call], at: .init(row: 0, column: 0), budget: &budget)
+            return formula?.value(text: tags) { Decimal(($0.row + 1) * $0.column) }
+        }
+        let names = range(0), values = range(1), weights = range(2)
+        #expect(evaluate(33, [names, criterion("n*")]) == 2)
+        #expect(evaluate(33, [names, criterion("N~*")]) == 1)
+        #expect(evaluate(33, [names, criterion("<>east")]) == 2)
+        #expect(evaluate(145, [names, criterion("E?st"), values]) == 2)
+        #expect(evaluate(145, [values, criterion(">=2"), weights]) == 10)
+        #expect(evaluate(145, [names, criterion("East"), range(1, 2)]) == nil)
+        #expect(evaluate(234, [values, criterion(">1")]) == Decimal(string: "2.5"))
+        #expect(evaluate(234, [values, criterion(">4")]) == nil)
+        #expect(evaluate(231, [weights, names, criterion("N*"), values, criterion(">1")]) == 6)
+        #expect(evaluate(232, [weights, names, criterion("N*")]) == 4)
+        #expect(evaluate(233, [names, criterion("N*"), values, criterion("<=2")]) == 1)
+        #expect(evaluate(309, [weights, names, criterion("N*")]) == 6)
+        #expect(evaluate(310, [weights, names, criterion("N*")]) == 2)
+        #expect(evaluate(146, [values, weights]) == 28)
+        #expect(evaluate(146, [values, range(2, 2)]) == nil)
+        #expect(evaluate(233, [values, criterion(">=1"), weights]) == nil)
+    }
+
     @Test func formulaCycleAndStaleCache() throws {
         var numbers = PagesNumbers(locale: Locale(identifier: "en_US"))
         let origin = PagesNumbers.Position(row: 0, column: 0)

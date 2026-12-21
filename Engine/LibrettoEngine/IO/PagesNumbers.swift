@@ -22,7 +22,7 @@ struct PagesNumbers: Sendable {
     var positions: [UUID: Position] = [:]
     var nextFormulaKey: UInt64 = 1
     var definitions: [UInt64: ProtoMessage] = [:]
-    var nonnumeric: Set<Position> = []
+    var text: [Position: String] = [:]
     var supported = true
     private(set) var remainingNodes = 250_000
     var remainingReferences = 250_000
@@ -57,8 +57,10 @@ struct PagesNumbers: Sendable {
         positions[id] = position
     }
 
-    func updates(_ changes: [Position: Decimal], validateCache: Bool = true) -> [(Cell, [UInt8])]? {
+    func updates(_ changes: [Position: Decimal], textChanges: [Position: String] = [:], validateCache: Bool = true) -> [(Cell, [UInt8])]? {
         guard supported else { return nil }
+        var edited = text
+        for (position, value) in textChanges where text[position] != nil { edited[position] = value }
         var values = changes
         var visiting: Set<Position> = []
         func calculate(_ position: Position) -> Decimal? {
@@ -67,8 +69,8 @@ struct PagesNumbers: Sendable {
             guard let formula = cell.formula else { return cell.value }
             guard visiting.count < 128, visiting.insert(position).inserted else { return nil }
             defer { visiting.remove(position) }
-            if validateCache && formula.value(skipping: nonnumeric, { cells[$0]?.value }) != cell.value { return nil }
-            guard let after = formula.value(skipping: nonnumeric, calculate) else { return nil }
+            if validateCache && formula.value(text: text, { cells[$0]?.value }) != cell.value { return nil }
+            guard let after = formula.value(text: edited, calculate) else { return nil }
             values[position] = after
             return after
         }
@@ -137,7 +139,8 @@ extension PagesNumbers {
         var values: [(Cell, [UInt8])] = []
     }
 
-    func relocate(rows: [Int?], columns: [Int?], changes: [Position: Decimal], additions: [Position: Decimal]) -> Relocation? {
+    func relocate(rows: [Int?], columns: [Int?], changes: [Position: Decimal], additions: [Position: Decimal],
+                  textChanges: [Position: String] = [:]) -> Relocation? {
         var usage: [UInt64: UInt64] = [:]
         for cell in cells.values {
             if let key = cell.formulaKey { usage[key, default: 0] += 1 }
@@ -157,15 +160,17 @@ extension PagesNumbers {
             return Position(row: row, column: column)
         }
         var moved = PagesNumbers(locale: locale)
-        moved.nonnumeric = Set(nonnumeric.compactMap(move))
+        for (old, value) in text {
+            if let position = move(old) { moved.text[position] = value }
+        }
         for row in rows.indices {
             for column in columns.indices where rows[row] == nil || columns[column] == nil {
-                moved.nonnumeric.insert(Position(row: row, column: column))
+                moved.text[Position(row: row, column: column)] = ""
             }
         }
 
         for (position, value) in additions {
-            moved.nonnumeric.remove(position)
+            moved.text[position] = nil
             moved.cells[position] = Cell(tile: 0, row: 0, offset: 0, value: value, format: nil, formula: nil)
         }
         var result = Relocation()
@@ -205,7 +210,7 @@ extension PagesNumbers {
             }
             moved.cells[new] = cell
         }
-        guard let recalculated = moved.updates(inputs, validateCache: false) else { return nil }
+        guard let recalculated = moved.updates(inputs, textChanges: textChanges, validateCache: false) else { return nil }
         result.values = recalculated
         return result
     }

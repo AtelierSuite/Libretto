@@ -6,6 +6,7 @@ extension PagesNumbers {
             case reference(Position)
             case range([Position])
             case literal(Decimal)
+            case string(String)
             case boolean(Bool)
             case branch([Token])
             case operation(UInt64)
@@ -31,11 +32,12 @@ extension PagesNumbers {
             for node in nodes {
                 let kind = node.uint(1)
                 switch kind {
-                case 1...5, 7...15:
+                case 1...15:
                     tokens.append(.operation(kind))
                 case 16:
                     let function = node.uint(2)
-                    guard [1, 7, 15, 30, 62, 65, 74, 84, 86, 88, 92, 96, 102, 113, 126, 127, 128, 133, 138, 147, 157, 168].contains(function),
+                    guard Aggregate(rawValue: function) != nil ||
+                            [1, 7, 15, 30, 62, 65, 74, 84, 86, 88, 92, 96, 102, 113, 126, 127, 128, 133, 138, 147, 157, 168].contains(function),
                           let count = Int(exactly: node.uint(3)), count > 0, count <= tokens.count else { return nil }
                     tokens.append(.function(function, count))
                 case 17:
@@ -52,6 +54,9 @@ extension PagesNumbers {
                 case 18:
                     guard let flag = node.bool(5) else { return nil }
                     tokens.append(.boolean(flag))
+                case 19:
+                    guard let text = node.string(6), text.utf8.count <= 1024 else { return nil }
+                    tokens.append(.string(text))
                 case 26:
                     guard let nested = node.message(14),
                           let body = parse(nested.messages(1), at: origin, budget: &budget, remaining: &remaining,
@@ -115,18 +120,48 @@ extension PagesNumbers {
             }
         }
 
+        private enum Scalar {
+            case number(Decimal)
+            case string(String)
+
+            var number: Decimal? {
+                if case .number(let n) = self { return n }
+                return nil
+            }
+
+            var text: String {
+                switch self {
+                case .number(let n): return n.description
+                case .string(let s): return s
+                }
+            }
+        }
+
         private enum Operand {
-            case numbers([Decimal])
+            case scalar(Scalar)
+            case grid([Scalar], Int)
             case boolean(Bool)
             case branch([Token])
 
             var number: Decimal? {
-                guard case .numbers(let values) = self, values.count == 1 else { return nil }
-                return values[0]
+                guard case .scalar(let item) = self else { return nil }
+                return item.number
+            }
+
+            var grid: (values: [Scalar], width: Int)? {
+                switch self {
+                case .scalar(let item): return ([item], 1)
+                case .grid(let items, let width): return (items, width)
+                default: return nil
+                }
             }
         }
 
-        func value(skipping nonnumeric: Set<Position> = [], _ lookup: (Position) -> Decimal?) -> Decimal? {
+        func value(text: [Position: String] = [:], _ lookup: (Position) -> Decimal?) -> Decimal? {
+            func item(_ position: Position) -> Scalar? {
+                if let string = text[position] { return .string(string) }
+                return lookup(position).map(Scalar.number)
+            }
             var stack: [Operand] = []
             var pending: [(ArraySlice<Token>, Int)] = []
             var code = tokens[...]
@@ -139,28 +174,44 @@ extension PagesNumbers {
                     continue
                 }
                 switch token {
-                case .literal(let value): stack.append(.numbers([value]))
+                case .literal(let value): stack.append(.scalar(.number(value)))
+                case .string(let value): stack.append(.scalar(.string(value)))
                 case .boolean(let value): stack.append(.boolean(value))
                 case .branch(let body): stack.append(.branch(body))
                 case .reference(let position):
-                    guard let value = lookup(position) else { return nil }
-                    stack.append(.numbers([value]))
+                    guard let value = item(position) else { return nil }
+                    stack.append(.scalar(value))
                 case .range(let cells):
-                    var values: [Decimal] = []
-                    for position in cells where !nonnumeric.contains(position) {
-                        guard let value = lookup(position) else { return nil }
+                    guard let start = cells.first, let end = cells.last else { return nil }
+                    var values: [Scalar] = []
+                    for position in cells {
+                        guard let value = item(position) else { return nil }
                         values.append(value)
                     }
-                    stack.append(.numbers(values))
+                    stack.append(.grid(values, end.column - start.column + 1))
+                case .operation(6):
+                    guard stack.count >= base + 2, case .scalar(let b) = stack.popLast(), case .scalar(let a) = stack.popLast(),
+                          a.text.utf8.count + b.text.utf8.count <= 1024 else { return nil }
+                    stack.append(.scalar(.string(a.text + b.text)))
+                case .operation(let kind) where kind == 11 || kind == 12:
+                    guard stack.count >= base + 2, let right = stack.popLast(), let left = stack.popLast() else { return nil }
+                    let equal: Bool
+                    switch (left, right) {
+                    case (.scalar(.number(let a)), .scalar(.number(let b))): equal = a == b
+                    case (.scalar(.string(let a)), .scalar(.string(let b))): equal = a.lowercased() == b.lowercased()
+                    case (.boolean(let a), .boolean(let b)): equal = a == b
+                    default: return nil
+                    }
+                    stack.append(.boolean(equal == (kind == 11)))
                 case .operation(let kind):
                     guard stack.count > base, let right = stack.popLast()?.number else { return nil }
                     if kind >= 13 {
                         switch kind {
-                        case 13: stack.append(.numbers([-right]))
-                        case 14: stack.append(.numbers([right]))
+                        case 13: stack.append(.scalar(.number(-right)))
+                        case 14: stack.append(.scalar(.number(right)))
                         default:
                             guard let result = Self.binary(4, right, 100) else { return nil }
-                            stack.append(.numbers([result]))
+                            stack.append(.scalar(.number(result)))
                         }
                     } else {
                         guard stack.count > base, let left = stack.popLast()?.number else { return nil }
@@ -169,17 +220,21 @@ extension PagesNumbers {
                         case 8: stack.append(.boolean(left >= right))
                         case 9: stack.append(.boolean(left < right))
                         case 10: stack.append(.boolean(left <= right))
-                        case 11: stack.append(.boolean(left == right))
-                        case 12: stack.append(.boolean(left != right))
                         default:
                             guard let result = Self.binary(kind, left, right) else { return nil }
-                            stack.append(.numbers([result]))
+                            stack.append(.scalar(.number(result)))
                         }
                     }
                 case .function(let kind, let count):
                     guard count <= stack.count - base else { return nil }
                     let arguments = stack.suffix(count)
                     let result: Operand
+                    if let aggregate = Aggregate(rawValue: kind) {
+                        guard let total = Self.aggregate(aggregate, Array(arguments)) else { return nil }
+                        stack.removeLast(count)
+                        stack.append(.scalar(.number(total)))
+                        continue
+                    }
                     switch kind {
                     case 62:
                         guard count == 3, case .boolean(let condition) = arguments.first else { return nil }
@@ -204,11 +259,14 @@ extension PagesNumbers {
                     default:
                         var values: [Decimal] = []
                         for argument in arguments {
-                            guard case .numbers(let numbers) = argument else { return nil }
-                            values += numbers
+                            switch argument {
+                            case .scalar(.number(let number)): values.append(number)
+                            case .grid(let items, _): values += items.compactMap(\.number)
+                            default: return nil
+                            }
                         }
                         guard let output = Self.function(kind, values, count: count) else { return nil }
-                        result = .numbers([output])
+                        result = .scalar(.number(output))
                     }
                     stack.removeLast(count)
                     stack.append(result)
@@ -346,5 +404,129 @@ extension PagesNumbers.Formula {
             }
         }
         return result
+    }
+}
+
+extension PagesNumbers.Formula {
+    private enum Aggregate: UInt64 {
+        case countIf = 33, sumIf = 145, sumProduct = 146, sumIfs = 231, averageIfs = 232
+        case countIfs = 233, averageIf = 234, maxIfs = 309, minIfs = 310
+    }
+
+    private struct Criterion {
+        let comparison: String
+        let target: Scalar
+
+        init?(_ scalar: Scalar) {
+            guard case .string(let pattern) = scalar else {
+                comparison = "="
+                target = scalar
+                return
+            }
+            guard pattern.utf8.count <= 1024 else { return nil }
+            let prefix = ["<=", ">=", "<>", "=", "<", ">"].first(where: pattern.hasPrefix) ?? ""
+            comparison = prefix.isEmpty ? "=" : prefix
+            let text = String(pattern.dropFirst(prefix.count))
+            if let real = Double(text), real.isFinite, text.utf8.count <= 40,
+               let number = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")), !number.isNaN {
+                target = .number(number)
+            } else {
+                guard comparison == "=" || comparison == "<>", text.last != "~" else { return nil }
+                target = .string(text.lowercased())
+            }
+        }
+
+        private static func match(_ text: String, pattern: String) -> Bool {
+            guard pattern.contains(where: { "*?~".contains($0) }) else { return text == pattern }
+            var i = text.startIndex, p = pattern.startIndex
+            var star: String.Index?
+            var retry = i
+            while i != text.endIndex {
+                if p != pattern.endIndex {
+                    let symbol = pattern[p]
+                    if symbol == "*" {
+                        pattern.formIndex(after: &p)
+                        star = p
+                        retry = i
+                        continue
+                    }
+                    if symbol == "~" { pattern.formIndex(after: &p) }
+                    if symbol == "?" || pattern[p] == text[i] {
+                        text.formIndex(after: &i)
+                        pattern.formIndex(after: &p)
+                        continue
+                    }
+                }
+                guard let star, retry != text.endIndex else { return false }
+                text.formIndex(after: &retry)
+                i = retry
+                p = star
+            }
+            return pattern[p...].allSatisfy { $0 == "*" }
+        }
+
+        func matches(_ item: Scalar) -> Bool {
+            switch (item, target) {
+            case (.number(let a), .number(let b)):
+                switch comparison {
+                case ">": return a > b
+                case ">=": return a >= b
+                case "<": return a < b
+                case "<=": return a <= b
+                case "<>": return a != b
+                default: return a == b
+                }
+            case (.string(let a), .string(let b)):
+                return Self.match(a.lowercased(), pattern: b) == (comparison == "=")
+            default: return comparison == "<>"
+            }
+        }
+    }
+
+    private static func aggregate(_ kind: Aggregate, _ arguments: [Operand]) -> Decimal? {
+        guard let first = arguments.first?.grid else { return nil }
+        func aligned(_ index: Int) -> [Scalar]? {
+            guard let grid = arguments[index].grid, grid.width == first.width,
+                  grid.values.count == first.values.count else { return nil }
+            return grid.values
+        }
+        if kind == .sumProduct {
+            var products = Array(repeating: Decimal(1), count: first.values.count)
+            for index in arguments.indices {
+                guard let items = aligned(index) else { return nil }
+                for i in items.indices {
+                    guard let product = binary(3, products[i], items[i].number ?? 0) else { return nil }
+                    products[i] = product
+                }
+            }
+            return function(168, products, count: 1)
+        }
+        let count = arguments.count
+        let filters: Range<Int>
+        let values: [Scalar]
+        switch kind {
+        case .sumIf, .averageIf, .countIf:
+            guard count == 2 || (count == 3 && kind != .countIf), let output = aligned(count == 3 ? 2 : 0) else { return nil }
+            filters = 0..<2
+            values = output
+        default:
+            filters = (kind == .countIfs ? 0 : 1)..<count
+            guard !filters.isEmpty, filters.count.isMultiple(of: 2) else { return nil }
+            values = first.values
+        }
+        var selected = Array(values.indices)
+        for index in stride(from: filters.lowerBound, to: filters.upperBound, by: 2) {
+            guard let tested = aligned(index), case .scalar(let value) = arguments[index + 1],
+                  let criterion = Criterion(value) else { return nil }
+            selected.removeAll { !criterion.matches(tested[$0]) }
+        }
+        if kind == .countIf || kind == .countIfs { return Decimal(selected.count) }
+        let numbers = selected.compactMap { values[$0].number }
+        switch kind {
+        case .averageIf, .averageIfs: return function(15, numbers, count: 1)
+        case .minIfs: return numbers.min() ?? 0
+        case .maxIfs: return numbers.max() ?? 0
+        default: return function(168, numbers, count: 1)
+        }
     }
 }

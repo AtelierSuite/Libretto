@@ -414,6 +414,20 @@ var updated = RenderBlocks();
 if (NumericRun(updated, 3, 3)["t"]!.GetValue<string>() != "62.5%" || NumericRun(updated, 3, 4)["t"]!.GetValue<string>() != "100088")
     throw new InvalidDataException("Pages formula totals did not follow input changes");
 
+const string criteria = "Criteria.pages";
+Open(criteria);
+foreach (var (tag, expected) in new[] { ("B", "202666"), ("A", "101333") })
+{
+    var edits = RenderBlocks();
+    NumericRun(edits, 1, 0)["t"] = tag;
+    Call(new { cmd = "edit", blocks = edits });
+    var savedCriteria = Call(new { cmd = "save", keep = true });
+    if (savedCriteria.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Converted SUMIF");
+    Open(criteria, savedCriteria.Payload);
+    if (NumericRun(RenderBlocks(), 3, 4)["t"]!.GetValue<string>() != expected)
+        throw new InvalidDataException("Stale SUMIF after changing a row label");
+}
+
 const string conditional = "Conditional.pages";
 Open(conditional);
 foreach (var (input, expected, sum) in new[] { ("100", "1135", "99999"), ("2000", "3234.5", "102098.5") })

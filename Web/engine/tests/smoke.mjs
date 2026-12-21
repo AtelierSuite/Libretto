@@ -1952,6 +1952,31 @@ test("moves Pages formula ranges and refuses to delete a direct dependency", () 
   assert.equal(call("save", { keep: true }).result.format, "docx");
 });
 
+test("recalculates shared SUMIF formulas when a row label changes after resizing", () => {
+  const name = "Criteria.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const cell = (blocks, r, c) => blocks.find(b => b.rows).rows[r].c[c];
+  const save = () => {
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+  };
+  for (const op of ["rowBelow", "columnAfter"]) {
+    call("table", { cell: cell(render().blocks, 1, 1).id, op });
+    save();
+  }
+  for (const [label, a, b, sum] of [["B", "101333", "101333", "202666"], ["A", "2469", "98864", "101333"]]) {
+    const { blocks } = render();
+    cell(blocks, 1, 0).b[0].r[0].t = label;
+    call("edit", { blocks });
+    save();
+    const after = render().blocks;
+    assert.equal(cell(after, 1, 5).b[0].r[0].t, a);
+    assert.equal(cell(after, 3, 5).b[0].r[0].t, b);
+    assert.equal(cell(after, 4, 5).b[0].r[0].t, sum);
+  }
+});
+
 test("keeps both Pages IF branches live after moving formula cells", () => {
   const name = "Conditional.pages";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

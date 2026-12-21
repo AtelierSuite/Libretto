@@ -1748,7 +1748,9 @@ public struct PagesConverter {
                                 numbers.supported = false
                             }
                         }
-                        if value.type == 3 || value.type == 9 { numbers.nonnumeric.insert(.init(row: row, column: column)) }
+                        if value.type == 3 || value.type == 9 {
+                            numbers.text[.init(row: row, column: column)] = cells[row][column].plainText
+                        }
                         if value.type == 3, let key = value.stringKey, let list = store.reference(4),
                            let tileID = tileEntry.reference(2), let entry = lists.strings[key], entry.uint(2) > 0,
                            let positions = CellValue.stringOffsets(rowInfo, column: column, key: key) {
