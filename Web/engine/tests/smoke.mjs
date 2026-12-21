@@ -1452,7 +1452,7 @@ test("uses the document font table after reopening without changing the requeste
   const { blocks, runStyles } = render();
   const faces = blocks.map(p => runStyles[p.r[0].s].f);
   assert.ok(faces[0].startsWith('"MissingBook575", "Times New Roman"'));
-  assert.ok(faces[1].startsWith('"MissingCode575", "Courier New"') && faces[1].endsWith("monospace"));
+  assert.ok(faces[1].startsWith('"MissingCode575", "Courier New", "Courier", "Liberation Mono"'));
   assert.ok(faces[2].startsWith('"MissingSerif575", "Times New Roman"') && faces[2].endsWith("serif"));
   assert.ok(faces[3].startsWith('"Times", "Times New Roman"'));
 });
