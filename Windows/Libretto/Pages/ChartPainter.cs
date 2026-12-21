@@ -142,6 +142,7 @@ static class ChartPainter
             var dy = Math.Min(17, area.Height * 0.12);
             Vector2 Point(double x, double y) => new((float)(area.X + dx + x * (area.Width - 2 * dx)),
                 (float)(area.Y + dy + y * (area.Height - 2 * dy)));
+            using var edges = new CanvasStrokeStyle { LineJoin = CanvasLineJoin.Round };
             foreach (var mark in chart.SurfaceMarks)
             {
                 var ink = chart.BandColors[(int)mark[0]];
@@ -149,7 +150,7 @@ static class ChartPainter
                 for (int i = 1; i < mark.Length; i += 2) points.Add(Point(mark[i], mark[i + 1]));
                 using var path = Path(points, points.Count > 2);
                 if (points.Count > 2) session.FillGeometry(path, ink);
-                session.DrawGeometry(path, ink, points.Count > 2 ? 0.4f : 1);
+                session.DrawGeometry(path, ink, points.Count > 2 ? 1.25f : 1, edges);
             }
             foreach (var label in chart.SurfaceLabels)
             {
