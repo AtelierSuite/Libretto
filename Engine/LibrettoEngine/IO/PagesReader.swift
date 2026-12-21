@@ -128,6 +128,7 @@ public enum PagesReader: Sendable {
         public static let drawableAttachment: UInt32 = 2003
         public static let footnoteAttachment: UInt32 = 2008
         public static let hyperlink: UInt32 = 2032
+        public static let bookmark: UInt32 = 2035
         public static let pageNumber: UInt32 = 2043
         public static let characterStyle: UInt32 = 2021
         public static let paragraphStyle: UInt32 = 2022
@@ -1060,6 +1061,7 @@ public struct PagesConverter {
         let attachments = AttributeTable(storage.message(9))
         let footnotes = AttributeTable(storage.message(16))
         let smartFields = AttributeTable(storage.message(11))
+        let bookmarks = recording ? bookmarkMarkers(storage.message(15), text: text) : [:]
         // Text Pages has tracked as inserted or deleted, and ranges that are commented on.
         let insertions = AttributeTable(storage.message(21))
         let deletions = AttributeTable(storage.message(22))
@@ -1119,6 +1121,10 @@ public struct PagesConverter {
                 pending = []
             }
             for index in start...min(end, text.count) {
+                if let markers = bookmarks[index] {
+                    flush()
+                    paragraph.inlines += markers
+                }
                 // A comment's range ends before the first character it leaves out, and starts at its first.
                 let highlight = index < text.count ? highlights.object(at: index) : nil
                 if highlight != openComment?.highlight, index < end || highlight == nil {
@@ -1253,6 +1259,33 @@ public struct PagesConverter {
             }
         }
         return String(decoding: result, as: UTF16.self).trimmingCharacters(in: .newlines)
+    }
+
+    private mutating func bookmarkMarkers(_ table: ProtoMessage?, text: [UInt16]) -> [Int: [Inline]] {
+        guard let table else { return [:] }
+        let entries = table.messages(1)
+        var markers: [Int: [Inline]] = [:]
+        var ids = Set<UInt64>()
+        var names = Set<String>()
+        body.hasOpaqueBookmarks = true
+        func boundary(_ index: Int) -> Bool {
+            index <= text.count && (index == text.count || !(0xDC00...0xDFFF).contains(text[index]))
+        }
+        for (index, entry) in entries.enumerated() {
+            guard let id = entry.reference(2) else { continue }
+            let start = Int(clamping: entry.uint(1))
+            let next = index + 1 < entries.count ? Int(clamping: entries[index + 1].uint(1)) : text.count
+            guard let field = archive[id], field.type == PagesReader.Types.bookmark,
+                  let name = field.message.string(2), !name.isEmpty, field.message.uint(4) == 0,
+                  ids.insert(id).inserted, names.insert(name.lowercased()).inserted,
+                  boundary(start), boundary(next), start <= next else { return [:] }
+            let end = field.message.uint(3) == 0 ? start : next
+            markers[start, default: []].append(BookmarkAnchors.start(id: String(id), name: name))
+            markers[end, default: []].append(BookmarkAnchors.end(id: String(id)))
+        }
+        body.bookmarks = ids
+        body.hasOpaqueBookmarks = false
+        return markers
     }
 
     /// A link to the address a `TSWP.HyperlinkFieldArchive` holds, made the first time it is met.

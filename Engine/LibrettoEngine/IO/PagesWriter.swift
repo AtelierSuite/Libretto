@@ -490,6 +490,9 @@ public enum PagesWriter: Sendable {
             }
             if let revision = block.paragraphs.first?.markRevision { revisions.insert(revision) }
         }
+        var openBookmark: String?
+        var pointAtCaret = false
+        var atStart = false
         let headings: [String?] = [ParagraphStyleChoice.heading1, .heading2, .heading3].map(\.defaultID)
         let styleIDs = Set<String?>([nil, document.styles.defaultParagraphStyleID, "Normal"] + headings)
         for block in document.body {
@@ -500,10 +503,16 @@ public enum PagesWriter: Sendable {
             case .preserved:
                 return true
             case .paragraph(let paragraph):
+                pointAtCaret = false
+                atStart = false
                 let was: Paragraph? = if case .paragraph(let was) = originalBlocks[paragraph.id] { was } else { nil }
                 var section = paragraph.section
                 section?.pageNumberStart = was?.section?.pageNumberStart
                 if section != was?.section { return true }
+                if Fields.fields(in: paragraph.inlines).contains(where: {
+                    guard let command = Fields.words($0.code).first else { return true }
+                    return !["PAGE", "NUMPAGES"].contains(command.uppercased())
+                }) { return true }
                 let properties = paragraph.properties
                 if properties.borders != nil || properties.dropCap != nil || !styleIDs.contains(properties.styleID) {
                     return true
@@ -516,6 +525,21 @@ public enum PagesWriter: Sendable {
                 if let revision = paragraph.markRevision, !revisions.contains(revision) { return true }
                 for inline in paragraph.inlines {
                     if let revision = inline.revision, !revisions.contains(revision) { return true }
+                    if let marker = BookmarkAnchors.marker(inline) {
+                        guard !body.hasOpaqueBookmarks else { return true }
+                        if marker.isStart {
+                            guard openBookmark == nil, !pointAtCaret, marker.name != nil else { return true }
+                            openBookmark = marker.id
+                            atStart = true
+                        } else {
+                            guard openBookmark == marker.id else { return true }
+                            openBookmark = nil
+                            pointAtCaret = atStart
+                        }
+                    } else if !inline.content.isMarker {
+                        pointAtCaret = false
+                        atStart = false
+                    }
                     if !canWriteLink(inline.hyperlink, body: body) { return true }
                     let style = inline.format.style
                     if style.highlight != nil || style.characterSpacing != nil || style.characterStyleID != nil
@@ -536,7 +560,7 @@ public enum PagesWriter: Sendable {
                 }
             }
         }
-        return keptNow != kept
+        return openBookmark != nil || keptNow != kept
     }
 
     /// Whether a file is one of the package's previews, which show the document as it was.
@@ -715,6 +739,7 @@ private struct PagesBodyWriter {
     /// The archives being changed, by their path.
     private var archives: [String: IWorkArchiveFile] = [:]
     private var lastIdentifier: UInt64
+    private var bookmarkChanged = false
     private let stylesheet: UInt64?
 
     /// Styles made for this save: their type, message, and the style each is a variation of.
@@ -775,12 +800,12 @@ private struct PagesBodyWriter {
         let cellsChanged = try writeCells()
         let margins = document.pagesMarginChanges() ?? [:]
         for (id, storage) in margins { try replacePreservingReferences(id, storage) }
-        guard written?.encoded != storage?.encoded || pageSetupChanged || notesChanged || picturesChanged || cellsChanged || boxesChanged || !margins.isEmpty else { return files }
+        guard bookmarkChanged || written?.encoded != storage?.encoded || pageSetupChanged || notesChanged || picturesChanged || cellsChanged || boxesChanged || !margins.isEmpty else { return files }
         if !body.isPageLayout, let id = body.storage, let storage, let written {
             try replace(id, with: written, references: references(of: written, replacing: storage, id: id))
         }
         try registerMadeStyles()
-        let retired = Dictionary(grouping: body.links.values) { archive.locations[$0] }
+        let retired = Dictionary(grouping: Set(body.links.values).union(body.bookmarks)) { archive.locations[$0] }
         for (path, ids) in retired {
             if let path, archives[path] != nil { try removeUnused(Set(ids), in: path) }
         }
@@ -1119,6 +1144,7 @@ private struct PagesBodyWriter {
     }
 
     private struct NewText {
+        var bookmarks: [(offset: Int, id: String, name: String?)] = []
         var units: [Unit] = []
         var inlines: [Inline] = []
         /// The paragraph each Pages paragraph is written from; `nil` for one that only holds a table.
@@ -1175,6 +1201,10 @@ private struct PagesBodyWriter {
         var fieldDepth = 0
         var fieldCode = ""
         for (position, inline) in paragraph.inlines.enumerated() {
+            if let marker = BookmarkAnchors.marker(inline) {
+                text.bookmarks.append((text.units.count, marker.id, marker.name))
+                continue
+            }
             let index = text.inlines.count
             text.inlines.append(inline)
             func emit(_ code: UInt16, key: Int? = nil, object: UInt64? = nil) {
@@ -1343,6 +1373,69 @@ private struct PagesBodyWriter {
 
     // MARK: The storage
 
+    private mutating func writeBookmarks(_ new: NewText, text: [Final], storageID: UInt64, into written: inout ProtoMessage) throws {
+        guard !new.bookmarks.isEmpty else {
+            written.remove(15)
+            return
+        }
+        guard let path = archive.locations[storageID], new.bookmarks.count.isMultiple(of: 2) else {
+            throw CocoaError(.fileWriteUnsupportedScheme)
+        }
+        var offsets = Array(repeating: text.count, count: new.units.count + 1)
+        for (index, unit) in text.enumerated() {
+            if let source = unit.new { offsets[source] = index }
+        }
+        let type = UInt64(PagesReader.Types.bookmark)
+        var file = try file(at: path)
+        let version = file.version(ofType: type) ?? [1, 0, 5]
+        let previousID = lastIdentifier
+        var entries: [(index: Int, object: UInt64?)] = []
+        var keys = Set<String>()
+        for i in stride(from: 0, to: new.bookmarks.count, by: 2) {
+            let start = new.bookmarks[i], end = new.bookmarks[i + 1]
+            let lower = offsets[start.offset], upper = offsets[end.offset]
+            guard let name = start.name, !name.isEmpty, start.id == end.id, end.name == nil,
+                  keys.insert(start.id).inserted, lower <= upper else { throw CocoaError(.fileWriteUnsupportedScheme) }
+            let id: UInt64
+            var field: ProtoMessage
+            if let existing = UInt64(start.id), body.bookmarks.contains(existing), let original = file.message(existing) {
+                id = existing
+                field = original
+            } else {
+                guard lastIdentifier < UInt64.max else { throw IWorkError.notAnIWorkDocument }
+                id = nextIdentifier()
+                field = Self.smartField()
+            }
+            field.set(2, .bytes(Array(name.utf8)[...]))
+            field.set(3, .varint(upper > lower ? 1 : 0))
+            if body.bookmarks.contains(id) {
+                if let original = archive[id]?.message, original.string(2) != name || (original.uint(3) != 0) != (upper > lower) {
+                    bookmarkChanged = true
+                    file.replace(id, with: field, references: file.references(id))
+                }
+            } else {
+                field.set(4, .varint(0))
+                file.append(id, type: type, version: version, message: field, references: [])
+            }
+            if entries.last?.index == lower, entries.last?.object == nil { entries.removeLast() }
+            guard entries.last.map({ $0.index < lower }) ?? true else { throw CocoaError(.fileWriteUnsupportedScheme) }
+            if entries.isEmpty && lower > 0 { entries.append((0, nil)) }
+            entries.append((lower, id))
+            if upper > lower { entries.append((upper, nil)) }
+        }
+        written.set(15, message: ObjectEntries(entries).message)
+        archives[path] = file
+        if lastIdentifier != previousID { try updateMetadata(addedTo: path) }
+    }
+
+    private static func smartField() -> ProtoMessage {
+        var identity = ProtoMessage()
+        identity.set(1, .bytes(Array(UUID().uuidString.utf8)[...]))
+        var field = ProtoMessage()
+        field.set(1, message: identity)
+        return field
+    }
+
     private mutating func linkFields(_ inlines: [Inline], storageID: UInt64) throws -> [String: UInt64] {
         var fields: [String: UInt64] = [:]
         var pending: [String: String] = [:]
@@ -1366,10 +1459,7 @@ private struct PagesBodyWriter {
         var file = try file(at: path)
         let version = file.version(ofType: type) ?? [1, 0, 5]
         for (key, address) in pending.sorted(by: { $0.key < $1.key }) {
-            var identity = ProtoMessage()
-            identity.set(1, .bytes(Array(UUID().uuidString.utf8)[...]))
-            var field = ProtoMessage()
-            field.set(1, message: identity)
+            var field = Self.smartField()
             field.set(2, .bytes(Array(address.utf8)[...]))
             let id = nextIdentifier()
             file.append(id, type: type, version: version, message: field, references: [])
@@ -1522,7 +1612,12 @@ private struct PagesBodyWriter {
             for index in values.indices { values[index] = adjust(index, text[index], values[index]) }
             written.set(number, message: ObjectEntries(runs(values)).message)
         }
-        for number in [12, 15, 17, 18, 27, 28] { objectTable(number) }
+        for number in [12, 17, 18, 27, 28] { objectTable(number) }
+        if id == body.storage, !body.hasOpaqueBookmarks, !new.bookmarks.isEmpty || !body.bookmarks.isEmpty {
+            try writeBookmarks(new, text: text, storageID: id, into: &written)
+        } else {
+            objectTable(15)
+        }
 
         // Links follow the document: a link it has is set, and one it took away is cleared.
         let linkObjects = Set(body.links.values)

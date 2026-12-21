@@ -75,6 +75,8 @@ public struct PagesBody: Sendable {
     public var notes: [String: UInt64] = [:]
     /// The hyperlink field each link came from, by its relationship ID.
     public var links: [String: UInt64] = [:]
+    var bookmarks: Set<UInt64> = []
+    var hasOpaqueBookmarks = false
     /// The list style each list came from, by its numbering ID.
     public var lists: [Int: UInt64] = [:]
     /// The comment each highlight became, by the highlight's identifier.

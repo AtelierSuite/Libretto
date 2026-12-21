@@ -598,6 +598,22 @@ foreach (var target in new[] { "https://example.org/score?a=1&b=2", "mailto:scor
         throw new InvalidDataException("Incorrect Pages link in paragraph or table");
 }
 
+Open("Sample.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Sample.pages"));
+var bookmarkParagraph = RenderBlocks()[0]!["id"]!.GetValue<string>();
+object MarkPosition(int offset) => new { p = bookmarkParagraph, o = offset };
+Call(new { cmd = "bookmark", op = "add", name = "Place", a = MarkPosition(1), f = MarkPosition(4) });
+Call(new { cmd = "bookmark", op = "add", name = "Point", a = MarkPosition(7), f = MarkPosition(7) });
+foreach (var expected in new[] { "Place", "Here" })
+{
+    if (expected == "Here") Call(new { cmd = "bookmark", op = "rename", name = "Place", value = expected });
+    var marked = Call(new { cmd = "save", keep = true });
+    if (marked.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Expected native bookmarks");
+    var marks = Open("Sample.pages", marked.Payload).GetProperty("bookmarks");
+    if (marks.GetArrayLength() != 2 || marks[0].GetProperty("name").GetString() != expected ||
+        marks[0].GetProperty("o").GetInt32() != 1 || marks[1].GetProperty("o").GetInt32() != 7)
+        throw new InvalidDataException("Moved or renamed Pages bookmark");
+}
+
 const string shared = "SharedCells.pages";
 Open(shared, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + shared));
 JsonArray RenderBlocks() => JsonNode.Parse(Call(new { cmd = "render" }).Result.GetProperty("blocks").GetRawText())!.AsArray();

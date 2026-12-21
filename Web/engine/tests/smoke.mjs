@@ -2469,6 +2469,30 @@ test("recalculates a Pages expression and dependent total across repeated saves"
   }
 });
 
+test("saves point and range bookmarks in Pages and keeps unsupported references in Word", () => {
+  const name = "Sample.pages";
+  const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
+  call("open", { name }, new Uint8Array(bytes));
+  const at = o => ({ p: render().blocks[0].id, o });
+  const reopen = () => {
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    return call("open", { name }, saved.payload).result.bookmarks.map(({ name, o }) => [name, o]);
+  };
+  call("bookmark", { op: "add", name: "Place", a: at(1), f: at(4) });
+  call("bookmark", { op: "add", name: "Point", a: at(7), f: at(7) });
+  assert.deepEqual(reopen(), [["Place", 1], ["Point", 7]]);
+  call("bookmark", { op: "rename", name: "Place", value: "Here" });
+  assert.deepEqual(reopen(), [["Here", 1], ["Point", 7]]);
+  call("bookmark", { op: "delete", name: "Point" });
+  assert.deepEqual(reopen(), [["Here", 1]]);
+  call("bookmark", { op: "reference", name: "Here", a: at(7) });
+  const copy = call("save", { keep: true });
+  assert.equal(copy.result.format, "docx");
+  call("open", { name: "Copy.docx" }, copy.payload);
+  assert.ok(texts()[0].startsWith("Quarteruarly"));
+});
+
 test("adds, retargets and removes native Pages links in body text and rich table cells", () => {
   const name = "Sample.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

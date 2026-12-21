@@ -1310,6 +1310,52 @@ struct PagesSavingTests {
         #expect(Self.paragraphs(saved).first { $0.plainText == "Nested bullet" }?.properties.list?.level == 1)
     }
 
+    @Test("Native bookmarks follow UTF-16 edits and retain identity on rename")
+    func nativeBookmarks() throws {
+        let input = try PagesReader.document(from: PagesWriterTests.data("Sample.pages"))
+        var document = Self.editing(input, startingWith: "Quarterly Report") { paragraph in
+            paragraph.inlines = [
+                Inline(.text("🎼 ")), BookmarkAnchors.start(id: "0", name: "Range"), Inline(.text("Viola")),
+                BookmarkAnchors.end(id: "0"), Inline(.text(" ")), BookmarkAnchors.start(id: "1", name: "Point"),
+                BookmarkAnchors.end(id: "1"), Inline(.text("solo"))
+            ]
+        }
+        try #require(!PagesWriter.hasUnsavableChanges(document))
+        let first = try PagesWriter.files(for: document)
+        let archive = try IWorkArchive(files: first)
+        let storage = try #require(document.pagesSource?.body?.storage)
+        let entries = try #require(archive[storage]?.message.message(15)).messages(1)
+        #expect(entries.map { $0.uint(1) } == [0, 3, 8, 9])
+        let ids = entries.compactMap { $0.reference(2) }
+        try #require(ids.count == 2)
+        #expect(ids.compactMap { archive[$0]?.message.uint(3) } == [1, 0])
+        let path = try #require(archive.locations[storage])
+        let file = try IWorkArchiveFile(try #require(first[path]), name: path)
+        #expect(Set(ids).isSubset(of: file.references(storage)))
+        document = try PagesReader.document(fromFiles: first)
+        #expect(Fields.bookmarkTexts(in: document.body)["Range"] == "Viola")
+        #expect(Fields.bookmarkTexts(in: document.body)["Point"] == "")
+        let didRename = document.changeBookmark("Range", to: "Section")
+        try #require(didRename)
+        let renamed = try IWorkArchive(files: PagesWriter.files(for: document))
+        #expect(renamed[ids[0]]?.message.string(2) == "Section")
+        #expect(renamed[ids[0]]?.message.message(1)?.string(1) == archive[ids[0]]?.message.message(1)?.string(1))
+        document = try Self.saved(document)
+        let didDelete = document.changeBookmark("Point", to: nil)
+        try #require(didDelete)
+        document = Self.editing(document, startingWith: "🎼 ") { paragraph in
+            paragraph.inlines.insert(Inline(.text("Before ")), at: 0)
+        }
+        let moved = try IWorkArchive(files: PagesWriter.files(for: document))
+        #expect(moved[ids[1]] == nil)
+        #expect(moved[storage]?.message.message(15)?.messages(1).map { $0.uint(1) } == [0, 10, 15])
+        let nested = Self.editing(document, startingWith: "Before ") { paragraph in
+            paragraph.inlines.insert(BookmarkAnchors.start(id: "9", name: "Nested"), at: 0)
+            paragraph.inlines.append(BookmarkAnchors.end(id: "9"))
+        }
+        #expect(PagesWriter.hasUnsavableChanges(nested))
+    }
+
     @Test("Pages adds a native link across separate text ranges and retires it after the last use")
     func newLink() throws {
         var document = try PagesReader.document(from: PagesWriterTests.data("Sample.pages"))
