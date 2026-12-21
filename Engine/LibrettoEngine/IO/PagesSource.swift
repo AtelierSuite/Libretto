@@ -51,6 +51,9 @@ public struct PagesBody: Sendable {
     var margins: [String: [Int: PagesMargin]] = [:]
     var marginUses: [UInt64: Int] = [:]
     var isPageLayout = false
+    var tableDefaultFills: [UUID: String] = [:]
+    var tableFills: [UUID: [String: UInt64]] = [:]
+    var resizableTables: [UUID: UInt64] = [:]
     var numberTables: [UUID: PagesNumbers] = [:]
     var stringCells: [UUID: StringCell] = [:]
     var cellStorage: [UUID: UInt64] = [:]

@@ -1799,6 +1799,26 @@ public struct PagesConverter {
             preservedPropertiesXML: nil, styleID: nil, hasBorders: true
         )
         if numbers.supported && !numbers.cells.isEmpty { body.numberTables[table.id] = numbers }
+        if let id = info.reference(2), tileSize == 256, tileStorage?.messages(1).count == 1,
+           let entry = tileStorage?.message(1), entry.uint(1) == 0,
+           let tile = archive[entry.reference(2)]?.message, tile.uint(6) == 5,
+           tile.messages(5).count == rowCount, tile.messages(5).enumerated().allSatisfy({ i, row in
+               row.uint(1) == i && row.has(6) && row.has(7) && row.bool(8) != true
+           }), store.message(1)?.messages(2).count == 1,
+           archive[store.message(1)?.reference(2)]?.message.messages(2).count == rowCount,
+           archive[store.reference(2)]?.message.messages(2).count == columnCount,
+           archive[store.reference(4)] != nil, formulas.isEmpty, !store.has(13),
+           ![9, 10, 11, 14, 15, 40].contains(where: { model.message.uint($0) != 0 }),
+           !model.message.has(85), !covered.joined().contains(true),
+           archive.objects(ofType: PagesReader.Types.tableInfo).filter({ $0.object.message.reference(2) == id }).count == 1 {
+            body.resizableTables[table.id] = id
+            body.tableDefaultFills[table.id] = regionFills[3]
+            for key in lists.styles.keys.sorted() where key <= UInt32.max {
+                if let style = lists.styles[key]?.reference(4), let fill = cellFill(style) {
+                    body.tableFills[table.id, default: [:]][fill ?? ""] = key
+                }
+            }
+        }
         return table
     }
 

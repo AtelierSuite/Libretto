@@ -13,7 +13,7 @@ import Foundation
 /// formatting takes a style Pages already has, or a variation of one made
 /// for it, as Pages itself makes them.
 ///
-/// Structural table changes, new pictures and new headers
+/// Unsupported table changes, new pictures and new headers
 /// or footers are not written. `hasUnsavableChanges` tells
 /// whether a document has any. A document Libretto cannot write back, such
 /// as one from Pages '09, is saved as it was read.
@@ -71,7 +71,17 @@ public enum PagesWriter: Sendable {
         return result
     }
 
+    struct GridEdit {
+        let model: UInt64
+        let rows: [Int?]
+        let columns: [Int?]
+        let widths: [Int]
+        var strings: [UUID: String] = [:]
+        var fills: [UUID: UInt64] = [:]
+    }
+
     struct CellEdits {
+        var grid: GridEdit?
         var rich: [UInt64: [Block]] = [:]
         var numbers: [(PagesNumbers.Cell, [UInt8])] = []
         var strings: [(PagesBody.StringCell, String)] = []
@@ -80,6 +90,9 @@ public enum PagesWriter: Sendable {
     static func cellEdits(_ table: Table, original: Table, body: PagesBody) -> CellEdits? {
         var edits = CellEdits()
         if table == original { return edits }
+        if table.rows.count != original.rows.count || table.gridColumns != original.gridColumns {
+            return gridEdits(table, original: original, body: body)
+        }
         let numbers = body.numberTables[table.id]
         var values: [PagesNumbers.Position: Decimal] = [:]
         var comparable = table
@@ -133,6 +146,62 @@ public enum PagesWriter: Sendable {
             edits.numbers = updates
         }
         return comparable == original ? edits : nil
+    }
+
+    private static func gridEdits(_ table: Table, original: Table, body: PagesBody) -> CellEdits? {
+        guard let id = body.resizableTables[table.id], !original.rows.isEmpty,
+              table.rows.count <= 256, table.gridColumns.count <= 255,
+              table.gridColumns.allSatisfy({ (1...1_000_000).contains($0) }),
+              table.rows.allSatisfy({ $0.cells.count == table.gridColumns.count }) else { return nil }
+        let oldRows = original.rows.map(\.id)
+        let rows = table.rows.map { oldRows.firstIndex(of: $0.id) }
+        guard rows.compactMap({ $0 }) == Array(oldRows.indices), let first = rows.firstIndex(of: 0) else { return nil }
+        let oldColumns = original.rows[0].cells.map(\.id)
+        let columns = table.rows[first].cells.map { oldColumns.firstIndex(of: $0.id) }
+        guard columns.compactMap({ $0 }) == Array(oldColumns.indices) else { return nil }
+        var edit = GridEdit(model: id, rows: rows, columns: columns, widths: table.gridColumns)
+        var projected = table
+        projected.rows = []
+        projected.gridColumns = original.gridColumns
+        for (r, row) in table.rows.enumerated() {
+            var kept = row
+            kept.cells = []
+            for (c, cell) in row.cells.enumerated() {
+                if let i = rows[r], let j = columns[c] {
+                    let before = original.rows[i].cells[j]
+                    guard cell.id == before.id else { return nil }
+                    var copy = cell
+                    copy.preservedPropertiesXML = before.preservedPropertiesXML
+                    kept.cells.append(copy)
+                } else {
+                    guard cell.blocks.count == 1, case .paragraph(var paragraph) = cell.blocks[0] else { return nil }
+                    var text = ""
+                    for run in paragraph.inlines {
+                        guard case .text(let value) = run.content, run == Inline(.text(value)) else { return nil }
+                        text += value
+                    }
+                    paragraph.inlines = []
+                    var empty = Paragraph()
+                    empty.id = paragraph.id
+                    var plain = TableCell(blocks: cell.blocks)
+                    plain.id = cell.id
+                    if cell.shadingHex != body.tableDefaultFills[table.id] {
+                        let key = body.tableFills[table.id]?[cell.shadingHex ?? ""]
+                        guard key != nil || cell.shadingHex == nil else { return nil }
+                        edit.fills[cell.id] = key
+                    }
+                    plain.shadingHex = cell.shadingHex
+                    plain.preservedPropertiesXML = cell.preservedPropertiesXML
+                    guard paragraph == empty, cell == plain else { return nil }
+                    edit.strings[cell.id] = text
+                }
+            }
+            if rows[r] != nil { projected.rows.append(kept) }
+            else if kept != TableRow(id: kept.id, cells: []) { return nil }
+        }
+        guard var result = cellEdits(projected, original: original, body: body) else { return nil }
+        result.grid = edit
+        return result
     }
 
     /// Whether a document has changes saving it as a Pages document would
@@ -522,14 +591,16 @@ private struct PagesBodyWriter {
     }
 
     private mutating func writeCells() throws -> Bool {
-        guard let original = body.original?.document, !body.cellStorage.isEmpty || !body.stringCells.isEmpty || !body.numberTables.isEmpty else { return false }
+        guard let original = body.original?.document, !body.cellStorage.isEmpty || !body.stringCells.isEmpty || !body.numberTables.isEmpty || !body.resizableTables.isEmpty else { return false }
         var tables: [UUID: Table] = [:]
         for case .table(let table) in original.body { tables[table.id] = table }
         var changed = false
         var strings: [(PagesBody.StringCell, String)] = []
         var patches: [UInt64: [CellPatch]] = [:]
+        var grids: [(PagesWriter.GridEdit, Table)] = []
         for case .table(let table) in document.body {
             guard let was = tables[table.id], let edits = PagesWriter.cellEdits(table, original: was, body: body) else { continue }
+            if let grid = edits.grid { grids.append((grid, table)) }
             strings += edits.strings
             for (cell, bytes) in edits.numbers {
                 patches[cell.tile, default: []].append(CellPatch(row: cell.row, field: 6, offset: cell.offset, bytes: bytes))
@@ -544,7 +615,8 @@ private struct PagesBodyWriter {
         }
         try writeStrings(strings, patches: &patches)
         try writeTiles(patches)
-        return changed || !strings.isEmpty || !patches.isEmpty
+        for (grid, table) in grids { try writeGrid(grid, table: table) }
+        return changed || !strings.isEmpty || !patches.isEmpty || !grids.isEmpty
     }
 
     private struct CellPatch {
@@ -1865,5 +1937,234 @@ extension PagesBodyWriter {
         try replacePreservingReferences(identifier, metadata)
         files[target] = media.data
         return asset
+    }
+}
+
+extension PagesBodyWriter {
+    private mutating func current(_ id: UInt64) throws -> ProtoMessage {
+        guard let path = archive.locations[id], let message = try file(at: path).message(id) else { throw IWorkError.notAnIWorkDocument }
+        return message
+    }
+
+    private mutating func writeGrid(_ grid: PagesWriter.GridEdit, table: Table) throws {
+        var model = try current(grid.model)
+        guard let store = model.message(4), let rowHeaders = store.message(1)?.reference(2),
+              let columnHeaders = store.reference(2), let tileID = store.message(3)?.message(1)?.reference(2),
+              let stringsID = store.reference(4) else { throw IWorkError.notAnIWorkDocument }
+        var tile = try current(tileID)
+        let source = tile.messages(5)
+        var strings = try current(stringsID)
+        let largest = strings.messages(3).map { $0.uint(1) }.max() ?? 0
+        guard largest < UInt32.max else { throw IWorkError.notAnIWorkDocument }
+        var key = max(strings.uint(2), largest + 1)
+        var rows: [ProtoMessage] = []
+        for (index, previous) in grid.rows.enumerated() {
+            var row = source[previous ?? 0]
+            row.set(1, .varint(UInt64(index)))
+            let cells = table.rows[index].cells
+            let keys = try cells.map { cell -> UInt64? in
+                guard let text = grid.strings[cell.id] else { return nil }
+                guard key < UInt32.max else { throw IWorkError.notAnIWorkDocument }
+                var entry = ProtoMessage()
+                entry.set(1, .varint(key))
+                entry.set(2, .varint(1))
+                entry.set(3, .bytes(Array(text.utf8)[...]))
+                strings.append(3, message: entry)
+                key += 1
+                return key - 1
+            }
+            let styles = cells.map { grid.fills[$0.id] }
+            for field in [3, 6] where row.has(field) {
+                try Self.rebuildRow(&row, field: field, columns: grid.columns, keys: keys, styles: styles)
+            }
+            rows.append(row)
+        }
+        if !grid.strings.isEmpty {
+            strings.set(2, .varint(key))
+            try replacePreservingReferences(stringsID, strings)
+        }
+        if !grid.fills.isEmpty, let id = store.reference(5) {
+            var styles = try current(id)
+            var entries = styles.messages(3)
+            let counts = Dictionary(grouping: grid.fills.values, by: { $0 })
+            for i in entries.indices {
+                if let uses = counts[entries[i].uint(1)] {
+                    let total = entries[i].uint(2).addingReportingOverflow(UInt64(uses.count))
+                    guard !total.overflow else { throw IWorkError.notAnIWorkDocument }
+                    entries[i].set(2, .varint(total.partialValue))
+                }
+            }
+            styles.replace(3, withMessages: entries)
+            try replacePreservingReferences(id, styles)
+        }
+        tile.set(4, .varint(UInt64(rows.count)))
+        tile.replace(5, withMessages: rows)
+        try replacePreservingReferences(tileID, tile)
+        try writeHeaders(rowHeaders, order: grid.rows, count: grid.columns.count, widths: nil)
+        try writeHeaders(columnHeaders, order: grid.columns, count: grid.rows.count, widths: grid.widths)
+        if let id = model.reference(46) {
+            var ids = try current(id)
+            try Self.extendIDs(&ids, field: 1, order: grid.columns)
+            try Self.extendIDs(&ids, field: 4, order: grid.rows)
+            try replacePreservingReferences(id, ids)
+        }
+        if let id = model.reference(49) { try writeStrokes(id, grid: grid) }
+        let added = rows.count - source.count
+        model.set(6, .varint(UInt64(rows.count)))
+        model.set(7, .varint(UInt64(grid.columns.count)))
+        try replacePreservingReferences(grid.model, model)
+        if let (id, info) = archive.objects(ofType: PagesReader.Types.tableInfo).first(where: { $0.object.message.reference(2) == grid.model }),
+           var drawable = info.message.message(1), var geometry = drawable.message(1), var size = geometry.message(2) {
+            var message = info.message
+            let height = (size.float(2) ?? 0) + Double(added) * (model.float(16) ?? 20)
+            size.set(1, .fixed32(Float(Double(grid.widths.reduce(0, +)) / 20).bitPattern))
+            size.set(2, .fixed32(Float(height).bitPattern))
+            geometry.set(2, message: size)
+            drawable.set(1, message: geometry)
+            message.set(1, message: drawable)
+            try replacePreservingReferences(id, message)
+        }
+    }
+
+    private static func rebuildRow(_ row: inout ProtoMessage, field: Int, columns: [Int?], keys: [UInt64?], styles: [UInt64?]) throws {
+        guard let data = row.bytes(field), let offsets = row.bytes(field + 1) else { throw IWorkError.notAnIWorkDocument }
+        let old = Array(data), positions = Array(offsets)
+        var ranges: [Int: Range<Int>] = [:]
+        var end = old.count
+        for i in (0..<(positions.count / 2)).reversed() {
+            let start = Int(positions[2 * i]) | Int(positions[2 * i + 1]) << 8
+            if start == 0xffff { continue }
+            guard start < end else { throw IWorkError.notAnIWorkDocument }
+            ranges[i] = start..<end
+            end = start
+        }
+        var bytes: [UInt8] = []
+        var updated = [UInt8](repeating: 255, count: max(positions.count, columns.count * 2))
+        var count = 0
+        for (i, column) in columns.enumerated() {
+            let start = bytes.count
+            if let key = keys[i] {
+                if field == 3 {
+                    bytes += [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                } else {
+                    bytes += [5, 3, 0, 0, 0, 0, 0, 0, styles[i] == nil ? 8 : 40, 0, 0, 0]
+                    for value in [key, styles[i]].compactMap({ $0 }) {
+                        for n in 0..<4 { bytes.append(UInt8(truncatingIfNeeded: value >> (8 * n))) }
+                    }
+                }
+            } else if let column, let range = ranges[column] {
+                bytes += old[range]
+            } else { continue }
+            guard start < 0xffff else { throw IWorkError.notAnIWorkDocument }
+            updated[2 * i] = UInt8(truncatingIfNeeded: start)
+            updated[2 * i + 1] = UInt8(start >> 8)
+            count += 1
+        }
+        row.set(2, .varint(UInt64(count)))
+        row.set(field, .bytes(bytes[...]))
+        row.set(field + 1, .bytes(updated[...]))
+    }
+
+    private mutating func writeHeaders(_ id: UInt64, order: [Int?], count: Int, widths: [Int]?) throws {
+        var bucket = try current(id)
+        let headers = bucket.messages(2)
+        var result: [ProtoMessage] = []
+        for (index, previous) in order.enumerated() {
+            var header = previous.map { headers[$0] } ?? ProtoMessage()
+            header.set(1, .varint(UInt64(index)))
+            if let widths { header.set(2, .fixed32((Float(widths[index]) / 20).bitPattern)) }
+            if previous == nil {
+                if widths == nil { header.set(2, .fixed32(0)) }
+                header.set(3, .varint(0))
+            }
+            header.set(4, .varint(UInt64(count)))
+            result.append(header)
+        }
+        bucket.replace(2, withMessages: result)
+        try replacePreservingReferences(id, bucket)
+    }
+
+    private static func extendIDs(_ ids: inout ProtoMessage, field: Int, order: [Int?]) throws {
+        guard order.contains(nil) else { return }
+        let previous = ids.messages(field)
+        let lookup = ids.uints(field + 2)
+        var indexed: [(Int, ProtoMessage)] = []
+        for (index, old) in order.enumerated() {
+            if let old {
+                guard lookup.indices.contains(old), lookup[old] < previous.count else { throw IWorkError.notAnIWorkDocument }
+                indexed.append((index, previous[Int(lookup[old])]))
+            } else {
+                var uid = ProtoMessage()
+                let bytes = withUnsafeBytes(of: UUID().uuid) { Array($0) }
+                for i in 0...1 {
+                    let value = bytes[(8 * i)..<(8 * i + 8)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+                    uid.set(i + 1, .varint(value))
+                }
+                indexed.append((index, uid))
+            }
+        }
+        indexed.sort { ($0.1.uint(2), $0.1.uint(1)) < ($1.1.uint(2), $1.1.uint(1)) }
+        var inverse = Array(repeating: UInt64(0), count: indexed.count)
+        for (i, pair) in indexed.enumerated() { inverse[pair.0] = UInt64(i) }
+        ids.replace(field, withMessages: indexed.map { $0.1 })
+        ids.replace(field + 1, with: indexed.map { .varint(UInt64($0.0)) })
+        ids.replace(field + 2, with: inverse.map { .varint($0) })
+    }
+
+    private mutating func writeStrokes(_ id: UInt64, grid: PagesWriter.GridEdit) throws {
+        guard let path = archive.locations[id] else { throw IWorkError.notAnIWorkDocument }
+        var sidecar = try current(id)
+        var refs = try file(at: path).references(id)
+        let before = lastIdentifier
+        func inherited(_ order: [Int?]) -> [Int] {
+            var source = 0
+            return order.map { index in
+                if let index { source = index }
+                return source
+            }
+        }
+        for field in 4...7 {
+            let order = field < 6 ? grid.columns : grid.rows
+            let along = inherited(field < 6 ? grid.rows : grid.columns)
+            var layers: [Int: UInt64] = [:]
+            for reference in sidecar.messages(field) {
+                let layer = reference.uint(1)
+                guard let object = archive[layer], object.type == 6306 else { throw IWorkError.notAnIWorkDocument }
+                layers[Int(clamping: object.message.uint(1))] = layer
+            }
+            var updated: [ProtoMessage] = []
+            for (index, source) in inherited(order).enumerated() {
+                guard let original = layers[source], var layer = archive[original]?.message else { continue }
+                var runs: [ProtoMessage] = []
+                for var run in layer.messages(2) {
+                    let start = run.uint(1)
+                    let length = run.uint(2)
+                    let covered = along.indices.filter { along[$0] >= start && UInt64(along[$0]) - start < length }
+                    guard let first = covered.first else { continue }
+                    run.set(1, .varint(UInt64(first)))
+                    run.set(2, .varint(UInt64(covered.count)))
+                    runs.append(run)
+                }
+                layer.set(1, .varint(UInt64(index)))
+                layer.replace(2, withMessages: runs)
+                if order[index] != nil {
+                    try replacePreservingReferences(original, layer)
+                    updated.append(.reference(original))
+                } else {
+                    guard lastIdentifier < UInt64.max else { throw IWorkError.notAnIWorkDocument }
+                    let new = nextIdentifier()
+                    var file = try file(at: path)
+                    file.append(new, type: 6306, version: file.version(ofType: 6306) ?? [1], message: layer, references: file.references(original))
+                    archives[path] = file
+                    updated.append(.reference(new))
+                    refs.append(new)
+                }
+            }
+            sidecar.replace(field, withMessages: updated)
+        }
+        sidecar.set(2, .varint(UInt64(grid.columns.count)))
+        sidecar.set(3, .varint(UInt64(grid.rows.count)))
+        try replace(id, with: sidecar, references: refs)
+        if before != lastIdentifier { try updateMetadata(addedTo: path) }
     }
 }

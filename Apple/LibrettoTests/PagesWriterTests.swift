@@ -11,6 +11,46 @@ struct PagesWriterTests {
         try! Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/\(name)"))
     }
 
+    @Test func insertedRowsAndColumns() throws {
+        var document = try PagesReader.document(from: Self.data("Sample.pages"))
+        let index = try #require(document.body.firstIndex { if case .table = $0 { true } else { false } })
+        guard case .table(var table) = document.body[index] else { return }
+        TableEditing.insertRow(in: &table, at: 0, below: true)
+        TableEditing.insertColumn(in: &table, at: 0, after: true)
+        TableEditing.setText("追加 🎵", row: 1, cell: 1, in: &table)
+        TableEditing.setText("Edited", row: 2, cell: 2, in: &table)
+        document.body[index] = .table(table)
+        #expect(!PagesWriter.hasUnsavableChanges(document))
+        let data = try PagesWriter.data(for: document)
+        var again = try PagesReader.document(from: data)
+        guard case .table(var saved) = again.body[index] else { Issue.record("Missing table"); return }
+        #expect(saved.rows.map { $0.cells.map(\.plainText) } == table.rows.map { $0.cells.map(\.plainText) })
+        #expect(saved.gridColumns == table.gridColumns)
+        #expect(saved.rows[1].cells[0].shadingHex == table.rows[0].cells[0].shadingHex)
+        let archive = try IWorkArchive(files: ZipArchive.entries(in: data))
+        let model = try #require(archive.objects(ofType: PagesReader.Types.tableModel).first?.object.message)
+        let identifiers = try #require(archive[model.reference(46)]?.message)
+        for field in [1, 4] {
+            let positions = identifiers.uints(field + 1)
+            let lookup = identifiers.uints(field + 2)
+            try #require(positions.sorted() == [0, 1, 2] && lookup.sorted() == [0, 1, 2])
+            #expect(lookup.map { positions[Int($0)] } == [0, 1, 2])
+        }
+        let strokes = try #require(archive[model.reference(49)]?.message)
+        for field in 4...7 {
+            let layers = strokes.messages(field).compactMap { archive[$0.uint(1)]?.message }
+            #expect(layers.map { $0.uint(1) } == [0, 1, 2])
+            #expect(layers.allSatisfy { $0.message(2)?.uint(2) == 3 })
+        }
+        TableEditing.setText("New", row: 1, cell: 0, in: &saved)
+        TableEditing.insertRow(in: &saved, at: 0, below: false)
+        again.body[index] = .table(saved)
+        #expect(!PagesWriter.hasUnsavableChanges(again))
+        let reopened = try PagesReader.document(from: PagesWriter.data(for: again))
+        guard case .table(let final) = reopened.body[index] else { Issue.record("Missing table"); return }
+        #expect(final.rows.map { $0.cells.map(\.plainText) } == saved.rows.map { $0.cells.map(\.plainText) })
+    }
+
     @Test func editCenterHeaderSlot() throws {
         let source = try PagesReader.document(from: Self.data("Sample.pages"))
         var files = try PagesWriter.files(for: source)

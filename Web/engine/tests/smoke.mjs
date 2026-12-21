@@ -1873,7 +1873,7 @@ test("detaches a shared Pages string when editing one cell", () => {
   assert.deepEqual(render().blocks.find(b => b.rows).rows[0].c.map(c => c.b[0].r[0].t), ["Shared", "別の値"]);
 });
 
-test("writes edited Pages cells natively and switches to Word for structural changes", () => {
+test("saves inserted Pages rows and columns and uses a Word copy for unsupported edits", () => {
   const name = "Sample.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
   call("open", { name }, new Uint8Array(bytes));
@@ -1888,6 +1888,15 @@ test("writes edited Pages cells natively and switches to Word for structural cha
   const cell = render().blocks.find(b => b.rows).rows[0].c[0];
   assert.equal(cell.b[0].r[0].t, "変更 🎼");
   call("table", { cell: cell.id, op: "rowBelow" });
+  call("table", { cell: cell.id, op: "columnAfter" });
+  const expanded = call("save", { keep: true });
+  assert.equal(expanded.result.format, "pages");
+  call("open", { name }, expanded.payload);
+  const rows = render().blocks.find(b => b.rows).rows;
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].c[0].b[0].r[0].t, "変更 🎼");
+  assert.equal(rows[2].c[2].b[0].r[0].t, "B2");
+  call("table", { cell: rows[0].c[0].id, op: "headerRow" });
   assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
   const copy = call("save", { keep: true });
   assert.equal(copy.result.fileName, "Sample.docx");

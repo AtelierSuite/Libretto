@@ -156,6 +156,21 @@ Fill("MappedName.docx", "Zoë & 小林", "By Zoë & 小林!");
 Fill("NestedInline.docx", "Zoë 🎼", "By Zoë 🎼!");
 Fill("LegacyDate.docx", "2024-02-29", "29/02/2024");
 
+Open("Sample.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Sample.pages"));
+JsonElement NativeRows() => Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
+    .First(block => block.TryGetProperty("rows", out _)).GetProperty("rows");
+foreach (var operation in new[] { "rowBelow", "columnAfter" })
+{
+    var target = NativeRows()[0].GetProperty("c")[0].GetProperty("id").GetString();
+    Call(new { cmd = "table", cell = target, op = operation });
+    var gridSave = Call(new { cmd = "save", keep = true });
+    if (gridSave.Result.GetProperty("format").GetString() != "pages")
+        throw new InvalidDataException($"Unexpected conversion after {operation}");
+    Open("Sample.pages", gridSave.Payload);
+}
+if (NativeRows().GetArrayLength() != 3 || NativeRows()[2].GetProperty("c")[2].GetProperty("b")[0].GetProperty("r")[0].GetProperty("t").GetString() != "B2")
+    throw new InvalidDataException("Shifted Pages cell lost its value");
+
 Open("Mixed.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Mixed.pages"));
 var mixedCharts = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
     .Where(block => block.TryGetProperty("r", out _)).SelectMany(block => block.GetProperty("r").EnumerateArray())
