@@ -48,6 +48,21 @@ export function isInstalled(family) {
   return false;
 }
 
+let carlito;
+export function loadDocumentFonts(looks) {
+  if (!looks.some(({ f }) => f?.includes('"Carlito"'))) return null;
+  if (carlito) return carlito;
+  if (isInstalled("Carlito") || (isInstalled("Calibri") && !looks.some(({ f }) => f?.startsWith('"Carlito"')))) return null;
+  const faces = [["Regular", "400", "normal"], ["Bold", "700", "normal"],
+    ["Italic", "400", "italic"], ["BoldItalic", "700", "italic"]];
+  carlito = Promise.allSettled(faces.map(async ([name, weight, style]) => {
+    const url = new URL(`../build/fonts/Carlito-${name}.ttf`, import.meta.url);
+    const face = new FontFace("Carlito", 'url("' + url.href + '")', { weight, style });
+    document.fonts.add(await face.load());
+  }));
+  return carlito;
+}
+
 export function substitutions(looks, installed = isInstalled) {
   const checked = new Map();
   const changes = new Map();
@@ -76,7 +91,7 @@ export function installedFamilies() {
 }
 
 /** Whether the browser can list every installed font (asking the user first). */
-export const canListAllFonts = typeof window.queryLocalFonts === "function";
+export const canListAllFonts = typeof globalThis.queryLocalFonts === "function";
 
 export const hasListedAllFonts = () => localFamilies !== null;
 
@@ -84,7 +99,7 @@ export const hasListedAllFonts = () => localFamilies !== null;
 export async function listAllFonts() {
   if (!canListAllFonts) return false;
   try {
-    const fonts = await window.queryLocalFonts();
+    const fonts = await globalThis.queryLocalFonts();
     const families = new Set(fonts.map((font) => font.family).filter((family) => family && !family.startsWith(".")));
     localFamilies = [...families].sort(byName);
     return localFamilies.length > 0;

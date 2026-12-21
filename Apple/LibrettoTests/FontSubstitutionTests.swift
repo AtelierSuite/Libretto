@@ -28,14 +28,23 @@ struct FontSubstitutionTests {
         let substitutions = Typography.fontSubstitutions(in: document)
         // An empty run and a style no text is in are not drawn, so they are not reported.
         #expect(substitutions == [
-            FontSubstitution(requested: "Calibri", replacement: nil),
+            FontSubstitution(requested: "Calibri", replacement: "Carlito"),
             FontSubstitution(requested: "Cambria", replacement: "Georgia"),
         ])
         // In whatever language the tests run in.
         let systemFont = String(localized: "Notice.MissingFonts.SystemFont", bundle: .engine)
-        #expect(substitutions[0].label.contains("Calibri") && substitutions[0].label.contains(systemFont))
+        #expect(substitutions[0].label.contains("Calibri") && substitutions[0].label.contains("Carlito"))
         #expect(substitutions[1].label.contains("Cambria") && substitutions[1].label.contains("Georgia"))
         #expect(!systemFont.contains("Notice."))
+        for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+            var style = RunStyle(fontName: "Calibri")
+            style.isBold = bold
+            style.isItalic = italic
+            let font = Typography.font(for: style, styles: document.styles)
+            #expect(font.familyName == "Carlito")
+            #expect(font.fontDescriptor.symbolicTraits.contains(.traitBold) == bold)
+            #expect(font.fontDescriptor.symbolicTraits.contains(.traitItalic) == italic)
+        }
         // And they are drawn in what is reported.
         #expect(Typography.font(for: RunStyle(fontName: "Cambria"), styles: document.styles).familyName == "Georgia")
     }

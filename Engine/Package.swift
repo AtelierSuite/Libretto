@@ -25,7 +25,7 @@ let package = Package(
             path: "LibrettoEngine",
             // Compiled into the Apple framework by Xcode; the web app loads
             // the same strings as JSON instead.
-            exclude: ["Localizable.xcstrings"]
+            exclude: ["Localizable.xcstrings", "Fonts"]
         ),
         .target(
             name: "LibrettoBridge",

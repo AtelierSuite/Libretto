@@ -19,6 +19,7 @@
 // list label not at all, as the engine counts them.
 
 import { chartImage } from "./chart.js";
+import { loadDocumentFonts } from "./fonts.js";
 import { drawObject } from "./drawing.js";
 import { alignEquations, drawEquation, loadMathFont } from "./equation.js";
 
@@ -93,6 +94,11 @@ export class PageEditor extends EventTarget {
     const doc = await this.engine.call("render");
     this.render(doc);
     if (selection) this.select(selection.anchor, selection.focus);
+    const fonts = loadDocumentFonts(doc.runStyles);
+    if (fonts) {
+      await fonts;
+      if (this.doc === doc) this.paginate();
+    }
   }
 
   render(doc) {

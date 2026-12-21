@@ -1,5 +1,6 @@
 #if canImport(UIKit) || canImport(AppKit)
 import SwiftUI
+import CoreText
 import CoreImage
 #if canImport(SwiftDraw)
 import SwiftDraw
@@ -434,11 +435,22 @@ public enum Typography: Sendable {
     /// Word's `w:highlight` names.
     public static let highlightColors = RunStyle.highlightColors
 
-    private static let installedFamilies = Set(PlatformFont.installedFamilyNames)
+    private static let installedFamilies: Set<String> = {
+        var names = Set(PlatformFont.installedFamilyNames)
+        if !names.contains("Carlito") {
+            for face in ["Regular", "Bold", "Italic", "BoldItalic"] {
+                guard let file = Bundle.engine.url(forResource: "Carlito-" + face, withExtension: "ttf") else { continue }
+                if CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil), face == "Regular" {
+                    names.insert("Carlito")
+                }
+            }
+        }
+        return names
+    }()
 
     /// Office fonts iOS lacks, by what iOS has that looks most like them.
     private static let substitutes: [String: String] = [
-        "Cambria": "Georgia", "Constantia": "Georgia", "Book Antiqua": "Palatino",
+        "Calibri": "Carlito", "Cambria": "Georgia", "Constantia": "Georgia", "Book Antiqua": "Palatino",
         "Garamond": "Baskerville", "Century": "Georgia", "Consolas": "Menlo", "Lucida Console": "Menlo",
         "MS Mincho": "Hiragino Mincho ProN", "ＭＳ 明朝": "Hiragino Mincho ProN", "Yu Mincho": "Hiragino Mincho ProN",
         "游明朝": "Hiragino Mincho ProN", "MS Gothic": "Hiragino Sans", "ＭＳ ゴシック": "Hiragino Sans",
