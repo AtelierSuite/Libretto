@@ -164,6 +164,7 @@ var mixedCharts = Call(new { cmd = "render" }).Result.GetProperty("blocks").Enum
 if (mixedCharts["Sales & Rate"].GetProperty("secondaryTicks")[4].GetDouble() != 1000 ||
     mixedCharts["Mixed"].GetProperty("series")[1].GetProperty("k").GetString() != "area" ||
     mixedCharts["Donut"].GetProperty("kind").GetString() != "doughnut" ||
+    mixedCharts["Donut"].GetProperty("radii").GetArrayLength() != 4 ||
     mixedCharts["Radar"].GetProperty("kind").GetString() != "radar")
     throw new InvalidDataException("Lost Pages chart types or secondary scale");
 

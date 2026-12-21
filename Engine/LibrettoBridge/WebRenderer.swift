@@ -365,6 +365,7 @@ struct WebRenderer {
                         return described
                     },
                 ]
+                if chart.kind == .doughnut { described["radii"] = chart.ringRadii }
                 if !chart.secondaryTicks.isEmpty { described["secondaryTicks"] = chart.secondaryTicks }
                 if !chart.yTicks.isEmpty {
                     described["xTicks"] = chart.xTicks

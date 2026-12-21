@@ -482,6 +482,31 @@ struct PagesTests {
         #expect(xml.contains("Text box on the page"))
     }
 
+    @Test func singleColumnSlices() throws {
+        let files = try PagesReader.unwrapped(ZipArchive.entries(in: PagesWriterTests.data("Sample.pages")))
+        var converter = PagesConverter(archive: try IWorkArchive(files: files))
+        var grid = ProtoMessage()
+        for (name, number) in [("Blue", 3.0), ("Gold", 7.0)] {
+            grid.append(1, .bytes(Array(name.utf8)[...]))
+            var value = ProtoMessage()
+            value.set(1, .fixed64(number.bitPattern))
+            var row = ProtoMessage()
+            row.append(1, message: value)
+            grid.append(3, message: row)
+        }
+        for type: UInt64 in [5, 25] {
+            var data = ProtoMessage()
+            data.set(1, .varint(type))
+            data.set(5, .varint(1))
+            data.set(7, message: grid)
+            var drawable = ProtoMessage()
+            drawable.set(10000, message: data)
+            guard case .chart(let chart) = converter.chart(drawable)?.object else { Issue.record("Missing slices"); return }
+            #expect(chart.categories == ["Blue", "Gold"])
+            #expect(chart.series.map(\.values) == [[3, 7]])
+        }
+    }
+
     @Test func mixedPageCharts() throws {
         let original = try PagesReader.document(from: PagesWriterTests.data("Mixed.pages"))
         let word = try DOCXWriter.data(from: original)
@@ -504,6 +529,7 @@ struct PagesTests {
             #expect(mixed.secondaryTicks.isEmpty)
             let donut = try #require(plots.first { $0.kind == .doughnut })
             #expect(donut.legend == nil)
+            #expect(donut.ringRadii == [0.5, 0.5 + 1.0 / 6, 0.5 + 1.0 / 3, 1])
             #expect(plots.first { $0.kind == .radar }?.categories == ["A", "B", "C", "D"])
         }
     }

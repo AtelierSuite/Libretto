@@ -67,6 +67,20 @@ struct ChartDrawingTests {
         return nil
     }
 
+    @Test func concentricDoughnuts() throws {
+        func render(_ outer: [Double]) throws -> Data {
+            let document = try chartDocument("""
+                <c:doughnutChart>\(series("Inner", [1, 3]))\(series("Outer", outer))<c:holeSize val="30"/></c:doughnutChart>
+                """)
+            let (image, spec) = try #require(chart(document))
+            #expect(spec.ringRadii.map { Int(($0 * 100).rounded()) } == [30, 65, 100])
+            return try #require(ImageStore().image(for: image, in: document.package)?.pngData())
+        }
+        let first = try render([1, 2])
+        let second = try render([2, 1])
+        #expect(first != second)
+    }
+
     @Test func categoryAnnotations() throws {
         let extra = """
             <c:errBars><c:errDir val="x"/><c:errValType val="stdDev"/><c:val val="1"/></c:errBars>

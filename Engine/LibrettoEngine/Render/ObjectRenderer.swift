@@ -859,29 +859,36 @@ private struct ChartDrawing {
     }
 
     private func drawPie(in area: CGRect) {
-        let values = chart.series.first?.values.map { max(0, $0) } ?? []
-        let total = values.reduce(0, +)
-        guard total > 0 else { return }
-        let radius = min(area.width, area.height) / 2
+        let radii = chart.ringRadii
+        let outer = min(area.width, area.height) / 2
         let center = CGPoint(x: area.midX, y: area.midY)
-        var angle = -CGFloat.pi / 2
-        for (index, value) in values.enumerated() {
-            let sweep = CGFloat(value / total) * 2 * .pi
-            let path = PlatformBezierPath()
-            path.move(to: center)
-            path.addArc(withCenter: center, radius: radius, startAngle: angle, endAngle: angle + sweep, clockwise: true)
-            path.close()
-            sliceColor(index).setFill()
-            path.fill()
-            PlatformColor.white.setStroke()
-            path.lineWidth = 1
-            path.stroke()
-            angle += sweep
-        }
-        if chart.kind == .doughnut {
+        func clear(_ radius: CGFloat) {
             PlatformColor.white.setFill()
-            PlatformBezierPath(ovalIn: CGRect(x: center.x - radius / 2, y: center.y - radius / 2, width: radius, height: radius)).fill()
+            PlatformBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)).fill()
         }
+        for ring in chart.series.indices.reversed() where ring == 0 || !radii.isEmpty {
+            let radius = radii.isEmpty ? outer : outer * radii[ring + 1]
+            let series = chart.series[ring]
+            let values = series.values.map { max(0, $0) }
+            let total = values.reduce(0, +)
+            if !radii.isEmpty { clear(radius) }
+            guard total > 0 else { continue }
+            var angle = -CGFloat.pi / 2
+            for (index, value) in values.enumerated() where value > 0 {
+                let sweep = CGFloat(value / total) * 2 * .pi
+                let path = PlatformBezierPath()
+                path.move(to: center)
+                path.addArc(withCenter: center, radius: radius, startAngle: angle, endAngle: angle + sweep, clockwise: true)
+                path.close()
+                ObjectRenderer.color(series.pointColorsHex[index] ?? Self.palette[index % Self.palette.count]).setFill()
+                path.fill()
+                PlatformColor.white.setStroke()
+                path.lineWidth = 1
+                path.stroke()
+                angle += sweep
+            }
+        }
+        if let hole = radii.first { clear(outer * hole) }
     }
 
     /// A round number of steps from zero to past the largest value.

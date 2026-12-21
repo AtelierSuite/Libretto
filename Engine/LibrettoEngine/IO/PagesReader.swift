@@ -1458,12 +1458,13 @@ public struct PagesConverter {
         let rows = grid.messages(3).map { $0.messages(1).map { $0.float(1) ?? $0.float(2) } }
         let width = rows.map(\.count).max() ?? 0
         guard width > 0, rows.count <= 100_000 / width else { return nil }
-        let byColumn = chart.uint(5) == 2
+        let type = chart.uint(1)
+        var byColumn = chart.uint(5) == 2
+        if [5, 16, 25].contains(type), width == 1 || rows.count == 1 { byColumn = width == 1 }
         let names = grid.strings(byColumn ? 2 : 1)
         let labels = grid.strings(byColumn ? 1 : 2)
         let count = byColumn ? width : rows.count
         let length = byColumn ? rows.count : width
-        let type = chart.uint(1)
         let kind: String
         switch type {
         case 1, 2, 6, 7, 12, 13, 17, 18, 20, 21: kind = "barChart"

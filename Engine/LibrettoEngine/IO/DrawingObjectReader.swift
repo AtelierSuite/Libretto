@@ -577,6 +577,10 @@ public enum DrawingObjectReader: Sendable {
         }
         guard let (element, kind) = groups.first else { return nil }
         var chart = ChartSpec(kind: kind)
+        if kind == .doughnut, let raw = element.firstChild(named: "holeSize")?.attribute("val"),
+           let percent = Int(raw.trimmingCharacters(in: CharacterSet(charactersIn: "%"))), (10...90).contains(percent) {
+            chart.holeSize = percent
+        }
         if kind == .column, element.firstChild(named: "barDir")?.attribute("val") == "bar" { chart.kind = .bar }
         let grouping = element.firstChild(named: "grouping")?.attribute("val") ?? ""
         chart.isStacked = grouping == "stacked" || grouping == "percentStacked"

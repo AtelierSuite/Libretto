@@ -200,22 +200,30 @@ static class ChartPainter
 
         void DrawPie(Rect area)
         {
-            var values = chart.AllSeries.Count > 0 ? chart.AllSeries[0].Values.Select(value => Math.Max(0, value)).ToList() : new List<double>();
-            var total = values.Sum();
-            if (total <= 0) return;
-            var radius = (float)Math.Min(area.Width, area.Height) / 2;
+            var outer = (float)Math.Min(area.Width, area.Height) / 2;
             var center = new Vector2((float)(area.X + area.Width / 2), (float)(area.Y + area.Height / 2));
-            var angle = -MathF.PI / 2;
-            for (var index = 0; index < values.Count; index++)
+            var rings = chart.Kind == "doughnut" && chart.Radii.Length == chart.AllSeries.Count + 1;
+            var count = rings ? chart.AllSeries.Count : Math.Min(1, chart.AllSeries.Count);
+            for (var ring = count - 1; ring >= 0; ring--)
             {
-                var sweep = (float)(values[index] / total) * 2 * MathF.PI;
-                if (sweep <= 0) continue;
-                using var slice = sweep >= 2 * MathF.PI - 0.001f ? CanvasGeometry.CreateCircle(session, center, radius) : Slice(center, radius, angle, sweep);
-                session.FillGeometry(slice, SliceColor(index));
-                session.DrawGeometry(slice, White, 1);
-                angle += sweep;
+                var radius = rings ? outer * chart.Radii[ring + 1] : outer;
+                var series = chart.AllSeries[ring];
+                var values = series.Values.Select(value => Math.Max(0, value)).ToList();
+                var total = values.Sum();
+                if (rings) session.FillCircle(center, radius, White);
+                if (total <= 0) continue;
+                var angle = -MathF.PI / 2;
+                for (var index = 0; index < values.Count; index++)
+                {
+                    var sweep = (float)(values[index] / total) * 2 * MathF.PI;
+                    if (sweep <= 0) continue;
+                    using var slice = sweep >= 2 * MathF.PI - 0.001f ? CanvasGeometry.CreateCircle(session, center, radius) : Slice(center, radius, angle, sweep);
+                    session.FillGeometry(slice, series.PointColors.TryGetValue(index, out var own) ? own : Palette[index % Palette.Length]);
+                    session.DrawGeometry(slice, White, 1);
+                    angle += sweep;
+                }
             }
-            if (chart.Kind == "doughnut") session.FillCircle(center, radius / 2, White);
+            if (chart.Kind == "doughnut") session.FillCircle(center, rings ? outer * chart.Radii[0] : outer / 2, White);
         }
 
         CanvasGeometry Slice(Vector2 center, float radius, float start, float sweep)

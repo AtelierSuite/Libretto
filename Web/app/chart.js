@@ -15,7 +15,7 @@ export function chartImage({ chart, w, h, alt, decorative }) {
   const { series, cats, kind, legend } = chart;
   const round = kind === "pie" || kind === "doughnut";
   const color = i => "#" + (series[i]?.c ?? palette[i % palette.length]);
-  const slice = i => "#" + (series[0].pc?.[i] ?? palette[i % palette.length]);
+  const slice = (i, ring = 0) => "#" + (series[ring].pc?.[i] ?? palette[i % palette.length]);
   function label(text, x, y, width, align = "center") {
     ctx.fillStyle = "#444";
     ctx.textAlign = align;
@@ -70,19 +70,25 @@ export function chartImage({ chart, w, h, alt, decorative }) {
   const count = series.reduce((n, s) => Math.max(n, s.v.length), cats.length);
   const grid = "#dadada";
   if (round) {
-    const total = series[0].v.reduce((sum, v) => sum + Math.max(0, v), 0);
-    let angle = -Math.PI / 2;
-    series[0].v.forEach((v, i) => {
-      if (!(v > 0)) return;
-      const end = angle + v / total * 2 * Math.PI;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.arc(cx, cy, size / 2, angle, end);
-      ctx.fillStyle = slice(i);
-      ctx.fill();
-      angle = end;
-    });
-    if (kind === "doughnut") dot(cx, cy, size / 4, "white");
+    const radii = chart.radii;
+    for (let ring = radii ? series.length - 1 : 0; ring >= 0; ring--) {
+      const radius = size / 2 * (radii?.[ring + 1] ?? 1);
+      const total = series[ring].v.reduce((sum, v) => sum + Math.max(0, v), 0);
+      if (radii) dot(cx, cy, radius, "white");
+      let angle = -Math.PI / 2;
+      series[ring].v.forEach((v, i) => {
+        if (!(v > 0)) return;
+        const end = angle + v / total * 2 * Math.PI;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, radius, angle, end);
+        ctx.fillStyle = slice(i, ring);
+        ctx.fill();
+        if (radii) { ctx.strokeStyle = "white"; ctx.stroke(); }
+        angle = end;
+      });
+    }
+    if (kind === "doughnut") dot(cx, cy, size / 2 * (radii?.[0] ?? 0.5), "white");
   } else if (kind === "bubble" || kind === "scatter") {
     if (!chart.xTicks || !chart.yTicks) return null;
     const unit = size / 12;

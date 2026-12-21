@@ -791,7 +791,9 @@ test("preserves Pages chart types, titles and independent scales in Word", () =>
     assert.equal(dual.series[1].k, "line");
     const mixed = charts.find(c => c.title === "Mixed");
     assert.deepEqual(mixed.series.map(s => s.k ?? mixed.kind), ["column", "area", "line"]);
-    assert.equal(charts.find(c => c.kind === "doughnut").legend, undefined);
+    const donut = charts.find(c => c.kind === "doughnut");
+    assert.equal(donut.legend, undefined);
+    assert.deepEqual(donut.radii, [0.5, 0.5 + 1 / 6, 0.5 + 1 / 3, 1]);
     assert.deepEqual(charts.find(c => c.kind === "radar").cats, ["A", "B", "C", "D"]);
   };
   check();

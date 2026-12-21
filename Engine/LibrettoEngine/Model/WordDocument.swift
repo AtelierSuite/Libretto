@@ -1408,6 +1408,14 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
     public var categories: [String] = []
     public var series: [Series] = []
     public var isStacked = false
+    public var holeSize = 50
+
+    public var ringRadii: [Double] {
+        guard kind == .doughnut, !series.isEmpty else { return [] }
+        let hole = Double(holeSize) / 100
+        return (0...series.count).map { hole + (1 - hole) * Double($0) / Double(series.count) }
+    }
+
     /// `nil` for a chart without one.
     public var legend: LegendPosition? = .bottom
 
