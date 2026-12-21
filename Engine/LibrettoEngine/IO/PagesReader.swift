@@ -1472,22 +1472,22 @@ public struct PagesConverter {
         case 5, 16: kind = "pieChart"
         case 9, 23: kind = "scatterChart"
         case 22, 24: kind = "bubbleChart"
+        case 10, 11: kind = "barChart"
+        case 25: kind = "doughnutChart"
+        case 27: kind = "radarChart"
         default: return nil
         }
         let bars = [2, 7, 13, 18, 21].contains(type)
         let stacked = [6, 7, 8, 17, 18, 19].contains(type)
-        let pie = kind == "pieChart"
-        var xml = #"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:\#(kind)>"#
-        if kind == "barChart" { xml += #"<c:barDir val="\#(bars ? "bar" : "col")"/>"# }
+        let round = kind == "pieChart" || kind == "doughnutChart"
         let bubble = kind == "bubbleChart"
         let numeric = bubble || kind == "scatterChart"
-        if kind == "scatterChart" {
-            xml += #"<c:scatterStyle val="marker"/>"#
-        } else if !numeric && !pie {
-            let grouping = stacked ? "stacked" : (kind == "barChart" ? "clustered" : "standard")
-            xml += #"<c:grouping val="\#(grouping)"/>"#
+        let options = archive[chart.reference(10)]?.message.message(10000)
+        var xml = #"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart>"#
+        if options?.bool(21) == true, let title = options?.string(23), !title.isEmpty {
+            xml += #"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>\#(XMLLite.escape(title))</a:t></a:r></a:p></c:rich></c:tx></c:title>"#
         }
-        if pie { xml += #"<c:varyColors val="1"/>"# }
+        xml += "<c:plotArea>"
         var categories = ""
         if !numeric {
             categories = #"<c:cat><c:strLit><c:ptCount val="\#(length)"/>"#
@@ -1512,29 +1512,82 @@ public struct PagesConverter {
         let step = (separateX ? 1 : 0) + (bubble ? 2 : 1)
         let seriesCount = (count - (numeric && !separateX ? 1 : 0)) / step
         guard seriesCount > 0 else { return nil }
-        for i in 0..<seriesCount {
-            let y = i * step + (numeric ? 1 : 0)
-            let name = names.indices.contains(y) ? names[y] : String(i + 1)
-            xml += #"<c:ser><c:idx val="\#(i)"/><c:order val="\#(i)"/><c:tx><c:v>\#(XMLLite.escape(name))</c:v></c:tx>"#
-            if numeric {
-                xml += values("xVal", at: separateX ? y - 1 : 0)
-                xml += values("yVal", at: y)
-                if bubble { xml += values("bubbleSize", at: y + 1) }
-            } else {
-                xml += categories + values("val", at: y)
-            }
-            xml += "</c:ser>"
+        struct Group: Equatable {
+            let kind: String
+            let secondary: Bool
         }
-        if stacked && kind == "barChart" { xml += #"<c:overlap val="100"/>"# }
-        if !pie { xml += #"<c:axId val="1"/><c:axId val="2"/>"# }
-        xml += "</c:\(kind)>"
-        if !pie {
-            for (tag, id, pos, other) in [(numeric ? "valAx" : "catAx", 1, bars ? "l" : "b", 2), ("valAx", 2, bars ? "b" : "l", 1)] {
+        var groups = [Group](repeating: Group(kind: kind, secondary: false), count: seriesCount)
+        if type == 10 || type == 11 {
+            var styles: [Int: ProtoMessage] = [:]
+            for entry in chart.message(19)?.messages(2) ?? [] {
+                guard entry.uint(1) < UInt64(seriesCount) else { continue }
+                styles[Int(entry.uint(1))] = archive[entry.reference(2)]?.message.message(10000)
+            }
+            for i in groups.indices {
+                let style = styles[i]
+                let seriesKind: String
+                switch style?.uint(26) {
+                case 0 where style?.has(26) == true: seriesKind = "barChart"
+                case 1: seriesKind = "areaChart"
+                case 2: seriesKind = "lineChart"
+                default: seriesKind = i == 0 ? "barChart" : "lineChart"
+                }
+                let right = style?.has(64) == true ? style?.uint(64) == 1 : i > 0
+                groups[i] = Group(kind: seriesKind, secondary: type == 11 && right)
+            }
+        }
+        let dual = groups.contains { $0.secondary } && groups.contains { !$0.secondary }
+        var order: [Group] = []
+        for side in [false, true] {
+            for group in groups where group.secondary == side && !order.contains(group) { order.append(group) }
+        }
+        for group in order {
+            xml += "<c:\(group.kind)>"
+            if group.kind == "barChart" { xml += #"<c:barDir val="\#(bars ? "bar" : "col")"/>"# }
+            if kind == "scatterChart" {
+                xml += #"<c:scatterStyle val="marker"/>"#
+            } else if kind == "radarChart" {
+                xml += #"<c:radarStyle val="marker"/>"#
+            } else if round {
+                xml += #"<c:varyColors val="1"/>"#
+            } else if !numeric {
+                let grouping = stacked ? "stacked" : (group.kind == "barChart" ? "clustered" : "standard")
+                xml += #"<c:grouping val="\#(grouping)"/>"#
+            }
+            for i in groups.indices where groups[i] == group {
+                let y = i * step + (numeric ? 1 : 0)
+                let name = names.indices.contains(y) ? names[y] : String(i + 1)
+                xml += #"<c:ser><c:idx val="\#(i)"/><c:order val="\#(i)"/><c:tx><c:v>\#(XMLLite.escape(name))</c:v></c:tx>"#
+                if numeric {
+                    xml += values("xVal", at: separateX ? y - 1 : 0)
+                    xml += values("yVal", at: y)
+                    if bubble { xml += values("bubbleSize", at: y + 1) }
+                } else {
+                    xml += categories + values("val", at: y)
+                }
+                xml += "</c:ser>"
+            }
+            if stacked && kind == "barChart" { xml += #"<c:overlap val="100"/>"# }
+            if kind == "doughnutChart" { xml += #"<c:holeSize val="50"/>"# }
+            if !round {
+                xml += dual && group.secondary ? #"<c:axId val="3"/><c:axId val="4"/>"# : #"<c:axId val="1"/><c:axId val="2"/>"#
+            }
+            xml += "</c:\(group.kind)>"
+        }
+        if !round {
+            var axes = [(numeric ? "valAx" : "catAx", 1, bars ? "l" : "b", 2), ("valAx", 2, bars ? "b" : "l", 1)]
+            if dual { axes += [("catAx", 3, "t", 4), ("valAx", 4, "r", 3)] }
+            for (tag, id, pos, other) in axes {
                 xml += #"<c:\#(tag)><c:axId val="\#(id)"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#
-                xml += #"<c:axPos val="\#(pos)"/><c:crossAx val="\#(other)"/></c:\#(tag)>"#
+                if id == 3 { xml += #"<c:delete val="1"/>"# }
+                xml += #"<c:axPos val="\#(pos)"/><c:crossAx val="\#(other)"/>"#
+                if id == 4 { xml += #"<c:crosses val="max"/>"# }
+                xml += "</c:\(tag)>"
             }
         }
-        xml += #"</c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>"#
+        xml += "</c:plotArea>"
+        if options?.has(20) != true || options?.bool(20) == true { xml += #"<c:legend><c:legendPos val="b"/></c:legend>"# }
+        xml += "</c:chart></c:chartSpace>"
         let bytes = Data(xml.utf8)
         guard let root = try? XMLLite.parse(bytes), let spec = DrawingObjectReader.chart(root) else { return nil }
         let id = document.package.unusedRelationshipID()

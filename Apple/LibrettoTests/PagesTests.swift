@@ -482,6 +482,32 @@ struct PagesTests {
         #expect(xml.contains("Text box on the page"))
     }
 
+    @Test func mixedPageCharts() throws {
+        let original = try PagesReader.document(from: PagesWriterTests.data("Mixed.pages"))
+        let word = try DOCXWriter.data(from: original)
+        let parts = try ZipArchive.entries(in: word)
+        let charts = parts.filter { $0.key.hasPrefix("word/charts/") }.values.map { String(decoding: $0, as: UTF8.self) }
+        let dual = try #require(charts.first { $0.contains("Sales &amp; Rate") })
+        #expect(dual.contains(#"<c:axPos val="r"/><c:crossAx val="3"/><c:crosses val="max"/>"#))
+        #expect(dual.contains(#"<c:axId val="3"/><c:axId val="4"/></c:lineChart>"#))
+        for document in [original, try DOCXReader.document(from: word)] {
+            let plots = document.allParagraphs.flatMap(\.inlines).compactMap { run -> ChartSpec? in
+                guard case .image(let image) = run.content, case .chart(let plot) = image.object else { return nil }
+                return plot
+            }
+            let sales = try #require(plots.first { $0.title == "Sales & Rate" })
+            #expect(sales.series.map(\.secondary) == [false, true])
+            #expect(sales.yTicks == [-2, 0, 2, 4, 6])
+            #expect(sales.secondaryTicks == [0, 250, 500, 750, 1000])
+            let mixed = try #require(plots.first { $0.title == "Mixed" })
+            #expect(mixed.series.map { $0.kind ?? mixed.kind } == [.column, .area, .line])
+            #expect(mixed.secondaryTicks.isEmpty)
+            let donut = try #require(plots.first { $0.kind == .doughnut })
+            #expect(donut.legend == nil)
+            #expect(plots.first { $0.kind == .radar }?.categories == ["A", "B", "C", "D"])
+        }
+    }
+
     @Test func numericPageCharts() throws {
         let original = try PagesReader.document(from: PagesWriterTests.data("Plot.pages"))
         let word = try DOCXWriter.data(from: original)

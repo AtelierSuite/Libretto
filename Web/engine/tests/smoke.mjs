@@ -780,6 +780,25 @@ test("resolves reversed and logarithmic axes by ID and clips hidden points", () 
   assert.deepEqual(chart.series[0].markers, [[2, 1, 0.25, 1], [3, 0.25, 0.5, 2 / 3]]);
 });
 
+test("preserves Pages chart types, titles and independent scales in Word", () => {
+  const name = "Mixed.pages";
+  call("open", { name }, new Uint8Array(readFileSync(new URL("../../../Apple/LibrettoTests/Resources/Mixed.pages", import.meta.url))));
+  const check = () => {
+    const charts = render().blocks.flatMap(b => b.r ?? []).map(r => r.chart).filter(Boolean);
+    const dual = charts.find(c => c.title === "Sales & Rate");
+    assert.deepEqual(dual.yTicks, [-2, 0, 2, 4, 6]);
+    assert.deepEqual(dual.secondaryTicks, [0, 250, 500, 750, 1000]);
+    assert.equal(dual.series[1].k, "line");
+    const mixed = charts.find(c => c.title === "Mixed");
+    assert.deepEqual(mixed.series.map(s => s.k ?? mixed.kind), ["column", "area", "line"]);
+    assert.equal(charts.find(c => c.kind === "doughnut").legend, undefined);
+    assert.deepEqual(charts.find(c => c.kind === "radar").cats, ["A", "B", "C", "D"]);
+  };
+  check();
+  call("open", { name: "Mixed.docx" }, call("save", { format: "docx", keep: true }).payload);
+  check();
+});
+
 test("keeps Pages scatter gaps and independent bubble coordinates on Word export", () => {
   const name = "Plot.pages";
   call("open", { name }, new Uint8Array(readFileSync(new URL("../../../Apple/LibrettoTests/Resources/Plot.pages", import.meta.url))));

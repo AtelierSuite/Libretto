@@ -156,6 +156,17 @@ Fill("MappedName.docx", "Zoë & 小林", "By Zoë & 小林!");
 Fill("NestedInline.docx", "Zoë 🎼", "By Zoë 🎼!");
 Fill("LegacyDate.docx", "2024-02-29", "29/02/2024");
 
+Open("Mixed.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Mixed.pages"));
+var mixedCharts = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
+    .Where(block => block.TryGetProperty("r", out _)).SelectMany(block => block.GetProperty("r").EnumerateArray())
+    .Where(run => run.TryGetProperty("chart", out _)).Select(run => run.GetProperty("chart"))
+    .ToDictionary(chart => chart.GetProperty("title").GetString()!);
+if (mixedCharts["Sales & Rate"].GetProperty("secondaryTicks")[4].GetDouble() != 1000 ||
+    mixedCharts["Mixed"].GetProperty("series")[1].GetProperty("k").GetString() != "area" ||
+    mixedCharts["Donut"].GetProperty("kind").GetString() != "doughnut" ||
+    mixedCharts["Radar"].GetProperty("kind").GetString() != "radar")
+    throw new InvalidDataException("Lost Pages chart types or secondary scale");
+
 Open("Plot.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Plot.pages"));
 var plots = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
     .Where(block => block.TryGetProperty("r", out _)).SelectMany(block => block.GetProperty("r").EnumerateArray())
