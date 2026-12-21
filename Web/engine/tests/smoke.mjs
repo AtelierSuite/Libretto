@@ -706,6 +706,19 @@ test("keeps chart descriptions and decorative flags through a save", () => {
   assert.equal(decorative.r[0].alt, undefined);
 });
 
+test("places SmartArt parents above ordered children and keeps the diagram after save", () => {
+  const name = "SmartHierarchy.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  call("open", { name }, call("save", { keep: true }).payload);
+  const shapes = render().blocks[1].r[0].diagram;
+  const nodes = shapes.filter(s => s.text);
+  assert.deepEqual(nodes.map(s => s.text), ["Orchestra", "Brass", "Strings"]);
+  assert.equal(shapes.filter(s => s.g === "line").length, 4);
+  assert.equal(nodes[0].fill, "185A79");
+  assert.ok(nodes[0].frame[1] < nodes[1].frame[1]);
+  assert.equal(nodes[0].frame[0], (nodes[1].frame[0] + nodes[2].frame[0]) / 2);
+});
+
 test("draws custom error bars and a quadratic trend on columns after saving", () => {
   const name = "ChartTrends.docx";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

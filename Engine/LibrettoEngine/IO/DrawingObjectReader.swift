@@ -19,6 +19,21 @@ public enum DrawingObjectReader: Sendable {
             part(data: id).flatMap { try? XMLLite.parse($0) }
         }
 
+        func diagramDrawing(for model: String, data: XMLElement) -> XMLElement? {
+            guard let relationship = relationships[model], !relationship.isExternal else { return nil }
+            let path = DOCXPaths.resolve(relationship.target, relativeTo: documentPath)
+            let links = DOCXReader.relationships(at: DOCXPaths.relationshipsPath(for: path), in: parts)
+            let id = DrawingObjectReader.descendant("dataModelExt", in: data)?.attribute("relId")
+            let local = Package(parts: parts, relationships: links, documentPath: path)
+            if let id {
+                if links[id]?.type == diagramDrawingType, let drawing = local.part(id) { return drawing }
+                if relationships[id]?.type == diagramDrawingType, let drawing = part(id) { return drawing }
+            }
+            let candidates = links.filter { $0.value.type == diagramDrawingType && !$0.value.isExternal }
+            guard candidates.count == 1, let key = candidates.first?.key else { return nil }
+            return local.part(key)
+        }
+
         public func part(data id: String) -> Data? {
             guard let relationship = relationships[id], !relationship.isExternal else { return nil }
             return parts[DOCXPaths.resolve(relationship.target, relativeTo: documentPath)]
@@ -99,29 +114,15 @@ public enum DrawingObjectReader: Sendable {
             guard let id = data.firstChild(named: "chart")?.attribute("id"), let chart = package.part(id) else { return nil }
             return self.chart(chart).map { .chart($0) }
         case diagramURI?:
-            // The diagram's data part names the drawing Word last made of it, which is what is drawn.
-            guard let model = data.firstChild(named: "relIds")?.attribute("dm"), let dataPart = package.part(model) else { return nil }
-            if let drawingID = descendant("dataModelExt", in: dataPart)?.attribute("relId"),
-               let drawing = package.part(drawingID) {
-                let cached = descendants("sp", in: drawing).map(diagramShape)
+            guard let ids = data.firstChild(named: "relIds"), let model = ids.attribute("dm"),
+                  let dataPart = package.part(model) else { return nil }
+            if let drawing = package.diagramDrawing(for: model, data: dataPart) {
+                let cached = diagramShapes(drawing).map(diagramShape)
                 if cached.contains(where: { $0.frame != nil }) { return .diagram(cached) }
             }
-            let labels = (dataPart.firstChild(named: "ptLst")?.children(named: "pt") ?? []).compactMap { point -> String? in
-                guard ["node", "asst"].contains(point.attribute("type") ?? "node"),
-                      let body = point.firstChild(named: "t") else { return nil }
-                let text = body.children(named: "p").map { descendants("t", in: $0).map(\.text).joined() }.joined(separator: "\n")
-                return text.trimmed.isEmpty ? nil : text
-            }
-            let columns = max(1, Int(ceil(sqrt(Double(labels.count)))))
-            let shapes = labels.enumerated().map { index, label in
-                var shape = ShapeSpec()
-                shape.geometry = "roundRect"
-                shape.text = label
-                shape.originalText = label
-                shape.textColorHex = "FFFFFF"
-                shape.frame = ShapeFrame(x: Double(index % columns) * 128, y: Double(index / columns) * 60, width: 120, height: 52)
-                return shape
-            }
+            let layout = ids.attribute("lo").flatMap { package.part($0) }
+            let colors = ids.attribute("cs").flatMap { package.part($0) }
+            let shapes = DiagramLayout.shapes(data: dataPart, layout: layout, colors: colors)
             return shapes.isEmpty ? nil : .diagram(shapes)
         default:
             return nil
@@ -284,6 +285,13 @@ public enum DrawingObjectReader: Sendable {
         }
         collect(wgp, mapping, centerX: width / 25_400, centerY: height / 25_400)
         return shapes.isEmpty ? nil : ShapeGroup(width: width / 12_700, height: height / 12_700, shapes: shapes)
+    }
+
+    private static func diagramShapes(_ drawing: XMLElement) -> [XMLElement] {
+        drawing.children.flatMap { child -> [XMLElement] in
+            if child.name == "sp" || child.name == "cxnSp" { return [child] }
+            return diagramShapes(child)
+        }
     }
 
     private static func diagramShape(_ sp: XMLElement) -> ShapeSpec {
@@ -891,9 +899,8 @@ public enum DrawingObjectReader: Sendable {
             return isSimplified(chart: chart)
         case diagramURI?:
             guard let model = data.firstChild(named: "relIds")?.attribute("dm"), let dataPart = package.part(model),
-                  let drawingID = descendant("dataModelExt", in: dataPart)?.attribute("relId"),
-                  let drawing = package.part(drawingID) else { return true }
-            let shapes = descendants("sp", in: drawing)
+                  let drawing = package.diagramDrawing(for: model, data: dataPart) else { return true }
+            let shapes = diagramShapes(drawing)
             return shapes.isEmpty || shapes.contains(where: isSimplified(shape:))
         default:
             return false

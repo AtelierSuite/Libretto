@@ -165,6 +165,35 @@ struct DrawingTests {
         #expect(series.segments == [[0, 0, 0, 0.25], [1, 0.75, 1, 1], [0, 0, 1, 1]])
     }
 
+    @Test func diagramRelationships() throws {
+        let data = """
+        <dataModel><ptLst>
+        <pt modelId="b"><t><p><r><t>Second</t></r></p></t></pt>
+        <pt modelId="a"><t><p><r><t>First</t></r></p></t></pt>
+        <pt modelId="c"><t><p><r><t>Third</t></r></p></t></pt>
+        <pt modelId="root" type="doc"/></ptLst>
+        <cxnLst><cxn srcId="root" destId="a"/><cxn srcId="a" destId="c" srcOrd="1"/>
+        <cxn srcId="a" destId="b" srcOrd="0"/></cxnLst></dataModel>
+        """
+        let model = try XMLLite.parse(Data(data.utf8))
+        func layout(_ type: String) throws -> [ShapeSpec] {
+            let xml = "<layoutDef><layoutNode><alg type=\"\(type)\"/></layoutNode></layoutDef>"
+            return DiagramLayout.shapes(data: model, layout: try XMLLite.parse(Data(xml.utf8)), colors: nil)
+        }
+        let hierarchy = try layout("hierRoot")
+        #expect(hierarchy.filter { $0.geometry == "line" }.count == 4)
+        #expect(hierarchy.suffix(3).map(\.text) == ["First", "Second", "Third"])
+        let process = try layout("lin")
+        #expect(process.filter { $0.lineEnd != nil }.count == 2)
+        #expect(process.suffix(3).compactMap { $0.frame?.x } == [0, 148, 296])
+        let cycle = try layout("cycle")
+        #expect(cycle.filter { $0.lineEnd != nil }.count == 3)
+        let broken = data.replacingOccurrences(of: "srcId=\"root\"", with: "srcId=\"c\"")
+        let cyclic = try XMLLite.parse(Data(broken.utf8))
+        let nodes = DiagramLayout.shapes(data: cyclic, layout: nil, colors: nil)
+        #expect(nodes.filter { !$0.text.isEmpty }.count == 3)
+    }
+
     @Test func diagramWithoutCachedDrawing() throws {
         let data = """
         <dataModel><ptLst><pt><t><p><r><t>One</t></r></p></t></pt>
@@ -216,5 +245,19 @@ struct DrawingTests {
         #expect(parts.map(\.text) == ["Plan", "Do"])
         #expect(parts[1].frame == ShapeFrame(x: 100, y: 0, width: 50, height: 50))
         #expect(parts[0].fontSize == 18)
+
+        let local = try DOCXReader.document(fromParts: self.parts(
+            body: body, extra: ["word/diagrams/data1.xml": data, "word/diagrams/drawing1.xml": shapes,
+                                "word/diagrams/_rels/data1.xml.rels": """
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rIdDrawing" Type="\(DrawingObjectReader.diagramDrawingType)" Target="drawing1.xml"/>
+                </Relationships>
+                """],
+            relationships: #"<Relationship Id="rIdData" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="diagrams/data1.xml"/>"#
+        ))
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: local))
+        let (image, restored) = try #require(object(reopened))
+        #expect(restored == .diagram(parts))
+        #expect(ImageStore().image(for: image, in: reopened.package) != nil)
     }
 }

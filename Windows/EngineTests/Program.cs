@@ -47,6 +47,14 @@ if (Call(new { cmd = "media", id = logo }).Payload is not { Length: > 0 } ||
     throw new InvalidDataException("Grouped picture or chart changed on reopen");
 Console.WriteLine("Grouped media retained its bytes, frame and chart scale");
 
+Open("SmartHierarchy.docx");
+Reopen("SmartHierarchy.docx");
+var hierarchy = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("diagram");
+var nodes = hierarchy.EnumerateArray().Where(s => s.GetProperty("text").GetString() != "").ToArray();
+if (!nodes.Select(s => s.GetProperty("text").GetString()).SequenceEqual(new[] { "Orchestra", "Brass", "Strings" }) ||
+    hierarchy.GetArrayLength() != 7 || nodes[0].GetProperty("frame")[1].GetDouble() >= nodes[1].GetProperty("frame")[1].GetDouble())
+    throw new InvalidDataException("SmartArt parent, sibling order or connectors changed on reopen");
+
 Open("ChartTrends.docx");
 Reopen("ChartTrends.docx");
 var trendChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");
