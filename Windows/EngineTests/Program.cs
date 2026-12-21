@@ -79,7 +79,10 @@ Fill("LegacyDate.docx", "2024-02-29", "29/02/2024");
 
 const string pages = "TwoPages.pages";
 Open(pages, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + pages));
-Reopen(pages);
+var converted = Call(new { cmd = "save", keep = true });
+if (converted.Result.GetProperty("format").GetString() != "docx")
+    throw new InvalidDataException("Page layout documents need a Word copy to save edits");
+Open("TwoPages.docx", converted.Payload);
 var blocks = Call(new { cmd = "render" }).Result.GetProperty("blocks");
 var first = blocks[0].GetProperty("r");
 var second = blocks[1].GetProperty("r");

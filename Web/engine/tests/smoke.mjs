@@ -1501,6 +1501,28 @@ test("reports a malformed request rather than trapping", () => {
   assert.ok(response.error.includes("nonsense"));
 });
 
+test("writes edited Pages cells natively and switches to Word for structural changes", () => {
+  const name = "Sample.pages";
+  const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
+  call("open", { name }, new Uint8Array(bytes));
+  const { blocks } = render();
+  const table = blocks.find(b => b.rows);
+  const first = table.rows[0].c[0].b[0];
+  first.r[0].t = "変更 🎼";
+  call("edit", { blocks });
+  const saved = call("save", { keep: true });
+  assert.equal(saved.result.format, "pages");
+  call("open", { name }, saved.payload);
+  const cell = render().blocks.find(b => b.rows).rows[0].c[0];
+  assert.equal(cell.b[0].r[0].t, "変更 🎼");
+  call("table", { cell: cell.id, op: "rowBelow" });
+  assert.equal(engine.call({ cmd: "save", format: "pages" }).response.ok, false);
+  const copy = call("save", { keep: true });
+  assert.equal(copy.result.fileName, "Sample.docx");
+  call("open", { name: copy.result.fileName }, copy.payload);
+  assert.equal(render().blocks.find(b => b.rows).rows.length, table.rows.length + 1);
+});
+
 for (const path of process.argv.slice(2)) {
   test(`opens ${basename(path)}`, () => {
     const bytes = new Uint8Array(readFileSync(path));

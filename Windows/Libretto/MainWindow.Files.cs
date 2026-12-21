@@ -249,6 +249,11 @@ public sealed partial class MainWindow
 
     async Task<bool> SaveDocument(bool choose)
     {
+        if (Info.ValueKind == JsonValueKind.Object && Info.GetProperty("format").GetString() == "pages")
+        {
+            await view.Flush();
+            await RefreshInfo();
+        }
         var formats = SaveFormats();
         if (formats.Count == 0) return false;
         var path = documentPath;

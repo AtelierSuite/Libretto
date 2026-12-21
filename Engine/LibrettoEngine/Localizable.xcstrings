@@ -1,6 +1,41 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Notice.Pages.Unsaved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some of your changes, such as to tables, pictures or headers, can’t be saved in a Pages document. Save a copy as a Word document to keep them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表、画像、ヘッダなどへの変更の一部は、Pagesの書類に保存できません。それらを残すには、Word書類としてコピーを保存してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "표, 이미지, 머리말 등에 대한 일부 변경 사항은 Pages 문서에 저장할 수 없습니다. 변경 사항을 유지하려면 Word 문서로 사본을 저장하십시오."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你对表格、图像或页眉等所做的部分更改无法存储在 Pages 文稿中。若要保留这些更改，请将副本存储为 Word 文稿。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你對表格、影像或頁首等所做的部分變更無法儲存在 Pages 文件中。若要保留這些變更，請將副本儲存為 Word 文件。"
+          }
+        }
+      }
+    },
     "Alignment.Center": {
       "extractionState": "manual",
       "localizations": {

@@ -1806,10 +1806,11 @@ export class DocumentWindow {
     const record = this.document;
     if (!record) return;
     await this.flushEdits();
+    if (this.engine.info?.format === "pages") await this.engine.refreshInfo();
     const format = this.defaultFormat();
     const sameKind = record.handle && record.handle.name === format.fileName;
     if (record !== this.document || this.saving) return;
-    if (!sameKind) return this.saveAs();
+    if (!sameKind) return this.saveAs(format);
     this.saving = true;
     try {
       const { result, payload } = await this.engine.call("save", { format: format.key, keep: true });
@@ -1822,10 +1823,12 @@ export class DocumentWindow {
     }
   }
 
-  async saveAs(format = this.defaultFormat()) {
+  async saveAs(format) {
     const record = this.document;
     if (!record) return;
     await this.flushEdits();
+    if (!format && this.engine.info?.format === "pages") await this.engine.refreshInfo();
+    format ??= this.defaultFormat();
     if (record !== this.document || this.saving) return;
     this.saving = true;
     try {
