@@ -2469,6 +2469,31 @@ test("recalculates a Pages expression and dependent total across repeated saves"
   }
 });
 
+test("adds, retargets and removes native Pages links in body text and rich table cells", () => {
+  const name = "Sample.pages";
+  const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));
+  call("open", { name }, new Uint8Array(bytes));
+  const cell = blocks => blocks.find(b => b.rows).rows[0].c[0].b[0].r[0];
+  for (const target of ["https://example.org/score?a=1&b=2", "mailto:scores@example.org", ""]) {
+    const { blocks } = render();
+    blocks[0].r[0].href = target;
+    cell(blocks).href = target;
+    cell(blocks).t = "Viola 🎼";
+    call("edit", { blocks });
+    const saved = call("save", { keep: true });
+    assert.equal(saved.result.format, "pages");
+    call("open", { name }, saved.payload);
+    const reopened = render().blocks;
+    assert.equal(reopened[0].r[0].href ?? "", target);
+    assert.equal(cell(reopened).href ?? "", target);
+    assert.equal(cell(reopened).t, "Viola 🎼");
+  }
+  const { blocks } = render();
+  blocks[0].r[0].href = "#bookmark";
+  call("edit", { blocks });
+  assert.equal(call("save", { keep: true }).result.format, "docx");
+});
+
 test("edits a second-page text box without replacing the Pages body", () => {
   const name = "TwoPages.pages";
   const bytes = readFileSync(new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url));

@@ -100,6 +100,14 @@ public enum PagesWriter: Sendable {
         var strings: [(PagesBody.StringCell, String)] = []
     }
 
+    private static func canWriteLink(_ link: Hyperlink?, body: PagesBody) -> Bool {
+        guard let link else { return true }
+        guard link.anchor == nil, let id = link.relationshipID else { return false }
+        if body.links[id] != nil { return true }
+        guard let url = link.url, let scheme = url.scheme?.lowercased() else { return false }
+        return ["https", "http", "mailto", "tel"].contains(scheme)
+    }
+
     static func cellEdits(_ table: Table, original: Table, body: PagesBody, projected: Bool = false) -> CellEdits? {
         var edits = CellEdits()
         if table == original { return edits }
@@ -166,7 +174,7 @@ public enum PagesWriter: Sendable {
                 for block in cell.blocks + old[column].blocks {
                     guard case .paragraph(let paragraph) = block, paragraph.section == nil else { return nil }
                     for inline in paragraph.inlines {
-                        guard inline.hyperlink == nil, inline.revision == nil else { return nil }
+                        guard canWriteLink(inline.hyperlink, body: body), inline.revision == nil else { return nil }
                         switch inline.content {
                         case .text, .tab, .lineBreak: break
                         default: return nil
@@ -508,7 +516,7 @@ public enum PagesWriter: Sendable {
                 if let revision = paragraph.markRevision, !revisions.contains(revision) { return true }
                 for inline in paragraph.inlines {
                     if let revision = inline.revision, !revisions.contains(revision) { return true }
-                    if let id = inline.hyperlink?.relationshipID, body.links[id] == nil { return true }
+                    if !canWriteLink(inline.hyperlink, body: body) { return true }
                     let style = inline.format.style
                     if style.highlight != nil || style.characterSpacing != nil || style.characterStyleID != nil
                         || style.outline == true || style.shadow == true || style.emboss == true || style.imprint == true {
@@ -756,7 +764,10 @@ private struct PagesBodyWriter {
     /// they were, if there are none to save.
     mutating func write() throws -> [String: Data] {
         let storage = archive[body.storage]?.message
-        let written = body.isPageLayout ? storage : storage.map { writeStorage($0) }
+        var written = storage
+        if !body.isPageLayout, let storage, let id = body.storage {
+            written = try writeStorage(storage, id: id)
+        }
         let pageSetupChanged = try writePageSetup()
         let boxesChanged = try writeTextBoxes()
         let notesChanged = try writeNotes()
@@ -769,6 +780,10 @@ private struct PagesBodyWriter {
             try replace(id, with: written, references: references(of: written, replacing: storage, id: id))
         }
         try registerMadeStyles()
+        let retired = Dictionary(grouping: body.links.values) { archive.locations[$0] }
+        for (path, ids) in retired {
+            if let path, archives[path] != nil { try removeUnused(Set(ids), in: path) }
+        }
         for (path, file) in archives { files[path] = file.data }
         return files.filter { !PagesWriter.isPreview($0.key) }
     }
@@ -811,7 +826,7 @@ private struct PagesBodyWriter {
             }
             for id in edits.rich.keys.sorted() {
                 guard let storage = archive[id]?.message, let blocks = edits.rich[id] else { throw IWorkError.notAnIWorkDocument }
-                let written = writeStorage(storage, blocks: blocks)
+                let written = try writeStorage(storage, id: id, blocks: blocks)
                 let links = try references(of: written, replacing: storage, id: id)
                 try replace(id, with: written, references: links)
                 changed = true
@@ -1040,7 +1055,7 @@ private struct PagesBodyWriter {
             for code in replacement {
                 content.units.append(Unit(code: code, key: code == 0x2029 ? 10 : Int(code), paragraph: 0))
             }
-            let written = writeStorage(storage, replacement: content)
+            let written = try writeStorage(storage, id: id, replacement: content)
             let references = try file(at: path).references(id)
             try replace(id, with: written, references: references)
             changed = true
@@ -1328,7 +1343,45 @@ private struct PagesBodyWriter {
 
     // MARK: The storage
 
-    private mutating func writeStorage(_ storage: ProtoMessage, replacement: NewText? = nil, blocks: [Block]? = nil) -> ProtoMessage {
+    private mutating func linkFields(_ inlines: [Inline], storageID: UInt64) throws -> [String: UInt64] {
+        var fields: [String: UInt64] = [:]
+        var pending: [String: String] = [:]
+        for inline in inlines {
+            guard let link = inline.hyperlink, let key = link.relationshipID, fields[key] == nil else { continue }
+            let address = document.package.addedLinks[key] ?? link.url?.absoluteString
+            if let original = body.links[key], let target = archive[original]?.message.string(2), address == nil || address == target {
+                fields[key] = original
+                continue
+            }
+            guard let address, !address.isEmpty else { throw CocoaError(.fileWriteUnsupportedScheme) }
+            pending[key] = address
+        }
+        guard !pending.isEmpty else { return fields }
+        guard let path = archive.locations[storageID], UInt64(pending.count) <= UInt64.max - lastIdentifier,
+              let metadata = archive.objects(ofType: Self.packageMetadataType).first?.identifier,
+              let metadataPath = archive.locations[metadata], var message = try file(at: metadataPath).message(metadata) else {
+            throw IWorkError.notAnIWorkDocument
+        }
+        let type = UInt64(PagesReader.Types.hyperlink)
+        var file = try file(at: path)
+        let version = file.version(ofType: type) ?? [1, 0, 5]
+        for (key, address) in pending.sorted(by: { $0.key < $1.key }) {
+            var identity = ProtoMessage()
+            identity.set(1, .bytes(Array(UUID().uuidString.utf8)[...]))
+            var field = ProtoMessage()
+            field.set(1, message: identity)
+            field.set(2, .bytes(Array(address.utf8)[...]))
+            let id = nextIdentifier()
+            file.append(id, type: type, version: version, message: field, references: [])
+            fields[key] = id
+        }
+        archives[path] = file
+        message.set(1, .varint(lastIdentifier))
+        try replacePreservingReferences(metadata, message)
+        return fields
+    }
+
+    private mutating func writeStorage(_ storage: ProtoMessage, id: UInt64, replacement: NewText? = nil, blocks: [Block]? = nil) throws -> ProtoMessage {
         let old = oldText(storage)
         let new = replacement ?? newText(blocks ?? document.body)
         let text: [Final]
@@ -1461,8 +1514,9 @@ private struct PagesBodyWriter {
             }
             return values
         }
+        let links = try linkFields(new.inlines, storageID: id)
         func objectTable(_ number: Int, adjust: (Int, Final, UInt64?) -> UInt64? = { $2 }) {
-            guard storage.has(number) else { return }
+            guard storage.has(number) || (number == 11 && !links.isEmpty) else { return }
             let entries = ObjectEntries(storage.message(number))
             var values = remapped({ entries.object(at: $0) }, empty: nil)
             for index in values.indices { values[index] = adjust(index, text[index], values[index]) }
@@ -1472,12 +1526,17 @@ private struct PagesBodyWriter {
 
         // Links follow the document: a link it has is set, and one it took away is cleared.
         let linkObjects = Set(body.links.values)
+        var overlapsField = false
         objectTable(11) { _, unit, value in
             if isBreak(unit) { return value.flatMap { linkObjects.contains($0) ? nil : $0 } }
             guard let inline = inline(unit) else { return value }
-            if let id = inline.hyperlink?.relationshipID, let link = body.links[id] { return link }
+            if let id = inline.hyperlink?.relationshipID, let link = links[id] {
+                if unit.old != nil, let value, !linkObjects.contains(value) { overlapsField = true }
+                return link
+            }
             return value.flatMap { linkObjects.contains($0) ? nil : $0 }
         }
+        if overlapsField { throw CocoaError(.fileWriteUnsupportedScheme) }
         // Tracked changes stay where the document still tracks them; new text is not tracked.
         for (number, kind) in [(21, Revision.Kind.insertion), (22, .deletion)] where storage.has(number) {
             let entries = ObjectEntries(storage.message(number))

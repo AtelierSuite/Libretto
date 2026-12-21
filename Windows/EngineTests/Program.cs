@@ -578,6 +578,26 @@ if (savedLabels.Result.GetProperty("format").GetString() != "pages" ||
     !MarginLabels(Open(pageFields, savedLabels.Payload)).Select(f => f.GetProperty("value").GetString()).SequenceEqual(newLabels))
     throw new InvalidDataException("Pages footer labels or page fields changed");
 
+Open("Sample.pages", File.ReadAllBytes("Apple/LibrettoTests/Resources/Sample.pages"));
+foreach (var target in new[] { "https://example.org/score?a=1&b=2", "mailto:scores@example.org", "" })
+{
+    var linkedBlocks = RenderBlocks();
+    var heading = linkedBlocks[0]!["r"]![0]!;
+    var linkedCell = FirstRow(linkedBlocks)[0]!["b"]![0]!["r"]![0]!;
+    heading["href"] = target;
+    linkedCell["href"] = target;
+    linkedCell["t"] = "Viola 🎼";
+    Call(new { cmd = "edit", blocks = linkedBlocks });
+    var linksSave = Call(new { cmd = "save", keep = true });
+    if (linksSave.Result.GetProperty("format").GetString() != "pages") throw new InvalidDataException("Expected native links");
+    Open("Sample.pages", linksSave.Payload);
+    var readLinks = RenderBlocks();
+    var cellRun = FirstRow(readLinks)[0]!["b"]![0]!["r"]![0]!;
+    if ((readLinks[0]!["r"]![0]!["href"]?.GetValue<string>() ?? "") != target ||
+        (cellRun["href"]?.GetValue<string>() ?? "") != target || cellRun["t"]!.GetValue<string>() != "Viola 🎼")
+        throw new InvalidDataException("Incorrect Pages link in paragraph or table");
+}
+
 const string shared = "SharedCells.pages";
 Open(shared, File.ReadAllBytes("Apple/LibrettoTests/Resources/" + shared));
 JsonArray RenderBlocks() => JsonNode.Parse(Call(new { cmd = "render" }).Result.GetProperty("blocks").GetRawText())!.AsArray();

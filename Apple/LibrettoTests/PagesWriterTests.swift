@@ -1310,6 +1310,43 @@ struct PagesSavingTests {
         #expect(Self.paragraphs(saved).first { $0.plainText == "Nested bullet" }?.properties.list?.level == 1)
     }
 
+    @Test("Pages adds a native link across separate text ranges and retires it after the last use")
+    func newLink() throws {
+        var document = try PagesReader.document(from: PagesWriterTests.data("Sample.pages"))
+        let target = "https://example.org/score?a=1&b=2"
+        let id = document.package.unusedRelationshipID()
+        document.package.addedLinks[id] = target
+        let link = Hyperlink(relationshipID: id, url: URL(string: target), attributesXML: " r:id=\"\(id)\"")
+        document = Self.editing(document, startingWith: "Quarterly Report") { paragraph in
+            paragraph.inlines = [Inline(.text("🎼 ")), Inline(.text("One"), hyperlink: link),
+                                 Inline(.text(" and ")), Inline(.text("Two"), hyperlink: link)]
+        }
+        try #require(!PagesWriter.hasUnsavableChanges(document))
+        let files = try PagesWriter.files(for: document)
+        let archive = try IWorkArchive(files: files)
+        let fields = archive.objects(ofType: PagesReader.Types.hyperlink)
+        try #require(fields.count == 1)
+        let field = fields[0]
+        #expect(field.object.message.string(2) == target)
+        #expect(field.object.message.message(1)?.string(1).flatMap(UUID.init(uuidString:)) != nil)
+        let storage = try #require(document.pagesSource?.body?.storage)
+        let path = try #require(archive.locations[storage])
+        let file = try IWorkArchiveFile(try #require(files[path]), name: path)
+        #expect(file.references(storage).contains(field.identifier))
+        let metadata = try #require(archive.objects(ofType: 11006).first)
+        #expect(metadata.object.message.uint(1) >= field.identifier)
+        for remaining in [1, 0] {
+            document = try Self.saved(document)
+            document = Self.editing(document, startingWith: "🎼 One") { paragraph in
+                let linked = paragraph.inlines.indices.filter { paragraph.inlines[$0].hyperlink != nil }
+                #expect(linked.count == remaining + 1)
+                if let index = linked.first { paragraph.inlines[index].hyperlink = nil }
+            }
+            let after = try IWorkArchive(files: PagesWriter.files(for: document))
+            #expect(after.objects(ofType: PagesReader.Types.hyperlink).count == remaining)
+        }
+    }
+
     @Test("A link stays a link, and one taken away is gone")
     func links() throws {
         let document = try PagesReader.document(from: PagesWriterTests.data("Fields.pages"))
