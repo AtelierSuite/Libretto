@@ -64,6 +64,11 @@ public final class XMLElement {
     /// Sets or, with `nil`, removes an attribute by its local name — the
     /// spelling it already has in the file if it has one, unprefixed if not.
     public func setAttribute(_ name: String, _ value: String?) {
+        if qualifiedAttributes[name] != nil {
+            qualifiedAttributes[name] = value
+            if let local = name.split(separator: ":").last { attributes[String(local)] = value }
+            return
+        }
         let existing = qualifiedAttributes.keys.first { key in
             key == name || (key.hasSuffix(":" + name) && !key.hasPrefix("xmlns"))
         }

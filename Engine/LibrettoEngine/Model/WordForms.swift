@@ -33,7 +33,20 @@ extension WordDocument {
         var package = package
         if let binding = target.properties.firstChild(named: "dataBinding") {
             guard let mapping = XMLFormMapping(binding, package: package) else { return false }
-            mapping.node.setText(answer.raw)
+            var stored = answer.raw
+            if field.kind == .checkbox, ["true", "false"].contains(mapping.value.lowercased()) {
+                stored = answer.raw == "1" ? "true" : "false"
+            } else if let list = target.properties.firstChild(named: "dropDownList") ?? target.properties.firstChild(named: "comboBox"),
+                      let choice = field.options.firstIndex(of: answer.raw) {
+                stored = list.children(named: "listItem")[choice].attribute("value") ?? answer.raw
+            } else if let date = target.properties.firstChild(named: "date") {
+                switch date.firstChild(named: "storeMappedDataAs")?.attribute("val") {
+                case "date": break
+                case "dateTime": stored += "T00:00:00Z"
+                default: stored = answer.display
+                }
+            }
+            mapping.write(stored)
             guard let xml = XMLLite.serialize(mapping.root) else { return false }
             package.parts[mapping.path] = Data(xml.utf8)
         }
@@ -105,13 +118,25 @@ private struct XMLFormMapping {
     let path: String
     let root: XMLElement
     let node: XMLElement
+    let attribute: String?
+
+    var value: String {
+        if let attribute { return node.qualifiedAttributes[attribute] ?? "" }
+        return node.text
+    }
+
+    func write(_ value: String) {
+        if let attribute { node.setAttribute(attribute, value) } else { node.setText(value) }
+    }
 
     init?(_ binding: XMLElement, package: DocumentPackage) {
         guard let store = binding.attribute("storeItemID")?.lowercased(), !store.isEmpty,
               let xpath = binding.attribute("xpath"), xpath.hasPrefix("/"), xpath.count <= 2048,
               let namespaces = XMLLite.fragment("<map " + (binding.attribute("prefixMappings") ?? "") + "/>", namespaces: [:])
         else { return nil }
-        let steps = xpath.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        var steps = xpath.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        if steps.last == "text()" { steps.removeLast() }
+        let target = steps.last?.first == "@" ? steps.removeLast().dropFirst() : nil
         guard !steps.isEmpty, steps.count <= 64 else { return nil }
         for link in package.relationships.values where !link.isExternal && link.type.hasSuffix("/customXml") {
             let part = DOCXPaths.resolve(link.target, relativeTo: package.documentPath)
@@ -140,7 +165,21 @@ private struct XMLFormMapping {
                 guard candidates.indices.contains(index), parts.count == 2 || candidates.count == 1 else { return nil }
                 current = candidates[index]
             }
-            guard current.children.isEmpty else { return nil }
+            if let target {
+                let name = target.split(separator: ":", omittingEmptySubsequences: false)
+                guard name.count <= 2, !name.contains(""), let local = name.last,
+                      let uri = name.count == 1 ? "" : namespaces.sourceNamespaceBinding(forPrefix: String(name[0])) else { return nil }
+                let matches = current.qualifiedAttributes.keys.filter { key in
+                    guard key != "xmlns", !key.hasPrefix("xmlns:") else { return false }
+                    let parts = key.split(separator: ":")
+                    return parts.last == local && (parts.count == 1 ? "" : current.sourceNamespaceBinding(forPrefix: String(parts[0]))) == uri
+                }
+                guard matches.count == 1 else { return nil }
+                attribute = matches.first
+            } else {
+                guard current.children.isEmpty else { return nil }
+                attribute = nil
+            }
             path = part
             root = tree
             node = current
@@ -256,7 +295,8 @@ private struct FormScan {
         var field = WordFormField(id: key, title: prefix + title, kind: .text, value: display)
         field.locked = locked || FormTarget.locked(properties, includeBinding: false)
         if let binding = properties.firstChild(named: "dataBinding") {
-            if properties.firstChild(named: "text") == nil || XMLFormMapping(binding, package: package) == nil {
+            let supported = ["text", "checkbox", "dropDownList", "comboBox", "date"]
+            if !properties.children.contains(where: { supported.contains($0.name) }) || XMLFormMapping(binding, package: package) == nil {
                 field.locked = true
             }
         }

@@ -74,6 +74,7 @@ void Fill(string file, string value, string expected)
     CheckText(expected);
 }
 
+Fill("MappedName.docx", "Zoë & 小林", "By Zoë & 小林!");
 Fill("NestedInline.docx", "Zoë 🎼", "By Zoë 🎼!");
 Fill("LegacyDate.docx", "2024-02-29", "29/02/2024");
 

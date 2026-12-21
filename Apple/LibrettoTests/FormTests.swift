@@ -20,6 +20,34 @@ struct FormTests {
         """
     }
 
+    @Test func mappedAttributes() throws {
+        let list = #"<w:dropDownList><w:listItem w:displayText="Red" w:value="R"/><w:listItem w:displayText="Blue" w:value="B"/></w:dropDownList>"#
+        let choice = control(list + #"<w:dataBinding w:storeItemID="{test}" w:prefixMappings="xmlns:a='urn:color'" w:xpath="/form/@a:color"/>"#)
+        let date = control(#"<w:date><w:storeMappedDataAs w:val="dateTime"/></w:date><w:dataBinding w:storeItemID="{test}" w:xpath="/form/day/text()"/>"#)
+        let locked = control(#"<w:text/><w:lock w:val="contentLocked"/><w:dataBinding w:storeItemID="{test}" w:xpath="/form/@color"/>"#)
+        let check = control("""
+            <w14:checkbox xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w14:checked w14:val="0"/></w14:checkbox>
+            <w:dataBinding w:storeItemID="{test}" w:xpath="/form/ok"/>
+            """)
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: choice + date + locked + check))
+        document.package.relationships["custom"] = .init(type: "urn:test/customXml", target: "../customXml/item1.xml", isExternal: false)
+        document.package.parts["customXml/item1.xml"] = Data(#"<form xmlns:b="urn:color" b:color="R" color="untouched"><day>old</day><ok>false</ok></form>"#.utf8)
+        document.package.parts["customXml/_rels/item1.xml.rels"] = Data(#"<Relationships><Relationship Id="p" Type="urn:test/customXmlProps" Target="itemProps1.xml"/></Relationships>"#.utf8)
+        document.package.parts["customXml/itemProps1.xml"] = Data(#"<datastoreItem itemID="{test}"/>"#.utf8)
+        let fields = document.formFields
+        try #require(fields.map(\.locked) == [false, false, true, false])
+        #expect(document.fillForm(fields[0].id, value: "Blue") == true)
+        #expect(document.fillForm(fields[1].id, value: "2024-02-29") == true)
+        #expect(document.fillForm(fields[2].id, value: "No") == false)
+        #expect(document.fillForm(fields[3].id, value: "1") == true)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let xml = try XMLLite.parse(#require(saved.package.parts["customXml/item1.xml"]))
+        #expect(xml.qualifiedAttributes["b:color"] == "B")
+        #expect(xml.qualifiedAttributes["color"] == "untouched")
+        #expect(xml.firstChild(named: "ok")?.text == "true")
+        #expect(xml.firstChild(named: "day")?.text == "2024-02-29T00:00:00Z")
+    }
+
     @Test func mappedText() throws {
         let binding = #"<w:text/><w:dataBinding w:storeItemID="{TEST}" w:prefixMappings="xmlns:x='urn:test'" w:xpath="/x:root[1]/x:name[2]"/>"#
         var document = try DOCXReader.document(fromParts: Fixtures.parts(body: control(binding)))

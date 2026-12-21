@@ -50,6 +50,18 @@ test("starts with the strings loaded", () => {
   assert.equal(render().blocks.length, 1);
 });
 
+test("updates a nested text control bound to a custom XML attribute", () => {
+  const name = "MappedName.docx";
+  const { result } = call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const [field, locked] = result.forms;
+  assert.ok(!field.locked && locked.locked);
+  call("fillForm", { id: field.id, value: "Zoë & 小林" });
+  const reopened = call("open", { name }, call("save", { keep: true }).payload);
+  assert.equal(reopened.result.forms[0].value, "Zoë & 小林");
+  assert.deepEqual(texts(), ["By Zoë & 小林!"]);
+  call("new", { name: "Smoke.docx" });
+});
+
 test("takes typed paragraphs back, keeping their IDs, and splits one in two", () => {
   const [first] = render().blocks;
   call("edit", { blocks: [{ k: "p", id: first.id, r: [{ t: "Hello world" }] }] });
