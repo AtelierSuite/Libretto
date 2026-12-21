@@ -933,6 +933,24 @@ test("flows a linked Word story through both right-to-left columns after editing
   assert.deepEqual(last.previousBoxes.map(pair => pair.map(n => Math.round(10 * n))), [[920, 448], [920, 448]]);
 });
 
+test("keeps line and scatter point shapes, hidden markers and outlines after saving", () => {
+  for (const name of ["Symbols.docx", "PointStyles.docx"]) {
+    call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+    const { blocks } = render();
+    blocks[0].r[0].t = "After";
+    call("edit", { blocks });
+    call("open", { name }, call("save", { keep: true }).payload);
+    const s = render().blocks[1].r[0].chart.series[0];
+    assert.equal(s.symbol.name, "diamond");
+    assert.equal(s.symbols[1].fill, "DE4828");
+    assert.equal(s.symbols[2].name, "none");
+    assert.equal(s.symbols[3].hollow, true);
+    assert.equal(s.symbols[3].stroke, 2);
+    assert.equal(s.symbols[4].vertices.length, 24);
+    if (name === "Symbols.docx") assert.equal(s.segments.length, 5);
+  }
+});
+
 test("keeps independent major intervals on reversed and secondary axes", () => {
   for (const name of ["Intervals.docx", "LogIntervals.docx"]) {
     call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

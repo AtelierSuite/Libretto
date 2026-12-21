@@ -67,6 +67,30 @@ struct ChartDrawingTests {
         return nil
     }
 
+    @Test func pointSymbols() throws {
+        let style = """
+            <c:spPr><a:ln><a:noFill/></a:ln></c:spPr>
+            <c:marker><c:symbol val="diamond"/><c:size val="12"/></c:marker>
+            <c:dPt><c:idx val="0"/><c:marker><c:symbol val="none"/></c:marker></c:dPt>
+            <c:dPt><c:idx val="1"/><c:marker><c:symbol val="triangle"/>
+            <c:spPr><a:noFill/><a:ln w="25400"><a:solidFill><a:srgbClr val="258145"/></a:solidFill></a:ln></c:spPr>
+            </c:marker></c:dPt>
+            """
+        for group in ["lineChart", "radarChart"] {
+            let data = series("Rate", [1, 3, 2], extra: style)
+            let document = try chartDocument("<c:\(group)>\(data)</c:\(group)>")
+            let (image, spec) = try #require(chart(document))
+            let line = try #require(spec.series.first)
+            #expect(line.hideLine)
+            #expect(line.symbol?.vertices.count == 4)
+            #expect(line.pointSymbols[0]?.name == "none")
+            let triangle = try #require(line.pointSymbols[1])
+            #expect(triangle.vertices.count == 3 && triangle.size == 12)
+            #expect(triangle.hollow && triangle.stroke == 2 && triangle.outline == "258145")
+            #expect(ImageStore().image(for: image, in: document.package) != nil)
+        }
+    }
+
     @Test func manualLegend() throws {
         let plot = "<c:barChart>\(series("North", [1]))\(series("East", [2]))\(series("South", [3]))</c:barChart>"
         func spec(_ layout: String, _ extra: String = "") throws -> ChartSpec {

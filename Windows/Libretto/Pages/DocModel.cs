@@ -251,8 +251,21 @@ public sealed class Chart
     public double[] XTicks = [], YTicks = [], SecondaryTicks = [];
     public double[] XTickPositions = [], YTickPositions = [], SecondaryTickPositions = [];
 
+    public sealed record PointSymbol(string Name, float Size, bool Hollow, float Stroke, Color? Fill, Color? Outline, System.Numerics.Vector2[] Vertices)
+    {
+        public static PointSymbol Read(JsonElement item) => new(
+            item.GetProperty("name").GetString()!, item.GetProperty("size").GetSingle(),
+            item.GetProperty("hollow").GetBoolean(), item.GetProperty("stroke").GetSingle(),
+            item.TryGetProperty("fill", out var fill) ? Tone.Hex(fill.GetString()) : null,
+            item.TryGetProperty("outline", out var outline) ? Tone.Hex(outline.GetString()) : null,
+            item.GetProperty("vertices").EnumerateArray().Select(p => new System.Numerics.Vector2(p[0].GetSingle(), p[1].GetSingle())).ToArray());
+    }
+
     public sealed class Series
     {
+        public PointSymbol? Symbol;
+        public Dictionary<int, PointSymbol> Symbols = new();
+        public bool HideLine;
         public List<Marker> Markers = new();
         public List<(double Start, double End)> Spans = new();
         public List<double[]> Segments = new();
@@ -397,6 +410,13 @@ public sealed class Chart
             if (item.TryGetProperty("segments", out var segments))
                 foreach (var s in segments.EnumerateArray())
                     series.Segments.Add([s[0].GetDouble(), s[1].GetDouble(), s[2].GetDouble(), s[3].GetDouble()]);
+            if (item.TryGetProperty("symbol", out var symbol))
+            {
+                series.Symbol = PointSymbol.Read(symbol);
+                series.HideLine = item.TryGetProperty("hideLine", out var hideLine) && hideLine.GetBoolean();
+                foreach (var entry in item.GetProperty("symbols").EnumerateObject())
+                    if (int.TryParse(entry.Name, out var key)) series.Symbols[key] = PointSymbol.Read(entry.Value);
+            }
             if (item.TryGetProperty("markers", out var markers))
             {
                 foreach (var m in markers.EnumerateArray()) series.Markers.Add(new((int)m[0].GetDouble(), m[1].GetDouble(), m[2].GetDouble(), m[3].GetDouble()));

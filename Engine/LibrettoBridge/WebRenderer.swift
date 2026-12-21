@@ -359,6 +359,18 @@ struct WebRenderer {
                         var described: [String: Any] = ["n": series.name, "v": series.values]
                         if !series.spans.isEmpty { described["spans"] = series.spans }
                         if !series.segments.isEmpty { described["segments"] = series.segments }
+                        if let symbol = series.symbol {
+                            func describeSymbol(_ item: ChartSpec.PointSymbol) -> [String: Any] {
+                                var result: [String: Any] = ["name": item.name, "size": item.size, "vertices": item.vertices,
+                                                             "hollow": item.hollow, "stroke": item.stroke]
+                                result["fill"] = item.fill
+                                result["outline"] = item.outline
+                                return result
+                            }
+                            described["symbol"] = describeSymbol(symbol)
+                            described["symbols"] = Dictionary(uniqueKeysWithValues: series.pointSymbols.map { (String($0.key), describeSymbol($0.value)) })
+                            if series.hideLine { described["hideLine"] = true }
+                        }
                         if !series.markers.isEmpty {
                             described["markers"] = series.markers.map { [Double($0.index), $0.x, $0.y, $0.size] }
                         }

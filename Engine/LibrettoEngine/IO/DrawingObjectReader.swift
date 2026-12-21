@@ -656,6 +656,17 @@ public enum DrawingObjectReader: Sendable {
                 var read = ChartSpec.Series(
                     name: name, values: values, colorHex: seriesColor, kind: index > 0 && groupKind != chart.kind ? groupKind : nil
                 )
+                if [.line, .radar, .scatter].contains(groupKind) {
+                    let scatter = group.firstChild(named: "scatterStyle")?.attribute("val") ?? "marker"
+                    let radar = group.firstChild(named: "radarStyle")?.attribute("val")
+                    let visible = group.firstChild(named: "marker")?.attribute("val") ?? "1"
+                    var base = ChartSpec.PointSymbol()
+                    if (groupKind == .radar && radar != "marker") || ["line", "smooth", "none"].contains(scatter) ||
+                        ["0", "false", "off"].contains(visible) { base.name = "none" }
+                    read.symbol = symbol(series.firstChild(named: "marker"), over: base)
+                    read.hideLine = line?.firstChild(named: "noFill") != nil ||
+                        (groupKind == .scatter && ["marker", "none"].contains(scatter))
+                }
                 if groupKind == .bubble || groupKind == .scatter {
                     let xs = points(in: series.firstChild(named: "xVal"))
                     let sizes = points(in: series.firstChild(named: "bubbleSize"))
@@ -679,7 +690,11 @@ public enum DrawingObjectReader: Sendable {
                 read.gradient = seriesGradient
                 for point in series.children(named: "dPt") {
                     guard let index = point.firstChild(named: "idx")?.attribute("val").flatMap(Int.init),
-                          let style = point.firstChild(named: "spPr") else { continue }
+                          values.indices.contains(index) else { continue }
+                    if let base = read.symbol, let marker = point.firstChild(named: "marker") {
+                        read.pointSymbols[index] = symbol(marker, over: base)
+                    }
+                    guard let style = point.firstChild(named: "spPr") else { continue }
                     if let fill = style.firstChild(named: "gradFill").flatMap({ gradient($0) }) {
                         read.pointGradients[index] = fill
                         read.pointColorsHex[index] = fill.stops.first?.colorHex
@@ -1015,6 +1030,27 @@ public enum DrawingObjectReader: Sendable {
         return result
     }
 
+    private static func symbol(_ marker: XMLElement?, over base: ChartSpec.PointSymbol) -> ChartSpec.PointSymbol {
+        guard let marker else { return base }
+        var style = base
+        if let name = marker.firstChild(named: "symbol")?.attribute("val") { style.name = name }
+        if let size = marker.firstChild(named: "size")?.attribute("val").flatMap(Int.init), (2...72).contains(size) {
+            style.size = Double(size)
+        }
+        if let properties = marker.firstChild(named: "spPr") {
+            if let fill = color(in: properties.firstChild(named: "solidFill")) {
+                style.fill = fill
+                style.hollow = false
+            } else if properties.firstChild(named: "noFill") != nil { style.hollow = true }
+            if let line = properties.firstChild(named: "ln") {
+                style.outline = color(in: line.firstChild(named: "solidFill"))
+                let width = line.attribute("w").flatMap(UInt32.init).map { Double($0) / 12_700 } ?? 1
+                style.stroke = line.firstChild(named: "noFill") == nil ? min(72, width) : 0
+            }
+        }
+        return style
+    }
+
     private static func normalizeMarkers(_ chart: inout ChartSpec, group: XMLElement, plot: XMLElement) {
         let markers = chart.series.flatMap(\.markers)
         guard let largest = markers.map(\.size).max() else { return }
@@ -1046,6 +1082,12 @@ public enum DrawingObjectReader: Sendable {
                 guard let x = xAxis.position(marker.x), let y = yAxis.position(marker.y) else { return nil }
                 let ratio = marker.size / largest
                 return .init(index: marker.index, x: x, y: y, size: chart.kind == .scatter ? 0 : scale * (width ? ratio : ratio.squareRoot()))
+            }
+            if chart.kind == .scatter && !chart.series[i].hideLine {
+                let points = chart.series[i].markers
+                for (a, b) in zip(points, points.dropFirst()) where b.index == a.index + 1 {
+                    chart.series[i].segments.append([a.x, a.y, b.x, b.y])
+                }
             }
         }
     }

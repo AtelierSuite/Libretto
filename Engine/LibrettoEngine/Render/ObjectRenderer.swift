@@ -834,7 +834,12 @@ private struct ChartDrawing {
             path.close()
             seriesColor(seriesIndex).setStroke()
             path.lineWidth = 2
-            paint(path, gradient: series.gradient, stroke: true)
+            if !series.hideLine { paint(path, gradient: series.gradient, stroke: true) }
+            if series.symbol != nil {
+                for (index, value) in series.values.prefix(count).enumerated() {
+                    drawSymbol(seriesIndex, index: index, at: point(index, CGFloat(max(0, value) / top)))
+                }
+            }
         }
         drawDataLabels(in: CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius), within: area)
     }
@@ -844,11 +849,45 @@ private struct ChartDrawing {
         return max(26, min(area.width / 4, ceil(measured) + 2))
     }
 
+    private func drawSymbol(_ i: Int, index: Int, at center: CGPoint) {
+        let series = chart.series[i]
+        let style = series.pointSymbols[index] ?? series.symbol ?? ChartSpec.PointSymbol()
+        guard style.name != "none" else { return }
+        let radius = style.size / 2
+        let color = ObjectRenderer.color(series.pointColorsHex[index], fallback: seriesColor(i))
+        let path: PlatformBezierPath
+        let vertices = style.vertices
+        if vertices.isEmpty {
+            path = PlatformBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius, width: style.size, height: style.size))
+        } else {
+            path = PlatformBezierPath()
+            for (j, vertex) in vertices.enumerated() {
+                let point = CGPoint(x: center.x + radius * vertex[0], y: center.y + radius * vertex[1])
+                if j == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            path.close()
+        }
+        if !style.hollow {
+            ObjectRenderer.color(style.fill, fallback: color).setFill()
+            paint(path, gradient: style.fill == nil ? series.gradient(at: index) : nil)
+        }
+        if style.stroke > 0 {
+            ObjectRenderer.color(style.outline, fallback: color).setStroke()
+            path.lineWidth = style.stroke
+            path.stroke()
+        }
+    }
+
     private func drawMarkers(in area: CGRect) {
         let tickWidth = tickWidth(chart.yTickLabels, in: area)
         guard !chart.xTicks.isEmpty, !chart.yTicks.isEmpty else { return }
         let unit = min(area.width, area.height) / 12
-        let padding = max(3, unit * (chart.series.flatMap(\.markers).map(\.size).max() ?? 0))
+        var padding = max(3, unit * (chart.series.flatMap(\.markers).map(\.size).max() ?? 0))
+        for series in chart.series where chart.kind == .scatter {
+            for style in Array(series.pointSymbols.values) + [series.symbol].compactMap({ $0 }) where style.name != "none" {
+                padding = max(padding, (style.size + style.stroke) / 2)
+            }
+        }
         let plot = CGRect(x: area.minX + tickWidth + 4 + padding, y: area.minY + padding,
                           width: area.width - tickWidth - 16 - 2 * padding, height: area.height - 16 - 2 * padding)
         guard plot.size.width > 0, plot.size.height > 0 else { return }
@@ -878,11 +917,15 @@ private struct ChartDrawing {
             seriesColor(i).setStroke()
             strokes.stroke()
             for marker in series.markers {
-                let radius = chart.kind == .scatter ? 2.5 : unit * marker.size
+                let radius = unit * marker.size
                 let color = series.pointColorsHex[marker.index].map { ObjectRenderer.color($0) } ?? seriesColor(i)
                 color.withAlphaComponent(0.8).setFill()
                 let x = plot.minX + plot.width * marker.x
                 let y = plot.maxY - plot.height * marker.y
+                if chart.kind == .scatter {
+                    drawSymbol(i, index: marker.index, at: CGPoint(x: x, y: y))
+                    continue
+                }
                 let circle = PlatformBezierPath(ovalIn: CGRect(x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius))
                 paint(circle, gradient: series.gradient(at: marker.index))
             }
@@ -1153,14 +1196,13 @@ private struct ChartDrawing {
                 path.close()
                 color.withAlphaComponent(0.65).setFill()
                 paint(path, gradient: series.gradient)
-            } else if kind == .line {
+            } else if kind == .line && !series.hideLine {
                 color.setStroke()
                 path.lineWidth = 2
                 paint(path, gradient: series.gradient, stroke: true)
             }
-            color.setFill()
-            for point in points where kind != .area {
-                PlatformBezierPath(ovalIn: CGRect(x: point.x - 2.5, y: point.y - 2.5, width: 5, height: 5)).fill()
+            for (index, point) in points.enumerated() where kind != .area {
+                drawSymbol(seriesIndex, index: index, at: point)
             }
         }
         let annotations = PlatformBezierPath()

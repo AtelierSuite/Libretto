@@ -152,6 +152,19 @@ if (firstBox.GetProperty("textColumns").GetInt32() != 2 || !firstBox.GetProperty
     priorColumns.GetArrayLength() != 2 || Math.Abs(priorColumns[0][0].GetDouble() - 92) > 0.01)
     throw new InvalidDataException("Lost linked column flow");
 
+foreach (var name in new[] { "Symbols.docx", "PointStyles.docx" })
+{
+    Open(name);
+    Reopen(name);
+    var data = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart").GetProperty("series")[0];
+    var styles = data.GetProperty("symbols");
+    if (data.GetProperty("symbol").GetProperty("name").GetString() != "diamond" ||
+        styles.GetProperty("2").GetProperty("name").GetString() != "none" ||
+        styles.GetProperty("3").GetProperty("outline").GetString() != "007455" ||
+        (name == "Symbols.docx" && data.GetProperty("segments").GetArrayLength() != 5))
+        throw new InvalidDataException("Lost marker styles or scatter connections");
+}
+
 Open("Intervals.docx");
 Reopen("Intervals.docx");
 var intervalChart = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("r")[0].GetProperty("chart");

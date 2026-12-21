@@ -89,6 +89,25 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     ctx.lineWidth = width;
     paint(stroke, grad, frame, true);
   }
+  function symbol(i, index, x, y) {
+    const s = series[i], style = s.symbols?.[index] ?? s.symbol;
+    if (style?.name === "none") return;
+    const size = style?.size ?? 5, radius = size / 2;
+    const ink = s.pc?.[index] ? "#" + s.pc[index] : color(i);
+    ctx.beginPath();
+    if (style?.vertices.length) {
+      for (const [a, b] of style.vertices) ctx.lineTo(x + a * radius, y + b * radius);
+      ctx.closePath();
+    } else ctx.arc(x, y, radius, 0, Math.PI * 2);
+    if (!style?.hollow) {
+      paint(style?.fill ? "#" + style.fill : ink, style?.fill ? null : pointGradient(s, index), [x - radius, y - radius, size, size]);
+    }
+    if (style?.stroke) {
+      ctx.lineWidth = style.stroke;
+      ctx.strokeStyle = style.outline ? "#" + style.outline : ink;
+      ctx.stroke();
+    }
+  }
   function dot(x, y, radius, fill, grad) {
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
@@ -194,7 +213,12 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     if (!chart.xTicks || !chart.yTicks) return null;
     const unit = size / 12;
     let pad = 3;
-    for (const s of series) for (const m of s.markers ?? []) pad = Math.max(pad, unit * m[3]);
+    for (const s of series) {
+      for (const m of s.markers ?? []) pad = Math.max(pad, unit * m[3]);
+      for (const style of [s.symbol, ...Object.values(s.symbols ?? {})]) {
+        if (style && style.name !== "none") pad = Math.max(pad, (style.size + style.stroke) / 2);
+      }
+    }
     const width = right - left - primaryWidth - 16 - 2 * pad, height = bottom - top - 16 - 2 * pad;
     if (width <= 0 || height <= 0) return null;
     const x = v => left + primaryWidth + 4 + pad + width * v, y = v => bottom - 16 - pad - height * v;
@@ -209,12 +233,16 @@ export function chartImage({ chart, w, h, alt, decorative }) {
       label(chart.yTickLabels?.[i] ?? number.format(chart.yTicks[i]), left + primaryWidth, b, primaryWidth, "right");
     }
     series.forEach((s, i) => {
-      ctx.globalAlpha = 0.8;
+      ctx.globalAlpha = kind === "scatter" ? 1 : 0.8;
       for (const [a, b, c, d] of s.segments ?? []) path([[x(a), y(b)], [x(c), y(d)]], color(i), 1);
       for (const [index, a, b, radius] of s.markers ?? []) {
+        if (kind === "scatter") {
+          symbol(i, index, x(a), y(b));
+          continue;
+        }
         const grad = pointGradient(s, index);
         ctx.globalAlpha = grad ? 1 : 0.8;
-        dot(x(a), y(b), kind === "scatter" ? 2.5 : radius * unit, s.pc?.[index] ? "#" + s.pc[index] : color(i), grad);
+        dot(x(a), y(b), radius * unit, s.pc?.[index] ? "#" + s.pc[index] : color(i), grad);
       }
     });
     dataLabels((a, b) => [x(a), y(1 - b)]);
@@ -232,7 +260,8 @@ export function chartImage({ chart, w, h, alt, decorative }) {
     for (let j = 1; j <= 4; j++) path(Array.from({ length: count + 1 }, (_, i) => point(i, j / 4)), grid);
     series.forEach((s, i) => {
       const points = s.v.map((v, j) => point(j, Math.max(0, v) / high));
-      if (points.length) path([...points, points[0]], color(i), 1.5, null, s.grad);
+      if (points.length && !s.hideLine) path([...points, points[0]], color(i), 1.5, null, s.grad);
+      if (s.symbol) points.forEach((p, j) => symbol(i, j, ...p));
     });
     dataLabels((x, y) => [cx + (x - 0.5) * size * 0.72, cy + (y - 0.5) * size * 0.72]);
   } else if (count) {
@@ -314,8 +343,8 @@ export function chartImage({ chart, w, h, alt, decorative }) {
         const lower = points.map(([x], j) => [x, s.spans ? at(s.spans[j][0]) : value(0)]);
         path([...points, ...lower.reverse()], null, 1, color(i) + "A6", s.grad);
       } else {
-        path(points, color(i), 1.5, null, s.grad);
-        for (const p of points) dot(...p, 2, color(i));
+        if (!s.hideLine) path(points, color(i), 1.5, null, s.grad);
+        points.forEach((p, j) => symbol(i, j, ...p));
       }
     });
     const point = (category, value) => horizontal

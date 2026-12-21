@@ -1385,7 +1385,44 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
         public let size: Double
     }
 
+    public struct PointSymbol: Equatable, Hashable, Sendable {
+        public var name = "circle"
+        public var size = 5.0
+        public var fill: String?
+        public var hollow = false
+        public var outline: String?
+        public var stroke = 0.0
+
+        public var vertices: [[Double]] {
+            switch name {
+            case "diamond": return [[0,-1],[1,0],[0,1],[-1,0]]
+            case "square": return [[-1,-1],[1,-1],[1,1],[-1,1]]
+            case "triangle": return [[0,-1],[1,1],[-1,1]]
+            case "dash": return [[-1,-0.16],[1,-0.16],[1,0.16],[-1,0.16]]
+            case "dot": return [[-0.24,-0.16],[0.24,-0.16],[0.24,0.16],[-0.24,0.16]]
+            case "plus", "x", "star":
+                let arms = name == "star" ? 8 : 4
+                let angle = name == "x" ? Double.pi / 4 : 0
+                var points: [[Double]] = []
+                for i in 0..<arms {
+                    let a = angle + Double(i) * 2 * .pi / Double(arms)
+                    let x = cos(a), y = sin(a)
+                    points.append([x + 0.13 * y, y - 0.13 * x])
+                    points.append([x - 0.13 * y, y + 0.13 * x])
+                    let middle = a + .pi / Double(arms)
+                    let radius = 0.13 / sin(.pi / Double(arms))
+                    points.append([radius * cos(middle), radius * sin(middle)])
+                }
+                return points
+            default: return []
+            }
+        }
+    }
+
     public struct Series: Equatable, Hashable, Sendable {
+        public var symbol: PointSymbol?
+        public var pointSymbols: [Int: PointSymbol] = [:]
+        public var hideLine = false
         public var markers: [Marker] = []
         public var segments: [[Double]] = []
         public var secondary = false

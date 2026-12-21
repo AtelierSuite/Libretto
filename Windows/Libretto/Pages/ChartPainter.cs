@@ -183,12 +183,35 @@ static class ChartPainter
         double TickWidth(string[] labels, Rect area) =>
             Math.Max(26, Math.Min(area.Width / 4, Math.Ceiling(labels.Select(label => Measure(label, 8).Width).DefaultIfEmpty().Max()) + 2));
 
+        void DrawSymbol(int i, int index, Vector2 center)
+        {
+            var series = chart.AllSeries[i];
+            var style = series.Symbols.GetValueOrDefault(index) ?? series.Symbol;
+            if (style is { Name: "none" }) return;
+            var radius = (style?.Size ?? 5) / 2;
+            var ink = series.PointColors.GetValueOrDefault(index, SeriesColor(i));
+            using var path = style is { Vertices.Length: > 0 }
+                ? Path(style.Vertices.Select(v => center + v * radius).ToArray(), true)
+                : CanvasGeometry.CreateCircle(session, center, radius);
+            if (style?.Hollow != true)
+            {
+                using var brush = Gradient(style?.Fill == null ? series.GradientAt(index) : null, path.ComputeBounds());
+                if (brush != null) session.FillGeometry(path, brush);
+                else session.FillGeometry(path, style?.Fill ?? ink);
+            }
+            if (style is { Stroke: > 0 }) session.DrawGeometry(path, style.Outline ?? ink, style.Stroke);
+        }
+
         void DrawMarkers(Rect area)
         {
             var tickWidth = TickWidth(chart.YTickLabels, area);
             if (chart.XTicks.Length == 0 || chart.YTicks.Length == 0) return;
             var unit = Math.Min(area.Width, area.Height) / 12;
             var padding = Math.Max(3, unit * chart.AllSeries.SelectMany(s => s.Markers).Select(m => m.Size).DefaultIfEmpty().Max());
+            if (chart.Kind == "scatter")
+                foreach (var series in chart.AllSeries)
+                    foreach (var style in series.Symbols.Values.Append(series.Symbol))
+                        if (style != null && style.Name != "none") padding = Math.Max(padding, (style.Size + style.Stroke) / 2);
             if (area.Width <= tickWidth + 16 + 2 * padding || area.Height <= 16 + 2 * padding) return;
             var plot = new Rect(area.X + tickWidth + 4 + padding, area.Y + padding, area.Width - tickWidth - 16 - 2 * padding, area.Height - 16 - 2 * padding);
             for (int i = 0; i < chart.XTickPositions.Length; i++)
@@ -215,7 +238,12 @@ static class ChartPainter
                     var color = series.PointColors.TryGetValue(m.Index, out var pointColor) ? pointColor : SeriesColor(i);
                     color.A = 204;
                     var center = new Vector2((float)(plot.X + plot.Width * m.X), (float)(plot.Bottom - plot.Height * m.Y));
-                    var radius = chart.Kind == "scatter" ? 2.5f : (float)(unit * m.Size);
+                    if (chart.Kind == "scatter")
+                    {
+                        DrawSymbol(i, m.Index, center);
+                        continue;
+                    }
+                    var radius = (float)(unit * m.Size);
                     using var brush = Gradient(series.GradientAt(m.Index), new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2));
                     if (brush != null) session.FillCircle(center, radius, brush);
                     else session.FillCircle(center, radius, color);
@@ -252,7 +280,10 @@ static class ChartPainter
                 var points = chart.AllSeries[seriesIndex].Values.Take(count).Select((value, index) => Point(index, Math.Max(0, value) / top)).ToList();
                 if (points.Count == 0) continue;
                 using var path = Path(points, true);
-                DrawSeries(path, seriesIndex);
+                var series = chart.AllSeries[seriesIndex];
+                if (!series.HideLine) DrawSeries(path, seriesIndex);
+                if (series.Symbol != null)
+                    for (int j = 0; j < points.Count; j++) DrawSymbol(seriesIndex, j, points[j]);
             }
             DrawDataLabels(new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2), area);
         }
@@ -449,12 +480,12 @@ static class ChartPainter
                     else session.FillGeometry(path, Color.FromArgb(166, color.R, color.G, color.B));
                     continue;
                 }
-                if (kind == "line" && points.Count > 1)
+                if (kind == "line" && !series.HideLine && points.Count > 1)
                 {
                     using var path = Path(points, false);
                     DrawSeries(path, seriesIndex);
                 }
-                foreach (var point in points) session.FillCircle(point, 2.5f, color);
+                for (int j = 0; j < points.Count; j++) DrawSymbol(seriesIndex, j, points[j]);
             }
             var annotation = Color.FromArgb(255, 51, 51, 51);
             foreach (var series in chart.AllSeries)
