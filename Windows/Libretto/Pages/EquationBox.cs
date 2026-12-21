@@ -4,7 +4,7 @@ namespace Libretto.Pages;
 
 sealed class EquationBox
 {
-    public readonly record struct Mark(string Text, float X, float Y, float Width, float Height, float Size, bool Italic, float ScaleX = 1, float ScaleY = 1);
+    public readonly record struct Mark(string Text, float X, float Y, float Width, float Height, float Size, bool Italic, float ScaleX = 1, float ScaleY = 1, float Diagonal = 0);
     public readonly List<Mark> Marks = new();
     public float Width, Above, Below;
     public float Height => Above + Below;
@@ -28,7 +28,7 @@ sealed class EquationBox
         {
             var m = Marks[i];
             Marks[i] = m with { X = m.X * x, Y = m.Y * y, Width = m.Width * x, Height = m.Height * y,
-                ScaleX = m.ScaleX * x, ScaleY = m.ScaleY * y };
+                ScaleX = m.ScaleX * x, ScaleY = m.ScaleY * y, Diagonal = m.Diagonal * Math.Min(x, y) };
         }
         return this;
     }
@@ -350,10 +350,14 @@ sealed class EquationBox
                     result.Width += gap;
                     result.Above += gap;
                     result.Below += gap;
-                    result.Rule(0, -result.Above, result.Width, rule);
-                    result.Rule(0, result.Below - rule, result.Width, rule);
-                    result.Rule(0, -result.Above, rule, result.Height);
-                    result.Rule(result.Width - rule, -result.Above, rule, result.Height);
+                    if (!On(node, "hideTop")) result.Rule(0, -result.Above, result.Width, rule);
+                    if (!On(node, "hideBot")) result.Rule(0, result.Below - rule, result.Width, rule);
+                    if (!On(node, "hideLeft")) result.Rule(0, -result.Above, rule, result.Height);
+                    if (!On(node, "hideRight")) result.Rule(result.Width - rule, -result.Above, rule, result.Height);
+                    if (On(node, "strikeH")) result.Rule(0, (result.Below - result.Above - rule) / 2, result.Width, rule);
+                    if (On(node, "strikeV")) result.Rule((result.Width - rule) / 2, -result.Above, rule, result.Height);
+                    if (On(node, "strikeBLTR")) result.Marks.Add(new("", 0, -result.Above, result.Width, result.Height, 0, false, Diagonal: -rule));
+                    if (On(node, "strikeTLBR")) result.Marks.Add(new("", 0, -result.Above, result.Width, result.Height, 0, false, Diagonal: rule));
                     return result;
                 }
                 case "phant":

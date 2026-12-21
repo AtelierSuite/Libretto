@@ -612,6 +612,19 @@ test("applies Word matrix alignment and explicit spacing to the actual column co
   assert.deepEqual(matrix.grid, { align: ["right", "left"], rowEm: 0, rowPt: 12, colEm: 0, colPt: 18, advance: 60 });
 });
 
+test("preserves hidden sides and all four strike directions on equation boxes", () => {
+  const name = "EquationBorders.docx";
+  call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+  const properties = () => render().blocks.map(b => b.r[0].math.c[0].p ?? {});
+  const before = properties();
+  assert.deepEqual(before[1], { hideTop: "1", hideBot: "0", hideLeft: "1" });
+  for (const [i, side] of ["H", "V", "BLTR", "TLBR"].entries()) {
+    assert.equal(before[i + 2]["strike" + side], "1");
+  }
+  call("open", { name }, call("save", { keep: true }).payload);
+  assert.deepEqual(properties(), before);
+});
+
 test("retains all 33 Office Math trees when editing alongside an equation", () => {
   const name = "Equations.docx";
   const fixture = new URL("../../../Apple/LibrettoTests/Resources/" + name, import.meta.url);

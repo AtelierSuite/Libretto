@@ -116,6 +116,15 @@ if (lines[1][1].GetDouble() != 0.2 || lines[1][3].GetDouble() != 0.5 ||
     !lines.EnumerateArray().Skip(3).Any(line => Math.Abs(line[0].GetDouble() - 0.5) < 1e-8 && Math.Abs(line[1].GetDouble() - 0.4) < 1e-8))
     throw new InvalidDataException("Column chart trend or custom error bars changed on reopen");
 
+Open("EquationBorders.docx");
+var equationBoxes = Call(new { cmd = "render" }).Result.GetProperty("blocks").EnumerateArray()
+    .Select(block => Libretto.Pages.EquationBox.Layout(block.GetProperty("r")[0].GetProperty("math"), 16, 500, 500,
+        (text, size, italic) => (text.Length * 8, 12, 4))).ToArray();
+if (!equationBoxes.Select(b => b.Marks.Count(m => m.Text.Length == 0)).SequenceEqual(new[] { 4, 2, 1, 1, 1, 1, 6 }) ||
+    equationBoxes[4].Marks.Last().Diagonal >= 0 || equationBoxes[5].Marks.Last().Diagonal <= 0 ||
+    equationBoxes[2].Marks.Last().Width != equationBoxes[2].Width || equationBoxes[3].Marks.Last().Height != equationBoxes[3].Height)
+    throw new InvalidDataException("Wrong equation border or strike direction");
+
 Open("Matrix.docx");
 var equation = Call(new { cmd = "render" }).Result.GetProperty("blocks")[0].GetProperty("r")[0].GetProperty("math");
 var matrix = Libretto.Pages.EquationBox.Layout(equation, 16, 500, 500, (text, size, italic) => (text.Length * 8, 12, 4));

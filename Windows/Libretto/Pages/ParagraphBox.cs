@@ -1116,7 +1116,9 @@ sealed class TextPainter : ICanvasTextRenderer
                 float x = point.X + mark.X, y = point.Y + equation.Above + mark.Y;
                 if (mark.Text.Length == 0)
                 {
-                    session.FillRectangle(x, y, mark.Width, mark.Height, ink);
+                    if (mark.Diagonal == 0) session.FillRectangle(x, y, mark.Width, mark.Height, ink);
+                    else session.DrawLine(x, y + (mark.Diagonal < 0 ? mark.Height : 0), x + mark.Width,
+                        y + (mark.Diagonal > 0 ? mark.Height : 0), ink, Math.Abs(mark.Diagonal));
                     continue;
                 }
                 using var format = MathFormat(mark.Size, mark.Italic);

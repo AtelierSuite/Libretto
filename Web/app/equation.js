@@ -142,8 +142,21 @@ function expression(node, display, normal = false) {
     }
     case "borderBox": {
       const box = base();
-      box.style.border = "1px solid currentColor";
+      box.style.border = "max(1px, 0.055em) solid currentColor";
       box.style.padding = "0.15em";
+      for (const side of ["Top", "Bot", "Left", "Right"]) {
+        if (enabled(p["hide" + side])) box.style["border" + (side === "Bot" ? "Bottom" : side) + "Color"] = "transparent";
+      }
+      const strikes = [];
+      for (const [key, direction] of [["H", "bottom"], ["V", "right"], ["BLTR", "bottom right"], ["TLBR", "top right"]]) {
+        if (enabled(p["strike" + key])) strikes.push("linear-gradient(to " + direction
+          + ", transparent calc(50% - 0.03em), currentColor calc(50% - 0.02em), currentColor calc(50% + 0.02em), transparent calc(50% + 0.03em))");
+      }
+      if (strikes.length) {
+        box.style.backgroundImage = strikes.join(",");
+        box.style.backgroundRepeat = "no-repeat";
+        box.style.backgroundOrigin = "border-box";
+      }
       return box;
     }
     case "phant": {

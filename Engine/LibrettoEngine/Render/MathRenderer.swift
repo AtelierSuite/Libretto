@@ -360,12 +360,34 @@ public enum MathRenderer: Sendable {
                 return equationArray(element)
             case "borderBox":
                 let inner = row(element.firstChild(named: "e"))
+                let properties = element.firstChild(named: "borderBoxPr")
+                func on(_ name: String) -> Bool {
+                    guard let flag = properties?.firstChild(named: name) else { return false }
+                    return MathRenderer.isOn(flag.attribute("val"), default: true)
+                }
                 let pad = max(2, size * 0.15)
-                return Box(width: inner.width + pad * 2, ascent: inner.ascent + pad, descent: inner.descent + pad) { origin in
+                let width = inner.width + pad * 2
+                let stroke = max(0.8, size * 0.055)
+                return Box(width: width, ascent: inner.ascent + pad, descent: inner.descent + pad) { origin in
                     inner.draw(CGPoint(x: origin.x + pad, y: origin.y))
+                    let left = origin.x + stroke / 2, right = origin.x + width - stroke / 2
+                    let top = origin.y - inner.ascent - pad + stroke / 2, bottom = origin.y + inner.descent + pad - stroke / 2
+                    let path = PlatformBezierPath()
+                    path.lineWidth = stroke
+                    func line(_ x: CGFloat, _ y: CGFloat, _ endX: CGFloat, _ endY: CGFloat) {
+                        path.move(to: CGPoint(x: x, y: y))
+                        path.addLine(to: CGPoint(x: endX, y: endY))
+                    }
+                    if !on("hideTop") { line(origin.x, top, origin.x + width, top) }
+                    if !on("hideBot") { line(origin.x, bottom, origin.x + width, bottom) }
+                    if !on("hideLeft") { line(left, top, left, bottom) }
+                    if !on("hideRight") { line(right, top, right, bottom) }
+                    if on("strikeH") { line(left, (top + bottom) / 2, right, (top + bottom) / 2) }
+                    if on("strikeV") { line((left + right) / 2, top, (left + right) / 2, bottom) }
+                    if on("strikeBLTR") { line(left, bottom, right, top) }
+                    if on("strikeTLBR") { line(left, top, right, bottom) }
                     color.setStroke()
-                    PlatformBezierPath(rect: CGRect(x: origin.x + 0.5, y: origin.y - inner.ascent - pad + 0.5, width: inner.width + pad * 2 - 1,
-                                              height: inner.ascent + inner.descent + pad * 2 - 1)).stroke()
+                    path.stroke()
                 }
             case "phant":
                 // Shown unless it says not to; taking its room unless told to take none across, above or below.

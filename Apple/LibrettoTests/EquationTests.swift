@@ -172,6 +172,24 @@ struct EquationTests {
         return (ends(0..<height / 2), ends(height / 2..<height))
     }
 
+    @Test func equationBorderStrokes() throws {
+        let hidden = "<m:hideTop/><m:hideBot/><m:hideLeft/><m:hideRight/>"
+        func edges(_ flags: String) throws -> (top: ClosedRange<Int>, bottom: ClosedRange<Int>) {
+            let blank = "<m:phant><m:phantPr><m:show m:val=\"0\"/></m:phantPr><m:e>\(r("abc"))</m:e></m:phant>"
+            return try inkEnds("<m:oMath><m:borderBox><m:borderBoxPr>\(flags)</m:borderBoxPr><m:e>\(blank)</m:e></m:borderBox></m:oMath>")
+        }
+        let empty = try edges(hidden)
+        #expect(empty.top == 0...0 && empty.bottom == 0...0)
+        let lower = try edges("<m:hideTop/><m:hideBot m:val=\"off\"/><m:hideLeft/><m:hideRight/>")
+        #expect(lower.top == 0...0 && lower.bottom.count > 30)
+        let rising = try edges(hidden + "<m:strikeBLTR/>")
+        let falling = try edges(hidden + "<m:strikeTLBR/>")
+        #expect(rising.top.lowerBound > rising.bottom.lowerBound)
+        #expect(falling.top.upperBound < falling.bottom.upperBound)
+        #expect(try edges(hidden + "<m:strikeH/>").top.count > 30)
+        #expect(try edges(hidden + "<m:strikeV/>").top.count < 20)
+    }
+
     @Test("A matrix lines its columns up and spaces its rows and columns as its properties say")
     func matrixProperties() throws {
         func matrix(_ properties: String, _ rows: [[String]]) -> String {
