@@ -414,6 +414,17 @@ var updated = RenderBlocks();
 if (NumericRun(updated, 3, 3)["t"]!.GetValue<string>() != "62.5%" || NumericRun(updated, 3, 4)["t"]!.GetValue<string>() != "100088")
     throw new InvalidDataException("Pages formula totals did not follow input changes");
 
+foreach (var (placedName, left, top) in new[] { ("Placed09.pages", 144, 235.5), ("LayoutTable.pages", 99, 177.0) })
+{
+    Open(placedName);
+    var wordCopy = Call(new { cmd = "save", format = "docx" });
+    Open("Placed.docx", wordCopy.Payload);
+    var anchor = Call(new { cmd = "render" }).Result.GetProperty("blocks")[1].GetProperty("position");
+    if (anchor.GetProperty("x").GetDouble() != left || anchor.GetProperty("y").GetDouble() != top ||
+        anchor.GetProperty("horizontal").GetString() != "page" || anchor.GetProperty("vertical").GetString() != "page")
+        throw new InvalidDataException($"Table placement changed in {placedName}");
+}
+
 const string criteria = "Criteria.pages";
 Open(criteria);
 foreach (var (tag, expected) in new[] { ("B", "202666"), ("A", "101333") })

@@ -1952,6 +1952,22 @@ test("moves Pages formula ranges and refuses to delete a direct dependency", () 
   assert.equal(call("save", { keep: true }).result.format, "docx");
 });
 
+test("preserves page-relative tables in Pages layout and Pages '09 body documents", () => {
+  for (const [name, x, y] of [["Placed09.pages", 144, 235.5], ["LayoutTable.pages", 99, 177]]) {
+    call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));
+    const { blocks } = render();
+    assert.equal(blocks[1].position.x, x);
+    assert.equal(blocks[1].position.y, y);
+    assert.equal(blocks[1].position.horizontal, "page");
+    assert.equal(blocks[1].position.vertical, "page");
+    const saved = call("save", { format: "docx" });
+    call("open", { name: "Placed.docx" }, saved.payload);
+    const reopened = render().blocks;
+    assert.deepEqual(reopened[1].position, blocks[1].position);
+    assert.equal(reopened[1].rows[0].c[0].b[0].r[0].t, name === "Placed09.pages" ? "Placed" : "Item");
+  }
+});
+
 test("recalculates shared SUMIF formulas when a row label changes after resizing", () => {
   const name = "Criteria.pages";
   call("open", { name }, new Uint8Array(readFileSync(new URL(name, import.meta.url))));

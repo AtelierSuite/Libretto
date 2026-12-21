@@ -580,27 +580,45 @@ public struct PagesConverter {
         return document
     }
 
-    private mutating func insertPlacedTables(_ pages: [ProtoMessage]) {
+    static func pageStarts(in blocks: [Block]) -> [Int] {
         var starts = [0]
-        for (index, block) in document.body.enumerated() {
+        for (index, block) in blocks.enumerated() {
             guard case .paragraph(let paragraph) = block else { continue }
             if paragraph.properties.pageBreakBefore == true && starts.last != index { starts.append(index) }
             for inline in paragraph.inlines where inline.content == .pageBreak { starts.append(index + 1) }
         }
+        return starts
+    }
+
+    static func placeTable(_ placed: inout Table, atX left: Double, y top: Double, margin: Int) {
+        guard left.isFinite, top.isFinite, abs(left) < 1_000_000, abs(top) < 1_000_000 else { return }
+        let x = Int(rounding: left * 20), y = Int(rounding: top * 20)
+        let position = "<w:tblpPr w:horzAnchor=\"page\" w:vertAnchor=\"page\" w:tblpX=\"\(x)\" w:tblpY=\"\(y)\"/>"
+        placed.preservedPropertiesXML = BodyWriter.defaultTableProperties.replacingOccurrences(
+            of: "<w:tblW w:w=\"5000\" w:type=\"pct\"/>", with: position + "<w:tblW w:w=\"0\" w:type=\"auto\"/>"
+        )
+        placed.position = Table.Position(horizontal: "page", vertical: "page", x: Double(x) / 20, y: Double(y) / 20)
+        if x > margin { placed.indent = x - margin }
+    }
+
+    private mutating func placedTable(_ object: IWorkArchive.Object) -> Table? {
+        guard var placed = table(object.message) else {
+            document.unsupportedFeatures.insert(.shapes)
+            return nil
+        }
+        if let origin = Self.drawable(of: object)?.message(1)?.message(1) {
+            Self.placeTable(&placed, atX: origin.float(1) ?? 0, y: origin.float(2) ?? 0, margin: document.pageSetup.marginLeft)
+        }
+        return placed
+    }
+
+    private mutating func insertPlacedTables(_ pages: [ProtoMessage]) {
+        let starts = Self.pageStarts(in: document.body)
         for page in pages.sorted(by: { $0.uint(1) > $1.uint(1) }) {
             let index = min(Int(clamping: page.uint(1)), starts.count - 1)
             for entry in page.messages(4).reversed() {
                 guard let object = archive[entry.reference(1)], object.type == PagesReader.Types.tableInfo else { continue }
-                guard var placed = table(object.message) else { document.unsupportedFeatures.insert(.shapes); continue }
-                let origin = Self.drawable(of: object)?.message(1)?.message(1)
-                let x = Int(rounding: (origin?.float(1) ?? 0) * 20)
-                let y = Int(rounding: (origin?.float(2) ?? 0) * 20)
-                let position = "<w:tblpPr w:horzAnchor=\"page\" w:vertAnchor=\"page\" w:tblpX=\"\(x)\" w:tblpY=\"\(y)\"/>"
-                placed.preservedPropertiesXML = BodyWriter.defaultTableProperties.replacingOccurrences(
-                    of: "<w:tblW w:w=\"5000\" w:type=\"pct\"/>", with: position + "<w:tblW w:w=\"0\" w:type=\"auto\"/>"
-                )
-                placed.position = Table.Position(horizontal: "page", vertical: "page", x: Double(x) / 20, y: Double(y) / 20)
-                if x > document.pageSetup.marginLeft { placed.indent = x - document.pageSetup.marginLeft }
+                guard let placed = placedTable(object) else { continue }
                 let target = min(starts[index], max(0, document.body.count - 1))
                 document.body.insert(.table(placed), at: target)
             }
@@ -637,7 +655,7 @@ public struct PagesConverter {
             // Read in the order Pages stacks them, back to front.
             for entry in page.messages(4) {
                 if let object = archive[entry.reference(1)], object.type == PagesReader.Types.tableInfo {
-                    if let table = table(object.message) { tables.append(table) }
+                    if let table = placedTable(object) { tables.append(table) }
                     continue
                 }
                 // Nothing on the page has text around it to wrap.

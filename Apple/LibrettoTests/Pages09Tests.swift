@@ -609,6 +609,13 @@ struct Pages09Tests {
         // A shape with neither fill, line nor text shows nothing, so is left out.
         #expect(paragraphs.map { objects($0).compactMap(text) } == [["Lower", "Right"], [], [], ["Second page"]])
         #expect(paragraphs.map(\.plainText) == ["", "Cell", "", ""])
+        let tables = document.body.compactMap { block -> Table? in
+            if case .table(let table) = block { return table }
+            return nil
+        }
+        let position = try #require(tables.first?.position)
+        #expect(position.horizontal == "page" && position.vertical == "page")
+        #expect(position.x == 20 && position.y == 200)
         let first = objects(paragraphs[0])
         #expect(first.map(\.horizontalOffset) == [20, 300])
         #expect(first.map(\.verticalOffset) == [300, 50])
