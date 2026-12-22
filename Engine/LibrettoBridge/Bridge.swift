@@ -37,12 +37,23 @@ final class Bridge {
     // MARK: - Commands
 
     private func perform(_ command: String, _ r: [String: Any], payload: Data?, output: inout Data?) throws -> Any? {
+        if let restriction = session.document.protection {
+            switch command {
+            case "init", "new", "open", "save", "saved", "rename", "info", "environment", "render", "media",
+                 "undo", "redo", "look", "text", "highlight", "symbols", "suggest", "markdownHTML",
+                 "edit", "fillForm", "stopProtection": break
+            case "comment" where session.document.allowsComments: break
+            default: throw Failure(message: restriction.label)
+            }
+        }
         switch command {
         case "init":
+            #if !canImport(Darwin)
             if let strings = r["strings"] as? [String: String] { PortableStrings.load(strings) }
             if let locale = r["locale"] as? String {
                 PortableStrings.localeIdentifier = locale.replacingOccurrences(of: "-", with: "_")
             }
+            #endif
             return nil
         case "new":
             let name = r["name"] as? String ?? "Untitled.docx"
@@ -62,32 +73,50 @@ final class Bridge {
         case "open":
             guard let payload else { throw Failure(message: "No file was given.") }
             let name = r["name"] as? String ?? "Untitled"
-            session = WebSession(file: try WebDocument(data: payload, fileName: name))
+            session = WebSession(file: try WebDocument(data: payload, fileName: name), draft: r["draft"] as? Bool == true)
             return info()
         case "save":
             let format = (r["format"] as? String).flatMap(DocumentFile.Format.init(key:)) ?? session.file.defaultSaveFormat
-            output = try session.file.data(as: format)
+            var copy = session.file
+            copy.document.saveAuthor = r["author"] as? String
+            output = try copy.data(as: format)
             if r["keep"] as? Bool != true { session.markSaved() }
-            return ["fileName": session.file.fileName(for: format), "format": format.key, "mime": format.mimeType]
+            return ["fileName": session.file.fileName(for: format), "format": format.key, "mime": format.mimeType,
+                    "revision": session.revision, "version": session.contentVersion]
+        case "saved":
+            guard r["revision"] as? String == session.revision else { return false }
+            session.markSaved()
+            return true
         case "rename":
             if let name = r["name"] as? String { session.file.fileName = name }
             return info()
         case "info":
             return info()
         case "environment":
+            #if canImport(Darwin)
+            return ["locale": Locale.current.identifier, "timeZone": TimeZone.current.identifier]
+            #else
             return ["locale": PortableStrings.localeIdentifier, "timeZone": TimeZone.current.identifier]
+            #endif
         case "render":
             return session.render()
         case "media":
-            guard let id = r["id"] as? String, let data = session.document.package.data(forRelationship: id) else {
+            guard let requested = r["id"] as? String else { throw Failure(message: "No such picture.") }
+            let part = session.marginMedia[requested]
+            let id = part?.id ?? requested
+            let package = part.map { session.document.package.seen(fromPartAt: $0.path) } ?? session.document.package
+            guard let data = package.data(forRelationship: id) else {
                 throw Failure(message: "No such picture.")
             }
             output = data
-            return ["mime": Self.mimeType(of: data, name: session.document.package.relationships[id]?.target ?? "")]
+            return ["mime": Self.mimeType(of: data, name: package.relationships[id]?.target ?? "")]
 
         // Editing the text
         case "edit":
-            session.edit(r["blocks"] as? [[String: Any]] ?? [], newStep: r["step"] as? Bool ?? false, author: r["author"] as? String)
+            guard session.edit(r["blocks"] as? [[String: Any]] ?? [], newStep: r["step"] as? Bool ?? false,
+                               author: r["author"] as? String, trackText: r["trackText"] as? Bool ?? false) else {
+                throw Failure(message: session.document.protection?.label ?? WordFormField.invalid)
+            }
             return ["labels": session.changedLabels()]
         case "undo":
             session.undo()
@@ -138,7 +167,7 @@ final class Bridge {
             )
         case "table":
             guard let cell = (r["cell"] as? String).flatMap(UUID.init(uuidString:)) else { throw Failure(message: "No cell.") }
-            table(r["op"] as? String ?? "", cell: cell)
+            table(r["op"] as? String ?? "", cell: cell, end: (r["endCell"] as? String).flatMap(UUID.init(uuidString:)))
 
         // Links and comments
         case "link":
@@ -148,6 +177,25 @@ final class Bridge {
         case "unlink":
             let (start, end) = try selection(r)
             session.removeLink(from: start, to: end)
+        case "bookmarkTarget":
+            var targets: [String: [String: Any]] = [:]
+            for mark in session.bookmarks(includingHidden: true) {
+                if let name = mark["name"] as? String, targets[name] == nil { targets[name] = mark }
+            }
+            return BookmarkAnchors.destination(r["name"] as? String ?? "", in: targets) ?? [:]
+        case "bookmark":
+            let name = r["name"] as? String ?? ""
+            let ok: Bool
+            switch r["op"] as? String {
+            case "add":
+                let (start, end) = try selection(r)
+                ok = session.addBookmark(name, from: start, to: end)
+            case "reference": ok = session.insertReference(name, at: try position(r["a"]))
+            case "rename": ok = session.updateBookmark(name, replacement: r["value"] as? String ?? "")
+            case "delete": ok = session.updateBookmark(name, replacement: nil)
+            default: ok = false
+            }
+            if !ok { throw Failure(message: BookmarkAnchors.invalid) }
         case "comment":
             let id = r["id"] as? String ?? ""
             let text = r["text"] as? String ?? ""
@@ -164,6 +212,17 @@ final class Bridge {
             return info()
 
         // The document
+        case "stopProtection":
+            guard session.stopProtection() else { throw Failure(message: session.document.protection?.label ?? WordFormField.invalid) }
+        case "fillForm":
+            guard let id = r["id"] as? String, let value = r["value"] as? String,
+                  session.fillForm(id, value: value) else { throw Failure(message: WordFormField.invalid) }
+        case "updateFields":
+            session.updateFields(r["pages"] as? [String: Int] ?? [:], count: r["count"] as? Int ?? 1)
+        case "structure":
+            guard let id = r["id"] as? String, session.resolveStructure(id, accept: r["accept"] as? Bool ?? true) else {
+                throw Failure(message: String(localized: "Review.Section.Changes", bundle: .engine))
+            }
         case "revisions":
             session.acceptAllRevisions(r["accept"] as? Bool ?? true)
         case "revision":
@@ -172,12 +231,26 @@ final class Bridge {
         case "trackChanges":
             session.setTrackRevisions(r["on"] as? Bool ?? false)
         case "pageSetup":
+            if r["numberSection"] != nil || r["numberStart"] != nil {
+                guard let index = r["numberSection"] as? Int, let value = r["numberStart"],
+                      value is NSNull || value is Int,
+                      session.setPageNumberStart(value as? Int, section: index) else {
+                    throw Failure(message: "Malformed request.")
+                }
+                break
+            }
             session.setPageSetup { setup in
                 if let width = r["width"] as? Double { setup.width = Int(width * 20) }
                 if let height = r["height"] as? Double { setup.height = Int(height * 20) }
                 if let margin = r["top"] as? Double { setup.marginTop = Int(margin * 20) }
                 if let margin = r["bottom"] as? Double { setup.marginBottom = Int(margin * 20) }
                 if let margin = r["left"] as? Double { setup.marginLeft = Int(margin * 20) }
+                if let value = r["vertical"] as? String, let alignment = PageSetup.VerticalAlignment(rawValue: value) {
+                    setup.verticalAlignment = alignment
+                }
+                if let gutter = r["gutter"] as? Double, gutter.isFinite {
+                    setup.gutter = Int((min(720, max(0, gutter)) * 20).rounded())
+                }
                 if let margin = r["right"] as? Double { setup.marginRight = Int(margin * 20) }
             }
 
@@ -315,13 +388,16 @@ final class Bridge {
                     func line(_ side: String) -> BorderLine? {
                         guard let edge = sides[side] else { return nil }
                         let hex = (edge["c"] as? String).map { String($0.replacingOccurrences(of: "#", with: "").suffix(6)).uppercased() }
+                        let style = edge["s"] as? String ?? "solid"
                         return BorderLine(
+                            style: ["dotted", "dashed", "double"].contains(style) ? style : "single",
                             size: max(2, Int(((edge["w"] as? Double) ?? 0.5) * 8)), colorHex: hex, space: Int((edge["p"] as? Double) ?? 1)
                         )
                     }
                     let borders = ParagraphBorders(top: line("t"), left: line("l"), bottom: line("b"), right: line("r"))
                     properties.borders = borders.isEmpty ? nil : borders
                 case "shading":
+                    properties.shadingPattern = nil
                     properties.shadingHex = (value as? String).map { String($0.replacingOccurrences(of: "#", with: "").suffix(6)).uppercased() }
                 default:
                     break
@@ -330,12 +406,22 @@ final class Bridge {
         }
     }
 
-    private func table(_ operation: String, cell: UUID) {
+    private func table(_ operation: String, cell: UUID, end: UUID?) {
         if operation == "deleteTable" {
             session.deleteTable(containing: cell)
             return
         }
         session.editTable(containing: cell) { table, row, column in
+            if let format = TableEditing.CellFormat(rawValue: operation) {
+                let start = CellPosition(row: row, column: column)
+                var last = start
+                if let end, let r = table.rows.firstIndex(where: { $0.cells.contains { $0.id == end } }),
+                   let i = table.rows[r].cells.firstIndex(where: { $0.id == end }) {
+                    last = CellPosition(row: r, column: TableEditing.gridStarts(of: table.rows[r])[i])
+                }
+                TableEditing.format(format, in: &table, from: start, to: last)
+                return
+            }
             switch operation {
             case "rowAbove": TableEditing.insertRow(in: &table, at: row, below: false)
             case "rowBelow": TableEditing.insertRow(in: &table, at: row, below: true)
@@ -382,8 +468,19 @@ final class Bridge {
             "isText": file.isText,
             "isMarkdown": file.format == .markdown,
             "hasMacros": document.hasMacros,
+            "properties": document.fieldProperties,
+            "bookmarks": session.bookmarks(),
+            "cellFormats": TableEditing.CellFormat.allCases.map { ["op": $0.rawValue, "label": $0.label] },
+            "protection": document.protection?.label ?? "",
+            "protectionAction": document.protection?.requiresPassword == false ? document.protection?.action ?? "" : "",
+            "allowsTyping": document.allowsTyping,
+            "forms": document.inspectorFields.map { field -> [String: Any] in
+                ["id": field.id, "title": field.title, "kind": field.kind.rawValue, "value": field.value,
+                 "options": field.options, "limit": field.limit, "locked": field.locked || !document.allowsForms]
+            },
             "trackRevisions": document.trackRevisions,
-            "hasRevisions": Revisions.contains(document.body),
+            "hasRevisions": document.hasRevisions,
+            "structure": document.structuralChanges.map { ["id": $0.id, "label": $0.label] },
             "wordCount": document.wordCount,
             "paragraphStyles": document.styles.offeredParagraphStyles(using: used).map { ["id": $0.id, "name": $0.name] },
             "defaultStyle": document.styles.defaultParagraphStyleID ?? "",
@@ -407,8 +504,11 @@ final class Bridge {
             "unsupported": document.unsupportedFeatures.readOnlyFeatures.map(\.label).sorted(),
             "drawnDifferently": document.unsupportedFeatures.drawnDifferentlyFeatures.map(\.label),
             "pageSetup": [
+                "numberStarts": session.pageNumberStarts,
                 "width": Double(document.pageSetup.width) / 20, "height": Double(document.pageSetup.height) / 20,
                 "top": Double(document.pageSetup.marginTop) / 20, "bottom": Double(document.pageSetup.marginBottom) / 20,
+                "vertical": document.pageSetup.verticalAlignment.rawValue,
+                "gutter": Double(document.pageSetup.gutter) / 20, "mirror": document.pageSetup.mirrorMargins,
                 "left": Double(document.pageSetup.marginLeft) / 20, "right": Double(document.pageSetup.marginRight) / 20,
             ],
         ]

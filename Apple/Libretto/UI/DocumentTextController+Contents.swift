@@ -20,17 +20,9 @@ extension DocumentTextController {
     /// Builds the table of contents afresh from the headings, with the pages they are on now.
     func updateTableOfContents() {
         flush()
-        let entries = contentsEntries()
-        // Twice: the contents' own length can move the headings on to other pages.
         for _ in 0..<2 {
             let environment = fieldEnvironment()
-            var pages: [String: Int] = [:]
-            for entry in entries { pages[entry.bookmark] = environment.pageOfBookmark(entry.bookmark) }
-            guard let replaced = TableOfContents.replacing(
-                in: document.body, with: entries, styles: &document.styles, pages: pages, width: Int(context.contentWidth * 20)
-            ),
-                  replaced != document.body else { break }
-            document.body = replaced
+            guard document.refreshFields(environment: environment) else { break }
             state?.pendingScope = .other
             render()
             onChange?(document)

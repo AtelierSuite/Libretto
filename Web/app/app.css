@@ -224,6 +224,15 @@ body {
   transform-origin: 0 0;
 }
 
+.pages__outlines {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  user-select: none;
+  white-space: pre;
+}
+
 .pages__sheets {
   position: absolute;
   inset: 0;
@@ -235,10 +244,36 @@ body {
 }
 
 /* Headers and footers, drawn on each page behind the text, dimmed as in the Apple apps. */
+.pages__watermark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  pointer-events: none;
+}
+
 .pages__margin-text {
   position: absolute;
   color: var(--ds-text-secondary);
   white-space: pre-wrap;
+}
+
+.pages__notes {
+  position: absolute;
+  color: var(--ds-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 10pt;
+  line-height: 1.2;
+  padding-top: 6pt;
+}
+
+.pages__note-separator {
+  padding-bottom: 5pt;
+}
+
+.pages__line-number {
+  font-size: 9pt;
+  transform: translateY(-50%);
 }
 
 .pages__flow {
@@ -274,9 +309,19 @@ body {
 .pages__p--listed::before {
   content: attr(data-l);
   position: absolute;
-  left: var(--pages-label-x, 0);
+  inset-inline-start: var(--pages-label-x, 0);
+  text-indent: 0;
   white-space: pre;
   pointer-events: none;
+}
+
+.pages__p--picture-bullet::before {
+  content: "";
+  width: var(--pages-bullet-width);
+  height: var(--pages-bullet-height);
+  background: var(--pages-bullet-image) center / 100% 100% no-repeat;
+  top: 0.5lh;
+  transform: translateY(-50%);
 }
 
 .pages__p--shaded,
@@ -298,8 +343,68 @@ body {
   font-size: 0.7em;
 }
 
-.pages__equation {
+.pages__rotated {
+  position: relative;
+  display: inline-block;
+  vertical-align: middle;
+  writing-mode: horizontal-tb;
+}
+
+.pages__rotated > span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max-content;
+  white-space: pre;
+}
+
+.pages__combined {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  white-space: pre;
+}
+
+.pages__combined::before { content: attr(data-open); }
+.pages__combined::after { content: attr(data-close); }
+
+.pages__combined > span {
+  display: grid;
+  text-align: center;
+  font-size: 0;
+  line-height: 1.1;
+}
+
+.pages__equation:not([data-linear]) {
   font-style: italic;
+}
+
+.ds-document-content .pages__equation math {
+  font-family: "STIX Two Math", "Cambria Math", math;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.pages__display-equation, .pages__display-equation > span {
+  display: block;
+  white-space: normal;
+  text-indent: 0;
+}
+
+.pages__display-equation > .pages__manual-equation {
+  width: fit-content;
+  max-width: 100%;
+  text-align: left;
+  margin-inline: auto;
+}
+
+.pages__manual-equation > span {
+  display: block;
+}
+
+.pages__display-equation math {
+  math-style: normal;
+  margin-inline: 0.08em;
 }
 
 .pages__link {
@@ -321,7 +426,7 @@ body {
 .pages__picture {
   vertical-align: baseline;
   max-width: 100%;
-  object-fit: contain;
+  object-fit: fill;
 }
 
 .pages__picture--left {
@@ -355,6 +460,63 @@ body {
   text-align: center;
 }
 
+.pages__object.pages__drawing {
+  position: relative;
+  display: inline-block;
+  overflow: visible;
+  --pages-object-fill: transparent;
+  --pages-object-fill-dark: transparent;
+  box-shadow: none;
+  vertical-align: bottom;
+  writing-mode: horizontal-tb;
+}
+
+.pages__drawing.pages__picture--centre {
+  display: block;
+}
+
+.pages__shape, .pages__shape-text {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
+.pages__shape-text {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--ds-type-body-compact);
+  line-height: normal;
+  letter-spacing: normal;
+  text-indent: 0;
+  text-shadow: none;
+}
+
+.pages__scaled-run {
+  display: inline-block;
+  width: max-content;
+  white-space: pre;
+  transform-origin: left center;
+}
+
+.pages__scaled-run[data-scale-x] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-indent: 0;
+}
+
+.pages__scaled-run:dir(rtl) {
+  transform-origin: right center;
+}
+
+.pages__character-border {
+  border-color: var(--pages-edge);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
 .pages__kept {
   padding: var(--ds-spacing-03);
   background: var(--ds-layer-02);
@@ -365,6 +527,21 @@ body {
 .pages__table {
   border-collapse: collapse;
   table-layout: fixed;
+}
+
+.pages__table-repeat {
+  position: absolute;
+  user-select: none;
+  line-height: 1.15;
+  font-size: 11pt;
+  tab-size: 36pt;
+  overflow-wrap: break-word;
+}
+
+.pages__table td[data-line-mode] > p,
+.pages__table td[data-line-mode] > .pages__cell-exact > p {
+  white-space: pre;
+  overflow-wrap: normal;
 }
 
 .pages__table td {
@@ -380,7 +557,13 @@ body {
 }
 
 .pages__cell-exact {
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
+}
+
+.pages__cell-exact > * {
+  flex-shrink: 0;
 }
 
 .pages__table--bordered td {
@@ -400,6 +583,9 @@ body {
     background: var(--pages-shading-dark);
   }
 
+  :root:not([data-theme="light"]) .pages__character-border {
+    border-color: var(--pages-edge-dark);
+  }
   :root:not([data-theme="light"]) .pages__table--bordered td {
     border-color: var(--pages-table-border-dark, currentColor);
   }
@@ -414,6 +600,9 @@ body {
   background: var(--pages-shading-dark);
 }
 
+:root[data-theme="dark"] .pages__character-border {
+  border-color: var(--pages-edge-dark);
+}
 :root[data-theme="dark"] .pages__table--bordered td {
   border-color: var(--pages-table-border-dark, currentColor);
 }

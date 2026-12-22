@@ -64,6 +64,11 @@ public final class XMLElement {
     /// Sets or, with `nil`, removes an attribute by its local name — the
     /// spelling it already has in the file if it has one, unprefixed if not.
     public func setAttribute(_ name: String, _ value: String?) {
+        if qualifiedAttributes[name] != nil {
+            qualifiedAttributes[name] = value
+            if let local = name.split(separator: ":").last { attributes[String(local)] = value }
+            return
+        }
         let existing = qualifiedAttributes.keys.first { key in
             key == name || (key.hasSuffix(":" + name) && !key.hasPrefix("xmlns"))
         }
@@ -264,11 +269,15 @@ public enum XMLLite: Sendable {
     /// another tree whatever that tree calls the same namespaces.
     public static func fragment(_ xml: String, namespaces: [String: String]) -> XMLElement? {
         let declarations = namespaces.sorted { $0.key < $1.key }
-            .map { " xmlns:\($0.key)=\"\(escape($0.value))\"" }.joined()
+            .map { prefix, uri in
+                let attribute = prefix.isEmpty ? "xmlns" : "xmlns:" + prefix
+                return " \(attribute)=\"\(escape(uri))\""
+            }.joined()
         guard let wrapper = try? parse(Data("<fragment\(declarations)>\(xml)</fragment>".utf8)),
               let root = wrapper.children.first else { return nil }
         root.parent = nil
-        root.declareNamespaces(namespaces)
+        let declared = root.namespaceDeclarations
+        root.declareNamespaces(namespaces.filter { declared[$0.key] == nil })
         return root
     }
 

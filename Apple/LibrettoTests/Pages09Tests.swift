@@ -609,11 +609,22 @@ struct Pages09Tests {
         // A shape with neither fill, line nor text shows nothing, so is left out.
         #expect(paragraphs.map { objects($0).compactMap(text) } == [["Lower", "Right"], [], [], ["Second page"]])
         #expect(paragraphs.map(\.plainText) == ["", "Cell", "", ""])
+        let tables = document.body.compactMap { block -> Table? in
+            if case .table(let table) = block { return table }
+            return nil
+        }
+        let position = try #require(tables.first?.position)
+        #expect(position.horizontal == "page" && position.vertical == "page")
+        #expect(position.x == 20 && position.y == 200)
         let first = objects(paragraphs[0])
         #expect(first.map(\.horizontalOffset) == [20, 300])
         #expect(first.map(\.verticalOffset) == [300, 50])
         #expect(first.allSatisfy { $0.page == 0 && $0.wrap == .inFrontOfText && $0.width == 200 })
         #expect(objects(paragraphs[3]).map(\.page) == [1])
+        let sparse = index.replacingOccurrences(of: "sl:page=\"2\"", with: "sl:page=\"4\"")
+        let layout = try PagesReader.document(fromFiles: ["index.xml": Data(sparse.utf8)])
+        #expect(layout.allParagraphs.flatMap(objects).map(\.page) == [0, 0, 3])
+        #expect(layout.allParagraphs.filter { $0.inlines.last?.content == .pageBreak }.count == 3)
         #expect(paragraphs[2].inlines.last?.content == .pageBreak)
         #expect(document.unsupportedFeatures.isEmpty)
     }

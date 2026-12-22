@@ -163,3 +163,25 @@ struct RevisionTests {
         #expect(paragraph.inlines.last?.revision?.kind == .insertion)
     }
 }
+
+extension RevisionTests {
+    @Test("Accept and reject table rows and cells through save and reopen")
+    func structuralChanges() throws {
+        let body = """
+            <w:tbl><w:tblGrid><w:gridCol w:w="1500"/></w:tblGrid>
+            <w:tr><w:trPr><w:ins w:id="1"/></w:trPr><w:tc><w:p><w:r><w:t>new</w:t></w:r></w:p></w:tc></w:tr>
+            <w:tr><w:trPr><w:del w:id="2"/></w:trPr><w:tc><w:p><w:r><w:t>old</w:t></w:r></w:p></w:tc></w:tr>
+            <w:tr><w:tc><w:tcPr><w:cellDel w:id="3"/></w:tcPr><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc>
+            <w:tc><w:tcPr><w:cellIns w:id="4"/></w:tcPr><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            """
+        for accept in [true, false] {
+            var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+            #expect(Revisions.contains(document.body))
+            document.body = Revisions.resolve(document.body, accept: accept)
+            let reopened = try DOCXReader.document(from: DOCXWriter.data(from: document))
+            #expect(!Revisions.contains(reopened.body))
+            guard case .table(let table) = reopened.body.first else { Issue.record("Missing table"); return }
+            #expect(table.rows.flatMap(\.cells).map(\.plainText) == (accept ? ["new", "b"] : ["old", "a"]))
+        }
+    }
+}

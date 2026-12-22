@@ -27,7 +27,14 @@ extension NSAttributedString.Key {
     public static let librettoAllCaps = NSAttributedString.Key("libretto.allCaps")
     /// Hidden text: kept in the text, but given no glyphs to draw or room to take.
     public static let librettoHidden = NSAttributedString.Key("libretto.hidden")
+    public static let librettoStrokeGradient = NSAttributedString.Key("libretto.strokeGradient")
+    public static let librettoGradient = NSAttributedString.Key("libretto.gradient")
+    public static let librettoReflection = NSAttributedString.Key("libretto.reflection")
+    public static let librettoGlow = NSAttributedString.Key("libretto.glow")
+    public static let librettoFitText = NSAttributedString.Key("libretto.fitText")
+    public static let librettoCharacterBorder = NSAttributedString.Key("libretto.characterBorder")
     /// On text underlined with a wave, which the layout manager draws in place of TextKit's straight line.
+    public static let librettoEmphasis = NSAttributedString.Key("libretto.emphasis")
     public static let librettoWavyUnderline = NSAttributedString.Key("libretto.wavyUnderline")
     /// A `DropCapBox` on a drop cap's paragraph, whose letter is drawn large
     /// beside the start of the next paragraph rather than on a line of its own.
@@ -105,14 +112,18 @@ public final class ListLabelBox: NSObject, Sendable {
     public let textStart: CGFloat?
     /// The marker's own formatting, over the paragraph's.
     public let style: RunStyle?
+    public let picture: CGImage?
+    public let pictureSize: CGSize
 
     public init(
         text: String, indent: CGFloat, alignment: NumberingDefinitions.ListLevel.Alignment = .left,
-        textStart: CGFloat? = nil, style: RunStyle? = nil
+        textStart: CGFloat? = nil, style: RunStyle? = nil, picture: CGImage? = nil, pictureSize: CGSize = .zero
     ) {
         self.text = text
         self.indent = indent
         self.alignment = alignment
+        self.picture = picture
+        self.pictureSize = pictureSize
         self.textStart = textStart
         self.style = style
     }
@@ -120,6 +131,7 @@ public final class ListLabelBox: NSObject, Sendable {
     public override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? ListLabelBox else { return false }
         return other.text == text && other.indent == indent && other.alignment == alignment && other.textStart == textStart && other.style == style
+            && other.picture === picture && other.pictureSize == pictureSize
     }
 
     public override var hash: Int { text.hashValue }
@@ -157,6 +169,10 @@ public final class BlockAttachment: NSTextAttachment {
     public var block: Block = .paragraph(Paragraph())
     /// The table row this line draws, for tables.
     public var rowID: TableRow.ID?
+    public internal(set) var columnWidths: [CGFloat] = []
+    var tableOffset: CGFloat?
+    var mergedHeight: CGFloat = 0
+    var floatingRow = false
 }
 
 #endif

@@ -84,6 +84,13 @@ struct TablePanel: View {
                 .buttonStyle(.borderless)
 
                 Section("Table.Section.Cells") {
+                    Menu(TableEditing.CellFormat.title) {
+                        ForEach(TableEditing.CellFormat.allCases.filter { $0 != .mergeCells && $0 != .splitCell }, id: \.self) { format in
+                            Button(format.label) {
+                                edit { TableEditing.format(format, in: &$0, from: anchor, to: corner) }
+                            }
+                        }
+                    }
                     Button("Table.Merge", systemImage: "rectangle.compress.vertical") {
                         edit { TableEditing.merge(in: &$0, rows: rows, columns: columns) }
                         corner = anchor
@@ -259,6 +266,7 @@ private struct TableGridPicker: View {
                 }
             }
         }
+        .environment(\.layoutDirection, table.rightToLeft ? .rightToLeft : .leftToRight)
         .frame(height: CGFloat(table.rows.count) * 28)
         .padding(.vertical, 4)
     }

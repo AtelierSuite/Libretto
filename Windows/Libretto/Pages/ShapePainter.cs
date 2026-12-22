@@ -106,7 +106,7 @@ static class ShapePainter
     }
 
     /// Draws a picture's shapes in a frame given in the session's own units.
-    public static void Draw(CanvasDrawingSession session, Picture picture, Rect frame, bool dark)
+    public static void Draw(CanvasDrawingSession session, Picture picture, Rect frame, bool dark, Action<CanvasDrawingSession, Picture, Rect> drawPicture)
     {
         if (picture.Shapes == null || picture.Width <= 0) return;
         var before = session.Transform;
@@ -121,15 +121,32 @@ static class ShapePainter
                 if (frames.Count == 0) return;
                 var width = frames.Max(shape => shape.Frame![0] + shape.Frame[2]);
                 var height = frames.Max(shape => shape.Frame![1] + shape.Frame[3]);
-                var scale = Math.Min(bounds.Width / Math.Max(width, 1), bounds.Height / Math.Max(height, 1));
+                var reach = frames.Where(shape => shape.IsLine).Select(shape =>
+                    Math.Max(Math.Max(shape.Start?.Width ?? 0, shape.Start?.Length ?? 0),
+                             Math.Max(shape.End?.Width ?? 0, shape.End?.Length ?? 0)) * shape.LineWidth / 2).DefaultIfEmpty().Max();
+                var padding = Math.Min(reach, Math.Min(bounds.Width, bounds.Height) / 4);
+                var scale = Math.Min((bounds.Width - 2 * padding) / Math.Max(width, 1), (bounds.Height - 2 * padding) / Math.Max(height, 1));
                 foreach (var shape in frames)
                 {
-                    var rect = new Rect(shape.Frame![0] * scale, shape.Frame[1] * scale, shape.Frame[2] * scale, shape.Frame[3] * scale);
+                    var rect = new Rect(padding + shape.Frame![0] * scale, padding + shape.Frame[1] * scale,
+                                        shape.Frame[2] * scale, shape.Frame[3] * scale);
+                    if (shape.IsLine) rect = Grown(rect, shape.LineWidth / 2 + 0.5);
                     DrawShape(session, shape, rect, dark, scale);
                 }
                 return;
             }
-            foreach (var (shape, rect) in Frames(picture, bounds)) DrawShape(session, shape, rect, dark, 1);
+            foreach (var (shape, rect) in Frames(picture, bounds))
+            {
+                if (shape.Media is not Picture member)
+                {
+                    DrawShape(session, shape, rect, dark, 1);
+                    continue;
+                }
+                var saved = session.Transform;
+                session.Transform = Mirror(shape, rect) * Turn(shape, rect) * saved;
+                drawPicture(session, member, rect);
+                session.Transform = saved;
+            }
         }
         finally
         {
@@ -194,8 +211,12 @@ static class ShapePainter
 
     static CanvasGeometry OutlinePath(ICanvasResourceCreator device, Shape shape, Rect rect)
     {
-        var inset = OutlineRect(shape, rect);
-        return shape.Outline != null ? OwnPath(device, shape, inset) : PresetPath(device, shape.Geometry, inset);
+        return FramePath(device, shape, OutlineRect(shape, rect));
+    }
+
+    internal static CanvasGeometry FramePath(ICanvasResourceCreator device, Shape shape, Rect rect)
+    {
+        return shape.Outline != null ? OwnPath(device, shape, rect) : PresetPath(device, shape.Geometry, rect);
     }
 
     static CanvasGeometry OwnPath(ICanvasResourceCreator device, Shape shape, Rect rect)
@@ -328,7 +349,14 @@ static class ShapePainter
         var direction = span > 0 ? (end - start) / span : new Vector2(1, 0);
         var width = (float)Math.Max(0.5, shape.LineWidth);
         CanvasGeometry? shortened = null;
-        if (heads)
+        var firstDirection = direction;
+        var lastDirection = direction;
+        if (shape.Directions is [var sx, var sy, var ex, var ey])
+        {
+            firstDirection = new Vector2(sx, sy);
+            lastDirection = new Vector2(ex, ey);
+        }
+        else if (heads)
         {
             var back = Math.Min(span / 2, Shortfall(shape.Start, width));
             var forward = Math.Min(span / 2, Shortfall(shape.End, width));
@@ -369,8 +397,8 @@ static class ShapePainter
             if (shape.Dashes is { Length: > 0 } dashes) style.CustomDashStyle = dashes.Select(dash => (float)dash).ToArray();
             session.DrawGeometry(path, line, width, style);
             if (!heads) return;
-            if (shape.Start is { } first) DrawHead(session, first, start, -direction, width, line);
-            if (shape.End is { } last) DrawHead(session, last, end, direction, width, line);
+            if (shape.Start is { } first) DrawHead(session, first, start, -firstDirection, width, line);
+            if (shape.End is { } last) DrawHead(session, last, end, lastDirection, width, line);
         }
         finally
         {
@@ -378,7 +406,7 @@ static class ShapePainter
         }
     }
 
-    static ICanvasBrush GradientBrush(CanvasDrawingSession session, Shape shape, Rect rect, List<(double Position, Color Color)> stops, Matrix3x2 turn)
+    internal static ICanvasBrush GradientBrush(CanvasDrawingSession session, Shape shape, Rect rect, List<(double Position, Color Color)> stops, Matrix3x2 turn)
     {
         var colors = stops.Select(stop => new CanvasGradientStop { Position = (float)stop.Position, Color = stop.Color }).ToArray();
         var unturned = Matrix3x2.Identity;
@@ -419,48 +447,95 @@ static class ShapePainter
             session.Transform = Matrix3x2.CreateRotation(shape.Direction == "down" ? MathF.PI / 2 : -MathF.PI / 2) * Matrix3x2.CreateTranslation(middle) * saved;
             area = new Rect(-area.Height / 2, -area.Width / 2, area.Height, area.Width);
         }
-        var paragraphs = shape.Paragraphs ?? [new ShapeParagraph { Runs = [new ShapeRun { Text = shape.Text, Size = (shape.FontSize ?? 11) * scale }] }];
+        var paragraphs = shape.Paragraphs ?? [new ShapeParagraph { Runs = [new ShapeRun { Text = shape.Text, Size = shape.FontSize ?? 11 }] }];
+        CanvasTextLayout Layout(ShapeParagraph paragraph, int skip, double width)
+        {
+            var text = string.Concat(paragraph.Runs.Select(run => run.Text));
+            var first = paragraph.Runs.FirstOrDefault();
+            using var format = new CanvasTextFormat
+            {
+                FontFamily = first?.Family ?? "Segoe UI", FontSize = (float)((first?.Size ?? 11) * scale), WordWrapping = CanvasWordWrapping.Wrap,
+                HorizontalAlignment = (paragraph.Align ?? (shape.Paragraphs != null && shape.IsTextBox ? "left" : "center")) switch
+                {
+                    "center" => CanvasHorizontalAlignment.Center, "right" => CanvasHorizontalAlignment.Right,
+                    "both" => CanvasHorizontalAlignment.Justified, _ => CanvasHorizontalAlignment.Left,
+                },
+            };
+            if (shape.Paragraphs == null) format.HorizontalAlignment = shape.IsTextBox ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Center;
+            if (paragraph.LineMultiple is { } multiple && Math.Abs(multiple - 1) > 0.01)
+            {
+                format.LineSpacingMode = CanvasLineSpacingMode.Proportional;
+                format.LineSpacing = (float)multiple;
+                format.LineSpacingBaseline = (float)multiple;
+            }
+            var layout = new CanvasTextLayout(session, text[skip..], format, (float)width, 0);
+            var at = 0;
+            foreach (var run in paragraph.Runs)
+            {
+                var removed = Math.Min(skip, run.Text.Length);
+                skip -= removed;
+                var length = run.Text.Length - removed;
+                if (length == 0) continue;
+                if (run.Family != null) layout.SetFontFamily(at, length, run.Family);
+                layout.SetFontSize(at, length, (float)((run.Size ?? 11) * scale));
+                if (run.Bold) layout.SetFontWeight(at, length, new FontWeight { Weight = 700 });
+                if (run.Italic) layout.SetFontStyle(at, length, FontStyle.Italic);
+                if (run.Underline) layout.SetUnderline(at, length, true);
+                if (run.Strike) layout.SetStrikethrough(at, length, true);
+                layout.SetColor(at, length, run.Color ?? fallback);
+                at += length;
+            }
+            return layout;
+        }
+
         var laid = new List<(CanvasTextLayout Layout, float Before, float After)>();
         try
         {
+            if (shape.PreviousBoxes != null || shape.TextColumns > 1)
+            {
+                var previous = shape.PreviousBoxes ?? [];
+                int index = 0, skip = 0, count = shape.TextColumns;
+                double gap = Math.Min(shape.ColumnGap, Math.Max(0, (area.Width - count) / Math.Max(1, count - 1)));
+                double span = Math.Max(1, (area.Width - gap * (count - 1)) / count);
+                for (int i = -previous.Count; i < count; i++)
+                {
+                    bool current = i >= 0;
+                    var box = current ? (Width: span, Height: area.Height) : previous[previous.Count + i];
+                    double left = area.X + (shape.RtlColumns ? count - i - 1 : i) * (span + gap);
+                    double y = 0;
+                    while (index < paragraphs.Count)
+                    {
+                        var paragraph = paragraphs[index];
+                        if (skip == 0) y += paragraph.Before * scale;
+                        using var layout = Layout(paragraph, skip, box.Width);
+                        double start = y;
+                        foreach (var metric in layout.LineMetrics)
+                        {
+                            if (y + metric.Height > box.Height + 0.01) break;
+                            y += metric.Height;
+                            skip += metric.CharacterCount;
+                        }
+                        if (current && y > start)
+                        {
+                            using var clip = session.CreateLayer(1, new Rect(left, area.Y + start, box.Width, y - start));
+                            session.DrawTextLayout(layout, (float)left, (float)(area.Y + start), fallback);
+                        }
+                        if (skip < paragraph.Runs.Sum(run => run.Text.Length)) break;
+                        index++;
+                        skip = 0;
+                        y += paragraph.After * scale;
+                    }
+                }
+                return;
+            }
             float height = 0;
             foreach (var paragraph in paragraphs)
             {
-                var text = string.Concat(paragraph.Runs.Select(run => run.Text));
-                var first = paragraph.Runs.FirstOrDefault();
-                using var format = new CanvasTextFormat
-                {
-                    FontFamily = first?.Family ?? "Segoe UI", FontSize = (float)(first?.Size ?? 11), WordWrapping = CanvasWordWrapping.Wrap,
-                    HorizontalAlignment = (paragraph.Align ?? (shape.Paragraphs != null && shape.IsTextBox ? "left" : "center")) switch
-                    {
-                        "center" => CanvasHorizontalAlignment.Center, "right" => CanvasHorizontalAlignment.Right,
-                        "both" => CanvasHorizontalAlignment.Justified, _ => CanvasHorizontalAlignment.Left,
-                    },
-                };
-                if (shape.Paragraphs == null) format.HorizontalAlignment = shape.IsTextBox ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Center;
-                if (paragraph.LineMultiple is { } multiple && Math.Abs(multiple - 1) > 0.01)
-                {
-                    format.LineSpacingMode = CanvasLineSpacingMode.Proportional;
-                    format.LineSpacing = (float)multiple;
-                    format.LineSpacingBaseline = (float)multiple;
-                }
-                var layout = new CanvasTextLayout(session, text, format, (float)area.Width, 0);
-                var at = 0;
-                foreach (var run in paragraph.Runs)
-                {
-                    var length = run.Text.Length;
-                    if (length == 0) continue;
-                    if (run.Family != null) layout.SetFontFamily(at, length, run.Family);
-                    layout.SetFontSize(at, length, (float)(run.Size ?? 11));
-                    if (run.Bold) layout.SetFontWeight(at, length, new FontWeight { Weight = 700 });
-                    if (run.Italic) layout.SetFontStyle(at, length, FontStyle.Italic);
-                    if (run.Underline) layout.SetUnderline(at, length, true);
-                    if (run.Strike) layout.SetStrikethrough(at, length, true);
-                    layout.SetColor(at, length, run.Color ?? fallback);
-                    at += length;
-                }
-                laid.Add((layout, (float)paragraph.Before, (float)paragraph.After));
-                height += (float)paragraph.Before + (float)layout.LayoutBounds.Height + (float)paragraph.After;
+                var layout = Layout(paragraph, 0, area.Width);
+                var before = (float)(paragraph.Before * scale);
+                var after = (float)(paragraph.After * scale);
+                laid.Add((layout, before, after));
+                height += before + (float)layout.LayoutBounds.Height + after;
             }
             if (laid.Count > 0) height -= laid[^1].After;
             var shown = Math.Min(height, (float)area.Height);

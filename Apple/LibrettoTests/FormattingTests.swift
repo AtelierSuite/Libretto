@@ -7,6 +7,329 @@ import UIKit
 @MainActor
 @Suite("Character and paragraph formatting")
 struct FormattingTests {
+    @Test func verticalSectionLayout() throws {
+        let section = """
+        <w:sectPr><w:pgSz w:w="6400" w:h="8000"/><w:pgMar w:top="800" w:left="800" w:right="800" w:bottom="800"/>
+        <w:textDirection w:val="tbRl"/></w:sectPr>
+        """
+        let body = """
+        <w:p><w:r><w:rPr><w:sz w:val="32"/></w:rPr><w:t>縦書きの文書</w:t></w:r></w:p>
+        <w:p><w:r><w:rPr><w:sz w:val="32"/></w:rPr><w:t>二番目の段落</w:t></w:r></w:p>
+        <w:p><w:pPr>\(section)</w:pPr><w:r><w:rPr><w:sz w:val="32"/></w:rPr>
+        <w:t>\(String(repeating: "日本語の文章です。", count: 9))</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Horizontal</w:t></w:r></w:p>
+        """
+        let doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let printed = PrintedPages(document: doc)
+        #expect(printed.count == 2)
+        let page = try #require(printed.image(0, scale: 2))
+        let pixels = PageSnapshots.pixels(page)
+        func ink(x: Int, y: Int) -> Bool {
+            (y..<y + 24).contains { row in
+                (x..<x + 24).contains { pixels[4 * (row * page.width + $0)] < 100 }
+            }
+        }
+        #expect(ink(x: 526, y: 84))
+        #expect(ink(x: 526, y: 230))
+        #expect(ink(x: 470, y: 84))
+        #expect(!ink(x: 526, y: 300))
+        let controller = DocumentTextController(document: doc, scheme: .light)
+        #expect(controller.pageCount == 2)
+        let view = controller.textView
+        for (index, x, y) in [(0, 230, 4), (1, 230, 19), (7, 201, 4), (14, 173, 4)] {
+            let tap = CGPoint(x: x, y: y)
+            let position = try #require(view.closestPosition(to: tap))
+            let actual = view.offset(from: view.beginningOfDocument, to: position)
+            #expect(actual == index)
+            let caret = view.caretRect(for: position)
+            #expect(caret.width > caret.height)
+            #expect(abs(caret.midX - tap.x) < 5 && abs(caret.midY - tap.y) < 8)
+        }
+        let horizontal = try #require(view.position(from: view.beginningOfDocument, offset: (view.text as NSString).range(of: "Horizontal").location))
+        let caret = view.caretRect(for: horizontal)
+        #expect(caret.height > caret.width)
+        let target = try #require(view.closestPosition(to: CGPoint(x: 230, y: 19)))
+        view.selectedTextRange = view.textRange(from: target, to: target)
+        view.insertText("新")
+        controller.sync(scope: .typing)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: controller.document))
+        #expect(saved.allParagraphs.first?.plainText == "縦新書きの文書")
+        #expect(saved.allParagraphs.last?.plainText == "Horizontal")
+        #expect(saved.allParagraphs[2].section?.textDirection == .down)
+        let longBody = body.replacingOccurrences(of: String(repeating: "日本語の文章です。", count: 9),
+                                               with: String(repeating: "日本語の文章です。", count: 100))
+        let long = try DOCXReader.document(fromParts: Fixtures.parts(body: longBody))
+        let pages = PrintedPages(document: long)
+        #expect(pages.count >= 5)
+        #expect(pages.sizes.last?.width == 612)
+        #expect(pages.sizes.dropLast().allSatisfy { $0.width == 320 })
+    }
+
+    @Test func wordReflection() throws {
+        let body = """
+        <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">
+        <w:r><w:rPr><w:sz w:val="64"/><w:b/><w:color w:val="FF0000"/>
+        <w14:reflection w14:blurRad="0" w14:stA="75000" w14:stPos="0" w14:endA="0" w14:endPos="100000"
+         w14:dist="50800" w14:dir="5400000" w14:fadeDir="5400000" w14:sx="100000" w14:sy="-100000" w14:algn="bl"/>
+        </w:rPr><w:t>Mirror</w:t></w:r></w:p>
+        """
+        let original = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let doc = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        let mirror = try #require(doc.allParagraphs.first?.inlines.first?.format.style.reflection)
+        #expect(mirror.startAlpha == 0.75 && mirror.endAlpha == 0)
+        #expect(mirror.y == 4 && mirror.scaleY == -1 && mirror.fadeAngle == 90)
+        let page = try #require(PrintedPages(document: doc).image(0, scale: 2))
+        let pixels = PageSnapshots.pixels(page)
+        var rows = [Int](repeating: 0, count: page.height)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let row = (i / 4) / page.width
+            rows[row] = max(rows[row], Int(pixels[i]) - Int(pixels[i + 1]))
+        }
+        let solid = try #require(rows.lastIndex(where: { $0 > 230 }))
+        let gap = try #require(rows.indices.first(where: { $0 > solid && rows[$0] == 0 }))
+        let reflected = try #require(rows.indices.first(where: { $0 > gap && rows[$0] > 100 }))
+        try #require(reflected + 25 < rows.count)
+        #expect((7...10).contains(reflected - solid))
+        #expect(rows[reflected + 3] > rows[reflected + 25])
+        let soft = body.replacingOccurrences(of: "blurRad=\"0\"", with: "blurRad=\"50800\"")
+        let blurred = try DOCXReader.document(fromParts: Fixtures.parts(body: soft))
+        let result = try #require(PrintedPages(document: blurred).image(0, scale: 2))
+        let softened = PageSnapshots.pixels(result)
+        let offset = (reflected + 4) * page.width * 4
+        let ink = stride(from: offset, to: offset + page.width * 4, by: 4).map {
+            Int(softened[$0]) - Int(softened[$0 + 1])
+        }.max() ?? 0
+        #expect(ink > 20 && ink < rows[reflected + 4])
+    }
+
+    @Test func wordTextStrokes() throws {
+        let body = """
+        <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">
+        <w:r><w:rPr><w:sz w:val="64"/><w:b/>
+        <w14:textFill><w14:gradFill><w14:gsLst>
+        <w14:gs w14:pos="0"><w14:srgbClr w14:val="FF0000"/></w14:gs>
+        <w14:gs w14:pos="100000"><w14:srgbClr w14:val="0000FF"/></w14:gs>
+        </w14:gsLst><w14:lin w14:ang="0"/></w14:gradFill></w14:textFill>
+        <w14:textOutline w14:w="12700"><w14:solidFill><w14:srgbClr w14:val="00FF00"/></w14:solidFill></w14:textOutline>
+        </w:rPr><w:t>Gradient</w:t></w:r></w:p>
+        <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">
+        <w:r><w:rPr><w:sz w:val="64"/><w:b/>
+        <w14:textFill><w14:noFill/></w14:textFill>
+        <w14:textOutline w14:w="25400"><w14:gradFill><w14:gsLst>
+        <w14:gs w14:pos="0"><w14:srgbClr w14:val="FF00FF"/></w14:gs>
+        <w14:gs w14:pos="100000"><w14:srgbClr w14:val="00FFFF"/></w14:gs>
+        </w14:gsLst><w14:lin w14:ang="0"/></w14:gradFill></w14:textOutline>
+        </w:rPr><w:t>Outlined</w:t></w:r></w:p>
+        """
+        let original = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let doc = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        let page = try #require(PrintedPages(document: doc).image(0, scale: 2))
+        let pixels = PageSnapshots.pixels(page)
+        var red = 0, blue = 0, green = 0, purple = 0, cyan = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let r = pixels[i], g = pixels[i + 1], b = pixels[i + 2]
+            if r > 160 && b < 95 && g < 80 { red += 1 }
+            if b > 160 && r < 95 && g < 80 { blue += 1 }
+            if g > 220 && r < 60 && b < 60 { green += 1 }
+            if r > 180 && b > 220 && g < 80 { purple += 1 }
+            if g > 180 && b > 220 && r < 80 { cyan += 1 }
+        }
+        #expect(red > 100)
+        #expect(blue > 100)
+        #expect(green > 100)
+        #expect(purple > 100)
+        #expect(cyan > 100)
+    }
+
+    @Test func wordTextFills() throws {
+        let body = """
+        <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">
+        <w:r><w:rPr><w:sz w:val="64"/><w:b/>
+        <w14:textFill><w14:gradFill><w14:gsLst>
+        <w14:gs w14:pos="0"><w14:srgbClr w14:val="FF0000"/></w14:gs>
+        <w14:gs w14:pos="100000"><w14:srgbClr w14:val="0000FF"/></w14:gs>
+        </w14:gsLst><w14:lin w14:ang="0"/></w14:gradFill></w14:textFill>
+        </w:rPr><w:t>Gradient</w:t></w:r></w:p>
+        <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">
+        <w:r><w:rPr><w:sz w:val="64"/><w:b/>
+        <w14:textFill><w14:solidFill><w14:srgbClr w14:val="00FF00"><w14:alpha w14:val="50000"/></w14:srgbClr></w14:solidFill></w14:textFill>
+        <w14:textOutline w14:w="12700"><w14:solidFill><w14:srgbClr w14:val="FF00FF"/></w14:solidFill></w14:textOutline>
+        </w:rPr><w:t>Outlined</w:t></w:r></w:p>
+        """
+        let original = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let doc = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        let styles = doc.allParagraphs.compactMap { $0.inlines.first?.format.style }
+        try #require(styles.count == 2)
+        #expect(styles[0].textGradient?.stops.map(\.colorHex) == ["FF0000", "0000FF"])
+        #expect(styles[1].fillAlpha == 0.5)
+        #expect(styles[1].textStroke?.width == 1)
+        let page = try #require(PrintedPages(document: doc).image(0, scale: 2))
+        let pixels = PageSnapshots.pixels(page)
+        var red = 0, blue = 0, green = 0, purple = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let r = pixels[i], g = pixels[i + 1], b = pixels[i + 2]
+            if r > 160 && b < 95 && g < 80 { red += 1 }
+            if b > 160 && r < 95 && g < 80 { blue += 1 }
+            if g > 230 && (110...145).contains(r) && (110...145).contains(b) { green += 1 }
+            if r > 220 && b > 220 && g < 60 { purple += 1 }
+        }
+        #expect(red > 100)
+        #expect(blue > 100)
+        #expect(green > 100)
+        #expect(purple > 100)
+    }
+
+    @Test func wordTextEffects() throws {
+        let body = """
+        <w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/word">
+        <w:r><w:rPr><w:sz w:val="56"/><w:shadow/>
+        <w14:shadow w14:blurRad="25400" w14:dist="101600" w14:dir="0">
+        <w14:srgbClr w14:val="FF0000"><w14:alpha w14:val="80000"/></w14:srgbClr></w14:shadow>
+        <w14:glow w14:rad="63500"><w14:srgbClr w14:val="0000FF"/></w14:glow>
+        </w:rPr><w:t>Effects</w:t></w:r>
+        <w:r><w:rPr><w:shadow/></w:rPr><w:t>Legacy</w:t></w:r></w:p>
+        """
+        let original = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let doc = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        let runs = try #require(doc.allParagraphs.first?.inlines)
+        let style = try #require(runs.first?.format.style)
+        #expect(style.textGlow == ShapeGlow(radius: 5, colorHex: "0000FF"))
+        #expect(style.textShadow == ShapeShadow(blur: 2, distance: 8, direction: 0, colorHex: "FF0000", alpha: 0.8))
+        #expect(runs.last?.format.style.shadow == true)
+        let page = try #require(PrintedPages(document: doc).image(0, scale: 2))
+        let pixels = PageSnapshots.pixels(page)
+        var red = 0, blue = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            if Int(pixels[i]) > Int(pixels[i + 2]) + 40 { red += 1 }
+            if Int(pixels[i + 2]) > Int(pixels[i]) + 40 { blue += 1 }
+        }
+        #expect(red > 100)
+        #expect(blue > 100)
+    }
+
+    @Test func fittedRuns() throws {
+        let body = """
+        <w:p><w:r><w:rPr><w:fitText w:val="1800" w:id="12"/></w:rPr><w:t>Alpha</w:t></w:r>
+        <w:r><w:rPr><w:b/><w:fitText w:val="1800" w:id="12"/></w:rPr><w:t>Beta</w:t></w:r>
+        <w:r><w:rPr><w:fitText w:val="600" w:id="13"/></w:rPr><w:t>Condensed</w:t></w:r></w:p>
+        <w:p><w:r><w:rPr><w:w w:val="150%"/></w:rPr><w:t>Sample</w:t></w:r>
+        <w:r><w:rPr><w:w w:val="100"/></w:rPr><w:t>Sample</w:t></w:r></w:p>
+        """
+        let original = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        let doc = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        let context = RenderContext(document: doc, scheme: .light, images: ImageStore())
+        let paragraphs = doc.allParagraphs
+        try #require(paragraphs.count == 2)
+        let first = DocumentRenderer.render(paragraphs[0], label: nil, context: context, withMark: false).0
+        let second = DocumentRenderer.render(paragraphs[1], label: nil, context: context, withMark: false).0
+        func width(_ text: NSAttributedString, _ start: Int, _ length: Int) -> CGFloat {
+            text.attributedSubstring(from: NSRange(location: start, length: length)).size().width
+        }
+        #expect(abs(width(first, 0, 9) - 90) < 2)
+        #expect(abs(width(first, 9, 9) - 30) < 2)
+        #expect(abs(width(second, 0, 6) / width(second, 6, 6) - 1.5) < 0.05)
+    }
+
+    @Test func characterBorders() throws {
+        let body = """
+        <w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r>
+        <w:r><w:rPr><w:bdr w:val="single" w:sz="16" w:space="2" w:color="FF0000"/></w:rPr><w:t>Alpha</w:t></w:r>
+        <w:r><w:rPr><w:b/><w:bdr w:val="single" w:sz="16" w:space="2" w:color="FF0000"/></w:rPr><w:t>Beta</w:t></w:r>
+        <w:r><w:t xml:space="preserve"> After</w:t></w:r></w:p>
+        <w:p><w:pPr><w:spacing w:before="360"/></w:pPr>
+        <w:r><w:rPr><w:bdr w:val="double" w:sz="8" w:space="1" w:color="0000FF"/></w:rPr>
+        <w:t>Long border across words that should wrap onto several lines in a narrow document column.</w:t></w:r></w:p>
+        """
+        var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        doc.pageSetup.width = 6400
+        doc.pageSetup.height = 8000
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: doc))
+        let runs = try #require(saved.allParagraphs.first?.inlines)
+        try #require(runs.count == 4)
+        let line = BorderLine(style: "single", size: 16, colorHex: "FF0000", space: 2)
+        #expect(runs.map(\.format.style.characterBorder) == [nil, line, line, nil])
+        let off = try XMLLite.parse(Data(#"<rPr><bdr val="nil"/></rPr>"#.utf8))
+        let resolved = RunStyle(characterBorder: line).merged(with: PropertyReader.runStyle(from: off))
+        #expect(resolved.characterBorder?.style == "none")
+        let page = try #require(PrintedPages(document: saved).image(0, scale: 3))
+        let pixels = PageSnapshots.pixels(page)
+        var redColumns: [Int: Int] = [:], blueRows: [Int: Int] = [:]
+        for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 1] < 80 {
+            if pixels[i] > 190, pixels[i + 2] < 80 { redColumns[(i / 4) % page.width, default: 0] += 1 }
+            if pixels[i + 2] > 190, pixels[i] < 80 { blueRows[(i / 4) / page.width, default: 0] += 1 }
+        }
+        let edges = redColumns.keys.filter { redColumns[$0, default: 0] > 25 }.sorted()
+        let sides = edges.filter { !edges.contains($0 - 1) }
+        #expect(sides.count == 2)
+        let horizontal = blueRows.keys.filter { blueRows[$0, default: 0] > 100 }
+        let strokes = horizontal.filter { !horizontal.contains($0 - 1) }.sorted()
+        try #require(strokes.count >= 8)
+        for index in stride(from: 0, through: strokes.count - 4, by: 4) {
+            #expect(strokes[index + 2] - strokes[index + 1] > 30)
+        }
+    }
+
+    @Test func themedText() throws {
+        let body = """
+        <w:p><w:pPr><w:shd w:val="clear" w:themeFill="accent3" w:themeFillTint="33" w:fill="EEEEEE"/></w:pPr>
+        <w:r><w:rPr><w:color w:val="111111" w:themeColor="accent1" w:themeTint="80"/>
+        <w:u w:val="single" w:themeColor="accent3" w:themeShade="80" w:color="AAAAAA"/></w:rPr><w:t>Mapped</w:t></w:r>
+        <w:r><w:rPr><w:color w:val="111111" w:themeColor="text1"/></w:rPr><w:t>System</w:t></w:r>
+        <w:r><w:rPr><w:color w:val="ABCDEF" w:themeColor="accent6"/></w:rPr><w:t>Fallback</w:t></w:r>
+        <w:r><w:rPr><w:color w:val="333333"/><w14:textFill><w14:solidFill><w14:schemeClr w14:val="accent3"/></w14:solidFill></w14:textFill></w:rPr><w:t>Solid</w:t></w:r></w:p>
+        """
+        let theme = """
+        <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Test"><a:themeElements><a:clrScheme name="Palette">
+        <a:dk1><a:sysClr val="windowText" lastClr="123456"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+        <a:accent1><a:srgbClr val="008000"/></a:accent1><a:accent2><a:srgbClr val="FF0000"/></a:accent2>
+        <a:accent3><a:srgbClr val="0000FF"/></a:accent3>
+        </a:clrScheme></a:themeElements></a:theme>
+        """
+        var parts = Fixtures.parts(body: body, settings: #"<w:clrSchemeMapping w:accent1="accent2" w:t1="dark1"/>"#)
+        let path = "word/_rels/document.xml.rels"
+        let link = #"<Relationship Id="palette" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/palette.xml"/>"#
+        parts[path] = Data(Fixtures.text(parts, path).replacingOccurrences(of: "</Relationships>", with: link + "</Relationships>").utf8)
+        parts["word/theme/palette.xml"] = Data(theme.utf8)
+        var document = try DOCXReader.document(fromParts: parts)
+        guard case .paragraph(var paragraph) = document.body.first else { Issue.record("Missing paragraph"); return }
+        #expect(paragraph.inlines.map(\.format.style.colorHex) == ["FF7F7F", "123456", "ABCDEF", "0000FF"])
+        #expect(paragraph.properties.shadingHex == "CCCCFF")
+        #expect(paragraph.inlines.first?.format.style.underlineColorHex == "000080")
+        paragraph.inlines[0].format.style.underlineStyle = "double"
+        paragraph.inlines[3].format.style.colorHex = "005599"
+        document.body[0] = .paragraph(paragraph)
+        let saved = try Fixtures.written(document)
+        let xml = Fixtures.text(saved, "word/document.xml")
+        #expect(xml.contains("themeTint=\"80\"") && xml.contains("themeShade=\"80\""))
+        #expect(xml.contains("111111") && !xml.contains("textFill"))
+        let reopened = try DOCXReader.document(fromParts: saved)
+        let runs = try #require(reopened.allParagraphs.first?.inlines)
+        #expect(runs[0].format.style.underlineColorHex == "000080")
+        #expect(runs[3].format.style.colorHex == "005599")
+    }
+
+    @Test func openTypeFeatures() throws {
+        let xml = """
+        <w:p><w:r><w:rPr>
+        <w14:ligatures w14:val="none"/><w14:numForm w14:val="lining"/><w14:numSpacing w14:val="tabular"/>
+        <w14:stylisticSets><w14:styleSet w14:id="2" w14:val="0"/><w14:styleSet w14:id="21"/></w14:stylisticSets><w14:cntxtAlts w14:val="0"/>
+        </w:rPr><w:t>office 123</w:t></w:r></w:p>
+        """
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: xml))
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let style = try #require(saved.allParagraphs.first?.inlines.first?.format.style)
+        let base = RunStyle(fontFeatures: ["ss02": true, "ss20": true, "liga": true, "pnum": true])
+        let resolved = base.merged(with: style)
+        #expect(resolved.fontFeatures["ss20"] == true && resolved.fontFeatures["ss02"] == false)
+        #expect(resolved.fontFeatures["ss21"] == nil && resolved.fontFeatures["liga"] == false)
+        #expect(resolved.fontFeatures["calt"] == false && resolved.fontFeatures["lnum"] == true)
+        #expect(resolved.fontFeatures["pnum"] == false && resolved.fontFeatures["tnum"] == true)
+        let font = Typography.font(for: RunStyle(fontSize: 64, fontFeatures: ["tnum": true]), styles: saved.styles)
+        let one = ("111111" as NSString).size(withAttributes: [.font: font]).width
+        let eight = ("888888" as NSString).size(withAttributes: [.font: font]).width
+        #expect(abs(one - eight) < 0.1)
+    }
+
     @Test("Hidden text is left off the page until shown, then dotted underneath, and Hidden turns on and off")
     func showingAndSettingHiddenText() throws {
         var style = RunStyle()

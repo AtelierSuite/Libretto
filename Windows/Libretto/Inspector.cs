@@ -34,6 +34,14 @@ public sealed class Inspector : Grid
 
     readonly ComboBox styleBox = Combo(), fontBox = Combo(), highlightBox = Combo(), lineBox = Combo(), paperBox = Combo(), orientationBox = Combo();
     readonly NumberBox sizeBox = Number(1, 1, 400), beforeBox = Number(2, 0, 400), afterBox = Number(2, 0, 400);
+    static readonly string[] PageAlignments = ["top", "center", "bottom", "both"];
+    readonly ComboBox pageAlignment = Combo(), cellFormat = Combo();
+    readonly TextBlock mirrored = Caption();
+    readonly ComboBox numberSection = Combo();
+    readonly CheckBox restartNumbers = new() { Content = Loc.T("PageSetup.Restart") };
+    readonly NumberBox numberStart = Number(1, 0, 9999);
+    readonly Grid numberSectionRow, numberStartRow;
+    readonly NumberBox gutterBox = Number(1, 0, 200);
     readonly NumberBox topBox = Number(1, 0, 200), bottomBox = Number(1, 0, 200), leftBox = Number(1, 0, 200), rightBox = Number(1, 0, 200);
     readonly ToggleButton bold, italic, underline, strike, alignLeft, alignCenter, alignRight, alignJustified;
     readonly Border colorSwatch = new() { Width = 22, Height = 14, CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1) };
@@ -66,6 +74,8 @@ public sealed class Inspector : Grid
         alignCenter = Toggle("\uE8E3", "Mac.Menu.AlignCenter", "alignCenter");
         alignRight = Toggle("\uE8E2", "Mac.Menu.AlignRight", "alignRight");
         alignJustified = Toggle(Icons.Justify, "Mac.Menu.AlignJustified", "alignJustified");
+        numberSectionRow = Row(Loc.T("PageSetup.Section"), numberSection);
+        numberStartRow = Row(Loc.T("PageSetup.FirstNumber"), numberStart);
         BuildFormat();
         BuildPage();
         BuildReview();
@@ -215,6 +225,14 @@ public sealed class Inspector : Grid
         pageBreakBefore.Click += (_, _) => Apply(() => view.SetParagraph(Set("pageBreakBefore", pageBreakBefore.IsChecked == true)));
 
         tableSection.Children.Add(new TextBlock { Text = Loc.T("Panel.Table.Title"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        cellFormat.PlaceholderText = Loc.T("Cells.Title");
+        cellFormat.SelectionChanged += (_, _) =>
+        {
+            if (syncing || cellFormat.SelectedItem is not ComboBoxItem { Tag: string operation }) return;
+            cellFormat.SelectedIndex = -1;
+            Apply(() => view.TableOperation(operation));
+        };
+        tableSection.Children.Add(cellFormat);
         tableSection.Children.Add(Pair(Wide("Table.InsertAbove", "rowAbove"), Wide("Table.InsertBelow", "rowBelow")));
         tableSection.Children.Add(Pair(Wide("Table.InsertLeft", "columnBefore"), Wide("Table.InsertRight", "columnAfter")));
         tableSection.Children.Add(Pair(Wide("Table.DeleteRow", "deleteRow"), Wide("Table.DeleteColumn", "deleteColumn")));
@@ -242,6 +260,13 @@ public sealed class Inspector : Grid
 
     void BuildPage()
     {
+        foreach (var key in new[] { "PageSetup.Top", "Alignment.Center", "PageSetup.Bottom", "Alignment.Justified" })
+            pageAlignment.Items.Add(Loc.T(key));
+        pageAlignment.SelectionChanged += (_, _) =>
+        {
+            var index = pageAlignment.SelectedIndex;
+            if (!syncing && index >= 0) Apply(() => view.PageSetup(new JsonObject { ["vertical"] = PageAlignments[index] }));
+        };
         orientationBox.Items.Add(Loc.T("PageSetup.Portrait"));
         orientationBox.Items.Add(Loc.T("PageSetup.Landscape"));
         paperBox.SelectionChanged += (_, _) =>
@@ -261,16 +286,208 @@ public sealed class Inspector : Grid
             if (landscape == width > height) return;
             Apply(() => view.PageSetup(new JsonObject { ["width"] = height, ["height"] = width }));
         };
-        foreach (var (box, key) in new[] { (topBox, "top"), (bottomBox, "bottom"), (leftBox, "left"), (rightBox, "right") })
+        foreach (var (box, key) in new[] { (topBox, "top"), (bottomBox, "bottom"), (leftBox, "left"), (rightBox, "right"), (gutterBox, "gutter") })
         {
             box.ValueChanged += (_, e) =>
             {
                 if (!double.IsNaN(e.NewValue)) Apply(() => view.PageSetup(Set(key, e.NewValue / 25.4 * 72)));
             };
         }
-        page.Children.Add(Section(Loc.T("PageSetup.Section.Paper"), Row(Loc.T("PageSetup.Paper"), paperBox), Row(Loc.T("PageSetup.Orientation"), orientationBox)));
+        page.Children.Add(Section(Loc.T("PageSetup.Section.Paper"), Row(Loc.T("PageSetup.Paper"), paperBox), Row(Loc.T("PageSetup.Orientation"), orientationBox),
+            Row(Loc.T("PageSetup.Vertical"), pageAlignment)));
         page.Children.Add(Section(Loc.T("PageSetup.Section.Margins") + " (mm)",
-            Row(Loc.T("Mac.Page.Top"), topBox), Row(Loc.T("Mac.Page.Bottom"), bottomBox), Row(Loc.T("Mac.Page.Left"), leftBox), Row(Loc.T("Mac.Page.Right"), rightBox)));
+            Row(Loc.T("Mac.Page.Top"), topBox), Row(Loc.T("Mac.Page.Bottom"), bottomBox), Row(Loc.T("Mac.Page.Left"), leftBox), Row(Loc.T("Mac.Page.Right"), rightBox),
+            Row(Loc.T("PageSetup.Gutter"), gutterBox), mirrored));
+        numberSection.SelectionChanged += (_, _) =>
+        {
+            if (!syncing) ShowNumbering(window.Info.GetProperty("pageSetup").GetProperty("numberStarts"));
+        };
+        restartNumbers.Click += (_, _) => ChangeNumbering(restartNumbers.IsChecked == true ? 1 : null);
+        numberStart.ValueChanged += (_, e) =>
+        {
+            if (!syncing && double.IsFinite(e.NewValue)) ChangeNumbering((int)Math.Round(e.NewValue));
+        };
+        page.Children.Add(Section(Loc.T("PageSetup.Numbering"), numberSectionRow, restartNumbers, numberStartRow));
+    }
+
+    void ChangeNumbering(int? value)
+    {
+        int section = numberSection.SelectedIndex;
+        if (section >= 0) Apply(() => view.PageSetup(new JsonObject { ["numberSection"] = section, ["numberStart"] = value }));
+    }
+
+    void ShowNumbering(JsonElement starts)
+    {
+        var wasSyncing = syncing;
+        syncing = true;
+        int count = starts.GetArrayLength();
+        int index = Math.Clamp(numberSection.SelectedIndex, 0, count - 1);
+        if (numberSection.Items.Count != count)
+        {
+            numberSection.Items.Clear();
+            for (int i = 1; i <= count; i++) numberSection.Items.Add(i.ToString());
+        }
+        numberSection.SelectedIndex = index;
+        numberSectionRow.Visibility = count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        bool restart = starts[index].ValueKind == JsonValueKind.Number;
+        restartNumbers.IsChecked = restart;
+        numberStart.Value = restart ? starts[index].GetInt32() : 1;
+        numberStartRow.Visibility = restart ? Visibility.Visible : Visibility.Collapsed;
+        syncing = wasSyncing;
+    }
+
+    readonly StackPanel formFields = new() { Spacing = 8 };
+
+    void ShowFormFields(JsonElement info)
+    {
+        formFields.Children.Clear();
+        if (info.TryGetProperty("protection", out var protection) && protection.GetString() is { Length: > 0 } label)
+        {
+            formFields.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap });
+            if (info.GetProperty("protectionAction").GetString() is { Length: > 0 } action)
+            {
+                var stop = new Button { Content = action };
+                stop.Click += async (_, _) => await view.StopProtection();
+                formFields.Children.Add(stop);
+            }
+        }
+        var updateFields = new Button { Content = Loc.T("Fields.Refresh"), IsEnabled = string.IsNullOrEmpty(protection.GetString()) };
+        updateFields.Click += async (_, _) => await view.UpdateFields();
+        formFields.Children.Add(updateFields);
+        if (info.TryGetProperty("structure", out var changes))
+        {
+            foreach (var change in changes.EnumerateArray())
+            {
+                var key = change.GetProperty("id").GetString() ?? "";
+                var accept = new Button { Content = Loc.T("Structure.Accept"), IsEnabled = string.IsNullOrEmpty(protection.GetString()) };
+                var reject = new Button { Content = Loc.T("Structure.Reject"), IsEnabled = accept.IsEnabled };
+                accept.Click += async (_, _) => await view.ResolveStructure(key, true);
+                reject.Click += async (_, _) => await view.ResolveStructure(key, false);
+                formFields.Children.Add(Section(change.GetProperty("label").GetString() ?? "", Line(accept, reject)));
+            }
+        }
+        if (info.TryGetProperty("bookmarks", out var bookmarks))
+        {
+            var editable = string.IsNullOrEmpty(protection.GetString());
+            var names = Combo();
+            var input = new TextBox { PlaceholderText = Loc.T("Bookmarks.Title") };
+            var panel = Section(Loc.T("Bookmarks.Title"));
+            foreach (var mark in bookmarks.EnumerateArray()) names.Items.Add(mark.GetProperty("name").GetString() ?? "");
+            var go = new Button { Content = Loc.T("Bookmarks.Go"), IsEnabled = false };
+            var reference = new Button { Content = Loc.T("Bookmarks.Reference"), IsEnabled = false };
+            if (names.Items.Count > 0)
+            {
+                panel.Children.Add(names);
+                panel.Children.Add(go);
+            }
+            var add = new Button { Content = Loc.T("Bookmarks.Add") };
+            var rename = new Button { Content = Loc.T("Bookmarks.Rename"), IsEnabled = false };
+            var delete = new Button { Content = Loc.T("Bookmarks.Delete"), IsEnabled = false };
+            var link = new Button { Content = Loc.T("Bookmarks.Link"), IsEnabled = false };
+            if (editable)
+            {
+                panel.Children.Add(input);
+                panel.Children.Add(add);
+                if (names.Items.Count > 0)
+                {
+                    panel.Children.Add(Line(rename, delete));
+                    panel.Children.Add(link);
+                    panel.Children.Add(reference);
+                }
+            }
+            names.SelectionChanged += (_, _) =>
+            {
+                if (names.SelectedIndex < 0) return;
+                input.Text = names.SelectedItem as string ?? "";
+                go.IsEnabled = reference.IsEnabled = rename.IsEnabled = delete.IsEnabled = link.IsEnabled = true;
+            };
+            go.Click += (_, _) =>
+            {
+                if (names.SelectedIndex < 0) return;
+                var mark = bookmarks[names.SelectedIndex];
+                view.GoToBookmark(mark.GetProperty("p").GetString() ?? "", mark.GetProperty("o").GetInt32());
+            };
+            reference.Click += async (_, _) => await view.Bookmark("reference", names.SelectedItem as string ?? "");
+            add.Click += async (_, _) => await view.Bookmark("add", input.Text.Trim());
+            rename.Click += async (_, _) => await view.Bookmark("rename", names.SelectedItem as string ?? "", input.Text.Trim());
+            delete.Click += async (_, _) => await view.Bookmark("delete", names.SelectedItem as string ?? "");
+            link.Click += async (_, _) =>
+            {
+                var selected = view.LinkContext().Text;
+                if (names.SelectedItem is string name) await view.SetLink("#" + name, selected.Length == 0 ? name : selected);
+            };
+            if (panel.Children.Count > 1) formFields.Children.Add(panel);
+        }
+        if (!info.TryGetProperty("forms", out var forms) || forms.GetArrayLength() == 0) return;
+        var controls = new StackPanel { Spacing = 8 };
+        string heading = "";
+        foreach (var field in forms.EnumerateArray())
+        {
+            string Read(string name) => field.GetProperty(name).GetString() ?? "";
+            var id = Read("id");
+            var titleKey = id.StartsWith("margin/", StringComparison.Ordinal) ? "Margins.Title"
+                : id.StartsWith("box/", StringComparison.Ordinal) ? "TextBoxes.Title"
+                : id.StartsWith("embedded/", StringComparison.Ordinal) ? "Embedded.Title"
+                : id.StartsWith("picture/", StringComparison.Ordinal) ? "Pictures.Title"
+                : id.StartsWith("property/", StringComparison.Ordinal) ? "Properties.Title" : "Forms.Title";
+            if (titleKey != heading)
+            {
+                heading = titleKey;
+                controls = new StackPanel { Spacing = 8 };
+                formFields.Children.Add(Section(Loc.T(heading), controls));
+            }
+            var value = Read("value");
+            var title = Read("title");
+            var kind = Read("kind");
+            Control input;
+            if (kind == "picture")
+            {
+                var button = new Button { Content = title };
+                button.Click += async (_, _) => await window.InsertPicture(id);
+                input = button;
+            }
+            else if (kind == "checkbox")
+            {
+                var check = new CheckBox { Content = title, IsChecked = value == "1" };
+                check.Click += async (_, _) => await view.FillForm(id, check.IsChecked == true ? "1" : "0");
+                input = check;
+            }
+            else if (kind is "list" or "combo")
+            {
+                var combo = new ComboBox { Header = title, IsEditable = kind == "combo", HorizontalAlignment = HorizontalAlignment.Stretch };
+                foreach (var entry in field.GetProperty("options").EnumerateArray()) combo.Items.Add(entry.GetString() ?? "");
+                combo.SelectedItem = value;
+                if (combo.IsEditable) combo.Text = value;
+                combo.SelectionChanged += async (_, _) =>
+                {
+                    if (!syncing && combo.SelectedItem is string choice && choice != value) await view.FillForm(id, choice);
+                };
+                combo.TextSubmitted += async (_, e) => { e.Handled = true; await view.FillForm(id, e.Text); };
+                input = combo;
+            }
+            else if (kind == "date")
+            {
+                var date = new CalendarDatePicker { Header = title, HorizontalAlignment = HorizontalAlignment.Stretch };
+                if (DateTimeOffset.TryParseExact(value, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var current)) date.Date = current;
+                date.DateChanged += async (_, e) =>
+                {
+                    if (!syncing && e.NewDate is { } selected) await view.FillForm(id, selected.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+                };
+                input = date;
+            }
+            else
+            {
+                var text = new TextBox { Header = title, Text = value, MaxLength = field.GetProperty("limit").GetInt32() };
+                text.LostFocus += async (_, _) =>
+                {
+                    if (!syncing && text.Text != value) await view.FillForm(id, text.Text);
+                };
+                input = text;
+            }
+            input.IsEnabled = !field.GetProperty("locked").GetBoolean();
+            controls.Children.Add(input);
+        }
     }
 
     void BuildReview()
@@ -282,6 +499,7 @@ public sealed class Inspector : Grid
         author.PlaceholderText = Loc.T("Comment.DefaultAuthor");
         author.Text = window.AuthorName;
         author.LostFocus += (_, _) => window.AuthorName = author.Text;
+        review.Children.Add(formFields);
         review.Children.Add(Section(Loc.T("Review.Section.Changes"),
             Row(Loc.T("Review.TrackChanges"), track),
             Pair(Wide("Review.Accept", "acceptChange"), Wide("Review.Reject", "rejectChange")),
@@ -324,6 +542,10 @@ public sealed class Inspector : Grid
             syncing = false;
             return;
         }
+        cellFormat.IsEnabled = string.IsNullOrEmpty(info.GetProperty("protection").GetString());
+        if (cellFormat.Items.Count == 0 && info.TryGetProperty("cellFormats", out var formats))
+            foreach (var format in formats.EnumerateArray())
+                cellFormat.Items.Add(new ComboBoxItem { Content = format.GetProperty("label").GetString(), Tag = format.GetProperty("op").GetString() });
         styles = window.StyleEntries();
         styleBox.Items.Clear();
         foreach (var entry in styles) styleBox.Items.Add(entry.Label);
@@ -338,6 +560,10 @@ public sealed class Inspector : Grid
         }
 
         var setup = info.GetProperty("pageSetup");
+        ShowNumbering(setup.GetProperty("numberStarts"));
+        pageAlignment.SelectedIndex = Array.IndexOf(PageAlignments, setup.GetProperty("vertical").GetString());
+        mirrored.Text = Loc.T("PageSetup.Mirrored");
+        mirrored.Visibility = setup.GetProperty("mirror").GetBoolean() ? Visibility.Visible : Visibility.Collapsed;
         var width = setup.GetProperty("width").GetDouble();
         var height = setup.GetProperty("height").GetDouble();
         var shorter = Math.Min(width, height);
@@ -352,11 +578,13 @@ public sealed class Inspector : Grid
         }
         paperBox.SelectedIndex = known;
         orientationBox.SelectedIndex = width > height ? 1 : 0;
-        foreach (var (box, key) in new[] { (topBox, "top"), (bottomBox, "bottom"), (leftBox, "left"), (rightBox, "right") })
+        foreach (var (box, key) in new[] { (topBox, "top"), (bottomBox, "bottom"), (leftBox, "left"), (rightBox, "right"), (gutterBox, "gutter") })
         {
             box.Value = Math.Round(setup.GetProperty(key).GetDouble() / 72 * 25.4 * 10) / 10;
         }
 
+        ShowFormFields(info);
+        track.IsEnabled = !info.TryGetProperty("protection", out var restriction) || string.IsNullOrEmpty(restriction.GetString());
         track.IsOn = info.GetProperty("trackRevisions").GetBoolean();
         comments.Children.Clear();
         commentCards.Clear();

@@ -41,9 +41,10 @@ struct WebDocument {
     /// What Markdown being edited as rich text was made from.
     var markdownKept: MarkdownEditing.Kept?
 
-    /// Whether a Pages document can take its edits back. One from Pages '09, or
-    /// a page layout one, is only read, and saved as a Word document.
-    var isSavablePages: Bool { format == .pages && document.pagesSource != nil }
+    /// Whether every pending edit can be written back to the Pages package.
+    var isSavablePages: Bool {
+        format == .pages && document.pagesSource?.body != nil && !PagesWriter.hasUnsavableChanges(document)
+    }
 
     /// The formats the document can be saved as, its own first.
     var saveFormats: [DocumentFile.Format] {
@@ -79,6 +80,9 @@ struct WebDocument {
     }
 
     func data(as format: DocumentFile.Format) throws -> Data {
+        if format == .pages && !isSavablePages {
+            throw Failure(errorDescription: String(localized: "Notice.Pages.Unsaved", bundle: .engine))
+        }
         // Markdown being edited as rich text is saved as its source.
         let saved = self.format == .markdown && document.sourceLanguage == nil && format.isText
             ? MarkdownEditing.source(from: document, kept: markdownKept) : document

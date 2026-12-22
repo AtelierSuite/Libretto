@@ -5741,6 +5741,41 @@
         }
       }
     },
+    "Web.Error.DiscardDraft" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your latest changes could not be saved on this device. Discard them and continue?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最新の変更をこのデバイスに保存できませんでした。変更を破棄して続けますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기에 최신 변경 사항을 저장할 수 없습니다. 변경 사항을 버리고 계속하시겠습니까?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法在此设备上保存最新更改。要放弃更改并继续吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法在此裝置上儲存最新更改。要捨棄更改並繼續嗎？"
+          }
+        }
+      }
+    },
     "Web.Error.Open" : {
       "extractionState" : "manual",
       "localizations" : {

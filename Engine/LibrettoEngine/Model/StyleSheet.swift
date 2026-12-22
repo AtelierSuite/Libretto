@@ -3,6 +3,104 @@ import Foundation
 /// The document's style definitions, from `word/styles.xml`.
 public struct StyleSheet: Equatable, Sendable {
     public var styles: [String: Style] = [:]
+    public struct FontInfo: Equatable, Sendable {
+        public let alternate: String?
+        public let family: String?
+        public let fixedPitch: Bool
+
+        public var fallback: String? {
+            if fixedPitch || family == "modern" { return "Courier New" }
+            switch family {
+            case "roman": return "Times New Roman"
+            case "swiss": return "Arial"
+            default: return nil
+            }
+        }
+    }
+
+    public struct MathDefaults: Hashable, Sendable {
+        var alignment: String?
+        var useParagraphAlignment = false
+        var integralLimits: String?
+        var otherLimits: String?
+        var smallFractions = false
+        var breakMode: String?
+        var subtraction: String?
+        var wrapIndent: Int?
+        var wrapRight = false
+
+        public init() {}
+
+        init(_ settings: XMLElement) {
+            func value(_ key: String) -> String? { settings.firstChild(named: key)?.attribute("val") }
+            func limits(_ key: String) -> String? {
+                guard let raw = value(key), raw == "undOvr" || raw == "subSup" else { return nil }
+                return raw
+            }
+            if let mode = value("brkBin"), ["after", "repeat"].contains(mode) { breakMode = mode }
+            if let signs = value("brkBinSub"), ["+-", "-+"].contains(signs) { subtraction = signs }
+            wrapRight = PropertyReader.isOn(settings.firstChild(named: "wrapRight")) == true
+            if !wrapRight, let indent = value("wrapIndent").flatMap(Int.init), (0...31680).contains(indent) {
+                wrapIndent = indent
+            }
+            useParagraphAlignment = PropertyReader.isOn(settings.firstChild(named: "dispDef")) == false
+            if let jc = value("defJc"), ["left", "right", "center", "centerGroup"].contains(jc) { alignment = jc }
+            integralLimits = limits("intLim")
+            otherLimits = limits("naryLim")
+            smallFractions = PropertyReader.isOn(settings.firstChild(named: "smallFrac")) == true
+        }
+
+        public func resolving(_ paragraph: ParagraphProperties) -> Self {
+            guard useParagraphAlignment else { return self }
+            var result = self
+            let rtl = paragraph.rightToLeft == true
+            switch paragraph.alignment ?? .leading {
+            case .center: result.alignment = "center"
+            case .trailing: result.alignment = rtl ? "left" : "right"
+            default: result.alignment = rtl ? "right" : "left"
+            }
+            return result
+        }
+
+        public func applyToDisplayTree(_ root: XMLElement) {
+            guard root.name == "oMathPara" else { return }
+            func supply(_ node: XMLElement, _ key: String, _ value: String?) {
+                guard let value else { return }
+                let name = node.name + "Pr"
+                let properties = node.firstChild(named: name) ?? XMLElement(name: name, attributes: [:])
+                guard properties.firstChild(named: key) == nil else { return }
+                if properties.parent == nil { node.insertChild(properties, at: 0) }
+                properties.insertChild(XMLElement(name: key, attributes: ["val": value]), at: 0)
+            }
+            supply(root, "jc", alignment)
+            supply(root, "brkBin", breakMode)
+            if breakMode == "repeat" { supply(root, "brkBinSub", subtraction) }
+            if wrapRight { supply(root, "wrapRight", "1") }
+            if let wrapIndent { supply(root, "wrapIndent", String(wrapIndent)) }
+            guard integralLimits != nil || otherLimits != nil || smallFractions else { return }
+            var pending = root.children
+            while let node = pending.popLast() {
+                if node.name == "nary" {
+                    let symbol = node.firstDescendant(atPath: "naryPr/chr")?.attribute("val") ?? "∫"
+                    let integral = ("∫"..."∳").contains(symbol) || symbol == "⨌"
+                    supply(node, "limLoc", integral ? integralLimits : otherLimits)
+                } else if node.name == "f" && smallFractions {
+                    supply(node, "smallFrac", "1")
+                }
+                pending += node.children
+            }
+        }
+    }
+
+    public var mathDefaults = MathDefaults()
+    public var fonts: [String: FontInfo] = [:]
+    public var themeColors: [String: String] = [:]
+    public var collapsesParagraphSpacing = true
+    public var fixedAutomaticSpacing = false
+    public var autoHyphenation = false
+    public var hyphenationZone: Int?
+    public var consecutiveHyphenLimit: Int?
+    public var doNotHyphenateCaps = false
     public var defaultParagraphProperties = ParagraphProperties()
     public var defaultRunStyle = RunStyle()
     /// The paragraph style a paragraph with no `w:pStyle` uses, usually "Normal".
@@ -35,6 +133,7 @@ public struct StyleSheet: Equatable, Sendable {
         public var tableBorderColorHex: String?
         /// A table style's lines and cell margins for the whole table.
         public var tableBorders: TableBorders?
+        public var tableRightToLeft: Bool?
         public var tableCellMargins: CellMargins?
         /// A table style's formatting for parts of the table, by `w:tblStylePr`
         /// type, with what the style says of the whole table as `wholeTable`.
@@ -109,7 +208,41 @@ public struct StyleSheet: Equatable, Sendable {
         for style in chain(from: direct.styleID ?? defaultParagraphStyleID) {
             result = result.merged(with: style.paragraphProperties)
         }
-        return result.merged(with: direct)
+        result = result.merged(with: direct)
+        if result.automaticBefore == true { result.spacingBefore = fixedAutomaticSpacing ? 100 : 280 }
+        if result.automaticAfter == true { result.spacingAfter = fixedAutomaticSpacing ? 200 : 280 }
+        return result
+    }
+
+    public func paragraphSpacing(
+        _ properties: ParagraphProperties, in blocks: [Block], at index: Int
+    ) -> (before: Int, after: Int) {
+        func paragraph(_ i: Int) -> Paragraph? {
+            guard blocks.indices.contains(i), case .paragraph(let p) = blocks[i] else { return nil }
+            return p
+        }
+        return paragraphSpacing(properties, previous: paragraph(index - 1), next: paragraph(index + 1))
+    }
+
+    func paragraphSpacing(
+        _ properties: ParagraphProperties, previous: Paragraph?, next: Paragraph?
+    ) -> (before: Int, after: Int) {
+        func matches(_ paragraph: Paragraph?) -> Bool {
+            guard let paragraph else { return false }
+            return (paragraph.properties.styleID ?? defaultParagraphStyleID) == (properties.styleID ?? defaultParagraphStyleID)
+        }
+        let contextual = properties.contextualSpacing == true
+        let after = contextual && matches(next) ? 0 : properties.spacingAfter ?? 0
+        let before = contextual && matches(previous) ? 0 : properties.spacingBefore ?? 0
+        guard collapsesParagraphSpacing, before > 0, properties.pageBreakBefore != true,
+              let previous, previous.section == nil else { return (before, after) }
+        switch previous.inlines.last?.content {
+        case .pageBreak, .columnBreak: return (before, after)
+        default: break
+        }
+        let preceding = resolvedParagraphProperties(previous.properties)
+        let gap = preceding.contextualSpacing == true && matches(previous) ? 0 : preceding.spacingAfter ?? 0
+        return (max(0, before - max(0, gap)), after)
     }
 
     /// Character formatting a run ends up with, in the same order Word
@@ -138,6 +271,10 @@ public struct StyleSheet: Equatable, Sendable {
             current = style.basedOn
         }
         return result
+    }
+
+    public func tableRightToLeft(styleID: String?) -> Bool {
+        chain(from: styleID).compactMap(\.tableRightToLeft).last ?? false
     }
 
     public func tableHasBorders(styleID: String?) -> Bool {
@@ -369,6 +506,7 @@ public enum ParagraphStyleChoice: String, CaseIterable, Identifiable, Sendable {
 /// What a table style does to one part of a table: its header row, its
 /// banded rows, its first column and so on.
 public struct TableCondition: Equatable, Sendable {
+    public var shadingPattern: ShapePattern?
     public var runStyle = RunStyle()
     public var paragraphProperties = ParagraphProperties()
     /// Six-digit RGB cell shading.
@@ -391,6 +529,7 @@ public struct TableCondition: Equatable, Sendable {
             runStyle: runStyle.merged(with: other.runStyle),
             paragraphProperties: paragraphProperties.merged(with: other.paragraphProperties),
             fillHex: other.fillHex ?? fillHex,
+            shadingPattern: other.fillHex == nil ? shadingPattern : other.shadingPattern,
             borders: other.borders.map { (borders ?? TableBorders()).merged(with: $0) } ?? borders,
             verticalAlignment: other.verticalAlignment ?? verticalAlignment
         )
@@ -400,12 +539,14 @@ public struct TableCondition: Equatable, Sendable {
         runStyle: RunStyle = RunStyle(),
         paragraphProperties: ParagraphProperties = ParagraphProperties(),
         fillHex: String? = nil,
+        shadingPattern: ShapePattern? = nil,
         borders: TableBorders? = nil,
         verticalAlignment: TableCell.VerticalAlignment? = nil
     ) {
         self.runStyle = runStyle
         self.paragraphProperties = paragraphProperties
         self.fillHex = fillHex
+        self.shadingPattern = shadingPattern
         self.borders = borders
         self.verticalAlignment = verticalAlignment
     }
@@ -441,6 +582,9 @@ public struct TableLook: Equatable, Sendable {
 
 /// List definitions, from `word/numbering.xml`.
 public struct NumberingDefinitions: Equatable, Sendable {
+    public var picturePart: String?
+    public var pictures: [Int: InlineImage] = [:]
+
     /// `w:num` instances: numbering ID to the abstract definition it uses.
     public var instances: [Int: Int] = [:]
     public var abstracts: [Int: [Int: ListLevel]] = [:]
@@ -475,6 +619,7 @@ public struct NumberingDefinitions: Equatable, Sendable {
         /// `w:isLgl`: every number in the marker is shown in arabic numerals.
         public var isLegal = false
         /// The marker's own formatting, over the paragraph's.
+        public var pictureID: Int?
         public var markerStyle: RunStyle?
 
         public init(
@@ -603,6 +748,8 @@ public struct UnsupportedFeatureReport: Equatable, Sendable {
         case macros
         case shapes
         case contentControls
+        case legacyForms
+        case editingRestrictions
         case embeddedObjects
         /// A shape, chart or SmartArt diagram drawn more simply than Word draws it,
         /// with no picture of its own to draw instead (see `DrawingObject`).
@@ -613,6 +760,8 @@ public struct UnsupportedFeatureReport: Equatable, Sendable {
             case .macros: return String(localized: "Unsupported.Macros", bundle: .engine)
             case .shapes: return String(localized: "Unsupported.Shapes", bundle: .engine)
             case .contentControls: return String(localized: "Unsupported.ContentControls", bundle: .engine)
+            case .legacyForms: return String(localized: "Unsupported.LegacyForms", bundle: .engine)
+            case .editingRestrictions: return String(localized: "Unsupported.EditingRestrictions", bundle: .engine)
             case .embeddedObjects: return String(localized: "Unsupported.EmbeddedObjects", bundle: .engine)
             case .simplifiedObjects: return String(localized: "Unsupported.SimplifiedObjects", bundle: .engine)
             }
@@ -624,7 +773,7 @@ public struct UnsupportedFeatureReport: Equatable, Sendable {
         public var isDrawnDifferently: Bool {
             switch self {
             case .simplifiedObjects: return true
-            case .macros, .shapes, .contentControls, .embeddedObjects: return false
+            case .macros, .shapes, .contentControls, .legacyForms, .editingRestrictions, .embeddedObjects: return false
             }
         }
     }

@@ -21,18 +21,19 @@ extension DocumentTextController {
             pages[box.paragraph.id] = page(at: range.location)
         }
         let bookmarkPages = bookmarkRanges.compactMapValues { page(at: $0.location) }
-        return FieldEnvironment(
+        var environment = FieldEnvironment(
             pageOfParagraph: { pages[$0] }, pageOfBookmark: { bookmarkPages[$0] }, pageCount: pageCount,
             wordCount: document.wordCount, characterCount: document.characterCount, fileName: state?.fileName
         )
+        environment.useReferences(in: document)
+        return environment
     }
 
     /// Works out every field's result afresh: dates, page numbers, captions' numbers, cross-references.
     func updateFields() {
         flush()
-        let updated = Fields.update(document.body, environment: fieldEnvironment())
-        guard updated != document.body else { return }
-        document.body = updated
+        let environment = fieldEnvironment()
+        guard document.refreshFields(environment: environment) else { return }
         state?.pendingScope = .other
         render()
         onChange?(document)

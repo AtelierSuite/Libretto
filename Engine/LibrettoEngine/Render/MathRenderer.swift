@@ -17,9 +17,9 @@ public enum MathRenderer: Sendable {
     nonisolated(unsafe) private static let displayPattern = #/^<(?:[\w.\-]+:)?oMathPara\b/#
 
     /// How a paragraph's display equation lines up, if it holds one: as its `m:jc` says, centred by default.
-    public static func displayAlignment(of kept: [String]) -> NSTextAlignment? {
+    public static func displayAlignment(of kept: [String], defaults: StyleSheet.MathDefaults = .init()) -> NSTextAlignment? {
         guard let xml = kept.first(where: { $0.firstMatch(of: displayPattern) != nil }) else { return nil }
-        switch element(xml)?.firstChild(named: "oMathParaPr")?.firstChild(named: "jc")?.attribute("val") {
+        switch element(xml)?.firstChild(named: "oMathParaPr")?.firstChild(named: "jc")?.attribute("val") ?? defaults.alignment {
         case "left": return .left
         case "right": return .right
         default: return .center
@@ -77,13 +77,18 @@ public enum MathRenderer: Sendable {
     }
 
     /// An equation laid out, not yet drawn.
-    public static func box(forXML xml: String, fontSize: CGFloat, color: PlatformColor) -> Box? {
-        element(xml).map { Layout(size: fontSize, color: color, inline: $0.name != "oMathPara").box($0) }
+    public static func box(forXML xml: String, fontSize: CGFloat, color: PlatformColor, maxWidth: CGFloat = .infinity,
+                           defaults: StyleSheet.MathDefaults = .init()) -> Box? {
+        guard let root = element(xml) else { return nil }
+        defaults.applyToDisplayTree(root)
+        let layout = Layout(size: fontSize, color: color, inline: root.name != "oMathPara")
+        return root.name == "oMathPara" ? layout.display(root, maxWidth: maxWidth) : layout.box(root)
     }
 
     /// An equation drawn: the picture, and how far it reaches below the baseline.
-    public static func image(forXML xml: String, fontSize: CGFloat, color: PlatformColor) -> (image: PlatformImage, descent: CGFloat)? {
-        guard let box = box(forXML: xml, fontSize: fontSize, color: color) else { return nil }
+    public static func image(forXML xml: String, fontSize: CGFloat, color: PlatformColor, maxWidth: CGFloat = .infinity,
+                             defaults: StyleSheet.MathDefaults = .init()) -> (image: PlatformImage, descent: CGFloat)? {
+        guard let box = box(forXML: xml, fontSize: fontSize, color: color, maxWidth: max(1, maxWidth - 2), defaults: defaults) else { return nil }
         let pad: CGFloat = 1
         let size = CGSize(width: ceil(box.width) + pad * 2, height: ceil(box.ascent + box.descent) + pad * 2)
         let image = PlatformImage.drawn(size: size) { _ in
@@ -160,7 +165,7 @@ public enum MathRenderer: Sendable {
         }
 
         private static let operators: Set<Character> = ["+", "−", "-", "=", "<", ">", "±", "∓", "×", "÷", "≤", "≥", "≠", "≈",
-                                                         "≡", "→", "←", "⇒", "⇔", "∈", "∉", "⊂", "⊃", "∪", "∩", "·", "∝"]
+                                                         "≡", "→", "←", "⇒", "⇔", "∈", "∉", "⊂", "⊃", "∪", "∩", "·", "⋅", "∗", "↔", "∝"]
 
         /// A run's text: letters in italic unless the run says plain, operators spaced out.
         private static let signs: Set<Character> = ["+", "−", "-", "±", "∓"]
@@ -176,8 +181,11 @@ public enum MathRenderer: Sendable {
         /// - Parameter unary: whether a sign at its start begins its line or follows an operator, so stands as
         ///   the sign of what follows (`−b`, `=−1`), set close to it as Word does rather than spaced out.
         private func run(_ element: XMLElement, text content: String? = nil, unary: Bool = false) -> Box {
-            let content = content ?? Self.runText(element)
-            let plain = element.firstChild(named: "rPr")?.firstChild(named: "sty")?.attribute("val") == "p"
+            let alphabet = MathAlphabet(element)
+            let source = content ?? Self.runText(element)
+            if alphabet.normal { return text(source) }
+            let content = alphabet.display(source)
+            let plain = !alphabet.italic || source != content
             var boxes: [Box] = []
             var pending = ""
             var pendingItalic = false
@@ -231,11 +239,147 @@ public enum MathRenderer: Sendable {
             element.firstChild(named: properties)?.firstChild(named: name)?.attribute("val")
         }
 
+        fileprivate func display(_ element: XMLElement, maxWidth: CGFloat) -> Box {
+            var lines: [Box] = []
+            for equation in element.children(named: "oMath") {
+                func manualBreak(_ node: XMLElement) -> XMLElement? {
+                    node.firstDescendant(atPath: node.name == "box" ? "boxPr/brk" : "rPr/brk")
+                }
+                let manual = equation.children.contains { manualBreak($0) != nil }
+                if !manual {
+                    let whole = row(equation)
+                    if whole.width <= maxWidth {
+                        lines.append(whole)
+                        continue
+                    }
+                }
+                var group: [Box] = []
+                var line: [Box] = [], term: [Box] = []
+                var anchors: [CGFloat] = []
+                let mode = property(element, "oMathParaPr", "brkBin")
+                let signs = property(element, "oMathParaPr", "brkBinSub")
+                let indent = CGFloat(property(element, "oMathParaPr", "wrapIndent").flatMap(UInt16.init) ?? 0) / 20
+                let right = property(element, "oMathParaPr", "wrapRight") == "1"
+                var width: CGFloat = 0, inset: CGFloat = 0
+                var aligned: CGFloat?
+                var prefix: Box?, tail: Box?, head: Box?
+                func finish() {
+                    guard !line.isEmpty else { return }
+                    if right, !group.isEmpty, aligned == nil, maxWidth.isFinite, width < maxWidth {
+                        line.insert(.space(maxWidth - width), at: 0)
+                    }
+                    group.append(.row(line))
+                    line = []
+                    anchors = []
+                    aligned = nil
+                    width = 0
+                }
+                func flush(reserve: CGFloat = 0, suffix: Box? = nil, suffixInset: CGFloat = 0) {
+                    guard !term.isEmpty || prefix != nil || suffix != nil else { return }
+                    let piece = Box.row(term)
+                    let required = piece.width + (suffix?.width ?? 0) + reserve
+                    if !line.isEmpty, width + (prefix?.width ?? 0) + required > maxWidth {
+                        if let tail { line.append(tail); width += tail.width }
+                        finish()
+                        prefix = head ?? prefix
+                    }
+                    if line.isEmpty && !group.isEmpty {
+                        let room = maxWidth - required - (prefix?.width ?? 0)
+                        width = min(max(0, room), aligned.map { max(0, $0 - inset) } ?? indent)
+                        if width > 0 { line.append(.space(width)) }
+                    }
+                    if let prefix {
+                        anchors.append(width + inset)
+                        line.append(prefix)
+                        width += prefix.width
+                    }
+                    line.append(piece)
+                    width += piece.width
+                    if let suffix {
+                        anchors.append(width + suffixInset)
+                        line.append(suffix)
+                        width += suffix.width
+                    }
+                    term = []
+                    prefix = nil
+                    tail = nil
+                    head = nil
+                    inset = 0
+                }
+                func boundary(_ mark: Box?, forced: XMLElement?, padding: CGFloat = 0, minus: Bool = false) {
+                    let plus = minus && mode == "repeat" ? Box.row([.space(padding), text("+"), .space(padding)]) : nil
+                    let end = signs == "+-" ? plus ?? mark : mark
+                    let start = signs == "-+" ? plus ?? mark : mark
+                    if mode == "after" { flush(suffix: mark, suffixInset: padding) }
+                    else { flush(reserve: mode == "repeat" ? end?.width ?? 0 : 0) }
+                    if let forced, !line.isEmpty {
+                        let index = forced.attribute("alnAt").flatMap(Int.init) ?? 0
+                        let target = index > 0 && index <= anchors.count ? anchors[index - 1] : nil
+                        if mode == "repeat", let end { line.append(end); width += end.width }
+                        finish()
+                        aligned = target
+                        prefix = mode == "after" ? nil : start
+                    } else if mode != "after" {
+                        prefix = mark
+                        if mode == "repeat" { tail = end; head = start }
+                    }
+                    inset = prefix == nil ? 0 : padding
+                }
+                var unary = true
+                for child in equation.children where !child.name.hasSuffix("Pr") {
+                    let forced = manualBreak(child)
+                    guard child.name == "r" else {
+                        if let op = child.firstDescendant(atPath: "boxPr/opEmu"),
+                           MathRenderer.isOn(op.attribute("val"), default: true) {
+                            boundary(box(child), forced: forced)
+                        } else {
+                            if forced != nil { boundary(nil, forced: forced) }
+                            term.append(box(child))
+                        }
+                        unary = false
+                        continue
+                    }
+                    if MathAlphabet(child).normal {
+                        if forced != nil { boundary(nil, forced: forced) }
+                        term.append(run(child))
+                        unary = false
+                        continue
+                    }
+                    var part = ""
+                    var startsUnary = unary
+                    let content = Self.runText(child)
+                    if forced != nil && content.isEmpty { boundary(nil, forced: forced) }
+                    for (index, character) in content.enumerated() {
+                        let binary = Self.operators.contains(character) && (!unary || !Self.signs.contains(character))
+                        if binary {
+                            if !part.isEmpty { term.append(run(child, text: part, unary: startsUnary)) }
+                            boundary(run(child, text: String(character)), forced: index == 0 ? forced : nil,
+                                     padding: size * 0.22, minus: character == "-" || character == "−")
+                            part = ""
+                            startsUnary = true
+                        } else {
+                            if index == 0 && forced != nil { boundary(nil, forced: forced) }
+                            part.append(character)
+                        }
+                        unary = Self.leavesSignUnary(String(character), before: unary)
+                    }
+                    if !part.isEmpty { term.append(run(child, text: part, unary: startsUnary)) }
+                }
+                flush()
+                finish()
+                if manual {
+                    let widest = group.map(\.width).max() ?? 0
+                    lines += group.map { .row([$0, .space(widest - $0.width)]) }
+                } else { lines += group }
+            }
+            return stack(lines, alignment: property(element, "oMathParaPr", "jc"))
+        }
+
         public func box(_ element: XMLElement) -> Box {
             switch element.name {
             case "oMathPara":
                 let lines = element.children(named: "oMath").map(box)
-                return stack(lines, centered: true)
+                return stack(lines, alignment: property(element, "oMathParaPr", "jc"))
             case "oMath", "e", "num", "den", "sup", "sub", "deg", "fName", "lim":
                 return row(element)
             case "r":
@@ -273,12 +417,34 @@ public enum MathRenderer: Sendable {
                 return equationArray(element)
             case "borderBox":
                 let inner = row(element.firstChild(named: "e"))
+                let properties = element.firstChild(named: "borderBoxPr")
+                func on(_ name: String) -> Bool {
+                    guard let flag = properties?.firstChild(named: name) else { return false }
+                    return MathRenderer.isOn(flag.attribute("val"), default: true)
+                }
                 let pad = max(2, size * 0.15)
-                return Box(width: inner.width + pad * 2, ascent: inner.ascent + pad, descent: inner.descent + pad) { origin in
+                let width = inner.width + pad * 2
+                let stroke = max(0.8, size * 0.055)
+                return Box(width: width, ascent: inner.ascent + pad, descent: inner.descent + pad) { origin in
                     inner.draw(CGPoint(x: origin.x + pad, y: origin.y))
+                    let left = origin.x + stroke / 2, right = origin.x + width - stroke / 2
+                    let top = origin.y - inner.ascent - pad + stroke / 2, bottom = origin.y + inner.descent + pad - stroke / 2
+                    let path = PlatformBezierPath()
+                    path.lineWidth = stroke
+                    func line(_ x: CGFloat, _ y: CGFloat, _ endX: CGFloat, _ endY: CGFloat) {
+                        path.move(to: CGPoint(x: x, y: y))
+                        path.addLine(to: CGPoint(x: endX, y: endY))
+                    }
+                    if !on("hideTop") { line(origin.x, top, origin.x + width, top) }
+                    if !on("hideBot") { line(origin.x, bottom, origin.x + width, bottom) }
+                    if !on("hideLeft") { line(left, top, left, bottom) }
+                    if !on("hideRight") { line(right, top, right, bottom) }
+                    if on("strikeH") { line(left, (top + bottom) / 2, right, (top + bottom) / 2) }
+                    if on("strikeV") { line((left + right) / 2, top, (left + right) / 2, bottom) }
+                    if on("strikeBLTR") { line(left, bottom, right, top) }
+                    if on("strikeTLBR") { line(left, top, right, bottom) }
                     color.setStroke()
-                    PlatformBezierPath(rect: CGRect(x: origin.x + 0.5, y: origin.y - inner.ascent - pad + 0.5, width: inner.width + pad * 2 - 1,
-                                              height: inner.ascent + inner.descent + pad * 2 - 1)).stroke()
+                    path.stroke()
                 }
             case "phant":
                 // Shown unless it says not to; taking its room unless told to take none across, above or below.
@@ -304,7 +470,8 @@ public enum MathRenderer: Sendable {
 
         private func fraction(_ element: XMLElement) -> Box {
             let type = property(element, "fPr", "type")
-            let inner = Layout(size: size * (inline ? 0.75 : 0.9), color: color, inline: inline)
+            let small = inline || property(element, "fPr", "smallFrac") == "1"
+            let inner = Layout(size: size * (small ? 0.75 : 0.9), color: color, inline: inline)
             let numerator = inner.row(element.firstChild(named: "num"))
             let denominator = inner.row(element.firstChild(named: "den"))
             if type == "lin" {
@@ -333,7 +500,7 @@ public enum MathRenderer: Sendable {
         /// A skewed fraction, as Word draws it: the numerator raised and the denominator lowered, either side of a
         /// tall slash.
         private func skewed(_ element: XMLElement) -> Box {
-            let inner = Layout(size: size * 0.8, color: color, inline: inline)
+            let inner = Layout(size: size * (property(element, "fPr", "smallFrac") == "1" ? 0.75 : 0.8), color: color, inline: inline)
             let numerator = inner.row(element.firstChild(named: "num"))
             let denominator = inner.row(element.firstChild(named: "den"))
             let slash = Layout(size: size * 1.15, color: color).text("/")
@@ -559,8 +726,28 @@ public enum MathRenderer: Sendable {
                 "\u{20D7}": "→", "\u{2192}": "→", "\u{030C}": "ˇ", "\u{0306}": "˘",
             ]
             if mark == "\u{0305}" || mark == "\u{0304}" || mark == "\u{00AF}" { return overline(inner, below: false) }
-            let symbol = smaller.text(spacing[mark] ?? mark)
-            return limit(inner, symbol, below: false)
+            let glyph = spacing[mark] ?? mark
+            let symbol = smaller.text(glyph)
+            let stretch = ["^", "~", "→", "←", "↔", "ˇ", "˘"].contains(glyph)
+            let width = stretch ? max(symbol.width, inner.width * 0.94) : symbol.width
+            let base = element.firstChild(named: "e")?.children.filter { $0.name == "r" } ?? []
+            let italic = base.count == 1 && Self.runText(base[0]).count == 1 && Self.runText(base[0]).first?.isLetter == true
+                && MathAlphabet(base[0]).italic
+            let slant = italic ? size * 0.08 : 0
+            guard symbol.width > 0, width > symbol.width || italic else { return limit(inner, symbol, below: false) }
+            let accent = Box(width: width, ascent: symbol.ascent, descent: symbol.descent) { origin in
+                #if canImport(UIKit)
+                guard let context = UIGraphicsGetCurrentContext() else { return }
+                #else
+                guard let context = NSGraphicsContext.current?.cgContext else { return }
+                #endif
+                context.saveGState()
+                context.translateBy(x: origin.x + slant, y: origin.y)
+                context.scaleBy(x: width / symbol.width, y: 1)
+                symbol.draw(.zero)
+                context.restoreGState()
+            }
+            return limit(inner, accent, below: false)
         }
 
         private func overline(_ inner: Box, below: Bool) -> Box {
@@ -588,21 +775,6 @@ public enum MathRenderer: Sendable {
             }
         }
 
-        /// The space between rows of a matrix or equation array, as its `rSpRule` and `rSp` say: single by default,
-        /// one and a half or double lines, exactly `rSp` twips, or `rSp` half-lines.
-        private func rowGap(_ properties: XMLElement?) -> CGFloat {
-            let single = size * 0.2
-            let line = size * 1.15
-            let value = CGFloat(properties?.firstChild(named: "rSp")?.attribute("val").flatMap { Int($0) } ?? 0)
-            switch properties?.firstChild(named: "rSpRule")?.attribute("val") {
-            case "1": return single + line * 0.5
-            case "2": return single + line
-            case "3": return value / 20
-            case "4": return single + max(0, value / 2 - 1) * line
-            default: return single
-            }
-        }
-
         /// The baseline of lines a total height tall, measured down from their top, as `baseJc` says.
         private func baseline(_ baseJc: String?, total: CGFloat, first: Box, last: Box) -> CGFloat {
             switch baseJc {
@@ -618,30 +790,14 @@ public enum MathRenderer: Sendable {
             let columns = rows.map(\.count).max() ?? 0
             guard columns > 0 else { return .empty }
             let widths = (0..<columns).map { column in rows.compactMap { $0.indices.contains(column) ? $0[column].width : nil }.max() ?? 0 }
-            // Each `m:mc` lines up as many columns as its count says, in turn; the rest are centred.
-            var justifications: [String] = []
-            for group in properties?.firstChild(named: "mcs")?.children(named: "mc") ?? [] {
-                let groupProperties = group.firstChild(named: "mcPr")
-                let count = groupProperties?.firstChild(named: "count")?.attribute("val").flatMap { Int($0) } ?? 1
-                let justification = groupProperties?.firstChild(named: "mcJc")?.attribute("val") ?? "center"
-                justifications += Array(repeating: justification, count: max(1, count))
-            }
-            let single = size * 0.6
-            let value = CGFloat(properties?.firstChild(named: "cGp")?.attribute("val").flatMap { Int($0) } ?? 0)
-            let gap: CGFloat
-            switch properties?.firstChild(named: "cGpRule")?.attribute("val") {
-            case "1": gap = single * 1.5
-            case "2": gap = single * 2
-            case "3": gap = value / 20
-            case "4": gap = single * value / 2
-            default: gap = single
-            }
-            // A column and the gap after it take at least the minimum column spacing.
-            let minimum = CGFloat(properties?.firstChild(named: "cSp")?.attribute("val").flatMap { Int($0) } ?? 0) / 20
+            let grid = MathGrid(element)
+            let justifications = grid.alignment
+            let gap = grid.columnGapEm * size + grid.columnGapPoints
+            let minimum = grid.minimumAdvance
             let advances = widths.map { max($0 + gap, minimum) }
             let width = advances.dropLast().reduce(0, +) + (widths.last ?? 0)
             let heights = rows.map { cells in (cells.map(\.ascent).max() ?? 0, cells.map(\.descent).max() ?? 0) }
-            let leading = rowGap(properties)
+            let leading = grid.rowGapEm * size + grid.rowGapPoints
             let total = heights.reduce(0) { $0 + $1.0 + $1.1 } + CGFloat(max(0, rows.count - 1)) * leading
             let base = baseline(
                 properties?.firstChild(named: "baseJc")?.attribute("val"), total: total,
@@ -669,11 +825,11 @@ public enum MathRenderer: Sendable {
         private func alignedPieces(_ element: XMLElement) -> [Box] {
             var pieces: [[Box]] = [[]]
             for child in element.children where !child.name.hasSuffix("Pr") {
+                if MathGrid.startsAlignment(child) { pieces.append([]) }
                 guard child.name == "r" else {
                     pieces[pieces.count - 1].append(box(child))
                     continue
                 }
-                if child.firstChild(named: "rPr")?.firstChild(named: "aln") != nil { pieces.append([]) }
                 for (index, part) in Self.runText(child).split(separator: "&", omittingEmptySubsequences: false).enumerated() {
                     if index > 0 { pieces.append([]) }
                     if !part.isEmpty {
@@ -689,20 +845,29 @@ public enum MathRenderer: Sendable {
         /// unless its base is the top or bottom line.
         private func equationArray(_ element: XMLElement) -> Box {
             let lines = element.children(named: "e").map(alignedPieces)
-            let columns = lines.map(\.count).max() ?? 0
-            guard columns > 0 else { return .empty }
-            let widths = (0..<columns).map { column in
-                lines.compactMap { $0.indices.contains(column) ? $0[column].width : nil }.max() ?? 0
+            guard !lines.isEmpty else { return .empty }
+            var widths: [CGFloat] = []
+            var width: CGFloat = 0
+            for pieces in lines {
+                if pieces.count == 1 {
+                    width = max(width, pieces[0].width)
+                } else {
+                    for (index, piece) in pieces.enumerated() {
+                        if index == widths.count { widths.append(0) }
+                        widths[index] = max(widths[index], piece.width)
+                    }
+                }
             }
-            let width = widths.reduce(0, +)
+            let alignedWidth = widths.reduce(0, +)
+            width = max(width, alignedWidth)
             let rows: [Box] = lines.map { pieces in
                 let row = strut(.row(pieces))
                 return Box(width: width, ascent: row.ascent, descent: row.descent) { origin in
-                    if columns == 1 {
+                    if pieces.count == 1 {
                         pieces[0].draw(CGPoint(x: origin.x + (width - pieces[0].width) / 2, y: origin.y))
                         return
                     }
-                    var x = origin.x
+                    var x = origin.x + (width - alignedWidth) / 2
                     for (column, piece) in pieces.enumerated() {
                         let left = column.isMultiple(of: 2) ? widths[column] - piece.width : 0
                         piece.draw(CGPoint(x: x + left, y: origin.y))
@@ -710,7 +875,8 @@ public enum MathRenderer: Sendable {
                     }
                 }
             }
-            let leading = rowGap(element.firstChild(named: "eqArrPr"))
+            let grid = MathGrid(element)
+            let leading = grid.rowGapEm * size + grid.rowGapPoints
             let total = rows.reduce(0) { $0 + $1.ascent + $1.descent } + leading * CGFloat(rows.count - 1)
             // Where the array's own baseline falls, measured down from its top.
             let base = baseline(property(element, "eqArrPr", "baseJc"), total: total, first: rows[0], last: rows[rows.count - 1])
@@ -725,7 +891,7 @@ public enum MathRenderer: Sendable {
         }
 
         /// Lines one above another, the first on the baseline.
-        private func stack(_ lines: [Box], centered: Bool) -> Box {
+        private func stack(_ lines: [Box], alignment: String?) -> Box {
             let lines = lines.map(strut)
             guard let first = lines.first else { return .empty }
             let width = lines.map(\.width).max() ?? 0
@@ -735,7 +901,9 @@ public enum MathRenderer: Sendable {
                 var y = origin.y
                 for (index, line) in lines.enumerated() {
                     if index > 0 { y += lines[index - 1].descent + leading + line.ascent }
-                    line.draw(CGPoint(x: origin.x + (centered ? (width - line.width) / 2 : 0), y: y))
+                    let space = width - line.width
+                    let offset = alignment == "left" ? 0 : alignment == "right" ? space : space / 2
+                    line.draw(CGPoint(x: origin.x + offset, y: y))
                 }
             }
         }

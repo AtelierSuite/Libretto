@@ -88,8 +88,13 @@ final class CellEditorView: UITextView {
 
 extension DocumentTextController: UIGestureRecognizerDelegate {
     /// The table row picture at a point in the text view, and the point within it.
-    private func tableRow(at point: CGPoint) -> (attachment: BlockAttachment, table: Table, rect: CGRect)? {
+    private func tableRow(at point: CGPoint) -> (attachment: BlockAttachment, table: Table, rect: CGRect, localX: CGFloat)? {
         guard storage.length > 0 else { return nil }
+        if let row = layoutManager.placedFloats.last(where: { $0.isTableRow && $0.contains(point) }),
+           row.location < storage.length, let attachment = storage.attribute(.attachment, at: row.location, effectiveRange: nil) as? BlockAttachment,
+           case .table(let table) = attachment.block {
+            return (attachment, table, row.frame, point.applying(row.tableTransform.inverted()).x)
+        }
         let glyph = layoutManager.glyphIndex(for: point, in: container)
         let index = layoutManager.characterIndexForGlyph(at: glyph)
         guard index < storage.length,
@@ -97,20 +102,19 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
               attachment.rowID != nil, case .table(let table) = attachment.block else { return nil }
         let rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
         guard rect.insetBy(dx: -1, dy: -1).contains(point) else { return nil }
-        return (attachment, table, rect)
+        return (attachment, table, rect, point.x)
     }
 
     /// The cell a point falls in: its position, and its frame in the text view.
     private func cell(at point: CGPoint) -> (table: Table, position: CellPosition, frame: CGRect)? {
-        guard let (attachment, table, rect) = tableRow(at: point),
+        guard let (attachment, table, rect, localX) = tableRow(at: point),
               let rowIndex = table.rows.firstIndex(where: { $0.id == attachment.rowID }) else { return nil }
-        let widths = TableRenderer.columnWidths(table, availableWidth: context.contentWidth)
-        let x = point.x - rect.minX
+        let widths = attachment.columnWidths
+        let x = localX - rect.minX
         let row = table.rows[rowIndex]
         let starts = TableEditing.gridStarts(of: row)
         for (index, cell) in row.cells.enumerated() {
-            let start = widths.prefix(starts[index]).reduce(0, +)
-            let width = widths.dropFirst(starts[index]).prefix(max(1, cell.gridSpan)).reduce(0, +)
+            let (start, width) = TableRenderer.cellBounds(table, widths: widths, column: starts[index], span: cell.gridSpan)
             guard x >= start, x < start + width else { continue }
             var position = CellPosition(row: rowIndex, column: starts[index])
             // A cell that carries on a merge is edited as the cell it merges with.
@@ -185,20 +189,35 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
         guard let session = cellSession, let table = currentTable(session.tableID),
               let rowRange = lineRange(ofBlock: session.tableID) else { return }
         // The row's picture: the attachment for this row on the table's line.
-        let rowID = table.rows.indices.contains(session.position.row) ? table.rows[session.position.row].id : nil
-        var rowRect: CGRect?
-        storage.enumerateAttribute(.attachment, in: rowRange) { value, range, stop in
-            guard let attachment = value as? BlockAttachment, attachment.rowID == rowID else { return }
-            let glyph = layoutManager.glyphIndexForCharacter(at: range.location)
-            rowRect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
-            stop.pointee = true
-        }
-        guard let rowRect, let index = TableEditing.cellIndex(in: table.rows[session.position.row], coveringColumn: session.position.column)
+        guard table.rows.indices.contains(session.position.row),
+              let index = TableEditing.cellIndex(in: table.rows[session.position.row], coveringColumn: session.position.column)
         else { return }
-        let widths = TableRenderer.columnWidths(table, availableWidth: context.contentWidth)
-        let start = widths.prefix(session.position.column).reduce(0, +)
-        let width = widths.dropFirst(session.position.column).prefix(max(1, table.rows[session.position.row].cells[index].gridSpan))
-            .reduce(0, +)
+        let startRow = session.position.row
+        let merge = table.verticalMerges.first { $0[0].row == startRow && $0[0].cell == index }
+        let endRow = merge?.last?.row ?? startRow
+        let rowIDs = Set(table.rows[startRow...endRow].map(\.id))
+        var rowRect: CGRect?
+        var transform = CGAffineTransform.identity
+        var widths: [CGFloat] = []
+        storage.enumerateAttribute(.attachment, in: rowRange) { value, range, stop in
+            guard let attachment = value as? BlockAttachment, let id = attachment.rowID, rowIDs.contains(id) else { return }
+            let glyph = layoutManager.glyphIndexForCharacter(at: range.location)
+            widths = attachment.columnWidths
+            let placed = layoutManager.placedFloats.first { $0.isTableRow && $0.location == range.location }
+            if let placed { transform = placed.tableTransform }
+            let frame = placed?.frame
+                ?? layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+            if let previous = rowRect, abs(frame.minX - previous.minX) > 1 || abs(frame.minY - previous.maxY) > 2 {
+                stop.pointee = true
+                return
+            }
+            rowRect = rowRect?.union(frame) ?? frame
+            if id == table.rows[endRow].id { stop.pointee = true }
+        }
+        guard let rowRect else { return }
+        let (start, width) = TableRenderer.cellBounds(
+            table, widths: widths, column: session.position.column, span: table.rows[session.position.row].cells[index].gridSpan
+        )
         let appearances = TableStyling.resolvedAppearances(of: table, styles: context.styles)
         if appearances.indices.contains(session.position.row), appearances[session.position.row].indices.contains(index) {
             let margins = appearances[session.position.row][index].margins
@@ -207,9 +226,18 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
             )
         }
         let fitted = session.editor.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        let spare = max(0, rowRect.height - fitted.height)
+        switch appearances[startRow][index].verticalAlignment {
+        case .top: break
+        case .center: session.editor.textContainerInset.top += spare / 2
+        case .bottom: session.editor.textContainerInset.top += spare
+        }
+        session.editor.transform = .identity
         session.editor.frame = CGRect(
             x: rowRect.minX + start + 0.5, y: rowRect.minY, width: width, height: max(rowRect.height, fitted.height)
         )
+        session.editor.center = session.editor.center.applying(transform)
+        session.editor.transform = CGAffineTransform(rotationAngle: atan2(transform.b, transform.a))
     }
 
     /// Reads the edited text back into its cell, and, with `step`, edits the next cell or the one before.

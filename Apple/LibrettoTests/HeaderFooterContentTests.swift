@@ -10,6 +10,66 @@ struct HeaderFooterContentTests {
         try DOCXReader.document(from: Data(contentsOf: RenderingTests.folder.appending(path: "header.docx")))
     }
 
+    @Test("Positional tabs follow the header width without changing the stored XML")
+    func positionalTabs() throws {
+        let xml = #"<w:ptab xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" w:alignment="center" w:relativeTo="indent"/>"#
+        var paragraph = Paragraph()
+        paragraph.properties.indentLeft = 720
+        paragraph.inlines = [Inline(.runChild(xml: xml, display: nil)), Inline(.text("Heading"))]
+        let result = HeaderFooterReader.resolved([.paragraph(paragraph)], environment: FieldEnvironment(), width: 468)
+        guard case .paragraph(let header)? = result.first else { Issue.record("Missing header"); return }
+        #expect(header.properties.tabStops == [TabStop(position: 5040, alignment: .center)])
+        #expect(header.inlines.first?.content == .tab)
+        #expect(paragraph.inlines.first?.content == .runChild(xml: xml, display: nil))
+    }
+
+    @Test("Section page fields count only the pages in their section")
+    func sectionPages() throws {
+        var layout = WordDocumentHeaderFooter()
+        layout.sections = [.init(), .init()]
+        layout.pageSections = [0, 0, 1, 1, 1]
+        var environment = FieldEnvironment(pageCount: 5)
+        environment.sectionPageCount = layout.sectionPageCount(forPage: 2, total: 5)
+        var sequences: [String: Int] = [:]
+        func field(_ name: String) -> String? {
+            Fields.result(of: [name], paragraph: Paragraph(), environment: environment, bookmarks: [:], sequences: &sequences)
+        }
+        #expect(field("SECTIONPAGES") == "3")
+        #expect(field("NUMPAGES") == "5")
+        #expect(layout.sectionPageCount(forPage: 1, total: 5) == 2)
+    }
+
+    @Test("Editing a header run and a footer cell preserves artwork and live fields")
+    func editRuns() throws {
+        var document = try document()
+        let title = try #require(document.marginFields.first { $0.value == "Quarterly Report" })
+        let cell = try #require(document.marginFields.first { $0.value == "Confidential" })
+        #expect(!document.marginFields.contains { $0.value == "1" })
+        func edit(_ id: String, _ value: String) -> Bool { document.editInspectorField(id, value: value) }
+        #expect(!edit(title.id, "Invalid\nline"))
+        #expect(edit(title.id, ""))
+        #expect(edit(title.id, " Q1 & Q2 "))
+        #expect(edit(cell.id, "Internal"))
+        let id = try #require(document.pageSetup.headerFooters.headers[.default])
+        document.alignMargin(id, to: .center)
+        document.appendMarginNumber(id, total: false)
+        let saved = try DOCXWriter.data(from: document)
+        let reopened = try DOCXReader.document(from: saved)
+        let header = try #require(reopened.header)
+        #expect(header.watermark?.text == "DRAFT")
+        #expect(header.alignment == .center)
+        #expect(header.resolved(page: 4, of: 7).hasSuffix(" Q1 & Q2 4"))
+        guard case .paragraph(let paragraph)? = header.blocks.first else {
+            Issue.record("Missing header paragraph")
+            return
+        }
+        #expect(paragraph.inlines.contains { $0.plainText == " Q1 & Q2 " && $0.format.style.isBold == true })
+        #expect(paragraph.inlines.contains { if case .image = $0.content { return true } else { return false } })
+        let footer = try #require(reopened.footer)
+        #expect(footer.blocks.contains { if case .table = $0 { return true } else { return false } })
+        #expect(footer.resolved(page: 4, of: 7).contains("InternalPage 4 of 7"))
+    }
+
     @Test("A header is read with its formatting, its picture and its watermark")
     func readsContent() throws {
         let document = try document()

@@ -27,6 +27,25 @@ struct NavigationTests {
         #expect(controller.textView.selectedRange.location == 0)
     }
 
+    @Test("Internal links select hidden bookmark text after Word export")
+    func followHiddenBookmark() throws {
+        var document = WordDocument()
+        document.body = [.paragraph(Paragraph(text: "Jump 🌐 here"))]
+        let (controller, latest) = makeController(document)
+        controller.textView.selectedRange = NSRange(location: 8, length: 4)
+        controller.addBookmark("_Ref42")
+        controller.textView.selectedRange = NSRange(location: 0, length: 4)
+        controller.makeLink(address: "#_ref42", text: "Jump")
+        let saved = try #require(latest())
+        let (opened, _) = makeController(try DOCXReader.document(fromParts: Fixtures.written(saved)))
+        opened.textView.selectedRange = NSRange(location: 1, length: 0)
+        let anchor = try #require(opened.linkContext.link?.anchor)
+        #expect(opened.followBookmark(anchor))
+        #expect(opened.textView.selectedRange == NSRange(location: 8, length: 4))
+        #expect(!opened.followBookmark("Missing"))
+        #expect(opened.textView.selectedRange == NSRange(location: 8, length: 4))
+    }
+
     @Test("A bookmark marks the selection, is written by name, and can be taken away")
     func bookmarks() throws {
         var document = WordDocument()

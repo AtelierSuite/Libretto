@@ -46,6 +46,13 @@ extension DocumentTextController {
 
     // MARK: - Bookmarks
 
+    @discardableResult
+    func followBookmark(_ name: String) -> Bool {
+        guard let target = BookmarkAnchors.destination(name, in: bookmarkRanges) else { return false }
+        goTo(target.location, length: target.length)
+        return true
+    }
+
     /// Each bookmark's text, by name.
     var bookmarkRanges: [String: NSRange] {
         BookmarkAnchors.ranges(in: storage, trailing: trailingMarkers)
@@ -64,11 +71,14 @@ extension DocumentTextController {
             }
         }
         for inline in trailingMarkers { if let marker = BookmarkAnchors.marker(inline), let id = Int(marker.id) { ids.append(id) } }
-        let id = String((ids.max() ?? -1) + 1)
+        let used = Set(ids)
+        var next = 0
+        while used.contains(next) { next += 1 }
+        let id = String(next)
         let range = textView.selectedRange
         storage.beginEditing()
         attach([BookmarkAnchors.start(id: id, name: name)], at: range.location, nearText: true)
-        attach([BookmarkAnchors.end(id: id)], at: NSMaxRange(range), nearText: false)
+        attach([BookmarkAnchors.end(id: id)], at: NSMaxRange(range), nearText: range.length == 0)
         storage.endEditing()
         relayout()
         sync(scope: .other)

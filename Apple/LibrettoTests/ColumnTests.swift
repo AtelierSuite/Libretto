@@ -120,6 +120,99 @@ struct ColumnTests {
         #expect(laid.pages <= single.pages + 1)
     }
 
+    @Test(arguments: [1, 2])
+    func keepMergedRows(columns: Int) throws {
+        var doc = document([], columns: columns)
+        doc.pageSetup.height = 5400
+        doc.pageSetup.marginTop = 720
+        doc.pageSetup.marginBottom = 720
+        let rows = (0..<12).map { index -> TableRow in
+            var first = TableCell(blocks: [.paragraph(Paragraph())])
+            if index == 4 { first.verticalMerge = .restart }
+            if index == 5 || index == 6 { first.verticalMerge = .continue }
+            var row = TableRow(cells: [first, TableCell(blocks: [.paragraph(Paragraph(text: String(index)))])])
+            row.height = 720
+            row.isHeightExact = true
+            return row
+        }
+        let table = Table(rows: rows, gridColumns: [1000, 1000], hasBorders: true)
+        #expect(table.mergedRowCounts == [1, 1, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1])
+        doc.body = [.table(table)]
+        let laid = layOut(doc)
+        var frames: [CGRect] = []
+        laid.storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: laid.storage.length)) { value, range, _ in
+            guard value is BlockAttachment else { return }
+            let glyph = laid.layout.glyphIndexForCharacter(at: range.location)
+            frames.append(laid.layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: laid.container))
+        }
+        try #require(frames.count == rows.count)
+        #expect(laid.layout.geometry.page(containing: frames[4].midY) == (columns == 1 ? 1 : 0))
+        #expect(abs(frames[4].minX - frames[6].minX) < 1)
+        #expect(abs(frames[6].minY - frames[4].minY - 72) < 2)
+        if columns == 2 { #expect(frames[4].minX > frames[3].minX) }
+    }
+
+    @Test func tableColumnBounds() throws {
+        let row = """
+        <w:tr><w:trPr><w:trHeight w:val="720" w:hRule="exact"/></w:trPr>
+        <w:tc><w:p><w:r><w:t>First</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Last</w:t></w:r></w:p></w:tc></w:tr>
+        """
+        let body = """
+        <w:tbl><w:tblPr><w:tblW w:type="pct" w:w="2500"/><w:jc w:val="center"/><w:tblLayout w:type="fixed"/></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="1440"/><w:gridCol w:w="720"/></w:tblGrid>\(String(repeating: row, count: 12))</w:tbl>
+        """
+        var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        doc.pageSetup.width = 12240
+        doc.pageSetup.marginLeft = 1440
+        doc.pageSetup.marginRight = 1440
+        doc.pageSetup.height = 5400
+        doc.pageSetup.marginTop = 720
+        doc.pageSetup.marginBottom = 720
+        doc.pageSetup.columns = 2
+        doc.pageSetup.columnSpacing = 720
+        doc.pageSetup.rightToLeft = true
+        let laid = layOut(doc)
+        var rows: [CGRect] = []
+        laid.storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: laid.storage.length)) { value, range, _ in
+            guard let row = value as? BlockAttachment else { return }
+            #expect(row.columnWidths == [72, 36])
+            let glyph = laid.layout.glyphIndexForCharacter(at: range.location)
+            rows.append(laid.layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: laid.container))
+        }
+        try #require(rows.count == 12)
+        #expect(abs(rows[0].minX - rows[5].minX - 252) < 1)
+        #expect(abs(rows[0].minY - rows[5].minY) < 1)
+        #expect(laid.layout.geometry.page(containing: rows[10].midY) == 1)
+    }
+
+    @Test func rightToLeftColumns() throws {
+        var parts = Fixtures.parts()
+        parts["word/document.xml"] = Data("""
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+        <w:p><w:r><w:t>First</w:t><w:br w:type="column"/><w:t>Second</w:t></w:r></w:p>
+        <w:p><w:r><w:t>More</w:t><w:br w:type="column"/></w:r></w:p>
+        <w:p><w:r><w:t>Over</w:t></w:r></w:p>
+        <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/>
+        <w:lnNumType w:countBy="1" w:distance="180"/><w:cols w:num="2" w:space="720"/><w:bidi/></w:sectPr>
+        </w:body></w:document>
+        """.utf8)
+        var original = try DOCXReader.document(fromParts: parts)
+        original.pageSetup.marginTop += 100
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        #expect(saved.pageSetup.rightToLeft)
+        let laid = layOut(saved)
+        let frames = laid.layout.columnFrames(section: 0, page: 0)
+        #expect(frames[0].minX - frames[1].minX == 252)
+        let marks = laid.layout.lineNumberMarks()[0] ?? []
+        #expect(marks.map(\.edge) == [540, 288, 288])
+        #expect(marks.allSatisfy { $0.rightToLeft })
+        #expect(abs(laid.line(of: "First").minX - frames[0].minX) < 0.5)
+        #expect(abs(laid.line(of: "Second").minX - frames[1].minX) < 0.5)
+        #expect(laid.page(of: "Second") == 0)
+        #expect(laid.page(of: "Over") == 1)
+        #expect(abs(laid.line(of: "Over").minX - frames[0].minX) < 0.5)
+    }
+
     @Test("A column break starts the next column, and after the last column the next page")
     func columnBreaks() {
         let body: [Block] = [

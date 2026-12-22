@@ -74,8 +74,13 @@ export async function writeHandle(handle, bytes) {
     if ((await handle.requestPermission({ mode: "readwrite" })) !== "granted") return false;
   }
   const writable = await handle.createWritable();
-  await writable.write(bytes);
-  await writable.close();
+  try {
+    await writable.write(bytes);
+    await writable.close();
+  } catch (error) {
+    try { await writable.abort(); } catch { /* Already closed. */ }
+    throw error;
+  }
   return true;
 }
 
@@ -90,7 +95,7 @@ export async function saveFileAs(bytes, suggestedName, { mime, extension, descri
         suggestedName,
         types: [{ description, accept: { [mime]: [`.${extension}`] } }],
       });
-      await writeHandle(handle, bytes);
+      if (!(await writeHandle(handle, bytes))) return null;
       return { name: handle.name, handle };
     } catch (error) {
       if (error?.name === "AbortError") return null;

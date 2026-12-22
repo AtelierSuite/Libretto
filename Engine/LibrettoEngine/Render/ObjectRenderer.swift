@@ -26,7 +26,7 @@ public enum ObjectRenderer: Sendable {
             case .group(let group):
                 drawGroup(group, in: bounds, context: context, scheme: scheme)
             case .chart(let chart):
-                ChartDrawing(chart: chart, bounds: bounds).draw()
+                ChartDrawing(chart: chart, context: context, bounds: bounds).draw()
             }
         }
     }
@@ -63,6 +63,13 @@ public enum ObjectRenderer: Sendable {
         public func around(_ frame: CGRect) -> CGRect {
             CGRect(x: frame.minX - left, y: frame.minY - top, width: frame.width + left + right, height: frame.height + top + bottom)
         }
+    }
+
+    static func pictureOverhang(_ picture: InlineImage) -> Overhang {
+        guard let style = picture.pictureStyle, let shadow = style.shadow else { return .zero }
+        let delta = shadowOffset(shadow, of: style)
+        return Overhang(top: max(0, shadow.blur - delta.height), left: max(0, shadow.blur - delta.width),
+                        bottom: max(0, shadow.blur + delta.height), right: max(0, shadow.blur + delta.width))
     }
 
     /// How far an object at a size is drawn past its frame: the corners of a turned shape, and
@@ -165,14 +172,29 @@ public enum ObjectRenderer: Sendable {
     }
 
     /// A shape in a frame, turned about its middle with its text, as its own transform says.
-    public static func draw(_ shape: ShapeSpec, in rect: CGRect, context: CGContext, scheme: ColorScheme = .light) {
+    public static func draw(_ shape: ShapeSpec, in rect: CGRect, context: CGContext, scheme: ColorScheme = .light, textScale: CGFloat = 1) {
         context.saveGState()
         defer { context.restoreGState() }
         context.concatenate(turn(shape, in: rect))
-        drawUnturned(shape, in: rect, context: context, scheme: scheme)
+        if case .picture(_, let bytes) = shape.media, let image = PlatformImage(data: bytes) {
+            context.concatenate(mirror(shape, in: rect))
+            #if canImport(UIKit)
+            image.draw(in: rect)
+            #else
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            #endif
+            return
+        }
+        if case .chart(let chart) = shape.media {
+            context.concatenate(mirror(shape, in: rect))
+            context.translateBy(x: rect.minX, y: rect.minY)
+            ChartDrawing(chart: chart, context: context, bounds: CGRect(origin: .zero, size: rect.size)).draw()
+            return
+        }
+        drawUnturned(shape, in: rect, context: context, scheme: scheme, textScale: textScale)
     }
 
-    private static func drawUnturned(_ shape: ShapeSpec, in rect: CGRect, context: CGContext, scheme: ColorScheme) {
+    private static func drawUnturned(_ shape: ShapeSpec, in rect: CGRect, context: CGContext, scheme: ColorScheme, textScale: CGFloat = 1) {
         context.saveGState()
         if let glow = shape.glow {
             context.saveGState()
@@ -197,7 +219,7 @@ public enum ObjectRenderer: Sendable {
             context.concatenate(CGAffineTransform(translationX: rect.midX, y: rect.midY).rotated(by: .pi)
                 .translatedBy(x: -rect.midX, y: -rect.midY))
         }
-        drawText(shape, in: rect, context: context, scheme: scheme)
+        drawText(shape, in: rect, context: context, scheme: scheme, scale: textScale)
     }
 
     /// How a shape's outline and fill are mirrored about its middle.
@@ -236,7 +258,7 @@ public enum ObjectRenderer: Sendable {
 
     /// The preset outlines drawn as a line from corner to corner, with heads at their ends if they have any.
     static func isLine(_ shape: ShapeSpec) -> Bool {
-        shape.outline == nil && ["line", "straightConnector1", "bentConnector3", "curvedConnector3"].contains(shape.geometry)
+        shape.connectorDirections != nil || (shape.outline == nil && ["line", "straightConnector1"].contains(shape.geometry))
     }
 
     /// How far a line stops short of its end so it doesn't show past the head there.
@@ -304,7 +326,12 @@ public enum ObjectRenderer: Sendable {
         let start = CGPoint(x: inset.minX, y: inset.minY), end = CGPoint(x: inset.maxX, y: inset.maxY)
         let span = hypot(end.x - start.x, end.y - start.y)
         let direction = span > 0 ? CGPoint(x: (end.x - start.x) / span, y: (end.y - start.y) / span) : CGPoint(x: 1, y: 0)
-        if heads {
+        var firstDirection = direction
+        var lastDirection = direction
+        if let route = shape.connectorDirections, route.count == 2 {
+            firstDirection = CGPoint(x: route[0].x, y: route[0].y)
+            lastDirection = CGPoint(x: route[1].x, y: route[1].y)
+        } else if heads {
             let width = max(0.5, CGFloat(shape.lineWidth))
             let back = min(span / 2, shortfall(of: shape.lineStart, lineWidth: width))
             let forward = min(span / 2, shortfall(of: shape.lineEnd, lineWidth: width))
@@ -342,15 +369,15 @@ public enum ObjectRenderer: Sendable {
                 ink.setStroke()
                 let width = path.lineWidth
                 if let head = shape.lineStart {
-                    draw(head, at: start, direction: CGPoint(x: -direction.x, y: -direction.y), lineWidth: width)
+                    draw(head, at: start, direction: CGPoint(x: -firstDirection.x, y: -firstDirection.y), lineWidth: width)
                 }
-                if let head = shape.lineEnd { draw(head, at: end, direction: direction, lineWidth: width) }
+                if let head = shape.lineEnd { draw(head, at: end, direction: lastDirection, lineWidth: width) }
             }
         }
     }
 
     /// A gradient across a shape's frame, in whatever it is clipped to.
-    private static func fill(_ gradient: ShapeGradient, of shape: ShapeSpec, in rect: CGRect, context: CGContext) {
+    static func fill(_ gradient: ShapeGradient, of shape: ShapeSpec, in rect: CGRect, context: CGContext) {
         let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let colors = gradient.stops.map { stop -> CGColor in
             let value = Int(stop.colorHex, radix: 16) ?? 0
@@ -424,17 +451,17 @@ public enum ObjectRenderer: Sendable {
     }
 
     /// A shape's text, in its own area, or its part of the text its linked boxes share.
-    private static func drawText(_ shape: ShapeSpec, in rect: CGRect, context: CGContext, scheme: ColorScheme) {
+    private static func drawText(_ shape: ShapeSpec, in rect: CGRect, context: CGContext, scheme: ColorScheme, scale: CGFloat) {
         let ink: PlatformColor = shape.fillHex == nil && scheme == .dark ? .white : .black
         let fallbackColor = color(shape.textColorHex, fallback: shape.isTextBox || shape.fillHex == nil ? ink : .white)
         let text: NSAttributedString
         if let paragraphs = shape.formattedParagraphs {
-            text = formattedText(paragraphs, color: fallbackColor, centred: !shape.isTextBox)
+            text = formattedText(paragraphs, color: fallbackColor, centred: !shape.isTextBox, scale: scale)
         } else {
             let style = NSMutableParagraphStyle()
             style.alignment = shape.isTextBox ? .natural : .center
             text = NSAttributedString(string: shape.text, attributes: [
-                .font: PlatformFont.systemFont(ofSize: shape.fontSize ?? 11), .foregroundColor: fallbackColor,
+                .font: PlatformFont.systemFont(ofSize: (shape.fontSize ?? 11) * scale), .foregroundColor: fallbackColor,
                 .paragraphStyle: style,
             ])
         }
@@ -445,8 +472,8 @@ public enum ObjectRenderer: Sendable {
             context.rotate(by: shape.textDirection == .down ? .pi / 2 : -.pi / 2)
             area = CGRect(x: -area.height / 2, y: -area.width / 2, width: area.height, height: area.width)
         }
-        if let linked = shape.linkedText, linked.areas.indices.contains(linked.index) {
-            drawLinked(text, linked, in: area)
+        if shape.linkedText != nil || shape.textColumns > 1 {
+            drawLinked(text, shape, in: area)
             return
         }
         let height = ceil(text.boundingRect(with: CGSize(width: area.width, height: .greatestFiniteMagnitude),
@@ -464,20 +491,23 @@ public enum ObjectRenderer: Sendable {
 
     /// A linked text box's part of the text that runs through its boxes: what is left after the
     /// boxes before it are full, as much as fits in its own area, from the top.
-    private static func drawLinked(_ text: NSAttributedString, _ linked: LinkedText, in area: CGRect) {
+    private static func drawLinked(_ text: NSAttributedString, _ shape: ShapeSpec, in area: CGRect) {
         let storage = NSTextStorage(attributedString: text)
         let layout = NSLayoutManager()
         storage.addLayoutManager(layout)
-        for (index, frame) in linked.areas.enumerated() {
-            let size = index == linked.index ? area.size : CGSize(width: frame.width, height: frame.height)
-            let container = NSTextContainer(size: size)
+        let previous = shape.linkedText.map { Array($0.areas.prefix($0.index)) } ?? []
+        let columns = shape.columnFrames(width: area.width, height: area.height)
+        for frame in previous + columns {
+            let container = NSTextContainer(size: CGSize(width: frame.width, height: frame.height))
             container.lineFragmentPadding = 0
             layout.addTextContainer(container)
         }
-        let container = layout.textContainers[linked.index]
-        let glyphs = layout.glyphRange(for: container)
-        guard glyphs.length > 0 else { return }
-        layout.drawGlyphs(forGlyphRange: glyphs, at: area.origin)
+        for (index, column) in columns.enumerated() {
+            let glyphs = layout.glyphRange(for: layout.textContainers[previous.count + index])
+            if glyphs.length > 0 {
+                layout.drawGlyphs(forGlyphRange: glyphs, at: CGPoint(x: area.minX + column.x, y: area.minY))
+            }
+        }
     }
 
     /// Where a shape's text goes: in from its edges by the document's insets, else by Libretto's own from its outline.
@@ -490,7 +520,7 @@ public enum ObjectRenderer: Sendable {
     }
 
     /// A shape's text in the formatting each of its paragraphs and runs has.
-    public static func formattedText(_ paragraphs: [ShapeParagraph], color fallback: PlatformColor, centred: Bool) -> NSAttributedString {
+    public static func formattedText(_ paragraphs: [ShapeParagraph], color fallback: PlatformColor, centred: Bool, scale: CGFloat = 1) -> NSAttributedString {
         let text = NSMutableAttributedString()
         for (index, paragraph) in paragraphs.enumerated() {
             let style = NSMutableParagraphStyle()
@@ -501,8 +531,8 @@ public enum ObjectRenderer: Sendable {
             case .leading?: style.alignment = .left
             default: style.alignment = centred ? .center : .natural
             }
-            style.paragraphSpacingBefore = paragraph.spaceBefore
-            style.paragraphSpacing = paragraph.spaceAfter
+            style.paragraphSpacingBefore = paragraph.spaceBefore * scale
+            style.paragraphSpacing = paragraph.spaceAfter * scale
             if let multiple = paragraph.lineHeightMultiple { style.lineHeightMultiple = multiple }
             let runs = paragraph.runs.isEmpty ? [ShapeRun(text: "")] : paragraph.runs
             for (runIndex, run) in runs.enumerated() {
@@ -510,7 +540,7 @@ public enum ObjectRenderer: Sendable {
                 if runIndex == runs.count - 1, index < paragraphs.count - 1 { string += "\n" }
                 guard !string.isEmpty else { continue }
                 var attributes: [NSAttributedString.Key: Any] = [
-                    .font: Typography.font(for: run.style, styles: StyleSheet()),
+                    .font: Typography.font(for: run.style, styles: StyleSheet(), scale: scale),
                     .foregroundColor: run.style.colorHex.map { color($0) } ?? fallback,
                     .paragraphStyle: style,
                 ]
@@ -637,21 +667,49 @@ public enum ObjectRenderer: Sendable {
         let frames = shapes.compactMap(\.frame)
         let width = frames.map { $0.x + $0.width }.max() ?? 1
         let height = frames.map { $0.y + $0.height }.max() ?? 1
-        let scale = min(bounds.width / max(width, 1), bounds.height / max(height, 1))
+        let reach = shapes.filter(isLine).map { shape in
+            let heads = [shape.lineStart, shape.lineEnd].compactMap { $0 }
+            return (heads.map { max($0.width, $0.length) }.max() ?? 0) * shape.lineWidth / 2
+        }.max() ?? 0
+        let padding = min(reach, min(bounds.width, bounds.height) / 4)
+        let scale = min((bounds.width - padding * 2) / max(width, 1), (bounds.height - padding * 2) / max(height, 1))
         for shape in shapes {
             guard let frame = shape.frame else { continue }
-            var scaled = shape
-            scaled.fontSize = (shape.fontSize ?? 11) * scale
-            draw(scaled, in: CGRect(x: frame.x * scale, y: frame.y * scale, width: frame.width * scale, height: frame.height * scale),
-                 context: context)
+            var rect = CGRect(x: padding + frame.x * scale, y: padding + frame.y * scale,
+                              width: frame.width * scale, height: frame.height * scale)
+            if isLine(shape) {
+                let margin = shape.lineWidth / 2 + 0.5
+                rect = rect.insetBy(dx: -margin, dy: -margin)
+            }
+            draw(shape, in: rect, context: context, textScale: scale)
         }
     }
 }
 
 /// A chart drawn from its cached values: title, plot, axes and legend.
 private struct ChartDrawing {
+    private let pictures = NSCache<NSString, PlatformImage>()
     let chart: ChartSpec
+    let context: CGContext
     let bounds: CGRect
+
+    private func paint(_ path: PlatformBezierPath, gradient: ShapeGradient?, in frame: CGRect? = nil, stroke: Bool = false) {
+        guard let gradient else {
+            if stroke { path.stroke() } else { path.fill() }
+            return
+        }
+        context.saveGState()
+        defer { context.restoreGState() }
+        if stroke {
+            context.addPath(path.cgPath)
+            context.setLineWidth(path.lineWidth)
+            context.replacePathWithStrokedPath()
+            context.clip()
+        } else {
+            path.addClip()
+        }
+        ObjectRenderer.fill(gradient, of: ShapeSpec(), in: frame ?? path.bounds, context: context)
+    }
 
     static let palette = ["4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "264478", "9E480E"]
 
@@ -678,63 +736,118 @@ private struct ChartDrawing {
         PlatformColor.white.setFill()
         PlatformGraphics.fill(bounds)
         var area = bounds.insetBy(dx: 8, dy: 8)
-        if let title = chart.title {
-            let attributes: [NSAttributedString.Key: Any] = [.font: PlatformFont.boldSystemFont(ofSize: 11), .foregroundColor: PlatformColor.black]
-            let size = (title as NSString).size(withAttributes: attributes)
-            (title as NSString).draw(at: CGPoint(x: area.midX - size.width / 2, y: area.minY), withAttributes: attributes)
-            area.origin.y += size.height + 6
-            area.size.height -= size.height + 6
+        let heading = chart.headingLayout(width: bounds.width, height: bounds.height)
+        if let heading {
+            area.origin.y += heading.inset
+            area.size.height = max(0, area.height - heading.inset)
         }
         let isRound = chart.kind == .pie || chart.kind == .doughnut
-        let names = isRound ? chart.categories : chart.series.map(\.name)
-        if let position = chart.legend, !names.isEmpty {
-            area = drawLegend(names, at: position, in: area, round: isRound)
+        let names = chart.surface?.ranges ?? (isRound ? chart.categories : chart.series.map(\.name))
+        let legend = chart.legendLayout(width: bounds.width, height: bounds.height)
+        if let position = chart.legend, let legend {
+            switch position {
+            case .left, .right, .topRight:
+                area.size.width -= legend.inset
+                if position == .left { area.origin.x += legend.inset }
+            case .top, .bottom:
+                area.size.height -= legend.inset
+                if position == .top { area.origin.y += legend.inset }
+            }
+        }
+        if let layout = chart.titleLayout(width: bounds.width, height: bounds.height, legendInset: legend?.inset ?? 0) {
+            area = CGRect(x: layout.x, y: layout.y, width: layout.width, height: layout.height)
+            for label in layout.labels {
+                let title = label.title
+                let font = title.bold ? PlatformFont.boldSystemFont(ofSize: title.size) : PlatformFont.systemFont(ofSize: title.size)
+                let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ObjectRenderer.color(title.color)]
+                let text = title.text as NSString
+                let size = text.size(withAttributes: attributes)
+                context.saveGState()
+                context.translateBy(x: label.x, y: label.y)
+                context.rotate(by: title.rotation * .pi / 180)
+                context.scaleBy(x: min(1, label.width / max(1, size.width)), y: 1)
+                text.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2), withAttributes: attributes)
+                context.restoreGState()
+            }
         }
         switch chart.kind {
         case .pie, .doughnut: drawPie(in: area)
+        case .surface: drawSurface(in: area)
         case .radar: drawRadar(in: area)
-        default: drawAxes(in: area)
+        case .bubble, .scatter: drawMarkers(in: area)
+        default:
+            if chart.surface != nil { drawSurface(in: area) } else { drawAxes(in: area) }
         }
+        if let legend { drawLegend(names, layout: legend, round: isRound) }
+        if let heading { drawHeading(heading) }
     }
 
-    private var legendAttributes: [NSAttributedString.Key: Any] { [.font: labelFont, .foregroundColor: PlatformColor.darkGray] }
+    private func chartFont(_ text: ChartSpec.ChartText) -> PlatformFont {
+        var style = RunStyle()
+        style.fontName = text.family.isEmpty ? nil : text.family
+        style.fontSize = Int((text.size * 2).rounded())
+        style.isBold = text.bold
+        style.isItalic = text.italic
+        return Typography.font(for: style, styles: StyleSheet())
+    }
+
+    private func drawHeading(_ layout: ChartSpec.HeadingLayout) {
+        let box = PlatformBezierPath(rect: CGRect(x: layout.x, y: layout.y, width: layout.width, height: layout.height))
+        if let fill = layout.fill {
+            ObjectRenderer.color(fill).setFill()
+            box.fill()
+        }
+        if let border = layout.border, layout.borderWidth > 0 {
+            ObjectRenderer.color(border).setStroke()
+            box.lineWidth = layout.borderWidth
+            box.stroke()
+        }
+        var top = layout.y + (layout.height - layout.lines.reduce(0.0) { $0 + $1.advance }) / 2
+        for line in layout.lines {
+            let text = NSMutableAttributedString(string: "")
+            for run in line.runs {
+                text.append(NSAttributedString(string: run.value, attributes: [
+                    .font: chartFont(run.font), .foregroundColor: ObjectRenderer.color(run.font.color),
+                ]))
+            }
+            let size = text.size()
+            let advance = line.advance
+            context.saveGState()
+            context.translateBy(x: layout.x + layout.width / 2, y: top + advance / 2)
+            context.scaleBy(x: min(1, max(1, layout.width - 6) / max(1, size.width)), y: 1)
+            text.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2))
+            context.restoreGState()
+            top += advance
+        }
+    }
 
     private func legendColor(_ index: Int, round: Bool) -> PlatformColor {
-        round ? sliceColor(index) : seriesColor(index)
+        if let surface = chart.surface { return ObjectRenderer.color(surface.colors[index]) }
+        return round ? sliceColor(index) : seriesColor(index)
     }
 
-    /// The legend, in a row above or below the plot or a column beside it; what is left for the plot.
-    private func drawLegend(_ names: [String], at position: ChartSpec.LegendPosition, in area: CGRect, round: Bool) -> CGRect {
-        let widths = names.map { ($0 as NSString).size(withAttributes: legendAttributes).width + 16 }
-        func key(_ index: Int, at point: CGPoint) {
-            legendColor(index, round: round).setFill()
-            PlatformGraphics.fill(CGRect(x: point.x, y: point.y + 2, width: 7, height: 7))
-            (names[index] as NSString).draw(at: CGPoint(x: point.x + 10, y: point.y), withAttributes: legendAttributes)
+    private func drawLegend(_ names: [String], layout: ChartSpec.LegendLayout, round: Bool) {
+        let box = PlatformBezierPath(rect: CGRect(x: layout.x, y: layout.y, width: layout.width, height: layout.height))
+        if let fill = layout.fill {
+            ObjectRenderer.color(fill).setFill()
+            box.fill()
         }
-        switch position {
-        case .bottom, .top:
-            let y = position == .bottom ? area.maxY - 12 : area.minY
-            var x = area.midX - widths.reduce(0, +) / 2
-            for index in names.indices {
-                key(index, at: CGPoint(x: x, y: y))
-                x += widths[index]
-            }
-            var rest = area
-            rest.size.height -= 18
-            if position == .top { rest.origin.y += 18 }
-            return rest
-        case .left, .right:
-            let column = min(widths.max() ?? 0, area.width / 3)
-            let x = position == .right ? area.maxX - column : area.minX
-            var y = area.midY - CGFloat(names.count) * 13 / 2
-            for index in names.indices {
-                key(index, at: CGPoint(x: x, y: y))
-                y += 13
-            }
-            var rest = area
-            rest.size.width -= column + 6
-            if position == .left { rest.origin.x += column + 6 }
-            return rest
+        if let border = layout.border, layout.borderWidth > 0 {
+            ObjectRenderer.color(border).setStroke()
+            box.lineWidth = layout.borderWidth
+            box.stroke()
+        }
+        for entry in layout.entries {
+            let index = entry.index
+            legendColor(index, round: round).setFill()
+            let text = entry.text
+            let height = max(11, ceil(text.size * 1.4))
+            let rect = CGRect(x: entry.x, y: entry.y + (height - 7) / 2, width: 7, height: 7)
+            let gradient = round ? chart.series.first?.gradient(at: index) : chart.kind != .surface ? chart.series[index].gradient : nil
+            paint(PlatformBezierPath(rect: rect), gradient: gradient)
+            let font = chartFont(text)
+            let frame = CGRect(x: entry.x + 10, y: entry.y, width: max(1, entry.width - 10), height: height)
+            (names[index] as NSString).draw(in: frame, withAttributes: [.font: font, .foregroundColor: ObjectRenderer.color(text.color)])
         }
     }
 
@@ -787,33 +900,235 @@ private struct ChartDrawing {
             path.close()
             seriesColor(seriesIndex).setStroke()
             path.lineWidth = 2
+            if !series.hideLine { paint(path, gradient: series.gradient, stroke: true) }
+            if series.symbol != nil {
+                for (index, value) in series.values.prefix(count).enumerated() {
+                    drawSymbol(seriesIndex, index: index, at: point(index, CGFloat(max(0, value) / top)))
+                }
+            }
+        }
+        drawDataLabels(in: CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius), within: area)
+    }
+
+    private func tickWidth(_ labels: [String], in area: CGRect) -> CGFloat {
+        let measured = labels.map { ($0 as NSString).size(withAttributes: [.font: labelFont]).width }.max() ?? 0
+        return max(26, min(area.width / 4, ceil(measured) + 2))
+    }
+
+    private func drawLinePath(_ index: Int, in plot: CGRect) {
+        let series = chart.series[index]
+        guard let commands = series.linePath, !commands.isEmpty else { return }
+        let path = PlatformBezierPath()
+        for command in commands {
+            func point(_ i: Int) -> CGPoint {
+                CGPoint(x: plot.minX + command[i] * plot.width, y: plot.maxY - command[i + 1] * plot.height)
+            }
+            if command.count == 2 { path.move(to: point(0)) }
+            else if command.count == 6 { path.addCurve(to: point(4), controlPoint1: point(0), controlPoint2: point(2)) }
+        }
+        seriesColor(index).setStroke()
+        path.lineWidth = 2
+        paint(path, gradient: series.gradient, stroke: true)
+    }
+
+    private func drawSymbol(_ i: Int, index: Int, at center: CGPoint) {
+        let series = chart.series[i]
+        let style = series.pointSymbols[index] ?? series.symbol ?? ChartSpec.PointSymbol()
+        guard style.name != "none" else { return }
+        let radius = style.size / 2
+        if let picture = style.picture {
+            let key = picture.id as NSString
+            if let image = pictures.object(forKey: key) ?? PlatformImage(data: picture.data) {
+                pictures.setObject(image, forKey: key)
+                let rect = CGRect(x: center.x - radius, y: center.y - radius, width: style.size, height: style.size)
+                #if canImport(UIKit)
+                image.draw(in: rect)
+                #else
+                image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                #endif
+                return
+            }
+        }
+        let color = ObjectRenderer.color(series.pointColorsHex[index], fallback: seriesColor(i))
+        let path: PlatformBezierPath
+        let vertices = style.vertices
+        if vertices.isEmpty {
+            path = PlatformBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius, width: style.size, height: style.size))
+        } else {
+            path = PlatformBezierPath()
+            for (j, vertex) in vertices.enumerated() {
+                let point = CGPoint(x: center.x + radius * vertex[0], y: center.y + radius * vertex[1])
+                if j == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            path.close()
+        }
+        if !style.hollow {
+            ObjectRenderer.color(style.fill, fallback: color).setFill()
+            paint(path, gradient: style.fill == nil ? series.gradient(at: index) : nil)
+        }
+        if style.stroke > 0 {
+            ObjectRenderer.color(style.outline, fallback: color).setStroke()
+            path.lineWidth = style.stroke
             path.stroke()
         }
     }
 
-    private func drawPie(in area: CGRect) {
-        let values = chart.series.first?.values.map { max(0, $0) } ?? []
-        let total = values.reduce(0, +)
-        guard total > 0 else { return }
-        let radius = min(area.width, area.height) / 2
-        let center = CGPoint(x: area.midX, y: area.midY)
-        var angle = -CGFloat.pi / 2
-        for (index, value) in values.enumerated() {
-            let sweep = CGFloat(value / total) * 2 * .pi
-            let path = PlatformBezierPath()
-            path.move(to: center)
-            path.addArc(withCenter: center, radius: radius, startAngle: angle, endAngle: angle + sweep, clockwise: true)
-            path.close()
-            sliceColor(index).setFill()
-            path.fill()
-            PlatformColor.white.setStroke()
-            path.lineWidth = 1
-            path.stroke()
-            angle += sweep
+    private func drawMarkers(in area: CGRect) {
+        let tickWidth = tickWidth(chart.yTickLabels, in: area)
+        guard !chart.xTicks.isEmpty, !chart.yTicks.isEmpty else { return }
+        let unit = min(area.width, area.height) / 12
+        var padding = max(3, unit * (chart.series.flatMap(\.markers).map(\.size).max() ?? 0))
+        for series in chart.series where chart.kind == .scatter {
+            for style in Array(series.pointSymbols.values) + [series.symbol].compactMap({ $0 }) where style.name != "none" {
+                padding = max(padding, (style.size + style.stroke) / 2)
+            }
         }
-        if chart.kind == .doughnut {
+        let plot = CGRect(x: area.minX + tickWidth + 4 + padding, y: area.minY + padding,
+                          width: area.width - tickWidth - 16 - 2 * padding, height: area.height - 16 - 2 * padding)
+        guard plot.size.width > 0, plot.size.height > 0 else { return }
+        let grid = PlatformBezierPath()
+        for (i, fraction) in chart.xTickPositions.enumerated() {
+            let x = plot.minX + plot.width * fraction
+            grid.move(to: CGPoint(x: x, y: plot.minY))
+            grid.addLine(to: CGPoint(x: x, y: plot.maxY))
+            label(chart.xTickLabels.indices.contains(i) ? chart.xTickLabels[i] : Self.format(chart.xTicks[i]),
+                  at: CGPoint(x: x, y: area.maxY - 12), width: plot.width / CGFloat(max(1, chart.xTicks.count - 1)))
+        }
+        for (i, fraction) in chart.yTickPositions.enumerated() {
+            let y = plot.maxY - plot.height * fraction
+            grid.move(to: CGPoint(x: plot.minX, y: y))
+            grid.addLine(to: CGPoint(x: plot.maxX, y: y))
+            label(chart.yTickLabels.indices.contains(i) ? chart.yTickLabels[i] : Self.format(chart.yTicks[i]), at: CGPoint(x: area.minX + tickWidth, y: y - 5), alignment: .right, width: tickWidth)
+        }
+        PlatformColor(white: 0.85, alpha: 1).setStroke()
+        grid.lineWidth = 0.5
+        grid.stroke()
+        for (i, series) in chart.series.enumerated() {
+            let strokes = PlatformBezierPath()
+            for s in series.segments where s.count == 4 {
+                strokes.move(to: CGPoint(x: plot.minX + s[0] * plot.width, y: plot.maxY - s[1] * plot.height))
+                strokes.addLine(to: CGPoint(x: plot.minX + s[2] * plot.width, y: plot.maxY - s[3] * plot.height))
+            }
+            seriesColor(i).setStroke()
+            strokes.stroke()
+            drawLinePath(i, in: plot)
+            for marker in series.markers {
+                let radius = unit * marker.size
+                let color = series.pointColorsHex[marker.index].map { ObjectRenderer.color($0) } ?? seriesColor(i)
+                color.withAlphaComponent(0.8).setFill()
+                let x = plot.minX + plot.width * marker.x
+                let y = plot.maxY - plot.height * marker.y
+                if chart.kind == .scatter {
+                    drawSymbol(i, index: marker.index, at: CGPoint(x: x, y: y))
+                    continue
+                }
+                let circle = PlatformBezierPath(ovalIn: CGRect(x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius))
+                paint(circle, gradient: series.gradient(at: marker.index))
+            }
+        }
+        drawDataLabels(in: plot, within: area)
+    }
+
+    private func drawPie(in area: CGRect) {
+        let radii = chart.ringRadii
+        let diameter = chart.hasOutsideLabels ? min(area.width * 0.66, area.height * 0.86) : min(area.width, area.height)
+        let outer = diameter / 2
+        let center = CGPoint(x: area.midX, y: area.midY)
+        let faces = chart.pieFaces
+        if !faces.isEmpty {
+            let aspect = chart.pieSplit?.aspect ?? 1
+            let height = chart.hasOutsideLabels ? diameter : min(area.width / aspect, area.height)
+            let plot = CGRect(x: center.x - height * aspect / 2, y: center.y - height / 2, width: height * aspect, height: height)
+            if let split = chart.pieSplit {
+                ObjectRenderer.color(split.color).setStroke()
+                for line in split.lines {
+                    let path = PlatformBezierPath()
+                    path.move(to: CGPoint(x: plot.minX + plot.width * line[0], y: plot.minY + plot.height * line[1]))
+                    path.addLine(to: CGPoint(x: plot.minX + plot.width * line[2], y: plot.minY + plot.height * line[3]))
+                    path.lineWidth = split.lineWidth
+                    path.stroke()
+                }
+            }
+            for face in faces {
+                let series = chart.series[face.ring]
+                let color = ObjectRenderer.color(series.pointColorsHex[face.index] ?? Self.palette[face.index % Self.palette.count])
+                let path = PlatformBezierPath()
+                for i in stride(from: 0, to: face.points.count, by: 2) {
+                    let p = CGPoint(x: plot.minX + plot.width * face.points[i], y: plot.minY + plot.height * face.points[i + 1])
+                    if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                }
+                path.close()
+                color.setFill()
+                if face.shade > 0 {
+                    path.fill()
+                    PlatformColor.black.withAlphaComponent(face.shade).setFill()
+                    paint(path, gradient: face.points.count > 8 ? ChartSpec.pieShading : nil, in: plot)
+                } else {
+                    paint(path, gradient: series.gradient(at: face.index), in: plot)
+                    PlatformColor.white.setStroke()
+                    path.lineWidth = 1
+                    path.stroke()
+                }
+            }
+            drawDataLabels(in: plot, within: area)
+            return
+        }
+        func clear(_ radius: CGFloat) {
             PlatformColor.white.setFill()
-            PlatformBezierPath(ovalIn: CGRect(x: center.x - radius / 2, y: center.y - radius / 2, width: radius, height: radius)).fill()
+            PlatformBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)).fill()
+        }
+        for ring in chart.series.indices.reversed() where ring == 0 || !radii.isEmpty {
+            let radius = radii.isEmpty ? outer : outer * radii[ring + 1]
+            let series = chart.series[ring]
+            let values = series.values.map { max(0, $0) }
+            let total = values.reduce(0, +)
+            if !radii.isEmpty { clear(radius) }
+            guard total > 0 else { continue }
+            var angle = -CGFloat.pi / 2
+            for (index, value) in values.enumerated() where value > 0 {
+                let sweep = CGFloat(value / total) * 2 * .pi
+                let path = PlatformBezierPath()
+                path.move(to: center)
+                path.addArc(withCenter: center, radius: radius, startAngle: angle, endAngle: angle + sweep, clockwise: true)
+                path.close()
+                ObjectRenderer.color(series.pointColorsHex[index] ?? Self.palette[index % Self.palette.count]).setFill()
+                let frame = CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
+                paint(path, gradient: series.gradient(at: index), in: frame)
+                PlatformColor.white.setStroke()
+                path.lineWidth = 1
+                path.stroke()
+                angle += sweep
+            }
+        }
+        if let hole = radii.first { clear(outer * hole) }
+        drawDataLabels(in: CGRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2), within: area)
+    }
+
+    private func drawDataLabels(in plot: CGRect, within area: CGRect) {
+        guard area.width > 8, area.height > 12 else { return }
+        for item in chart.positionedLabels(width: bounds.width, height: bounds.height) {
+            let lines = item.text.split(whereSeparator: \.isNewline).prefix(4).map(String.init)
+            let measured = lines.map { ($0 as NSString).size(withAttributes: [.font: labelFont]).width }.max() ?? 0
+            let width = min(area.width, ceil(measured) + 6)
+            let height = CGFloat(lines.count * 10 + 2)
+            let x = plot.minX + item.x * plot.width + CGFloat(item.dx) * (width / 2 + 2)
+            let y = plot.minY + item.y * plot.height + CGFloat(item.dy) * (height / 2 + 2)
+            let left = max(area.minX, min(area.maxX - width, (item.edgeX ? bounds.minX : x - width / 2) + item.shiftX))
+            let top = max(area.minY, min(area.maxY - height, (item.edgeY ? bounds.minY : y - height / 2) + item.shiftY))
+            if let leader = item.leader {
+                let sx = plot.minX + leader.x * plot.width, sy = plot.minY + leader.y * plot.height
+                let path = PlatformBezierPath()
+                path.move(to: CGPoint(x: sx, y: sy))
+                path.addLine(to: CGPoint(x: max(left, min(left + width, sx)), y: max(top, min(top + height, sy))))
+                ObjectRenderer.color(leader.color).setStroke()
+                path.lineWidth = leader.width
+                path.stroke()
+            }
+            PlatformColor(white: 1, alpha: 0.88).setFill()
+            PlatformGraphics.fill(CGRect(x: left, y: top, width: width, height: min(height, area.height)))
+            for (i, line) in lines.enumerated() where top + CGFloat(i * 10 + 10) <= area.maxY {
+                label(line, at: CGPoint(x: left + width / 2, y: top + CGFloat(i * 10 + 1)), width: width - 2)
+            }
         }
     }
 
@@ -826,6 +1141,37 @@ private struct ChartDrawing {
         return (ceil(maximum / step) * step, step)
     }
 
+    private func drawSurface(in area: CGRect) {
+        guard let surface = chart.surface else { return }
+        let plot = area.insetBy(dx: min(24, area.width * 0.12), dy: min(17, area.height * 0.12))
+        guard plot.width > 0, plot.height > 0 else { return }
+        func point(_ x: Double, _ y: Double) -> CGPoint {
+            CGPoint(x: plot.minX + plot.width * x, y: plot.minY + plot.height * y)
+        }
+        let colors = surface.colors.map { ObjectRenderer.color($0) }
+        for mark in surface.marks {
+            let path = PlatformBezierPath()
+            path.move(to: point(mark.points[0], mark.points[1]))
+            for i in stride(from: 2, to: mark.points.count, by: 2) {
+                path.addLine(to: point(mark.points[i], mark.points[i + 1]))
+            }
+            colors[mark.band].setStroke()
+            if mark.points.count > 4 {
+                path.close()
+                colors[mark.band].setFill()
+                let gradient = chart.kind != .surface && chart.series.indices.contains(mark.band) ? chart.series[mark.band].gradient : nil
+                paint(path, gradient: gradient)
+                path.lineWidth = 0.4
+            }
+            path.stroke()
+        }
+        for item in surface.labels {
+            var position = point(item.x, item.y)
+            position.y -= 5
+            label(item.text, at: position, width: 44)
+        }
+    }
+
     private func drawAxes(in area: CGRect) {
         let count = max(chart.categories.count, chart.series.map(\.values.count).max() ?? 0)
         guard count > 0 else { return }
@@ -834,38 +1180,58 @@ private struct ChartDrawing {
             : chart.series.flatMap(\.values).max() ?? 0
         let (top, step) = scale(for: maximum)
         let horizontal = chart.kind == .bar
-        let plot = CGRect(x: area.minX + (horizontal ? 50 : 28), y: area.minY + 4,
-                          width: area.width - (horizontal ? 54 : 32), height: area.height - 18)
+        let primaryWidth = tickWidth(chart.yTickLabels, in: area)
+        let secondaryWidth = tickWidth(chart.secondaryTickLabels, in: area)
+        let left = horizontal ? 50 : primaryWidth + 2
+        let right = chart.secondaryTicks.isEmpty ? (chart.categoriesOnTicks ? min(20, area.width / 8) : 0) : secondaryWidth + 4
+        let plot = CGRect(x: area.minX + left, y: area.minY + 4,
+                          width: area.width - left - right - 4, height: area.height - 18)
+        guard plot.width > 0, plot.height > 0 else { return }
         // Gridlines and their values.
         PlatformColor(white: 0.85, alpha: 1).setStroke()
-        var value = 0.0
-        while value <= top + step / 2 {
-            let fraction = CGFloat(value / top)
+        var ticks = chart.yTicks
+        if ticks.isEmpty {
+            for index in 0...10 where Double(index) * step <= top + step / 2 { ticks.append(Double(index) * step) }
+        }
+        func tick(_ value: Double, percent: Bool) -> String {
+            percent ? Self.format(value * 100) + "%" : Self.format(value)
+        }
+        for (index, value) in ticks.enumerated() {
+            let fraction = chart.yTickPositions.indices.contains(index) ? chart.yTickPositions[index] : value / top
             let path = PlatformBezierPath()
             if horizontal {
                 let x = plot.minX + plot.width * fraction
                 path.move(to: CGPoint(x: x, y: plot.minY))
                 path.addLine(to: CGPoint(x: x, y: plot.maxY))
-                label(Self.format(value), at: CGPoint(x: x, y: plot.maxY + 3))
+                label(chart.yTickLabels.indices.contains(index) ? chart.yTickLabels[index] : tick(value, percent: chart.percentAxis), at: CGPoint(x: x, y: plot.maxY + 3))
             } else {
                 let y = plot.maxY - plot.height * fraction
                 path.move(to: CGPoint(x: plot.minX, y: y))
                 path.addLine(to: CGPoint(x: plot.maxX, y: y))
-                label(Self.format(value), at: CGPoint(x: plot.minX - 3, y: y - 5), alignment: .right, width: 26)
+                label(chart.yTickLabels.indices.contains(index) ? chart.yTickLabels[index] : tick(value, percent: chart.percentAxis), at: CGPoint(x: plot.minX - 3, y: y - 5), alignment: .right, width: primaryWidth)
             }
             // Drawing a label leaves its own colour set, so the line's is set each time.
             PlatformColor(white: 0.85, alpha: 1).setStroke()
             path.lineWidth = 0.5
             path.stroke()
-            value += step
+        }
+        for (index, fraction) in chart.secondaryTickPositions.enumerated() {
+            let y = plot.maxY - plot.height * fraction
+            let text = chart.secondaryTickLabels.indices.contains(index) ? chart.secondaryTickLabels[index]
+                : tick(chart.secondaryTicks[index], percent: chart.secondaryPercentAxis)
+            label(text, at: CGPoint(x: plot.maxX + 3, y: y - 5), alignment: .left, width: secondaryWidth)
         }
         let band = (horizontal ? plot.height : plot.width) / CGFloat(count)
-        for index in 0..<count where index < chart.categories.count {
+        func center(_ index: Int, offset: Double = 0) -> CGFloat {
+            chart.categoryPosition(index, count: count, offset: offset) * (horizontal ? plot.height : plot.width)
+        }
+        let interval = chart.categoryLabelInterval
+        for index in 0..<count where index < chart.categories.count && interval > 0 && index.isMultiple(of: interval) {
             if horizontal {
-                label(chart.categories[index], at: CGPoint(x: plot.minX - 3, y: plot.minY + band * (CGFloat(index) + 0.5) - 5),
+                label(chart.categories[index], at: CGPoint(x: plot.minX - 3, y: plot.minY + center(index) - 5),
                       alignment: .right, width: 46)
             } else {
-                label(chart.categories[index], at: CGPoint(x: plot.minX + band * (CGFloat(index) + 0.5), y: plot.maxY + 3),
+                label(chart.categories[index], at: CGPoint(x: plot.minX + center(index), y: plot.maxY + 3),
                       width: band)
             }
         }
@@ -874,53 +1240,101 @@ private struct ChartDrawing {
         let columns = chart.series.indices.filter { kind(of: $0) == .column || kind(of: $0) == .bar }
         if !columns.isEmpty {
             let seriesCount = CGFloat(chart.isStacked ? 1 : columns.count)
-            let barWidth = band * 0.7 / max(1, seriesCount)
+            let defaultWidth = 0.7 / max(1, seriesCount)
             var stacks = Array(repeating: 0.0, count: count)
             for (order, seriesIndex) in columns.enumerated() {
                 let series = chart.series[seriesIndex]
-                seriesColor(seriesIndex).setFill()
+                let barWidth = band * (series.barWidth ?? defaultWidth)
+                let offset = series.barWidth != nil ? series.barOffset : chart.isStacked ? 0 : (Double(order) + 0.5) * defaultWidth - 0.35
                 for (index, value) in series.values.enumerated() where index < count {
+                    (series.pointColorsHex[index].map { ObjectRenderer.color($0) } ?? seriesColor(seriesIndex)).setFill()
                     let base = chart.isStacked ? stacks[index] : 0
-                    let offset = chart.isStacked ? 0 : CGFloat(order) * barWidth
-                    let start = band * CGFloat(index) + band * 0.15 + offset
+                    let start = center(index, offset: offset) - barWidth / 2
+                    let span = series.spans.indices.contains(index) ? series.spans[index] : [position(base), position(base + value)]
+                    let length = abs(span[1] - span[0])
                     let rect = horizontal
-                        ? CGRect(x: plot.minX + plot.width * position(base), y: plot.minY + start,
-                                 width: plot.width * position(max(0, value)), height: barWidth)
-                        : CGRect(x: plot.minX + start, y: plot.maxY - plot.height * position(base + max(0, value)),
-                                 width: barWidth, height: plot.height * position(max(0, value)))
-                    PlatformGraphics.fill(rect)
+                        ? CGRect(x: plot.minX + plot.width * min(span[0], span[1]), y: plot.minY + start,
+                                 width: plot.width * length, height: barWidth)
+                        : CGRect(x: plot.minX + start, y: plot.maxY - plot.height * max(span[0], span[1]),
+                                 width: barWidth, height: plot.height * length)
+                    if let gradient = series.gradient(at: index) {
+                        paint(PlatformBezierPath(rect: rect), gradient: gradient)
+                    } else {
+                        PlatformGraphics.fill(rect)
+                    }
                     stacks[index] += max(0, value)
                 }
             }
         }
-        let others = chart.series.indices.filter { !columns.contains($0) }.sorted { kind(of: $0) == .area && kind(of: $1) != .area }
+        for candle in chart.candles {
+            let x = plot.minX + center(candle.index)
+            let width = band * candle.width
+            let close = plot.maxY - plot.height * candle.close
+            let wick = PlatformBezierPath()
+            wick.move(to: CGPoint(x: x, y: plot.maxY - plot.height * candle.high))
+            wick.addLine(to: CGPoint(x: x, y: plot.maxY - plot.height * candle.low))
+            if candle.open == nil || candle.open == candle.close {
+                wick.move(to: CGPoint(x: candle.open == nil ? x : x - width / 2, y: close))
+                wick.addLine(to: CGPoint(x: x + width / 2, y: close))
+            }
+            PlatformColor(white: 0.2, alpha: 1).setStroke()
+            wick.stroke()
+            if let value = candle.open, value != candle.close {
+                let open = plot.maxY - plot.height * value
+                let body = PlatformBezierPath(rect: CGRect(x: x - width / 2, y: min(open, close), width: width, height: abs(open - close)))
+                ObjectRenderer.color(candle.fill).setFill()
+                body.fill()
+                body.stroke()
+            }
+        }
+        let others = chart.series.indices.filter { !columns.contains($0) && kind(of: $0) != .stock }.sorted { kind(of: $0) == .area && kind(of: $1) != .area }
         for seriesIndex in others {
             let series = chart.series[seriesIndex]
             let kind = kind(of: seriesIndex)
             let points = series.values.enumerated().map { index, value in
-                CGPoint(x: plot.minX + band * (CGFloat(index) + 0.5), y: plot.maxY - plot.height * position(value))
+                let fraction = series.spans.indices.contains(index) ? series.spans[index][1] : position(value)
+                return CGPoint(x: plot.minX + center(index), y: plot.maxY - plot.height * fraction)
             }
             guard let first = points.first else { continue }
             let path = PlatformBezierPath()
-            path.move(to: first)
-            points.dropFirst().forEach(path.addLine)
+            if series.linePath == nil {
+                path.move(to: first)
+                points.dropFirst().forEach(path.addLine)
+            }
             let color = seriesColor(seriesIndex)
-            if kind == .area, let last = points.last {
-                path.addLine(to: CGPoint(x: last.x, y: plot.maxY))
-                path.addLine(to: CGPoint(x: first.x, y: plot.maxY))
+            if kind == .area {
+                for index in points.indices.reversed() {
+                    let base = series.spans.indices.contains(index) ? series.spans[index][0] : 0
+                    path.addLine(to: CGPoint(x: points[index].x, y: plot.maxY - plot.height * base))
+                }
                 path.close()
                 color.withAlphaComponent(0.65).setFill()
-                path.fill()
-            } else if kind == .line {
+                paint(path, gradient: series.gradient)
+            } else if series.linePath != nil {
+                drawLinePath(seriesIndex, in: plot)
+            } else if kind == .line && !series.hideLine {
                 color.setStroke()
                 path.lineWidth = 2
-                path.stroke()
+                paint(path, gradient: series.gradient, stroke: true)
             }
-            color.setFill()
-            for point in points where kind != .area {
-                PlatformBezierPath(ovalIn: CGRect(x: point.x - 2.5, y: point.y - 2.5, width: 5, height: 5)).fill()
+            for (index, point) in points.enumerated() where kind != .area && !series.missing.contains(index) {
+                drawSymbol(seriesIndex, index: index, at: point)
             }
         }
+        let annotations = PlatformBezierPath()
+        func location(_ category: Double, _ value: Double) -> CGPoint {
+            horizontal ? CGPoint(x: plot.minX + plot.width * value, y: plot.minY + plot.height * category)
+                : CGPoint(x: plot.minX + plot.width * category, y: plot.maxY - plot.height * value)
+        }
+        for series in chart.series {
+            for segment in series.segments where segment.count == 4 {
+                annotations.move(to: location(segment[0], segment[1]))
+                annotations.addLine(to: location(segment[2], segment[3]))
+            }
+        }
+        PlatformColor(white: 0.2, alpha: 1).setStroke()
+        annotations.lineWidth = 1
+        annotations.stroke()
         PlatformColor.gray.setStroke()
         let axis = PlatformBezierPath()
         axis.move(to: CGPoint(x: plot.minX, y: plot.minY))
@@ -928,10 +1342,32 @@ private struct ChartDrawing {
         axis.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
         axis.lineWidth = 0.75
         axis.stroke()
+        drawDataLabels(in: plot, within: CGRect(x: plot.minX, y: area.minY, width: plot.width, height: plot.maxY - area.minY))
     }
 
     private static func format(_ value: Double) -> String {
         value.formatted(.number.precision(.fractionLength(0...2)))
+    }
+}
+
+extension ShapePattern {
+    func draw(in rect: CGRect, context: CGContext, scheme: ColorScheme) {
+        guard let tile = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
+                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        let foreground = AdaptiveColor.platformColor(hex: foregroundHex, for: scheme, isText: true) ?? .black
+        let background = AdaptiveColor.platformColor(hex: backgroundHex, for: scheme, isText: false) ?? .white
+        tile.setFillColor(background.cgColor)
+        tile.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        tile.setFillColor(foreground.cgColor)
+        for (index, bit) in cells.enumerated() where bit == "1" {
+            tile.fill(CGRect(x: index % 8, y: 7 - index / 8, width: 1, height: 1))
+        }
+        guard let image = tile.makeImage() else { return }
+        context.saveGState()
+        context.clip(to: rect)
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(x: rect.minX, y: rect.minY, width: 6, height: 6), byTiling: true)
+        context.restoreGState()
     }
 }
 #endif

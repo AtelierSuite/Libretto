@@ -26,10 +26,8 @@ extension UTType {
 /// back with it, but Libretto never runs them. Plain text and source code open
 /// in the code editor and save back as text, with syntax colouring only for
 /// source code. A Markdown file opens as its source in the code editor too, and keeps
-/// only the formatting Markdown has when edited as rich text. A
-/// Pages document saves its edits back into itself, as far as `PagesWriter`
-/// can; one from Pages '09, or a page layout one, is only read, and is saved
-/// as a Word document to keep changes.
+/// only the formatting Markdown has when edited as rich text.
+/// Pages '09 files and edits outside `PagesWriter`'s scope need a Word copy.
 public enum DocumentFile: Sendable {
     #if canImport(UniformTypeIdentifiers)
     public static let readableContentTypes: [UTType] = [

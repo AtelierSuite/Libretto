@@ -27,9 +27,16 @@ public struct WordDocument: Equatable, Sendable {
     public var originalComments: [Comment] = []
     /// Whether changes are recorded as tracked changes, from the settings
     /// part's `w:trackRevisions`, and whether they were when the file was read.
+    public var protection: DocumentProtection?
     public var trackRevisions = false
     public var originalTrackRevisions = false
-    /// Footnotes and endnotes, from their parts, separators left out; and as read.
+    public struct NoteSeparator: Equatable, Sendable {
+        public var kind: NoteKind
+        public var continuation: Bool
+        public var rule: Bool
+        public var paragraphs: [Paragraph]
+    }
+    public var noteSeparators: [NoteSeparator] = []
     public var notes: [Note] = [] {
         didSet { noteIDs.update(for: notes) }
     }
@@ -37,6 +44,7 @@ public struct WordDocument: Equatable, Sendable {
     /// The highest note IDs in use, kept as notes are added rather than found afresh each time.
     private var noteIDs = NoteIDs()
     /// How footnotes and endnotes are numbered, from the settings' `w:footnotePr` and `w:endnotePr`.
+    public var noteSettings: [NoteKind: NoteSettings] = [:]
     public var footnoteFormat = "decimal"
     public var endnoteFormat = "lowerRoman"
     /// Twips between the tab stops past a paragraph's own, from the settings' `w:defaultTabStop`.
@@ -44,6 +52,10 @@ public struct WordDocument: Equatable, Sendable {
     /// Body-level elements after the last block, before the section properties.
     public var trailingXML: [String] = []
     /// The original package, part by part, for writing back what is not modelled.
+    var customProperties: [CustomProperty] = []
+    var editedProperties: Set<String> = []
+    public var saveAuthor: String?
+    public var fieldProperties: [String: String] = [:]
     public var package: DocumentPackage
     public var unsupportedFeatures: UnsupportedFeatureReport
     /// The language of the file opened in the code editor, including plain
@@ -287,6 +299,13 @@ public struct Paragraph: Equatable, Sendable, Identifiable {
     /// the content still matches, the paragraph is written back verbatim.
     public var originalXML: String?
     public var originalInlines: [Inline]?
+    var savedPageIndex: Int?
+
+    public var renderedPageHint: Int? {
+        guard let savedPageIndex, originalXML != nil, originalInlines == inlines,
+              (originalProperties ?? ParagraphProperties()) == properties else { return nil }
+        return savedPageIndex
+    }
     /// A tracked insertion or deletion of the paragraph's mark, from its
     /// `w:pPr/w:rPr`, and what it was when read.
     public var markRevision: Revision?
@@ -342,8 +361,15 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
     public var alignment: ParagraphAlignment?
     public var list: ListReference?
     /// Twentieths of a point, as OOXML measures them.
-    public var spacingBefore: Int?
-    public var spacingAfter: Int?
+    public var spacingBefore: Int? {
+        didSet { if automaticBefore == true { automaticBefore = nil } }
+    }
+    public var spacingAfter: Int? {
+        didSet { if automaticAfter == true { automaticAfter = nil } }
+    }
+    public var automaticBefore: Bool?
+    public var automaticAfter: Bool?
+    public var suppressAutoHyphens: Bool?
     public var lineSpacing: LineSpacing?
     public var indentLeft: Int?
     public var indentRight: Int?
@@ -358,13 +384,19 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
     public var contextualSpacing: Bool?
     /// `w:suppressLineNumbers`: whether the paragraph's lines go unnumbered.
     public var suppressesLineNumbers: Bool?
+    public var mirrorsIndents: Bool?
     /// Six-digit RGB behind the paragraph.
     public var shadingHex: String?
+    public var shadingPattern: ShapePattern?
     public var borders: ParagraphBorders?
     /// Tab stops, in twips from the margin; a style's are added to, or cleared by, a paragraph's own.
     public var tabStops: [TabStop]?
     /// A large initial letter, from `w:framePr`'s drop cap: dropped into the text or set in the margin.
     public var dropCap: DropCap?
+    public var kinsoku: Bool?
+    public var spaceLatin: Bool?
+    public var spaceDigits: Bool?
+    public var rightToLeft: Bool?
     /// `w:snapToGrid`: whether lines keep to the section's document grid, where it has one.
     public var snapsToGrid: Bool?
 
@@ -387,12 +419,21 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
             widowControl: other.widowControl ?? widowControl,
             contextualSpacing: other.contextualSpacing ?? contextualSpacing,
             suppressesLineNumbers: other.suppressesLineNumbers ?? suppressesLineNumbers,
+            mirrorsIndents: other.mirrorsIndents ?? mirrorsIndents,
             shadingHex: other.shadingHex ?? shadingHex,
+            shadingPattern: other.shadingHex == nil ? shadingPattern : other.shadingPattern,
             borders: other.borders ?? borders,
             tabStops: tabStops,
             dropCap: other.dropCap ?? dropCap,
+            kinsoku: other.kinsoku ?? kinsoku,
+            spaceLatin: other.spaceLatin ?? spaceLatin,
+            spaceDigits: other.spaceDigits ?? spaceDigits,
+            rightToLeft: other.rightToLeft ?? rightToLeft,
             snapsToGrid: other.snapsToGrid ?? snapsToGrid
         )
+        result.automaticBefore = other.automaticBefore ?? (other.spacingBefore == nil ? automaticBefore : nil)
+        result.automaticAfter = other.automaticAfter ?? (other.spacingAfter == nil ? automaticAfter : nil)
+        result.suppressAutoHyphens = other.suppressAutoHyphens ?? suppressAutoHyphens
         if let added = other.tabStops {
             var stops = tabStops ?? []
             for stop in added {
@@ -421,10 +462,16 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         widowControl: Bool? = nil,
         contextualSpacing: Bool? = nil,
         suppressesLineNumbers: Bool? = nil,
+        mirrorsIndents: Bool? = nil,
         shadingHex: String? = nil,
+        shadingPattern: ShapePattern? = nil,
         borders: ParagraphBorders? = nil,
         tabStops: [TabStop]? = nil,
         dropCap: DropCap? = nil,
+        kinsoku: Bool? = nil,
+        spaceLatin: Bool? = nil,
+        spaceDigits: Bool? = nil,
+        rightToLeft: Bool? = nil,
         snapsToGrid: Bool? = nil
     ) {
         self.styleID = styleID
@@ -443,10 +490,16 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         self.widowControl = widowControl
         self.contextualSpacing = contextualSpacing
         self.suppressesLineNumbers = suppressesLineNumbers
+        self.mirrorsIndents = mirrorsIndents
         self.shadingHex = shadingHex
+        self.shadingPattern = shadingPattern
         self.borders = borders
         self.tabStops = tabStops
         self.dropCap = dropCap
+        self.kinsoku = kinsoku
+        self.spaceLatin = spaceLatin
+        self.spaceDigits = spaceDigits
+        self.rightToLeft = rightToLeft
         self.snapsToGrid = snapsToGrid
     }
 }
@@ -618,6 +671,50 @@ public struct Inline: Equatable, Sendable {
     /// partly in bold, say. Only how it is drawn; the element is written back
     /// as it was. `nil` when it all looks like `format`.
     public var displayRuns: [DisplayRun]?
+    public var displayImage: InlineImage?
+    public final class Ruby: Equatable, Sendable {
+        public let reading: String
+        public let baseStyle: RunStyle
+        public let readingStyle: RunStyle
+        public let alignment: String
+        public let raise: Int?
+
+        init(reading: String, baseStyle: RunStyle, readingStyle: RunStyle, alignment: String, raise: Int?) {
+            self.reading = reading
+            self.baseStyle = baseStyle
+            self.readingStyle = readingStyle
+            self.alignment = alignment
+            self.raise = raise
+        }
+
+        public static func == (lhs: Ruby, rhs: Ruby) -> Bool {
+            lhs.reading == rhs.reading && lhs.baseStyle == rhs.baseStyle && lhs.readingStyle == rhs.readingStyle
+                && lhs.alignment == rhs.alignment && lhs.raise == rhs.raise
+        }
+    }
+    public var ruby: Ruby?
+    public var combinedBrackets: String?
+    public var rotatedCompression: Bool?
+
+    public var combinedRows: [[DisplayRun]]? {
+        guard combinedBrackets != nil, let pieces = displayRuns else { return nil }
+        let text = pieces.map(\.text).joined()
+        guard text.count > 1 else { return nil }
+        var remaining = text.prefix((text.count + 1) / 2).utf16.count
+        var rows = [[DisplayRun](), [DisplayRun]()]
+        for piece in pieces {
+            let length = piece.text.utf16.count
+            if remaining == 0 { rows[1].append(piece) }
+            else if remaining >= length { rows[0].append(piece) }
+            else {
+                let split = String.Index(utf16Offset: remaining, in: piece.text)
+                rows[0].append(DisplayRun(text: String(piece.text[..<split]), format: piece.format))
+                rows[1].append(DisplayRun(text: String(piece.text[split...]), format: piece.format))
+            }
+            remaining = max(0, remaining - length)
+        }
+        return rows
+    }
 
     public init(
         _ content: InlineContent, format: RunFormat = RunFormat(), hyperlink: Hyperlink? = nil,
@@ -667,7 +764,7 @@ public enum InlineContent: Equatable, Sendable {
     case pageBreak
     /// `w:br w:type="column"`, which ends a column, and in a single column, the page.
     case columnBreak
-    case image(InlineImage)
+    indirect case image(InlineImage)
     /// A child of `w:r` Libretto keeps as it is: a field character, a
     /// footnote reference. `display` is what it reads as, if anything; `nil`
     /// means it takes no room in the text at all.
@@ -692,6 +789,13 @@ public enum InlineContent: Equatable, Sendable {
 
 /// A picture in the flow of text.
 public struct InlineImage: Equatable, Sendable {
+    var pagesTextStorage: UInt64?
+    var pagesOriginalPicture: String?
+    var pagesPictureKey: String { pagesOriginalPicture ?? relationshipID }
+    public var pictureStyle: ShapeSpec?
+    public var softEdge: Double = 0
+    public var svgRelationshipID: String?
+    public internal(set) var colorMatrix: [Double]?
     /// The relationship naming the image part.
     public var relationshipID: String
     /// Points.
@@ -703,6 +807,33 @@ public struct InlineImage: Equatable, Sendable {
     /// Floating pictures are shown in line, which is the nearest a reflowing
     /// view can come to where they sit on the page.
     public var isFloating = false
+    public var stackingOrder: UInt32 = 251659264
+    public var layoutInCell = true
+    public var allowsOverlap = true
+    public struct RelativeSize: Equatable, Sendable {
+        var origin: String
+        var factor: Double
+
+        func value(extent: Double, start: Double, end: Double, fallback: Double) -> Double {
+            let span: Double
+            switch origin {
+            case "page": span = extent
+            case "margin": span = extent - start - end
+            case "leftMargin", "topMargin", "insideMargin": span = start
+            case "rightMargin", "bottomMargin", "outsideMargin": span = end
+            default: return fallback
+            }
+            return span > 0 ? span * factor : fallback
+        }
+    }
+    public var relativeWidth: RelativeSize?
+    public var relativeHeight: RelativeSize?
+
+    public func resolvedSize(pageWidth: Double, pageHeight: Double, left: Double, right: Double,
+                             top: Double, bottom: Double) -> (width: Double, height: Double) {
+        (relativeWidth?.value(extent: pageWidth, start: left, end: right, fallback: width) ?? width,
+         relativeHeight?.value(extent: pageHeight, start: top, end: bottom, fallback: height) ?? height)
+    }
     /// How text goes around it, if it floats.
     public var wrap: ImageWrap = .inline
     /// Where a floating picture sits: across, by alignment or an offset in points
@@ -728,12 +859,33 @@ public struct InlineImage: Equatable, Sendable {
     }
     /// What is cut off each edge, as a fraction of the picture: left, top, right, bottom.
     public var crop = ImageCrop()
+
+    public mutating func applyCrop(_ next: ImageCrop) {
+        guard next.isValid, crop.isValid else { return }
+        if crop.left != next.left || crop.right != next.right {
+            width *= (1 - next.left - next.right) / (1 - crop.left - crop.right)
+            relativeWidth = nil
+        }
+        if crop.top != next.top || crop.bottom != next.bottom {
+            height *= (1 - next.top - next.bottom) / (1 - crop.top - crop.bottom)
+            relativeHeight = nil
+        }
+        crop = next
+        isEdited = true
+    }
+
     /// `a:xfrm`'s turn, in degrees clockwise, and whether it is mirrored across or upside down.
-    public var rotation: Double = 0
+    public var rotation: Double = 0 {
+        didSet { pictureStyle?.rotation = rotation }
+    }
     public var flipsHorizontally = false
     public var flipsVertically = false
+    public var clickRelationshipID: String?
+    var clickLinkEdited = false
     /// `wp:docPr`'s description, for assistive technology.
     public var altText: String?
+    public var isDecorative = false
+    public var accessibleDescription: String? { isDecorative ? nil : altText }
     /// Changed in Libretto, so its drawing is written afresh around the picture it holds.
     public var isEdited = false
     /// What the drawing is, when it is not a picture from an image part: a
@@ -795,18 +947,16 @@ public struct InlineImage: Equatable, Sendable {
 ///   into the next. Gradients out to a rectangle or the shape's own path
 ///   (drawn as circular ones), other patterns (drawn as their two colours
 ///   mixed), picture fills, stretched or skewed shadows, inner shadows and
-///   other effects, 3-D, stacked text and free-form outlines are drawn more
+///   other effects, 3-D, stacked text and complex free-form outlines are drawn more
 ///   simply.
-/// - Charts: column, bar, line, area, pie, doughnut, scatter and radar charts,
+/// - Charts: column, bar, line, area, pie, doughnut, scatter, bubble, stock, radar and surface charts,
 ///   and column, line and area charts combined, from their cached values, with
 ///   their title, categories, solid series and slice colours, stacking and a
 ///   legend at a side. 3-D, data labels, gradient fills, trend lines, error bars,
-///   secondary axes, legends in a corner or over the plot, and bubble, stock and
-///   bar-of-pie charts (drawn as scatter, line and pie charts) are drawn more simply.
-/// - Groups: their shapes, groups within them too, as shapes are drawn, each
-///   where the group sets it. A group turned or flipped as a whole is drawn
-///   unturned, and pictures, charts and ink in a group are left out.
-/// - SmartArt: the shapes Word last laid the diagram out as, as shapes are drawn.
+///   secondary axes, bubble and stock styling,
+///   and bar-of-pie charts are drawn more simply.
+/// - Groups include nested shapes, pictures and charts. Ink is omitted.
+/// - SmartArt uses the cached drawing or a grid of node labels.
 ///
 /// Where the document keeps a picture of such an object, that picture is
 /// drawn instead (`InlineImage.isStandIn`). Otherwise the open notice says
@@ -836,6 +986,11 @@ public struct ShapeGroup: Equatable, Hashable, Sendable {
 
 /// A DrawingML shape: its outline's form, fill and line, and its text.
 public struct ShapeSpec: Equatable, Hashable, Sendable {
+    public indirect enum Media: Equatable, Hashable, Sendable {
+        case picture(String, Data)
+        case chart(ChartSpec)
+    }
+    public var media: Media?
     /// `a:prstGeom`'s `prst`: `rect`, `roundRect`, `ellipse`, `triangle`, `rightArrow` and the rest.
     public var geometry = "rect"
     /// The preset outlines drawn as Word draws them; any other is drawn as a rectangle.
@@ -844,7 +999,8 @@ public struct ShapeSpec: Equatable, Hashable, Sendable {
         "donut", "cloud", "wedgeEllipseCallout", "triangle", "flowChartExtract", "rtTriangle", "diamond",
         "flowChartDecision", "parallelogram", "flowChartInputOutput", "trapezoid", "pentagon", "homePlate", "hexagon",
         "octagon", "chevron", "rightArrow", "leftArrow", "upArrow", "downArrow", "plus", "mathPlus", "star5", "line",
-        "straightConnector1", "bentConnector3", "curvedConnector3", "flowChartProcess",
+        "straightConnector1", "bentConnector2", "bentConnector3", "bentConnector4", "bentConnector5",
+        "curvedConnector2", "curvedConnector3", "curvedConnector4", "curvedConnector5", "flowChartProcess",
     ]
     /// Six-digit RGB, or `nil` for none.
     public var fillHex: String? = "4472C4"
@@ -876,6 +1032,7 @@ public struct ShapeSpec: Equatable, Hashable, Sendable {
     public var paragraphs: [ShapeParagraph]?
     /// An outline of its own, drawn in place of the preset geometry's.
     public var outline: ShapeOutline?
+    public var connectorDirections: [ShapePoint]?
     /// Where the text sits up and down: `wps:bodyPr`'s `anchor`. `nil` for
     /// Libretto's own: a text box's from the top, a shape's in its middle.
     public var textAnchor: TextAnchor?
@@ -885,6 +1042,19 @@ public struct ShapeSpec: Equatable, Hashable, Sendable {
     /// The boxes the text runs through, when it is a text box linked to
     /// others: its `text` is all of theirs, and it shows its part of it.
     public var linkedText: LinkedText?
+    public var textColumns = 1
+    public var textColumnGap = 0.0
+    public var rightToLeftColumns = false
+
+    func columnFrames(width: Double, height: Double) -> [ShapeFrame] {
+        let count = min(16, max(1, textColumns))
+        let gap = min(textColumnGap, max(0, (width - Double(count)) / Double(max(1, count - 1))))
+        let span = max(1, (width - gap * Double(count - 1)) / Double(count))
+        return (0..<count).map { index in
+            let position = rightToLeftColumns ? count - index - 1 : index
+            return ShapeFrame(x: Double(position) * (span + gap), y: 0, width: span, height: height)
+        }
+    }
     /// Degrees clockwise it is turned about its middle, its text with it: `a:xfrm`'s `rot`.
     public var rotation: Double = 0
     /// Mirrored left to right, or top to bottom, before it is turned: `a:xfrm`'s `flipH`
@@ -1056,6 +1226,12 @@ public struct ShapePattern: Equatable, Hashable, Sendable {
         self.backgroundHex = backgroundHex
     }
 
+    public var cells: String {
+        String((0..<64).map { index -> Character in
+            Self.isForeground(preset, x: index % 8, y: index / 8) == true ? "1" : "0"
+        })
+    }
+
     /// Whether a tile pixel, `x` across and `y` down from 0 to 7, is in the foreground colour;
     /// `nil` for a preset not drawn as Word draws it.
     public static func isForeground(_ preset: String, x: Int, y: Int) -> Bool? {
@@ -1081,6 +1257,8 @@ public struct ShapePattern: Equatable, Hashable, Sendable {
         case "cross", "lgGrid": return lines(x, period: 8, width: 1) || lines(y, period: 8, width: 1)
         case "smGrid": return lines(x, period: 4, width: 1) || lines(y, period: 4, width: 1)
         case "diagCross": return lines(x - y + 8, period: 8, width: 1) || lines(x + y, period: 8, width: 1)
+        case "dkCross": return lines(x, period: 4, width: 2) || lines(y, period: 4, width: 2)
+        case "dkDiagCross": return lines(x - y + 8, period: 4, width: 2) || lines(x + y, period: 4, width: 2)
         case "smCheck": return (x / 2 + y / 2) % 2 == 0
         case "lgCheck": return (x / 4 + y / 4) % 2 == 0
         default:
@@ -1206,18 +1384,87 @@ public struct ShapeFrame: Equatable, Hashable, Sendable {
 /// A chart, from the values its chart part caches.
 public struct ChartSpec: Equatable, Hashable, Sendable {
     public enum Kind: String, Sendable {
-        case column, bar, line, area, pie, doughnut, scatter, radar
+        case column, bar, line, area, pie, doughnut, scatter, bubble, radar, stock, surface
+    }
+
+    public struct Marker: Equatable, Hashable, Sendable {
+        public let index: Int
+        public let x: Double
+        public let y: Double
+        public let size: Double
+    }
+
+    public struct PointSymbol: Equatable, Hashable, Sendable {
+        public struct Picture: Equatable, Hashable, Sendable {
+            public let chartPath: String
+            public let id: String
+            public let data: Data
+        }
+
+        public var picture: Picture?
+        public var name = "circle"
+        public var size = 5.0
+        public var fill: String?
+        public var hollow = false
+        public var outline: String?
+        public var stroke = 0.0
+
+        public var vertices: [[Double]] {
+            switch name {
+            case "diamond": return [[0,-1],[1,0],[0,1],[-1,0]]
+            case "square": return [[-1,-1],[1,-1],[1,1],[-1,1]]
+            case "triangle": return [[0,-1],[1,1],[-1,1]]
+            case "dash": return [[-1,-0.16],[1,-0.16],[1,0.16],[-1,0.16]]
+            case "dot": return [[-0.24,-0.16],[0.24,-0.16],[0.24,0.16],[-0.24,0.16]]
+            case "plus", "x", "star":
+                let arms = name == "star" ? 8 : 4
+                let angle = name == "x" ? Double.pi / 4 : 0
+                var points: [[Double]] = []
+                for i in 0..<arms {
+                    let a = angle + Double(i) * 2 * .pi / Double(arms)
+                    let x = cos(a), y = sin(a)
+                    points.append([x + 0.13 * y, y - 0.13 * x])
+                    points.append([x - 0.13 * y, y + 0.13 * x])
+                    let middle = a + .pi / Double(arms)
+                    let radius = 0.13 / sin(.pi / Double(arms))
+                    points.append([radius * cos(middle), radius * sin(middle)])
+                }
+                return points
+            default: return []
+            }
+        }
     }
 
     public struct Series: Equatable, Hashable, Sendable {
+        public var symbol: PointSymbol?
+        public var pointSymbols: [Int: PointSymbol] = [:]
+        public var barWidth: Double?
+        public var barOffset = 0.0
+        public var hideLine = false
+        public var smooth = false
+        public var missing: Set<Int> = []
+        public var linePath: [[Double]]?
+        public var markers: [Marker] = []
+        public var segments: [[Double]] = []
+        public var secondary = false
+        public var spans: [[Double]] = []
         public var name: String
         public var values: [Double]
         public var colorHex: String?
         /// In a combined chart, how this series is drawn when it differs from the
         /// chart's own kind: a line or area over columns, say.
         public var kind: Kind?
-        /// Colours given to points one by one, by index: a pie's slices.
         public var pointColorsHex: [Int: String] = [:]
+        public var gradient: ShapeGradient?
+        public var pointGradients: [Int: ShapeGradient] = [:]
+        var explosion = 0.0
+        var explosions: [Int: Double] = [:]
+
+        func pieOffset(_ index: Int) -> Double { explosions[index] ?? explosion }
+
+        func gradient(at index: Int) -> ShapeGradient? {
+            pointGradients[index] ?? (pointColorsHex[index] == nil ? gradient : nil)
+        }
 
         public init(name: String, values: [Double], colorHex: String? = nil, kind: Kind? = nil, pointColorsHex: [Int: String] = [:]) {
             self.name = name
@@ -1230,15 +1477,60 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
 
     /// Where the legend sits: `c:legendPos`'s values.
     public enum LegendPosition: String, Sendable {
-        case bottom = "b", top = "t", left = "l", right = "r"
+        case bottom = "b", top = "t", left = "l", right = "r", topRight = "tr"
     }
 
+    public var xTickLabels: [String] = []
+    public var yTickLabels: [String] = []
+    public var secondaryTickLabels: [String] = []
+    public var xTickPositions: [Double] = []
+    public var yTickPositions: [Double] = []
+    public var secondaryTickPositions: [Double] = []
+    public var xTicks: [Double] = []
+    public var yTicks: [Double] = []
+    public struct Candle: Equatable, Hashable, Sendable {
+        public let index: Int
+        public let high, low, close: Double
+        public let open: Double?
+        public let width: Double
+        public let fill: String
+    }
+
+    public var dataLabels: [DataLabel] = []
+    public var surface: ChartSurface?
+    public var candles: [Candle] = []
+    public var secondaryTicks: [Double] = []
     public var kind: Kind = .column
     public var title: String?
+    public var axisTitles: [AxisTitle] = []
+    public var reversedCategories = false
+    public var categoriesOnTicks = false
+    public var categoryLabelInterval = 1
+
+    func categoryPosition(_ index: Int, count: Int, offset: Double = 0) -> Double {
+        let fraction = categoriesOnTicks && count > 1 ? Double(index) / Double(count - 1)
+            : (Double(index) + 0.5 + offset) / Double(max(1, count))
+        return reversedCategories ? 1 - fraction : fraction
+    }
     public var categories: [String] = []
     public var series: [Series] = []
     public var isStacked = false
+    public var percentAxis = false
+    public var secondaryPercentAxis = false
+    public internal(set) var pieSplit: PieSplit?
+    var pieProjection: PieProjection?
+    public var holeSize = 50
+
+    public var ringRadii: [Double] {
+        guard kind == .doughnut, !series.isEmpty else { return [] }
+        let hole = Double(holeSize) / 100
+        return (0...series.count).map { hole + (1 - hole) * Double($0) / Double(series.count) }
+    }
+
     /// `nil` for a chart without one.
+    var legendStyle = LabelStyle()
+    var headingStyle = LabelStyle(text: ChartText(size: 11, color: "000000", bold: true))
+    var headingLines: [HeadingLine] = []
     public var legend: LegendPosition? = .bottom
 
     public init(
@@ -1299,6 +1591,10 @@ public struct ImageCrop: Equatable, Hashable, Sendable {
     public var right: Double = 0
     public var bottom: Double = 0
 
+    var isValid: Bool {
+        left >= 0 && top >= 0 && right >= 0 && bottom >= 0 && left + right <= 0.99 && top + bottom <= 0.99
+    }
+
     public var isEmpty: Bool { left == 0 && top == 0 && right == 0 && bottom == 0 }
 
     public init(left: Double = 0, top: Double = 0, right: Double = 0, bottom: Double = 0) {
@@ -1340,6 +1636,7 @@ public struct Revision: Equatable, Hashable, Sendable {
 
 /// A hyperlink wrapping some of a paragraph's runs.
 public struct Hyperlink: Equatable, Hashable, Sendable {
+    var isFieldResult = false
     public var relationshipID: String?
     public var anchor: String?
     /// The resolved address, for opening in the mobile view.
@@ -1378,13 +1675,38 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     /// The font of Arabic, Hebrew and other complex script text, when one is named.
     public var complexScriptFontName: String?
     /// Half-points, as `w:sz` measures them.
-    public var fontSize: Int?
-    public var isBold: Bool?
-    public var isItalic: Bool?
+    public var fontSize: Int? {
+        didSet { if complexScriptSize != nil { complexScriptSize = fontSize } }
+    }
+    public var isBold: Bool? {
+        didSet { if complexScriptBold != nil { complexScriptBold = isBold } }
+    }
+    public var isItalic: Bool? {
+        didSet { if complexScriptItalic != nil { complexScriptItalic = isItalic } }
+    }
+    public var complexScriptSize: Int?
+    public var complexScriptBold: Bool?
+    public var complexScriptItalic: Bool?
     public var underline: Bool?
     public var isStruckThrough: Bool?
     /// Six-digit RGB.
-    public var colorHex: String?
+    public var colorHex: String? {
+        didSet {
+            if colorHex != oldValue {
+                fillAlpha = nil
+                textGradient = nil
+            }
+        }
+    }
+    public struct TextStroke: Hashable, Sendable {
+        public var width: Double
+        public var colorHex: String
+        public var alpha: Double
+        public var gradient: ShapeGradient?
+    }
+    public var textStroke: TextStroke?
+    public var fillAlpha: Double?
+    public var textGradient: ShapeGradient?
     /// A `w:highlight` colour name.
     public var highlight: String?
     public var verticalAlignment: VerticalPosition?
@@ -1400,6 +1722,13 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     public var position: Int?
     public var outline: Bool?
     public var shadow: Bool?
+    public var textShadow: ShapeShadow?
+    public var textGlow: ShapeGlow?
+    public struct Reflection: Hashable, Sendable {
+        public var start, end, startAlpha, endAlpha, fadeAngle: Double
+        public var x, y, blur, scaleX, scaleY, skewX, skewY, anchorX, anchorY: Double
+    }
+    public var reflection: Reflection?
     public var emboss: Bool?
     /// Engraved, as Word calls it.
     public var imprint: Bool?
@@ -1410,7 +1739,16 @@ public struct RunStyle: Equatable, Hashable, Sendable {
     /// `w:shd`'s fill behind the text: six-digit RGB.
     public var shadingHex: String?
     /// `w:w`: the width the letters are drawn at, as a percentage.
+    public var kerningThreshold: Int?
+    public var emphasis: String?
     public var characterScale: Int?
+    public struct FitText: Hashable, Sendable {
+        public var width: Int
+        public var id: String?
+    }
+    public var fitText: FitText?
+    public var fontFeatures: [String: Bool]
+    public var characterBorder: BorderLine?
 
     public enum VerticalPosition: String, Sendable {
         case superscript
@@ -1443,6 +1781,9 @@ public struct RunStyle: Equatable, Hashable, Sendable {
             fontSize: other.fontSize ?? fontSize,
             isBold: other.isBold ?? isBold,
             isItalic: other.isItalic ?? isItalic,
+            complexScriptSize: other.complexScriptSize ?? complexScriptSize,
+            complexScriptBold: other.complexScriptBold ?? complexScriptBold,
+            complexScriptItalic: other.complexScriptItalic ?? complexScriptItalic,
             underline: other.underline ?? underline,
             isStruckThrough: other.isStruckThrough ?? isStruckThrough,
             colorHex: other.colorHex ?? colorHex,
@@ -1456,12 +1797,23 @@ public struct RunStyle: Equatable, Hashable, Sendable {
             position: other.position ?? position,
             outline: other.outline ?? outline,
             shadow: other.shadow ?? shadow,
+            textShadow: other.textShadow ?? (other.shadow == false ? nil : textShadow),
+            textGlow: other.textGlow ?? textGlow,
+            reflection: other.reflection ?? reflection,
+            textStroke: other.textStroke ?? (other.outline == nil ? textStroke : nil),
+            fillAlpha: other.fillAlpha ?? (other.colorHex == nil && other.textGradient == nil ? fillAlpha : nil),
+            textGradient: other.textGradient ?? (other.colorHex == nil && other.fillAlpha == nil ? textGradient : nil),
             emboss: other.emboss ?? emboss,
             imprint: other.imprint ?? imprint,
             isHidden: other.isHidden ?? isHidden,
             underlineColorHex: other.underlineColorHex ?? underlineColorHex,
             shadingHex: other.shadingHex ?? shadingHex,
-            characterScale: other.characterScale ?? characterScale
+            kerningThreshold: other.kerningThreshold ?? kerningThreshold,
+            emphasis: other.emphasis ?? emphasis,
+            characterScale: other.characterScale ?? characterScale,
+            fitText: other.fitText ?? fitText,
+            fontFeatures: fontFeatures.merging(other.fontFeatures) { _, direct in direct },
+            characterBorder: other.characterBorder ?? characterBorder
         )
     }
 
@@ -1473,6 +1825,9 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         fontSize: Int? = nil,
         isBold: Bool? = nil,
         isItalic: Bool? = nil,
+        complexScriptSize: Int? = nil,
+        complexScriptBold: Bool? = nil,
+        complexScriptItalic: Bool? = nil,
         underline: Bool? = nil,
         isStruckThrough: Bool? = nil,
         colorHex: String? = nil,
@@ -1486,12 +1841,23 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         position: Int? = nil,
         outline: Bool? = nil,
         shadow: Bool? = nil,
+        textShadow: ShapeShadow? = nil,
+        textGlow: ShapeGlow? = nil,
+        reflection: Reflection? = nil,
+        textStroke: TextStroke? = nil,
+        fillAlpha: Double? = nil,
+        textGradient: ShapeGradient? = nil,
         emboss: Bool? = nil,
         imprint: Bool? = nil,
         isHidden: Bool? = nil,
         underlineColorHex: String? = nil,
         shadingHex: String? = nil,
-        characterScale: Int? = nil
+        kerningThreshold: Int? = nil,
+        emphasis: String? = nil,
+        characterScale: Int? = nil,
+        fitText: FitText? = nil,
+        fontFeatures: [String: Bool] = [:],
+        characterBorder: BorderLine? = nil
     ) {
         self.characterStyleID = characterStyleID
         self.fontName = fontName
@@ -1500,6 +1866,9 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         self.fontSize = fontSize
         self.isBold = isBold
         self.isItalic = isItalic
+        self.complexScriptSize = complexScriptSize
+        self.complexScriptBold = complexScriptBold
+        self.complexScriptItalic = complexScriptItalic
         self.underline = underline
         self.isStruckThrough = isStruckThrough
         self.colorHex = colorHex
@@ -1513,12 +1882,23 @@ public struct RunStyle: Equatable, Hashable, Sendable {
         self.position = position
         self.outline = outline
         self.shadow = shadow
+        self.textShadow = textShadow
+        self.textGlow = textGlow
+        self.reflection = reflection
+        self.textStroke = textStroke
+        self.fillAlpha = fillAlpha
+        self.textGradient = textGradient
         self.emboss = emboss
         self.imprint = imprint
         self.isHidden = isHidden
         self.underlineColorHex = underlineColorHex
         self.shadingHex = shadingHex
+        self.kerningThreshold = kerningThreshold
+        self.emphasis = emphasis
         self.characterScale = characterScale
+        self.fitText = fitText
+        self.fontFeatures = fontFeatures
+        self.characterBorder = characterBorder
     }
 }
 
@@ -1529,6 +1909,154 @@ public struct Table: Equatable, Sendable, Identifiable {
     public var rows: [TableRow]
     /// Column widths in twips, from `w:tblGrid`.
     public var gridColumns: [Int]
+    public var preferredWidth: Double?
+    public var preferredFraction: Double?
+    public var cellSpacing: Int?
+
+    public var autoFit = false
+    public var rightToLeftOverride: Bool?
+    public var styleRightToLeft = false
+    public var rightToLeft: Bool { rightToLeftOverride ?? styleRightToLeft }
+
+    public struct Position: Equatable, Sendable {
+        public var horizontal: String
+        public var vertical: String
+        public var x: Double
+        public var y: Double
+        public var xSpec: String?
+        public var ySpec: String?
+        public var rotation: Double = 0
+        public var distances = WrapDistances(left: 0, right: 0)
+        public var allowsOverlap = true
+    }
+
+    public var position: Position?
+    var positionedAlignment: ParagraphAlignment?
+    public var visualAlignment: ParagraphAlignment {
+        if let positionedAlignment { return positionedAlignment }
+        if alignment == .center { return .center }
+        return (alignment == .trailing) != rightToLeft ? .trailing : .leading
+    }
+
+    public var verticalMerges: [[(row: Int, cell: Int)]] {
+        var merges: [[(row: Int, cell: Int)]] = []
+        var active: [Int: (span: Int, group: Int)] = [:]
+        for (index, row) in rows.enumerated() {
+            var next: [Int: (span: Int, group: Int)] = [:]
+            var column = 0
+            for (cellIndex, cell) in row.cells.enumerated() {
+                let span = max(1, cell.gridSpan)
+                if cell.verticalMerge == .restart {
+                    next[column] = (span, merges.count)
+                    merges.append([(index, cellIndex)])
+                } else if cell.verticalMerge == .continue, let match = active[column], match.span == span {
+                    next[column] = match
+                    merges[match.group].append((index, cellIndex))
+                }
+                column += span
+            }
+            active = next
+        }
+        return merges.filter { $0.count > 1 }
+    }
+
+    public var mergedRowCounts: [Int] {
+        var counts = Array(repeating: 1, count: rows.count)
+        for merge in verticalMerges {
+            for part in merge.dropFirst() { counts[part.row] = 0 }
+        }
+        var first = 0
+        for index in counts.indices {
+            if counts[index] == 0 {
+                counts[first] += 1
+                counts[index] = 1
+            } else { first = index }
+        }
+        return counts
+    }
+
+    public func paginationRowCounts(styles: StyleSheet) -> (merged: [Int], kept: [Int]) {
+        let merges = mergedRowCounts
+        let headers = rows.prefix { $0.isHeader }.count
+        var counts = merges
+        var start = 0
+        for index in rows.indices {
+            let keep = index < headers || rows[index].cells.contains { cell in
+                cell.blocks.contains { block in
+                    guard case .paragraph(let paragraph) = block else { return false }
+                    return styles.resolvedParagraphProperties(paragraph.properties).keepNext == true
+                }
+            }
+            let end = min(rows.count, index + max(merges[index], keep ? 2 : 1))
+            counts[start] = max(counts[start], end - start)
+            if index + 1 == start + counts[start] { start = index + 1 }
+        }
+        return (merges, counts)
+    }
+
+    public func pageSpan(in setup: PageSetup) -> (offset: Double, width: Double)? {
+        let room = setup.contentWidth
+        guard position == nil, !setup.hasColumns, room > 0 else { return nil }
+        let margins = setup.layoutMargins
+        let left = max(0, (setup.mirrorMargins ? min(margins.left, margins.right) : margins.left) / 20)
+        let right = max(0, (setup.mirrorMargins ? min(margins.left, margins.right) : margins.right) / 20)
+        let inset = alignment == nil ? Double(indent ?? 0) / 20 : 0
+        let requested = preferredWidth ?? preferredFraction.map { $0 * room } ?? min(room, gridColumns.reduce(0.0) { $0 + Double($1) / 20 })
+        guard requested > 0, requested > room || inset < 0 else { return nil }
+        switch visualAlignment {
+        case .center:
+            let width = min(requested, room + 2 * min(left, right))
+            return ((room - width) / 2, width)
+        case .trailing:
+            let end = min(room + right, room - inset)
+            guard end > 0 else { return nil }
+            let width = min(requested, left + end)
+            return (end - width, width)
+        default:
+            let start = max(-left, inset)
+            guard start < room else { return nil }
+            return (start, min(requested, room + right - start))
+        }
+    }
+
+    public func layoutWidths(available: Double) -> [Double] {
+        let count = max(1, columnCount)
+        let room = max(1, available)
+        let grid = gridColumns.map { Double($0) / 20 }
+        let complete = grid.count == count && grid.allSatisfy { $0 > 0 }
+        let total = complete ? grid.reduce(0, +) : room
+        let target = min(room, preferredWidth ?? preferredFraction.map { room * $0 } ?? total)
+        var widths = complete ? grid.map { $0 * target / total } : Array(repeating: target / Double(count), count: count)
+        var assigned = Set<Int>()
+        for row in rows {
+            var column = 0
+            for cell in row.cells {
+                let end = min(count, column + max(1, cell.gridSpan))
+                defer { column = end }
+                guard column < end, let hint = cell.preferredWidth ?? cell.preferredFraction.map({ target * $0 }) else { continue }
+                let range = column..<end
+                guard range.allSatisfy({ !assigned.contains($0) }) else { continue }
+                let scale = min(room, hint) / widths[range].reduce(0, +)
+                for index in range {
+                    widths[index] *= scale
+                    assigned.insert(index)
+                }
+            }
+            if assigned.count == count { break }
+        }
+        guard !assigned.isEmpty else { return widths }
+        let reserved = assigned.reduce(0.0) { $0 + widths[$1] }
+        let remaining = widths.indices.filter { !assigned.contains($0) }
+        if !remaining.isEmpty, reserved < target {
+            let scale = (target - reserved) / remaining.reduce(0.0) { $0 + widths[$1] }
+            for index in remaining { widths[index] *= scale }
+        } else {
+            let sum = widths.reduce(0, +)
+            let scale = (preferredWidth == nil && preferredFraction == nil ? min(room, sum) : target) / sum
+            for index in widths.indices { widths[index] *= scale }
+        }
+        return widths
+    }
     public var preservedPropertiesXML: String?
     public var styleID: String?
     /// Whether the table draws its own borders, rather than relying on
@@ -1550,6 +2078,7 @@ public struct Table: Equatable, Sendable, Identifiable {
     /// columns are as they were.
     public var originalXML: String?
     public var originalRows: [TableRow]?
+    public var gridChangeXML: String?
     public var originalGrid: [Int]?
     public var originalPropertiesXML: String?
 
@@ -1594,12 +2123,19 @@ public struct Table: Equatable, Sendable, Identifiable {
 }
 
 public struct TableRow: Equatable, Sendable, Identifiable {
+    public var cellSpacing: Int?
+
+    public func spacing(in table: Table) -> Double {
+        Double(cellSpacing ?? table.cellSpacing ?? 0) / 20
+    }
+
     public var id = UUID()
     public var cells: [TableCell]
     /// `w:tblPrEx`: table properties this row overrides.
     public var exceptionsXML: String?
     public var preservedPropertiesXML: String?
     public var isHeader = false
+    public internal(set) var cannotSplit = false
     /// `w:trHeight`, in twips: the least the row is, or, when exact, all it is.
     public var height: Int?
     public var isHeightExact = false
@@ -1622,9 +2158,15 @@ public struct TableRow: Equatable, Sendable, Identifiable {
 }
 
 public struct TableCell: Equatable, Sendable, Identifiable {
+    public var preferredWidth: Double?
+    public var preferredFraction: Double?
+    public var noWrap = false
+    public var fitText = false
+    public var shadingPattern: ShapePattern?
     public var id = UUID()
     public var blocks: [Block]
     public var preservedPropertiesXML: String?
+    public var textDirection: ShapeSpec.TextDirection = .horizontal
     public var gridSpan = 1
     public var verticalMerge: VerticalMerge?
     /// Six-digit RGB background.
@@ -1773,6 +2315,42 @@ public struct PageSetup: Equatable, Sendable {
     public var height = 16838
     public var marginTop = 1440
     public var marginBottom = 1440
+    public var formProtected: Bool?
+    public static var gutterTitle: String { String(localized: "PageSetup.Gutter", bundle: .engine) }
+    public static var mirroredTitle: String { String(localized: "PageSetup.Mirrored", bundle: .engine) }
+    public var gutter = 0
+    public var gutterAtTop = false
+    public var mirrorMargins = false
+    public static var verticalTitle: String { String(localized: "PageSetup.Vertical", bundle: .engine) }
+    public enum VerticalAlignment: String, CaseIterable, Sendable {
+        case top, center, bottom, both
+
+        public var title: String {
+            switch self {
+            case .top: String(localized: "PageSetup.Top", bundle: .engine)
+            case .center: String(localized: "Alignment.Center", bundle: .engine)
+            case .bottom: String(localized: "PageSetup.Bottom", bundle: .engine)
+            case .both: String(localized: "Alignment.Justified", bundle: .engine)
+            }
+        }
+    }
+    public var verticalAlignment: VerticalAlignment = .top
+    public enum TextDirection: String, Sendable {
+        case horizontal = "lrTb", down = "tbRl", up = "btLr", verticalRight = "tbRlV", verticalLeft = "tbLrV", horizontalVertical = "lrTbV"
+
+        public var isVertical: Bool { self != .horizontal && self != .horizontalVertical }
+    }
+    public var textDirection: TextDirection = .horizontal
+    public var rightGutter = false
+    public var rightToLeft = false
+
+    public var layoutMargins: (top: Double, left: Double, right: Double) {
+        let extra = Double(gutter)
+        return (Double(marginTop) + (gutterAtTop ? extra : 0),
+                Double(marginLeft) + (!gutterAtTop && !rightGutter ? extra : 0),
+                Double(marginRight) + (!gutterAtTop && rightGutter ? extra : 0))
+    }
+
     public var marginLeft = 1440
     public var marginRight = 1440
     public var headerDistance = 708
@@ -1799,6 +2377,7 @@ public struct PageSetup: Equatable, Sendable {
     public var chapterNumbering: ChapterNumbering?
     /// `w:pgBorders`: lines around the pages. Kept in the section's XML, so not written back from here.
     public var pageBorders: PageBorders?
+    public var noteSettings: [NoteKind: NoteSettings] = [:]
     /// `w:lnNumType`: numbers beside the lines. Kept in the section's XML, so not written back from here.
     public var lineNumbering: LineNumbering?
     /// `w:docGrid`'s line pitch, in twips, where the section lays its lines on a grid.
@@ -1832,7 +2411,10 @@ public struct PageSetup: Equatable, Sendable {
     }
 
     public struct PageSetupValues: Equatable, Sendable {
-        public var width, height, marginTop, marginBottom, marginLeft, marginRight: Int
+        public var width, height, marginTop, marginBottom, marginLeft, marginRight, gutter: Int
+        public var verticalAlignment: VerticalAlignment
+        public var textDirection: TextDirection
+        public var rightToLeft: Bool
         public var start: SectionStart = .nextPage
         public var columns = 1
         public var columnSpacing = 708
@@ -1841,8 +2423,8 @@ public struct PageSetup: Equatable, Sendable {
 
         public init(
             width: Int, height: Int, marginTop: Int, marginBottom: Int, marginLeft: Int, marginRight: Int,
-            start: SectionStart = .nextPage,
-            columns: Int = 1,
+            gutter: Int = 0, verticalAlignment: VerticalAlignment = .top, start: SectionStart = .nextPage,
+            columns: Int = 1, rightToLeft: Bool = false, textDirection: TextDirection = .horizontal,
             columnSpacing: Int = 708,
             pageNumberFormat: String? = nil,
             pageNumberStart: Int? = nil
@@ -1853,8 +2435,12 @@ public struct PageSetup: Equatable, Sendable {
             self.marginBottom = marginBottom
             self.marginLeft = marginLeft
             self.marginRight = marginRight
+            self.gutter = gutter
+            self.verticalAlignment = verticalAlignment
+            self.textDirection = textDirection
             self.start = start
             self.columns = columns
+            self.rightToLeft = rightToLeft
             self.columnSpacing = columnSpacing
             self.pageNumberFormat = pageNumberFormat
             self.pageNumberStart = pageNumberStart
@@ -1864,7 +2450,8 @@ public struct PageSetup: Equatable, Sendable {
     public var values: PageSetupValues {
         PageSetupValues(
             width: width, height: height, marginTop: marginTop, marginBottom: marginBottom,
-            marginLeft: marginLeft, marginRight: marginRight, start: start, columns: columns, columnSpacing: columnSpacing,
+            marginLeft: marginLeft, marginRight: marginRight, gutter: gutter, verticalAlignment: verticalAlignment,
+            start: start, columns: columns, rightToLeft: rightToLeft, textDirection: textDirection, columnSpacing: columnSpacing,
             pageNumberFormat: pageNumberFormat, pageNumberStart: pageNumberStart
         )
     }
@@ -1906,7 +2493,8 @@ public struct PageSetup: Equatable, Sendable {
         var x = 0.0
         return sizes.map { size in
             defer { x += (size.width + size.space) * scale }
-            return (x, size.width * scale)
+            let span = size.width * scale
+            return (rightToLeft ? max(0, width - x - span) : x, span)
         }
     }
 
@@ -1915,8 +2503,8 @@ public struct PageSetup: Equatable, Sendable {
 
     /// Points, the unit the page view lays out in.
     public var size: CGSize { CGSize(width: Double(width) / 20, height: Double(height) / 20) }
-    public var contentWidth: Double { Double(width - marginLeft - marginRight) / 20 }
-    public var contentHeight: Double { Double(height - marginTop - marginBottom) / 20 }
+    public var contentWidth: Double { (Double(width) - layoutMargins.left - layoutMargins.right) / 20 }
+    public var contentHeight: Double { (Double(height) - layoutMargins.top - Double(marginBottom)) / 20 }
 
     public init(
         width: Int = 11906,
@@ -2019,6 +2607,15 @@ public struct Watermark: Equatable, Sendable {
 /// A header or footer: what it holds, as the pages draw it, and the text of it,
 /// which is what is edited. `{PAGE}` stands for the page number field, which is filled in per page.
 public struct HeaderFooterText: Equatable, Sendable {
+    public struct StyleReference: Equatable, Sendable {
+        public var style: String
+        public var last: Bool
+        public var token: String
+    }
+    public var styleReferences: [StyleReference] = []
+    public var runningTemplate: String?
+    var editableRuns: [String] = []
+
     public var text: String
     /// The part's content as read, drawn while the text is as it was; empty for one made in Libretto.
     public var blocks: [Block] = []
@@ -2039,7 +2636,7 @@ public struct HeaderFooterText: Equatable, Sendable {
 
     /// Whether it shows nothing on the page: no text, and nothing else it would draw.
     public var isBlank: Bool {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && watermark == nil
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && watermark == nil && (isEdited || styleReferences.isEmpty)
             && (isEdited || blocks.isEmpty || !hasRichContent)
     }
 
@@ -2073,6 +2670,13 @@ public struct HeaderFooterText: Equatable, Sendable {
 
 // MARK: - Notes
 
+public struct NoteSettings: Equatable, Sendable {
+    public var position: String?
+    public var start: Int?
+    public var restart: String?
+    public var format: String?
+}
+
 public enum NoteKind: String, CaseIterable, Sendable {
     case footnote
     case endnote
@@ -2080,6 +2684,7 @@ public enum NoteKind: String, CaseIterable, Sendable {
 
 /// Where a note is referred to: `w:footnoteReference` or `w:endnoteReference`.
 public struct NoteReference: Equatable, Hashable, Sendable {
+    public var customMark: String?
     public var kind: NoteKind
     public var id: String
     /// The reference element as read, or as made.
@@ -2180,17 +2785,65 @@ public enum NoteNumbering: Sendable {
         }
     }
 
-    /// Each reference's number, by `kind:id`, in the document's formats.
-    public static func numbers(in document: WordDocument) -> [String: String] {
+    public struct PageSeries {
+        public var group: [String: String] = [:]
+        public var labels: [String: [String]] = [:]
+    }
+
+    public static func pageSeries(in document: WordDocument) -> PageSeries {
+        var series = PageSeries()
+        guard document.pageSetup.noteSettings.values.contains(where: { $0.restart == "eachPage" })
+            || document.noteSettings.values.contains(where: { $0.restart == "eachPage" }) || document.body.contains(where: {
+            if case .paragraph(let p) = $0 { return p.section?.noteSettings.values.contains { $0.restart == "eachPage" } == true }
+            return false
+        }) else { return series }
+        _ = numbers(in: document, series: &series)
+        return series
+    }
+
+    public static func numbers(in document: WordDocument, pages: [String: Int] = [:]) -> [String: String] {
+        var series = PageSeries()
+        return numbers(in: document, pages: pages, series: &series)
+    }
+
+    private static func numbers(in document: WordDocument, pages: [String: Int] = [:], series: inout PageSeries) -> [String: String] {
         var counts: [NoteKind: Int] = [:]
+        var previous: [NoteKind: Int] = [:]
         var result: [String: String] = [:]
-        for reference in references(in: document.body) {
-            let key = "\(reference.kind.rawValue):\(reference.id)"
-            guard result[key] == nil else { continue }
-            counts[reference.kind, default: 0] += 1
-            let format = reference.kind == .footnote ? document.footnoteFormat : document.endnoteFormat
-            result[key] = ListCounter.format(counts[reference.kind]!, as: format)
+        var pending: [NoteReference] = []
+        func finish(_ section: PageSetup) {
+            for kind in NoteKind.allCases {
+                let local = section.noteSettings[kind], defaults = document.noteSettings[kind]
+                if (local?.restart ?? defaults?.restart) == "eachSect" { counts[kind] = nil }
+                let format = local?.format ?? (kind == .footnote ? document.footnoteFormat : document.endnoteFormat)
+                for reference in pending where reference.kind == kind {
+                    let key = "\(kind.rawValue):\(reference.id)"
+                    guard result[key] == nil else { continue }
+                    if let mark = reference.customMark {
+                        result[key] = mark
+                        continue
+                    }
+                    let start = local?.start ?? defaults?.start ?? 1
+                    if (local?.restart ?? defaults?.restart) == "eachPage" {
+                        let group = "\(kind.rawValue)/\(start)/\(format)"
+                        series.group[key] = group
+                        let offset = series.labels[group]?.count ?? 0
+                        series.labels[group, default: []].append(ListCounter.format(start + offset, as: format))
+                        if let page = pages[key], previous[kind] != page { counts[kind] = nil }
+                    }
+                    previous[kind] = pages[key]
+                    let value = counts[kind] ?? start
+                    result[key] = ListCounter.format(value, as: format)
+                    counts[kind] = value + 1
+                }
+            }
+            pending.removeAll(keepingCapacity: true)
         }
+        for block in document.body {
+            pending += references(in: [block])
+            if case .paragraph(let paragraph) = block, let section = paragraph.section { finish(section) }
+        }
+        finish(document.pageSetup)
         return result
     }
 }
@@ -2277,6 +2930,8 @@ extension WordDocument {
 
 /// The parts of the original file, keyed by their path in the ZIP.
 public struct DocumentPackage: Equatable, Sendable {
+    var embeddedFields: [EmbeddedOffice.Field] = []
+    var embeddedPreviews: [String: Data] = [:]
     public var parts: [String: Data]
     /// The main document part, usually `word/document.xml`.
     public var documentPath: String
@@ -2337,6 +2992,7 @@ public struct DocumentPackage: Equatable, Sendable {
 
     /// The bytes of the part a relationship of the main part points at.
     public func data(forRelationship id: String) -> Data? {
+        if let preview = embeddedPreviews[id] { return preview }
         if let added = addedMedia[id] { return added.data }
         guard let relationship = relationships[id], !relationship.isExternal else { return nil }
         return parts[DOCXPaths.resolve(relationship.target, relativeTo: documentPath)]
@@ -2374,15 +3030,19 @@ extension WordDocument {
     public var fontNames: [String] {
         var names: Set<String> = []
         for paragraph in allParagraphs {
-            for inline in paragraph.inlines { if let name = inline.format.style.fontName { names.insert(name) } }
+            let styleID = paragraph.properties.styleID ?? styles.defaultParagraphStyleID
+            for inline in paragraph.inlines {
+                if let name = inline.format.style.fontName { names.insert(name) }
+                let text = inline.plainText
+                guard !text.utf8.allSatisfy({ $0 < 128 }) else { continue }
+                let style = styles.resolvedRunStyle(inline.format.style, paragraphStyleID: styleID)
+                for part in FontScripts.runs(text, style: style, styles: styles) {
+                    if let name = part.face.family { names.insert(name) }
+                }
+            }
         }
         for style in styles.styles.values { if let name = style.runStyle.fontName { names.insert(name) } }
         if let name = styles.defaultRunStyle.fontName { names.insert(name) }
-        for paragraph in allParagraphs {
-            for inline in paragraph.inlines where FontScripts.hasEastAsian(inline.plainText) {
-                if let name = inline.format.style.eastAsianFontName { names.insert(name) }
-            }
-        }
         names.remove(RunStyle.minorThemeFont)
         names.remove(RunStyle.majorThemeFont)
         return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }

@@ -7,6 +7,9 @@ struct NavigatorPanel: View {
     @Binding var document: WordDocument
     @Bindable var state: EditorState
     @State private var newBookmark = ""
+    @State private var renaming: String?
+    @State private var replacement = ""
+    @State private var invalidName = false
     @State private var showsHidden = false
 
     enum Tab: String, CaseIterable, Identifiable {
@@ -32,6 +35,25 @@ struct NavigatorPanel: View {
             }
         }
         .formStyle(.grouped)
+        .alert(BookmarkAnchors.renameTitle, isPresented: Binding(
+            get: { renaming != nil }, set: { if !$0 { renaming = nil } }
+        )) {
+            TextField("Navigator.Bookmark.Placeholder", text: $replacement)
+                .textInputAutocapitalization(.never)
+            Button("Common.OK") {
+                guard let controller, let renaming else { return }
+                controller.flush()
+                guard controller.document.changeBookmark(renaming, to: replacement.trimmed) else {
+                    invalidName = true
+                    return
+                }
+                state.pendingScope = .other
+                controller.render()
+                controller.onChange?(controller.document)
+            }
+            Button("Common.Cancel", role: .cancel) {}
+        }
+        .alert(BookmarkAnchors.invalid, isPresented: $invalidName) { Button("Common.OK") {} }
     }
 
     @ViewBuilder
@@ -72,7 +94,7 @@ struct NavigatorPanel: View {
                 controller?.addBookmark(newBookmark.trimmed)
                 newBookmark = ""
             }
-            .disabled(newBookmark.trimmed.isEmpty)
+            .disabled(newBookmark.trimmed.isEmpty || document.protection != nil)
             .accessibilityIdentifier("bookmark.add")
         } footer: {
             Text("Navigator.Bookmark.Footer")
@@ -95,7 +117,13 @@ struct NavigatorPanel: View {
                 }
                 .buttonStyle(.plain)
                 .swipeActions {
-                    Button("Comments.Delete", role: .destructive) { controller?.deleteBookmark(name) }
+                    if document.protection == nil {
+                        Button("Comments.Delete", role: .destructive) { controller?.deleteBookmark(name) }
+                        Button(BookmarkAnchors.renameTitle) {
+                            replacement = name
+                            renaming = name
+                        }
+                    }
                 }
                 .accessibilityIdentifier("bookmark.\(name)")
             }

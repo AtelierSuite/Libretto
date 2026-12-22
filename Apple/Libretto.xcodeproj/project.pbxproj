@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B57500000000000000000001 /* SwiftDraw in Frameworks */ = {isa = PBXBuildFile; productRef = B57500000000000000000002 /* SwiftDraw */; };
 		A1E0000000000000000000EA /* LibrettoEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1E0000000000000000000E2 /* LibrettoEngine.framework */; };
 		A1E0000000000000000000EB /* LibrettoEngine.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A1E0000000000000000000E2 /* LibrettoEngine.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A1F00000000000000000000A /* LibrettoEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1E0000000000000000000E2 /* LibrettoEngine.framework */; };
@@ -170,6 +171,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B57500000000000000000001 /* SwiftDraw in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -304,6 +306,7 @@
 			);
 			name = LibrettoEngine;
 			packageProductDependencies = (
+				B57500000000000000000002 /* SwiftDraw */,
 			);
 			productName = LibrettoEngine;
 			productReference = A1E0000000000000000000E2 /* LibrettoEngine.framework */;
@@ -399,6 +402,9 @@
 			);
 			mainGroup = 76D7972340A3FCE2F2F9583B;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				B57500000000000000000003 /* XCRemoteSwiftPackageReference "SwiftDraw" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = D5AF72DFEB19D26E22C9FD3E /* Products */;
 			projectDirPath = "";
@@ -413,6 +419,22 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		B57500000000000000000003 /* XCRemoteSwiftPackageReference "SwiftDraw" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/swhitty/SwiftDraw.git";
+			requirement = {kind = exactVersion; version = 0.31.0; };
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		B57500000000000000000002 /* SwiftDraw */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B57500000000000000000003 /* XCRemoteSwiftPackageReference "SwiftDraw" */;
+			productName = SwiftDraw;
+		};
+/* End XCSwiftPackageProductDependency section */
 
 /* Begin PBXResourcesBuildPhase section */
 		A1E0000000000000000000E6 /* Resources */ = {
@@ -632,7 +654,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 27.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -751,7 +773,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 27.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

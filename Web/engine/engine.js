@@ -60,7 +60,7 @@ export class Engine {
     const responseBytes = new Uint8Array(memory, this.exports.libretto_response_pointer(), this.exports.libretto_response_length());
     const response = JSON.parse(decoder.decode(responseBytes));
     const payloadLength = this.exports.libretto_payload_length();
-    const output = payloadLength > 0
+    const output = payloadLength > 0 || (request.cmd === "save" && response.ok)
       ? new Uint8Array(memory, this.exports.libretto_payload_pointer(), payloadLength).slice()
       : null;
     return { response, payload: output };

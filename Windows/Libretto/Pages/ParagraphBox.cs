@@ -2,6 +2,8 @@ using System.Numerics;
 using System.Text;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
+using Microsoft.Graphics.Canvas.Effects;
+using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Windows.Foundation;
 using Windows.UI;
@@ -9,9 +11,9 @@ using Windows.UI.Text;
 
 namespace Libretto.Pages;
 
-sealed class InlineBox(float width, float height) : ICanvasTextInlineObject
+sealed class InlineBox(float width, float height, float? baseline = null) : ICanvasTextInlineObject
 {
-    public float Baseline => height;
+    public float Baseline => baseline ?? height;
     public Size Size => new(width, height);
     public bool SupportsSideways => false;
     public Rect DrawBounds => new(0, 0, width, height);
@@ -29,7 +31,12 @@ sealed class Span
     public Run Run = null!;
     public RunLook Look = null!;
     public float Shift, Size;
+    public float? WidthFactor;
     public InlineBox? Box;
+    public EquationBox? Equation;
+    public CombinedText.Part[]? Combined;
+    public float RotationScale;
+    public (RunLook Look, float BaseX, float BaseY, float GuideX)? Ruby;
     /// How far inside its box a picture is drawn, when it is drawn past its frame.
     public float PastLeft, PastTop, PastRight, PastBottom;
 }
@@ -49,10 +56,72 @@ sealed class Segment
 /// A paragraph laid out to a width: its lines, and where its characters fall.
 public sealed class ParagraphBox
 {
+    internal static void DrawDecoration(CanvasDrawingSession session, Decoration item, bool dark)
+    {
+        if (item.Border is { } edge) DrawBorder(session, item.Rect, item.Vertical, edge, dark);
+        else DrawShading(session, item.Rect, item.Tone, item.Pattern, dark);
+    }
+
+    internal static (Rect First, Rect Second) DoubleBorder(Rect rect, bool vertical)
+    {
+        if (vertical) rect.Width /= 3;
+        else rect.Height /= 3;
+        var second = rect;
+        if (vertical) second.X += 2 * rect.Width;
+        else second.Y += 2 * rect.Height;
+        return (rect, second);
+    }
+
+    internal static (Vector2 Start, Vector2 End) BorderAxis(Rect rect, bool vertical)
+    {
+        var x = (float)(rect.X + (vertical ? rect.Width / 2 : 0));
+        var y = (float)(rect.Y + (vertical ? 0 : rect.Height / 2));
+        return (new(x, y), new(vertical ? x : (float)rect.Right, vertical ? (float)rect.Bottom : y));
+    }
+
+    static void DrawBorder(CanvasDrawingSession session, Rect rect, bool vertical, BorderLine edge, bool dark)
+    {
+        var color = edge.Color.For(dark);
+        var thickness = (float)(vertical ? rect.Width : rect.Height);
+        if (thickness <= 0) return;
+        if (edge.Style == "double")
+        {
+            var (first, second) = DoubleBorder(rect, vertical);
+            session.FillRectangle(first, color);
+            session.FillRectangle(second, color);
+        }
+        else if (edge.Dashes is { } pattern)
+        {
+            using var stroke = new CanvasStrokeStyle { CustomDashStyle = pattern };
+            var (start, end) = BorderAxis(rect, vertical);
+            session.DrawLine(start, end, color, thickness, stroke);
+        }
+        else session.FillRectangle(rect, color);
+    }
+
+    static void DrawShading(CanvasDrawingSession session, Rect rect, Tone background, Shading? pattern, bool dark)
+    {
+        if (pattern == null)
+        {
+            session.FillRectangle(rect, background.For(dark));
+            return;
+        }
+        var cells = pattern.Cells.Select(bit => (bit == '1' ? pattern.Foreground : pattern.Background).For(dark)).ToArray();
+        using var tile = CanvasBitmap.CreateFromColors(session, cells, 8, 8);
+        using var brush = new CanvasImageBrush(session, tile)
+        {
+            ExtendX = CanvasEdgeBehavior.Wrap, ExtendY = CanvasEdgeBehavior.Wrap,
+            Interpolation = CanvasImageInterpolation.NearestNeighbor,
+            Transform = Matrix3x2.CreateTranslation((float)rect.X, (float)rect.Y),
+        };
+        session.FillRectangle(rect, brush);
+    }
+
     public const float PX = 96f / 72f;
     const float Narrowest = 72 * PX;
 
     public Paragraph Paragraph;
+    public string? WritingDirection;
     public readonly float Width;
     public float TextX, TextWidth, Before, After, TextHeight;
     public float[] LineTop = [], LineHeight = [], LineBaseline = [];
@@ -61,12 +130,13 @@ public sealed class ParagraphBox
     internal List<Span> Spans = new();
     internal List<Segment> Segments = new();
     readonly DocModel doc;
+    internal RunLook LookAt(int style) => doc.Looks[style];
     readonly ICanvasResourceCreator device;
     Band[] bands = [];
     RunLook first = null!;
     CanvasTextLayout? label;
     RunLook? labelLook;
-    float labelX;
+    float labelX, labelShift, borderInset, emphasisAbove, emphasisBelow;
     string text = "";
 
     public float Height => Before + TextHeight + After;
@@ -83,13 +153,21 @@ public sealed class ParagraphBox
         Lay();
     }
 
+    (float, float, float) MeasureMath(string value, float size, bool italic)
+    {
+        using var format = TextPainter.MathFormat(size, italic);
+        using var layout = new CanvasTextLayout(device, value, format, 0, 0);
+        var line = layout.LineMetrics[0];
+        return ((float)layout.LayoutBoundsIncludingTrailingWhitespace.Width, line.Baseline, line.Height - line.Baseline);
+    }
+
     void Build()
     {
         var look = Paragraph.Look;
         var builder = new StringBuilder();
         var hanging = look.First < 0 && Paragraph.Label != null;
         TextX = (float)Math.Max(0, look.Left) * PX;
-        if (look.First > 0)
+        if (look.First > 0 && (Paragraph.Label == null || look.Suffix == null))
         {
             builder.Append('\uFFFC');
             Prefix = 1;
@@ -110,6 +188,8 @@ public sealed class ParagraphBox
         foreach (var run in Paragraph.Runs)
         {
             var runLook = doc.Looks[Math.Clamp(run.Style, 0, doc.Looks.Count - 1)];
+            if (runLook.Border is { } edge)
+                borderInset = Math.Max(borderInset, (edge.Space + edge.Width * (edge.Style == "double" ? 3 : 1) + 0.5f) * PX);
             var span = new Span { Start = builder.Length, Run = run, Look = runLook };
             switch (run.Kind)
             {
@@ -119,6 +199,7 @@ public sealed class ParagraphBox
                     else builder.Append(run.Text);
                     break;
                 case RunKind.Tab: builder.Append('\t'); break;
+                case RunKind.Column when span.Start > Prefix && run != Paragraph.Runs[^1]:
                 case RunKind.Break: builder.Append('\u2028'); break;
                 // A floating picture takes no room in its line: the page sets it where it sits.
                 case RunKind.Image: builder.Append(run.Picture is { Floats: true } ? '\u200B' : '\uFFFC'); break;
@@ -132,6 +213,45 @@ public sealed class ParagraphBox
                 span.Size *= 0.65f;
             }
             span.Shift -= (float)runLook.Position * PX;
+            if (runLook.Emphasis == "underDot") emphasisBelow = Math.Max(emphasisBelow, span.Size * 0.34f);
+            else if (runLook.Emphasis != null) emphasisAbove = Math.Max(emphasisAbove, span.Size * 0.34f);
+            if (run.Kind == RunKind.Token && run.Combined is { } combined && run.Text == run.TokenText && span.Length > 0)
+            {
+                var block = combined.Layout(run.Style, (piece, scale) =>
+                {
+                    var part = doc.Looks[piece.Style];
+                    using var format = TextPainter.AnnotationFormat(part, (float)part.Size * PX * scale);
+                    using var layout = new CanvasTextLayout(device, piece.Text, format, 0, 0);
+                    var line = layout.LineMetrics[0];
+                    return ((float)layout.LayoutBoundsIncludingTrailingWhitespace.Width, line.Height, line.Baseline);
+                });
+                span.RotationScale = block.RotationScale;
+                span.Combined = block.Parts;
+                span.Box = new InlineBox(block.Width, block.Height, block.Baseline);
+            }
+            if (run.Kind == RunKind.Token && run.Guide is { } guide && run.Text == run.TokenText && span.Length > 0)
+            {
+                var reading = doc.Looks[Math.Clamp(guide.Style, 0, doc.Looks.Count - 1)];
+                using var baseFormat = TextPainter.AnnotationFormat(runLook, span.Size);
+                using var guideFormat = TextPainter.AnnotationFormat(reading, (float)reading.Size * PX);
+                using var body = new CanvasTextLayout(device, run.Text, baseFormat, 0, 0);
+                using var annotation = new CanvasTextLayout(device, guide.Text, guideFormat, 0, 0);
+                var line = body.LineMetrics[0];
+                var top = annotation.LineMetrics[0];
+                var position = guide.Position((float)body.LayoutBounds.Width, line.Baseline,
+                    (float)annotation.LayoutBounds.Width, top.Baseline, top.Height, PX);
+                span.Ruby = (reading, position.BaseX, position.BaseY, position.GuideX);
+                span.Box = new InlineBox(position.Width, position.BaseY + line.Height, position.BaseY + line.Baseline);
+            }
+            if (run.Kind == RunKind.Token && run.Equation is { } math && run.Text == run.TokenText && span.Length > 0)
+            {
+                var equation = EquationBox.Layout(math, span.Size, TextWidth, tallest, MeasureMath);
+                if (equation.Width > 0 && equation.Height > 0)
+                {
+                    span.Equation = equation;
+                    span.Box = new InlineBox(equation.Width, equation.Height, equation.Above);
+                }
+            }
             if (run.Kind == RunKind.Image && run.Picture is { Floats: false } picture)
             {
                 // Never wider than the text, nor taller than most of a page; what a shape draws past its frame takes room too.
@@ -164,10 +284,33 @@ public sealed class ParagraphBox
                 FontStyle = labelLook.Italic ? FontStyle.Italic : FontStyle.Normal,
             };
             label = new CanvasTextLayout(device, labelText.Trim(), labelFormat, 0, 0);
+            ApplyFeatures(label, 0, labelText.Trim().Length, labelLook);
+            if (look.Suffix != null)
+            {
+                using var space = new CanvasTextLayout(device, " ", labelFormat, 0, 0);
+                var placement = look.LabelPlacement(Paragraph.Bullet?.Width ?? label.LayoutBounds.Width / PX,
+                    space.LayoutBoundsIncludingTrailingWhitespace.Width / PX, Width / PX);
+                labelX = (float)placement.LabelX * PX;
+                labelShift = (float)placement.FirstLineShift * PX;
+                return;
+            }
             var room = hanging ? (float)-look.First * PX : 18 * PX;
             labelX = TextX - room;
             if (labelX < 0) labelX = Math.Max(0, TextX - (float)label.LayoutBounds.Width - 6);
         }
+    }
+
+    static void ApplyFeatures(CanvasTextLayout layout, int start, int length, RunLook look)
+    {
+        if (look.Kerning is bool kern) layout.SetPairKerning(start, length, kern);
+        if (look.Features.Length == 0) return;
+        var typography = new CanvasTypography();
+        foreach (var (tag, enabled) in look.Features)
+        {
+            var name = tag[0] | (tag[1] << 8) | (tag[2] << 16) | (tag[3] << 24);
+            typography.AddFeature((CanvasTypographyFeatureName)name, enabled ? 1u : 0u);
+        }
+        layout.SetTypography(start, length, typography);
     }
 
     /// The text from a character on, laid out to a width.
@@ -180,6 +323,7 @@ public sealed class ParagraphBox
             FontSize = (float)first.Size * PX,
             WordWrapping = CanvasWordWrapping.Wrap,
             IncrementalTabStop = doc.IsCode ? (float)first.Size * PX * 0.6f * 4 : 36 * PX,
+            Direction = look.RightToLeft ? CanvasTextDirection.RightToLeftThenTopToBottom : CanvasTextDirection.LeftToRightThenTopToBottom,
             HorizontalAlignment = look.Align switch
             {
                 "center" => CanvasHorizontalAlignment.Center,
@@ -188,7 +332,17 @@ public sealed class ParagraphBox
                 _ => CanvasHorizontalAlignment.Left,
             },
         };
-        if (look.LineExact is { } exact)
+        if ((borderInset > 0 || emphasisAbove + emphasisBelow > 0) && look.LineExact == null)
+        {
+            var natural = Math.Max(1, format.FontSize * 1.2f);
+            var above = (borderInset + emphasisAbove) / natural;
+            var below = (borderInset + emphasisBelow) / natural;
+            var spacing = Math.Max(1, (float)(look.LineMultiple ?? 1));
+            format.LineSpacingMode = CanvasLineSpacingMode.Proportional;
+            format.LineSpacing = spacing + above + below;
+            format.LineSpacingBaseline = spacing + above;
+        }
+        else if (look.LineExact is { } exact)
         {
             format.LineSpacingMode = CanvasLineSpacingMode.Uniform;
             format.LineSpacing = (float)exact * PX;
@@ -211,15 +365,78 @@ public sealed class ParagraphBox
             var runLook = span.Look;
             layout.SetFontFamily(start, length, runLook.Family ?? DefaultFamily(doc));
             layout.SetFontSize(start, length, span.Size);
+            ApplyFeatures(layout, start, length, runLook);
             if (runLook.Bold) layout.SetFontWeight(start, length, new FontWeight { Weight = 700 });
             if (runLook.Italic) layout.SetFontStyle(start, length, FontStyle.Italic);
             if (runLook.Underline != null || span.Run.Revision == "ins" || span.Run.Composing) layout.SetUnderline(start, length, true);
             if (runLook.Strike > 0 || span.Run.Revision == "del") layout.SetStrikethrough(start, length, true);
             if (runLook.Spacing != 0) layout.SetCharacterSpacing(start, length, 0, (float)runLook.Spacing * PX, 0);
-            if (span.Box != null) layout.SetInlineObject(start, 1, span.Box);
+            if (span.Box != null) layout.SetInlineObject(start, length, span.Box);
             layout.SetCustomBrush(start, length, index);
         }
+        var spanIndex = 0;
+        foreach (var gap in look.ScriptGaps(text, from))
+        {
+            while (spanIndex + 1 < Spans.Count && Spans[spanIndex + 1].Start <= gap.Start) spanIndex++;
+            var span = Spans[spanIndex];
+            var east = spanIndex + 1 < Spans.Count && Spans[spanIndex + 1].Start <= gap.East ? Spans[spanIndex + 1] : span;
+            layout.SetCharacterSpacing(gap.Start - from, gap.Length, 0, (float)span.Look.Spacing * PX + east.Size / 8, 0);
+        }
+        if (Spans.Any(s => s.Look.ScaleX != 1 || s.Look.FitWidth > 0)) ScaleRuns(layout, from);
+        if (doc.IsMargin && from == 0 && look.Tabs.Count > 0 && !look.RightToLeft)
+        {
+            var tabs = Spans.Where(s => s.Run.Kind == RunKind.Tab).ToList();
+            foreach (var tab in tabs) layout.SetInlineObject(tab.Start, 1, new InlineBox(0, 0));
+            for (int i = 0; i < tabs.Count && i < look.Tabs.Count; i++)
+            {
+                var (position, alignment) = look.Tabs[i];
+                var start = tabs[i].Start;
+                var end = i + 1 < tabs.Count ? tabs[i + 1].Start : text.Length;
+                var x = layout.GetCaretPosition(start, false).X;
+                var extent = Math.Max(0, layout.GetCaretPosition(end - 1, true).X - x);
+                var offset = alignment == "right" ? extent : alignment == "center" ? extent / 2 : 0;
+                var space = Math.Max(0, (position - (float)look.Left) * PX - offset - x - 0.01f);
+                layout.SetInlineObject(start, 1, new InlineBox(space, 0));
+            }
+        }
         return layout;
+    }
+
+    void ScaleRuns(CanvasTextLayout layout, int from)
+    {
+        var clusters = layout.ClusterMetrics;
+        int index = 0, position = from;
+        for (int i = 0; i < Spans.Count; i++)
+        {
+            var span = Spans[i];
+            if (span.Start + span.Length <= from || span.Run.Kind is not (RunKind.Text or RunKind.Token)) continue;
+            var look = span.Look;
+            if (look.ScaleX == 1 && look.FitWidth <= 0) continue;
+            var first = i;
+            if (look.FitWidth > 0 && look.FitId != null)
+                while (i + 1 < Spans.Count && Spans[i + 1].Look.FitId == look.FitId && Spans[i + 1].Look.FitWidth == look.FitWidth
+                       && Spans[i + 1].Run.Kind is RunKind.Text or RunKind.Token) i++;
+            while (index < clusters.Length && position < span.Start) position += clusters[index++].CharacterCount;
+            var start = index;
+            var offset = position;
+            float natural = 0;
+            while (index < clusters.Length && position < Spans[i].Start + Spans[i].Length)
+            {
+                natural += clusters[index].Width;
+                position += clusters[index++].CharacterCount;
+            }
+            if (natural <= 0) continue;
+            var scale = span.WidthFactor ?? (look.FitWidth > 0 ? Math.Clamp(look.FitWidth * PX / natural, 0.01f, 100f) : look.ScaleX);
+            for (int j = first; j <= i; j++) Spans[j].WidthFactor = scale;
+            for (int k = start; k < index; k++)
+            {
+                while (first < i && offset >= Spans[first + 1].Start) first++;
+                var cluster = clusters[k];
+                var spacing = (float)Spans[first].Look.Spacing * PX + cluster.Width * (scale - 1);
+                layout.SetCharacterSpacing(offset - from, cluster.CharacterCount, 0, spacing, 0);
+                offset += cluster.CharacterCount;
+            }
+        }
     }
 
     /// Lays the lines out again clear of `next`; false if they are as they were.
@@ -329,13 +546,17 @@ public sealed class ParagraphBox
                 continue;
             }
             var free = rooms[0];
-            var layout = Make(start, Math.Max(24, free.Width));
+            var shift = start == 0 && bands.Length == 0 ? labelShift : 0;
+            var leftShift = Paragraph.Look.RightToLeft ? 0 : shift;
+            var lineWidth = Math.Max(24, free.Width - shift);
+            var layout = Make(start, lineWidth);
             var metrics = layout.LineMetrics;
             var take = 0;
             var used = 0f;
             var characters = 0;
             foreach (var metric in metrics)
             {
+                if (shift != 0 && take > 0) break;
                 if (bands.Length > 0 && (Rooms(y + used, metric.Height) is not { Length: 1 } beside || beside[0] != free)) break;
                 tops.Add(y + used);
                 heights.Add(metric.Height);
@@ -356,7 +577,7 @@ public sealed class ParagraphBox
             Segments.Add(new Segment
             {
                 Layout = layout, Start = start, End = start + characters, FirstLine = tops.Count - take, LineCount = take,
-                X = free.Left, Top = y, Width = Math.Max(24, free.Width), Whole = take == metrics.Length,
+                X = free.Left + leftShift, Top = y, Width = lineWidth, Whole = take == metrics.Length,
             });
             y += used;
             start += characters;
@@ -451,6 +672,26 @@ public sealed class ParagraphBox
         }
     }
 
+    internal static IEnumerable<Rect> BorderRegions(IEnumerable<Rect> regions)
+    {
+        Rect? previous = null;
+        foreach (var next in regions)
+        {
+            if (previous is { } rect)
+            {
+                if (Math.Abs(rect.Y - next.Y) < 0.5 && rect.Right >= next.Left - 0.5 && next.Right >= rect.Left - 0.5)
+                {
+                    var left = Math.Min(rect.Left, next.Left);
+                    previous = new Rect(left, rect.Y, Math.Max(rect.Right, next.Right) - left, Math.Max(rect.Height, next.Height));
+                    continue;
+                }
+                yield return rect;
+            }
+            previous = next;
+        }
+        if (previous is { } last) yield return last;
+    }
+
     public IEnumerable<Rect> Regions(int from, int to) => to <= from ? [] : Laid(from + Prefix, to - from);
 
     /// Draws the lines from `firstLine`, the first at `top`; `x` is the paragraph's leading edge.
@@ -465,7 +706,8 @@ public sealed class ParagraphBox
         if (Paragraph.Look.Background is { } background)
         {
             float Reach(char side) => Paragraph.Look.Borders is { } all && all.TryGetValue(side, out var edge) ? (float)edge.Space * PX : 0;
-            session.FillRectangle(edgeLeft - Reach('l'), top, edgeWidth + Reach('l') + Reach('r'), height, background.For(dark));
+            DrawShading(session, new Rect(edgeLeft - Reach('l'), top, edgeWidth + Reach('l') + Reach('r'), height),
+                background, Paragraph.Look.Pattern, dark);
         }
         if (Paragraph.Look.Borders is { } borders)
         {
@@ -473,15 +715,15 @@ public sealed class ParagraphBox
             {
                 var width = Math.Max(0.75f, (float)edge.Width * PX);
                 var space = (float)edge.Space * PX;
-                var color = edge.Color.For(dark);
-                var bottom = top + height;
-                switch (side)
+                Rect? rect = side switch
                 {
-                    case 't' when firstLine == 0: session.FillRectangle(edgeLeft, top - space - width, edgeWidth, width, color); break;
-                    case 'b' when bottomLine == LineCount - 1: session.FillRectangle(edgeLeft, bottom + space, edgeWidth, width, color); break;
-                    case 'l': session.FillRectangle(edgeLeft - space - width, top, width, height, color); break;
-                    case 'r': session.FillRectangle(edgeLeft + edgeWidth + space, top, width, height, color); break;
-                }
+                    't' when firstLine == 0 => new Rect(edgeLeft, top - space - width, edgeWidth, width),
+                    'b' when bottomLine == LineCount - 1 => new Rect(edgeLeft, top + height + space, edgeWidth, width),
+                    'l' => new Rect(edgeLeft - space - width, top, width, height),
+                    'r' => new Rect(edgeLeft + edgeWidth + space, top, width, height),
+                    _ => null,
+                };
+                if (rect.HasValue) DrawBorder(session, rect.Value, side is 'l' or 'r', edge, dark);
             }
         }
         float lineTop = originY + LineTop[firstLine], lineBottom = lineTop + height;
@@ -493,6 +735,27 @@ public sealed class ParagraphBox
             foreach (var bounds in Laid(span.Start, span.Length))
             {
                 if (Shown(bounds)) session.FillRectangle(x + TextX + (float)bounds.X, originY + (float)bounds.Y, (float)bounds.Width, (float)bounds.Height, fill.Value.For(dark));
+            }
+        }
+        for (var i = 0; i < Spans.Count; i++)
+        {
+            if (Spans[i].Look.Border is not { } edge) continue;
+            var from = Spans[i].Start;
+            while (i + 1 < Spans.Count && Spans[i + 1].Look.Border == edge) i++;
+            var width = edge.Width * PX * (edge.Style == "double" ? 3 : 1);
+            var pad = edge.Space * PX + width;
+            foreach (var bounds in BorderRegions(Laid(from, Spans[i].Start + Spans[i].Length - from)))
+            {
+                if (!Shown(bounds) || bounds.Width <= 0) continue;
+                var left = x + TextX + bounds.X - pad;
+                var inset = Paragraph.Look.LineExact == null ? Math.Min(borderInset, bounds.Height / 3) : 0;
+                var y = originY + bounds.Y + inset - pad;
+                var w = bounds.Width + 2 * pad;
+                var h = bounds.Height + 2 * (pad - inset);
+                DrawBorder(session, new Rect(left, y, w, width), false, edge, dark);
+                DrawBorder(session, new Rect(left, y + h - width, w, width), false, edge, dark);
+                DrawBorder(session, new Rect(left, y, width, h), true, edge, dark);
+                DrawBorder(session, new Rect(left + w - width, y, width, h), true, edge, dark);
             }
         }
         if (selection is { } range)
@@ -536,9 +799,17 @@ public sealed class ParagraphBox
         }
         if (label != null && firstLine == 0 && labelLook != null)
         {
+            var left = x + labelX + (bands.Length > 0 ? Segments[0].X : 0);
+            var bottom = originY + LineTop[0] + LineBaseline[0];
+            if (Paragraph.Bullet is { } bullet && painter.PictureSource(bullet) is { } bitmap)
+            {
+                var bulletTop = bottom - (labelLook.Size * 0.5 + bullet.Height) * PX / 2;
+                session.DrawImage(bitmap, new Rect(left, bulletTop, bullet.Width * PX, bullet.Height * PX), bitmap.Bounds);
+                return;
+            }
             var color = labelLook.Color?.For(dark) ?? painter.TextColor;
             var baseline = label.LineMetrics.Length > 0 ? label.LineMetrics[0].Baseline : 0;
-            session.DrawTextLayout(label, x + labelX + Segments[0].X, originY + LineTop[0] + LineBaseline[0] - baseline, color);
+            session.DrawTextLayout(label, left, bottom - baseline, color);
         }
     }
 }
@@ -581,7 +852,9 @@ sealed class TextPainter : ICanvasTextRenderer
         if (span == null) return TextColor;
         if (span.Run.Revision != null) return RevisionColor;
         if (box.Paragraph.Tints != null) return TextColor;
-        return span.Look.Color?.For(Dark) ?? TextColor;
+        var ink = span.Look.Color?.For(Dark) ?? TextColor;
+        ink.A = (byte)Math.Round(ink.A * span.Look.InkAlpha);
+        return ink;
     }
 
     public void DrawGlyphRun(
@@ -594,12 +867,133 @@ sealed class TextPainter : ICanvasTextRenderer
         if (span?.Run.Kind is RunKind.Page or RunKind.Column) return;
         if (span != null) point.Y += span.Shift;
         var color = ColorOf(span);
+        if (span?.Look.Emphasis is { } mark && !isSideways)
+        {
+            var y = point.Y + fontSize * (mark == "underDot" ? 0.34f : -1.08f);
+            foreach (var offset in MarkCenters(textString, clusterMapIndices, glyphs))
+            {
+                var center = new Vector2(point.X + (bidiLevel % 2 == 0 ? offset : -offset), y);
+                if (mark == "circle") session.DrawCircle(center, fontSize * 0.125f, color, fontSize * 0.045f);
+                else if (mark == "comma")
+                {
+                    var delta = new Vector2(fontSize * 0.06f, -fontSize * 0.1f);
+                    session.DrawLine(center - delta, center + delta, color, fontSize * 0.11f);
+                    session.FillCircle(center + delta, fontSize * 0.07f, color);
+                }
+                else session.FillCircle(center, fontSize * 0.1f, color);
+            }
+        }
         if (box.Paragraph.Tints is { } tints && span != null)
         {
             DrawTinted(point, fontFace, fontSize, glyphs, bidiLevel, clusterMapIndices, (int)characterIndex - box.Prefix, textString.Length, tints);
             return;
         }
-        session.DrawGlyphRun(point, fontFace, fontSize, glyphs, isSideways, bidiLevel, Brush(color));
+        void Paint(CanvasDrawingSession target, CanvasGlyph[] letters)
+        {
+            if (span?.Look is { } look && (look.Shadow != null || look.Glow != null || look.LegacyShadow))
+            {
+                using var layer = new CanvasCommandList(target);
+                using (var drawing = layer.CreateDrawingSession())
+                    drawing.DrawGlyphRun(point, fontFace, fontSize, letters, isSideways, bidiLevel, Brush(color));
+                void Cast(TextEffect effect)
+                {
+                    using var shadow = new ShadowEffect { Source = layer, ShadowColor = effect.Ink,
+                        BlurAmount = Math.Min(250, effect.Blur * ParagraphBox.PX / 2) };
+                    var original = target.Transform;
+                    target.Transform = Matrix3x2.CreateTranslation(effect.X * ParagraphBox.PX, effect.Y * ParagraphBox.PX) * original;
+                    try { target.DrawImage(shadow); }
+                    finally { target.Transform = original; }
+                }
+                if (look.Shadow is { } offset) Cast(offset);
+                else if (look.LegacyShadow) Cast(new TextEffect(1, 1, 1, Color.FromArgb(115, color.R, color.G, color.B)));
+                if (look.Glow is { } halo) Cast(halo);
+            }
+            if (span?.Look.Reflection is { } mirror && mirror.ScaleX != 0 && mirror.ScaleY != 0)
+            {
+                using var layer = new CanvasCommandList(target);
+                using (var drawing = layer.CreateDrawingSession()) DrawInk(drawing, letters);
+                var bounds = layer.GetBounds(target);
+                if (bounds.Width > 0 && bounds.Height > 0)
+                {
+                    var anchor = new Vector2((float)(bounds.X + bounds.Width * mirror.AnchorX), (float)(bounds.Y + bounds.Height * mirror.AnchorY));
+                    var transform = Matrix3x2.CreateTranslation(-anchor)
+                        * new Matrix3x2(mirror.ScaleX, mirror.SkewY, mirror.SkewX, mirror.ScaleY, 0, 0)
+                        * Matrix3x2.CreateTranslation(anchor + new Vector2(mirror.X, mirror.Y) * ParagraphBox.PX);
+                    using var reflected = new Transform2DEffect { Source = layer, TransformMatrix = transform };
+                    var frame = reflected.GetBounds(target);
+                    using var mask = new CanvasCommandList(target);
+                    using (var drawing = mask.CreateDrawingSession())
+                    {
+                        Color Alpha(float value) => Color.FromArgb((byte)Math.Round(value * 255), 255, 255, 255);
+                        var fade = new Shape { GradientAngle = mirror.FadeAngle };
+                        using var brush = ShapePainter.GradientBrush(drawing, fade, frame,
+                            [(mirror.Start, Alpha(mirror.StartAlpha)), (mirror.End, Alpha(mirror.EndAlpha))], Matrix3x2.Identity);
+                        drawing.FillRectangle(frame, brush);
+                    }
+                    using var blurred = new GaussianBlurEffect { Source = reflected, BlurAmount = mirror.Blur * ParagraphBox.PX / 2 };
+                    using var faded = new AlphaMaskEffect { Source = blurred, AlphaMask = mask };
+                    target.DrawImage(faded);
+                }
+            }
+            DrawInk(target, letters);
+        }
+        void DrawInk(CanvasDrawingSession target, CanvasGlyph[] letters)
+        {
+            if (span?.Look is { } style && (style.Outline || style.Stroke != null || style.Gradient != null))
+            {
+                using var path = CanvasGeometry.CreateGlyphRun(target, point, fontFace, fontSize, letters, isSideways, bidiLevel, measuringMode, glyphOrientation);
+                if (style.Gradient?.Stops is { Count: > 1 } stops)
+                {
+                    using var fill = ShapePainter.GradientBrush(target, style.Gradient, path.ComputeBounds(), stops, Matrix3x2.Identity);
+                    target.FillGeometry(path, fill);
+                }
+                else if (!style.Outline) target.FillGeometry(path, color);
+                if (style.StrokeGradient?.Stops is { Count: > 1 } edge && style.StrokeWidth > 0)
+                {
+                    using var ink = ShapePainter.GradientBrush(target, style.StrokeGradient, path.ComputeBounds(), edge, Matrix3x2.Identity);
+                    target.DrawGeometry(path, ink, style.StrokeWidth * ParagraphBox.PX);
+                }
+                else if (style.Stroke is { } stroke && style.StrokeWidth > 0) target.DrawGeometry(path, stroke, style.StrokeWidth * ParagraphBox.PX);
+                else if (style.Outline) target.DrawGeometry(path, color, fontSize * 0.03f);
+                return;
+            }
+            target.DrawGlyphRun(point, fontFace, fontSize, letters, isSideways, bidiLevel, Brush(color));
+        }
+        if (box.WritingDirection is { } direction && !isSideways && bidiLevel % 2 == 0)
+        {
+            var original = session.Transform;
+            var angle = direction == "btLr" ? MathF.PI / 2 : -MathF.PI / 2;
+            int character = 0;
+            for (int i = 0; i < glyphs.Length; i++)
+            {
+                if (clusterMapIndices == null || clusterMapIndices.Length == 0) character = i;
+                else while (character + 1 < clusterMapIndices.Length && clusterMapIndices[character + 1] <= i) character++;
+                var c = character < textString.Length ? textString[character] : ' ';
+                var upright = direction is "tbRlV" or "tbLrV" || c is >= '\u2E80' and <= '\uA4CF' or >= '\uAC00' and <= '\uD7AF'
+                    or >= '\uF900' and <= '\uFAFF' or >= '\uFF01' and <= '\uFFEF' || char.IsHighSurrogate(c);
+                var advance = glyphs[i].Advance;
+                if (upright)
+                {
+                    var center = point + new Vector2(advance / 2, -fontSize * 0.38f);
+                    session.Transform = Matrix3x2.CreateRotation(angle, center) * original;
+                }
+                try { Paint(session, [glyphs[i]]); }
+                finally { session.Transform = original; }
+                point.X += advance;
+            }
+            return;
+        }
+        if (span?.WidthFactor is float scale && scale != 1 && !isSideways)
+        {
+            var original = session.Transform;
+            var scaled = (CanvasGlyph[])glyphs.Clone();
+            for (int i = 0; i < scaled.Length; i++) scaled[i].Advance /= scale;
+            session.Transform = Matrix3x2.CreateScale(scale, 1, point) * original;
+            try { Paint(session, scaled); }
+            finally { session.Transform = original; }
+            return;
+        }
+        Paint(session, glyphs);
     }
 
     /// Source code is one run a line, coloured a token at a time.
@@ -629,6 +1023,23 @@ sealed class TextPainter : ICanvasTextRenderer
             session.DrawGlyphRun(point, fontFace, fontSize, piece, false, bidiLevel, Brush(color));
             foreach (var glyph in piece) point.X += glyph.Advance;
             glyphStart = glyphEnd;
+        }
+    }
+
+    internal static IEnumerable<float> MarkCenters(string text, int[]? clusters, CanvasGlyph[] glyphs)
+    {
+        var x = 0f;
+        var glyph = 0;
+        for (var at = 0; at < text.Length && glyph < glyphs.Length;)
+        {
+            var next = at + System.Globalization.StringInfo.GetNextTextElementLength(text, at);
+            var end = clusters != null && next < clusters.Length ? Math.Min(clusters[next], glyphs.Length)
+                : next == text.Length ? glyphs.Length : glyph + 1;
+            var start = x;
+            while (glyph < end) x += glyphs[glyph++].Advance;
+            if (x > start && Rune.TryGetRuneAt(text, at, out var rune) && !Rune.IsWhiteSpace(rune)
+                && !Rune.IsPunctuation(rune) && !Rune.IsControl(rune)) yield return (x + start) / 2;
+            at = next;
         }
     }
 
@@ -682,9 +1093,83 @@ sealed class TextPainter : ICanvasTextRenderer
         }
     }
 
+    internal static CanvasTextFormat AnnotationFormat(RunLook look, float size) => new()
+    {
+        FontFamily = look.Family ?? "Segoe UI", FontSize = size, WordWrapping = CanvasWordWrapping.NoWrap,
+        FontWeight = new FontWeight { Weight = (ushort)(look.Bold ? 700 : 400) },
+        FontStyle = look.Italic ? FontStyle.Italic : FontStyle.Normal,
+    };
+
+    internal static CanvasTextFormat MathFormat(float size, bool italic) => new()
+    {
+        FontFamily = "Cambria Math", FontSize = size, WordWrapping = CanvasWordWrapping.NoWrap,
+        FontStyle = italic ? FontStyle.Italic : FontStyle.Normal,
+    };
+
+    void DrawMath(Vector2 point, EquationBox equation, Color ink)
+    {
+        var transform = session.Transform;
+        try
+        {
+            foreach (var mark in equation.Marks)
+            {
+                float x = point.X + mark.X, y = point.Y + equation.Above + mark.Y;
+                if (mark.Text.Length == 0)
+                {
+                    if (mark.Diagonal == 0) session.FillRectangle(x, y, mark.Width, mark.Height, ink);
+                    else session.DrawLine(x, y + (mark.Diagonal < 0 ? mark.Height : 0), x + mark.Width,
+                        y + (mark.Diagonal > 0 ? mark.Height : 0), ink, Math.Abs(mark.Diagonal));
+                    continue;
+                }
+                using var format = MathFormat(mark.Size, mark.Italic);
+                session.Transform = Matrix3x2.CreateScale(mark.ScaleX, mark.ScaleY) * Matrix3x2.CreateTranslation(x, y) * transform;
+                session.DrawText(mark.Text, 0, 0, ink, format);
+                session.Transform = transform;
+            }
+        }
+        finally { session.Transform = transform; }
+    }
+
     public void DrawInlineObject(Vector2 point, ICanvasTextInlineObject inlineObject, bool isSideways, bool isRightToLeft, object brush, CanvasGlyphOrientation glyphOrientation)
     {
         var span = box.Spans.FirstOrDefault(candidate => ReferenceEquals(candidate.Box, inlineObject));
+        if (span?.Combined is { } parts)
+        {
+            var original = session.Transform;
+            try
+            {
+                if (span.RotationScale > 0)
+                {
+                    var up = box.WritingDirection == "btLr";
+                    var offset = up ? new Vector2((float)inlineObject.Size.Width, 0) : new Vector2(0, (float)inlineObject.Size.Height);
+                    session.Transform = Matrix3x2.CreateScale(span.RotationScale, 1)
+                        * Matrix3x2.CreateRotation(up ? MathF.PI / 2 : -MathF.PI / 2)
+                        * Matrix3x2.CreateTranslation(point + offset) * original;
+                    point = Vector2.Zero;
+                }
+                foreach (var part in parts)
+                {
+                    var style = box.LookAt(part.Piece.Style);
+                    using var format = AnnotationFormat(style, (float)style.Size * ParagraphBox.PX * part.Scale);
+                    session.DrawText(part.Piece.Text, point.X + part.X, point.Y + part.Y, style.Color?.For(Dark) ?? TextColor, format);
+                }
+            }
+            finally { session.Transform = original; }
+            return;
+        }
+        if (span?.Ruby is { } ruby && span.Run.Guide is { } guide)
+        {
+            using var body = AnnotationFormat(span.Look, span.Size);
+            using var annotation = AnnotationFormat(ruby.Look, (float)ruby.Look.Size * ParagraphBox.PX);
+            session.DrawText(span.Run.Text, point.X + ruby.BaseX, point.Y + ruby.BaseY, span.Look.Color?.For(Dark) ?? TextColor, body);
+            session.DrawText(guide.Text, point.X + ruby.GuideX, point.Y, ruby.Look.Color?.For(Dark) ?? TextColor, annotation);
+            return;
+        }
+        if (span?.Equation is { } equation)
+        {
+            DrawMath(point, equation, span.Look.Color?.For(Dark) ?? TextColor);
+            return;
+        }
         if (span?.Run.Picture is not { } picture) return;
         var size = inlineObject.Size;
         DrawPicture(session, picture, new Rect(
@@ -692,17 +1177,37 @@ sealed class TextPainter : ICanvasTextRenderer
             Math.Max(0, size.Width - span.PastLeft - span.PastRight), Math.Max(0, size.Height - span.PastTop - span.PastBottom)));
     }
 
+    static CanvasCommandList? EdgeMask(CanvasDrawingSession session, Rect rect, float radius, bool horizontal)
+    {
+        if (radius <= 0 || rect.Width <= 0 || rect.Height <= 0) return null;
+        var mask = new CanvasCommandList(session);
+        using var drawing = mask.CreateDrawingSession();
+        var fade = Math.Min(0.5f, radius / (float)(horizontal ? rect.Width : rect.Height));
+        var solid = Color.FromArgb(255, 255, 255, 255);
+        CanvasGradientStop[] stops = [
+            new() { Position = 0, Color = default }, new() { Position = fade, Color = solid },
+            new() { Position = 1 - fade, Color = solid }, new() { Position = 1, Color = default },
+        ];
+        using var brush = new CanvasLinearGradientBrush(drawing, stops)
+        {
+            StartPoint = new Vector2((float)rect.Left, (float)rect.Top),
+            EndPoint = new Vector2((float)(horizontal ? rect.Right : rect.Left), (float)(horizontal ? rect.Top : rect.Bottom)),
+        };
+        drawing.FillRectangle(rect, brush);
+        return mask;
+    }
+
     /// A picture, or the shapes it stands for, in a frame.
     public void DrawPicture(CanvasDrawingSession session, Picture picture, Rect rect)
     {
         if (picture.Shapes != null)
         {
-            ShapePainter.Draw(session, picture, rect, Dark);
+            ShapePainter.Draw(session, picture, rect, Dark, DrawPicture);
             return;
         }
         if (picture.Chart != null)
         {
-            ChartPainter.Draw(session, picture, rect);
+            ChartPainter.Draw(session, picture, rect, PictureSource);
             return;
         }
         if (picture.Object != null)
@@ -724,7 +1229,81 @@ sealed class TextPainter : ICanvasTextRenderer
         }
         if (PictureSource(picture) is { } bitmap)
         {
-            session.DrawImage(bitmap, rect, bitmap.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
+            var source = bitmap.Bounds;
+            if (picture.Crop is { } crop && crop[0] + crop[2] < 1 && crop[1] + crop[3] < 1)
+                source = new Rect(source.Width * crop[0], source.Height * crop[1],
+                    source.Width * (1 - crop[0] - crop[2]), source.Height * (1 - crop[1] - crop[3]));
+            var original = session.Transform;
+            if (picture.Rotation != 0 || picture.FlipH || picture.FlipV)
+            {
+                var center = new Vector2((float)(rect.X + rect.Width / 2), (float)(rect.Y + rect.Height / 2));
+                var angle = picture.Rotation * MathF.PI / 180;
+                var c = Math.Abs(MathF.Cos(angle));
+                var s = Math.Abs(MathF.Sin(angle));
+                var fit = (float)Math.Min(rect.Width / Math.Max(1, rect.Width * c + rect.Height * s),
+                    rect.Height / Math.Max(1, rect.Width * s + rect.Height * c));
+                session.Transform = Matrix3x2.CreateScale(picture.FlipH ? -fit : fit, picture.FlipV ? -fit : fit, center)
+                    * Matrix3x2.CreateRotation(angle, center) * original;
+            }
+            void Paint(CanvasDrawingSession drawing)
+            {
+                using var mask = picture.FrameStyle is { } styleShape && (styleShape.Outline != null || styleShape.Geometry != "rect")
+                    ? ShapePainter.FramePath(drawing, styleShape, rect) : null;
+                using var clip = mask != null ? drawing.CreateLayer(1, mask) : null;
+                if (picture.ColorMatrix is { Length: 20 } m)
+                {
+                    using var adjusted = new ColorMatrixEffect
+                    {
+                        Source = bitmap, ClampOutput = true,
+                        ColorMatrix = new Matrix5x4
+                        {
+                            M11 = m[0], M12 = m[5], M13 = m[10], M14 = m[15],
+                            M21 = m[1], M22 = m[6], M23 = m[11], M24 = m[16],
+                            M31 = m[2], M32 = m[7], M33 = m[12], M34 = m[17],
+                            M41 = m[3], M42 = m[8], M43 = m[13], M44 = m[18],
+                            M51 = m[4], M52 = m[9], M53 = m[14], M54 = m[19],
+                        },
+                    };
+                    drawing.DrawImage(adjusted, rect, source, 1, CanvasImageInterpolation.HighQualityCubic);
+                }
+                else drawing.DrawImage(bitmap, rect, source, 1, CanvasImageInterpolation.HighQualityCubic);
+                if (picture.FrameStyle is { Line: Color line } frame)
+                {
+                    float width = (float)Math.Min(frame.LineWidth * ParagraphBox.PX, Math.Min(rect.Width, rect.Height) / 2);
+                    using var style = new CanvasStrokeStyle();
+                    if (frame.Dashes is { Length: > 0 } dashes) style.CustomDashStyle = dashes.Select(d => (float)d).ToArray();
+                    if (mask != null) drawing.DrawGeometry(mask, line, width * 2, style);
+                    else drawing.DrawRectangle(new Rect(rect.X + width / 2, rect.Y + width / 2,
+                        rect.Width - width, rect.Height - width), line, width, style);
+                }
+            }
+            try
+            {
+                if (picture.SoftEdge <= 0 && picture.FrameStyle?.HasShadow != true) Paint(session);
+                else
+                {
+                    using var layer = new CanvasCommandList(session);
+                    using (var drawing = layer.CreateDrawingSession()) Paint(drawing);
+                    using var horizontal = EdgeMask(session, rect, picture.SoftEdge * ParagraphBox.PX, true);
+                    using var vertical = EdgeMask(session, rect, picture.SoftEdge * ParagraphBox.PX, false);
+                    using var first = horizontal == null ? null : new AlphaMaskEffect { Source = layer, AlphaMask = horizontal };
+                    using var second = vertical == null ? null : new AlphaMaskEffect { Source = first, AlphaMask = vertical };
+                    ICanvasImage content = second is null ? layer : second;
+                    if (picture.FrameStyle is { HasShadow: true } frame)
+                    {
+                        using var shadow = new ShadowEffect { Source = content, ShadowColor = frame.ShadowColor,
+                            BlurAmount = (float)Math.Min(250, frame.ShadowBlur * ParagraphBox.PX / 2) };
+                        var offset = new Vector2((float)frame.ShadowX * ParagraphBox.PX, (float)frame.ShadowY * ParagraphBox.PX);
+                        if (frame.ShadowTurns) offset = Vector2.TransformNormal(offset, Matrix3x2.CreateRotation(picture.Rotation * MathF.PI / 180));
+                        var transform = session.Transform;
+                        session.Transform = transform * Matrix3x2.CreateTranslation(Vector2.TransformNormal(offset, original));
+                        session.DrawImage(shadow);
+                        session.Transform = transform;
+                    }
+                    session.DrawImage(content);
+                }
+            }
+            finally { session.Transform = original; }
         }
         else
         {

@@ -94,6 +94,45 @@ public enum ZipArchive: Sendable {
         return result
     }
 
+    static func embeddedParts(_ data: Data, budget: inout Int) -> [String: Data]? {
+        guard data.count <= budget, data.starts(with: [80, 75, 3, 4]) else { return nil }
+        budget -= data.count
+        let bytes = [UInt8](data)
+        guard var offset = locateCentralDirectory(bytes) else { return nil }
+        var parts: [String: Data] = [:]
+        var names = Set<String>()
+        while offset + 46 <= bytes.count, readUInt32(bytes, offset) == centralDirectorySignature {
+            guard let record = try? directoryRecord(bytes, at: offset), record.flags & 1 == 0,
+                  names.count < 2048, names.insert(record.name.lowercased()).inserted,
+                  record.uncompressedSize <= budget, record.compressedSize <= data.count else { return nil }
+            offset += record.length
+            budget -= record.uncompressedSize
+            guard let content = try? extract(bytes, record: record, exactSize: true),
+                  content.count == record.uncompressedSize else { return nil }
+            parts[record.name] = content
+        }
+        guard parts["[Content_Types].xml"] != nil, !names.contains(where: { $0.hasPrefix("_xmlsignatures/") }) else { return nil }
+        return parts
+    }
+
+    static func officeThumbnail(_ data: Data) -> Data? {
+        guard data.count <= 32 * 1024 * 1024, data.starts(with: [80, 75, 3, 4]) else { return nil }
+        let bytes = [UInt8](data)
+        guard var offset = locateCentralDirectory(bytes) else { return nil }
+        let names = ["docprops/thumbnail.png", "docprops/thumbnail.jpeg", "docprops/thumbnail.jpg"]
+        while offset + 46 <= bytes.count, readUInt32(bytes, offset) == centralDirectorySignature {
+            guard let entry = try? directoryRecord(bytes, at: offset) else { return nil }
+            offset += entry.length
+            guard names.contains(entry.name.lowercased()), entry.flags & 1 == 0,
+                  entry.uncompressedSize > 0, entry.uncompressedSize <= 4 * 1024 * 1024,
+                  let image = try? extract(bytes, record: entry, exactSize: true),
+                  image.count == entry.uncompressedSize,
+                  image.starts(with: [137, 80, 78, 71]) || image.starts(with: [255, 216, 255]) else { continue }
+            return image
+        }
+        return nil
+    }
+
     /// Everything one central directory record says about a single entry.
     private struct DirectoryRecord {
         var name: String
@@ -176,7 +215,7 @@ public enum ZipArchive: Sendable {
         return Int(value)
     }
 
-    private static func extract(_ bytes: [UInt8], record: DirectoryRecord) throws -> Data {
+    private static func extract(_ bytes: [UInt8], record: DirectoryRecord, exactSize: Bool = false) throws -> Data {
         let name = record.name
         guard record.localHeaderOffset >= 0, record.localHeaderOffset + 30 <= bytes.count,
               readUInt32(bytes, record.localHeaderOffset) == localHeaderSignature else {
@@ -200,6 +239,9 @@ public enum ZipArchive: Sendable {
             // zero size with a real CRC means the writer just omitted the size.
             if record.uncompressedSize == 0, record.crc == 0 {
                 content = Data()
+            } else if exactSize {
+                guard let decoded = decode(payload, into: record.uncompressedSize + 1) else { throw ZipError.decompressionFailed(name) }
+                content = decoded
             } else if let inflated = inflate(payload, expectedSize: record.uncompressedSize) {
                 content = inflated
             } else {

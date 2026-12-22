@@ -24,6 +24,8 @@ extension DocumentTextController {
         var picture = image
         change(&picture)
         guard picture != image else { return }
+        if picture.width != image.width { picture.relativeWidth = nil }
+        if picture.height != image.height { picture.relativeHeight = nil }
         picture.isEdited = true
         var inline = attachment.inline
         inline.content = .image(picture)
@@ -91,6 +93,6 @@ extension DocumentTextController {
 
     /// The floating picture at a point in the text view, if one is drawn there.
     func floatingImage(at point: CGPoint) -> Int? {
-        layoutManager.placedFloats.last { $0.frame.contains(point) }?.location
+        layoutManager.placedFloats.last { !$0.isTableRow && $0.frame.contains(point) }?.location
     }
 }

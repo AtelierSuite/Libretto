@@ -81,8 +81,48 @@ public enum PagesReader: Sendable {
         }
         var converter = PagesConverter(archive: archive)
         var document = converter.convert(root)
-        if !converter.isPageLayout, let storage = root.reference(4) {
+        let storage = root.reference(4)
+        if archive[storage]?.type == Types.storage || (converter.isPageLayout && !root.has(4)) {
             var body = converter.body
+            let authors = archive.objects(ofType: 213)
+            let highlights = archive[storage]?.message.message(23)?.messages(1).compactMap { $0.reference(2) } ?? []
+            let records = Set(body.commentRecords.values)
+            if authors.count == 1, highlights.count == body.comments.count, Set(highlights) == Set(body.comments.keys),
+               records.count == document.comments.count,
+               highlights.allSatisfy({ archive[$0]?.type == 2013 }),
+               records.allSatisfy({ id in
+                   guard let record = archive[id], record.type == 3056 else { return false }
+                   return record.message.messages(4).allSatisfy { records.contains($0.uint(1)) }
+               }) {
+                body.authorStorage = authors[0].identifier
+            }
+            if let metadata = archive.objects(ofType: 11006).first?.object.message {
+                let assets = Set(metadata.messages(4).map { $0.uint(1) })
+                var references: [String: Set<UInt64>] = [:]
+                for component in metadata.messages(3) {
+                    guard let name = component.string(3) ?? component.string(2) else { continue }
+                    references["Index/\(name).iwa"] = Set(component.messages(7).map { $0.uint(1) })
+                }
+                let uses = Dictionary(grouping: body.pictureObjects.values, by: { $0 })
+                let masks = archive.objects(ofType: Types.image).compactMap { $0.object.message.reference(5) }
+                let maskUses = Dictionary(grouping: masks, by: { $0 })
+                for (key, id) in body.pictureObjects {
+                    guard uses[id]?.count == 1, let path = archive.locations[id],
+                          let picture = archive[id]?.message, let component = references[path],
+                          !picture.has(5) || archive[picture.reference(5)]?.type == Types.mask,
+                          ![2, 6, 8].contains(where: picture.has) else { continue }
+                    let data = PagesPicture.assets(in: picture)
+                    guard !data.isEmpty, data.count == PagesPicture.dataFields.count(where: picture.has),
+                          data.allSatisfy({ assets.contains($0) && component.contains($0) }) else { continue }
+                    body.replaceablePictures.insert(key)
+                    if let maskID = picture.reference(5) {
+                        guard maskUses[maskID]?.count == 1, let mask = archive[maskID]?.message.message(1)?.message(1),
+                              mask.float(4) ?? 0 == 0 else { continue }
+                    }
+                    body.croppablePictures.insert(key)
+                }
+            }
+            body.isPageLayout = converter.isPageLayout
             body.storage = storage
             body.original = PagesOriginal(document)
             document.pagesSource = PagesSource(original: .files(archive.files), body: body)
@@ -100,11 +140,14 @@ public enum PagesReader: Sendable {
         public static let drawableAttachment: UInt32 = 2003
         public static let footnoteAttachment: UInt32 = 2008
         public static let hyperlink: UInt32 = 2032
+        public static let bookmark: UInt32 = 2035
         public static let pageNumber: UInt32 = 2043
         public static let characterStyle: UInt32 = 2021
         public static let paragraphStyle: UInt32 = 2022
         public static let listStyle: UInt32 = 2023
+        public static let chart: UInt32 = 5021
         public static let image: UInt32 = 3005
+        public static let mask: UInt32 = 3006
         public static let group: UInt32 = 3008
         public static let shapeInfo: UInt32 = 2011
         public static let tableInfo: UInt32 = 6000
@@ -452,6 +495,7 @@ public struct PagesConverter {
     public var document: WordDocument = {
         var document = WordDocument()
         document.importedFormat = .pages
+        document.styles.collapsesParagraphSpacing = false
         return document
     }()
 
@@ -472,6 +516,7 @@ public struct PagesConverter {
     private var revisions: [UInt64: Revision] = [:]
     /// The comment each highlight became, by its identifier; `nil` for none.
     private var comments: [UInt64: String?] = [:]
+    private var replies: [String: [String]] = [:]
     /// How deep in text storages the conversion is: one in the body, more in its tables.
     private var storageDepth = 0
     /// The formatting of the body's first plain paragraph, and of its first
@@ -482,6 +527,7 @@ public struct PagesConverter {
     private var readingBody = false
     /// The body's paragraphs that end a section, by their index among the
     /// blocks, with the index of the section break in the text.
+    private var activeDrawables: Set<UInt64> = []
     private var sectionBreaks: [(block: Int, character: Int)] = []
     /// The document's language and region, which numbers and dates in tables are written for.
     private let locale: Locale
@@ -506,19 +552,25 @@ public struct PagesConverter {
         readingBody = true
         var blocks = storage.map { self.blocks(from: $0) } ?? []
         readingBody = false
-        let floating = archive[root.reference(3)]?.message.messages(1).filter { !$0.messages(4).isEmpty } ?? []
+        var placedTables = [Int: [Table]]()
+        let floating = archive[root.reference(3)]?.message.messages(1) ?? []
         if !floating.isEmpty {
             if blocks.allSatisfy(Self.isBlank) {
                 // A page layout document has no body text, only a break between each page and the
                 // next: its pages are what is placed on them.
+                let count = sectionBreaks.count + Self.pageStarts(in: blocks).count
                 sectionBreaks = []
                 isPageLayout = true
-                blocks = pageLayoutBlocks(floating)
+                blocks = pageLayoutBlocks(floating, count: count)
             } else {
                 // Objects placed on a page of a word-processing document stay on their page, so the
                 // body's first paragraph holds them, each fixed to its page.
-                let objects = floating.flatMap { page in
-                    page.messages(4).flatMap { floatingObjects($0.reference(1), page: Int(clamping: page.uint(1))) }
+                var objects: [InlineImage] = []
+                for page in floating {
+                    let index = Int(clamping: page.uint(1))
+                    for entry in page.messages(4) {
+                        objects += floatingObjects(entry.reference(1), page: index, tables: &placedTables[index, default: []])
+                    }
                 }
                 if !objects.isEmpty {
                     let first = blocks.firstIndex { if case .paragraph = $0 { true } else { false } }
@@ -542,18 +594,83 @@ public struct PagesConverter {
         document.body = blocks
         adoptStyles()
         if let storage { readSections(storage) }
+        if !placedTables.isEmpty { insertPlacedTables(placedTables) }
         return document
+    }
+
+    static func layoutPages<Group>(_ groups: [Group], count: Int, number: (Group) -> Int?) -> [[Group]] {
+        var pages = [[Group]](repeating: [], count: count)
+        for (ordinal, group) in groups.enumerated() {
+            let index = number(group) ?? ordinal
+            // A corrupt page number must not allocate an unbounded run of blank sheets.
+            let target = index >= 0 && index < max(10_000, count) ? index : ordinal
+            if target >= pages.count { pages += repeatElement([], count: target - pages.count + 1) }
+            pages[target].append(group)
+        }
+        return pages
+    }
+
+    static func pageStarts(in blocks: [Block]) -> [Int] {
+        var starts = [0]
+        for (index, block) in blocks.enumerated() {
+            guard case .paragraph(let paragraph) = block else { continue }
+            if paragraph.properties.pageBreakBefore == true && starts.last != index { starts.append(index) }
+            for inline in paragraph.inlines where inline.content == .pageBreak { starts.append(index + 1) }
+        }
+        return starts
+    }
+
+    static func placeTable(_ placed: inout Table, atX left: Double, y top: Double, margin: Int, rotation: Double = 0) {
+        guard left.isFinite, top.isFinite, abs(left) < 1_000_000, abs(top) < 1_000_000 else { return }
+        let x = Int(rounding: left * 20), y = Int(rounding: top * 20)
+        let angle = rotation.truncatingRemainder(dividingBy: 360)
+        let extra = angle == 0 ? "" : """
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:lib="urn:atelier:libretto:drawing" mc:Ignorable="lib" lib:tableRotation="\(angle)"
+            """
+        let position = "<w:tblpPr\(extra) w:horzAnchor=\"page\" w:vertAnchor=\"page\" w:tblpX=\"\(x)\" w:tblpY=\"\(y)\"/>"
+        placed.preservedPropertiesXML = BodyWriter.defaultTableProperties.replacingOccurrences(
+            of: "<w:tblW w:w=\"5000\" w:type=\"pct\"/>", with: position + "<w:tblW w:w=\"0\" w:type=\"auto\"/>"
+        )
+        placed.position = Table.Position(horizontal: "page", vertical: "page", x: Double(x) / 20, y: Double(y) / 20, rotation: angle)
+        if x > margin { placed.indent = x - margin }
+    }
+
+    private mutating func placedTable(_ object: IWorkArchive.Object, parents: [ProtoMessage]) -> Table? {
+        guard var placed = table(object.message) else {
+            document.unsupportedFeatures.insert(.shapes)
+            return nil
+        }
+        let geometry = Self.drawable(of: object)?.message(1)
+        if let origin = geometry?.message(1) {
+            let size = geometry?.message(2)
+            var frame = InlineImage(relationshipID: "", width: size?.float(1) ?? 0, height: size?.float(2) ?? 0,
+                                    horizontalOffset: origin.float(1) ?? 0, verticalOffset: origin.float(2) ?? 0)
+            frame.rotation = Self.rotation(geometry)
+            for parent in parents.reversed() { Self.place(&frame, in: parent) }
+            Self.placeTable(&placed, atX: frame.horizontalOffset, y: frame.verticalOffset,
+                            margin: document.pageSetup.marginLeft, rotation: frame.rotation)
+        }
+        return placed
+    }
+
+    private mutating func insertPlacedTables(_ tables: [Int: [Table]]) {
+        let starts = Self.pageStarts(in: document.body)
+        for (page, entries) in tables.sorted(by: { $0.key > $1.key }) where !entries.isEmpty {
+            let target = min(starts[min(page, starts.count - 1)], max(0, document.body.count - 1))
+            document.body.insert(contentsOf: entries.map(Block.table), at: target)
+        }
     }
 
     /// What is placed on the pages, page by page: a paragraph for each page
     /// holding its objects, each where Pages places it on that page, with
     /// the page's background behind them, its tables after it, and a page
     /// break between pages.
-    private mutating func pageLayoutBlocks(_ pages: [ProtoMessage]) -> [Block] {
+    private mutating func pageLayoutBlocks(_ pages: [ProtoMessage], count: Int) -> [Block] {
         var blocks: [Block] = []
         let background = archive.objects(ofType: PagesReader.Types.section).first?.object.message.message(30)
             .flatMap { Self.fillHex($0) }
-        for (index, page) in pages.sorted(by: { $0.uint(1) < $1.uint(1) }).enumerated() {
+        let layout = Self.layoutPages(pages, count: count) { $0.optionalUInt(1).map { Int(clamping: $0) } }
+        for (index, groups) in layout.enumerated() {
             if index > 0 {
                 if case .paragraph(var last) = blocks.last {
                     last.inlines.append(Inline(.pageBreak))
@@ -573,13 +690,9 @@ public struct PagesConverter {
             }
             var tables: [Table] = []
             // Read in the order Pages stacks them, back to front.
-            for entry in page.messages(4) {
-                if let object = archive[entry.reference(1)], object.type == PagesReader.Types.tableInfo {
-                    if let table = table(object.message) { tables.append(table) }
-                    continue
-                }
+            for entry in groups.flatMap({ $0.messages(4) }) {
                 // Nothing on the page has text around it to wrap.
-                objects += floatingObjects(entry.reference(1), page: index).map {
+                objects += floatingObjects(entry.reference(1), page: index, tables: &tables).map {
                     var object = $0
                     object.wrap = .inFrontOfText
                     return object
@@ -601,22 +714,41 @@ public struct PagesConverter {
     /// A drawable placed on a page, as floating objects fixed to the page,
     /// where it sits on it and wrapped as Pages wraps it: a picture, or a
     /// shape or text box drawn with its text. What Libretto cannot draw,
-    /// such as tables, charts and groups, is noted as left out.
-    private mutating func floatingObjects(_ identifier: UInt64?, page: Int) -> [InlineImage] {
-        guard let object = archive[identifier] else { return [] }
+    /// such as charts, is noted as left out.
+    private mutating func floatingObjects(_ identifier: UInt64?, page: Int, tables: inout [Table], parents: [ProtoMessage] = []) -> [InlineImage] {
+        guard let identifier, let object = archive[identifier] else { return [] }
+        guard activeDrawables.count < 64, activeDrawables.insert(identifier).inserted else {
+            document.unsupportedFeatures.insert(.shapes)
+            return []
+        }
+        defer { activeDrawables.remove(identifier) }
         var placed: InlineImage
         switch object.type {
         case PagesReader.Types.shapeInfo:
             guard let shape = shape(object.message) else { return [] }
             placed = shape
+            if let id = object.message.reference(2), let storage = archive[id], case .shape(let spec) = shape.object,
+               PagesTextBoxes.supports(storage.message, shape: spec) {
+                placed.pagesTextStorage = id
+            }
         case PagesReader.Types.image:
             guard let image = image(object.message) else {
                 document.unsupportedFeatures.insert(.shapes)
                 return []
             }
             placed = image
+            if activeDrawables.count == 1 { body.pictureObjects[image.relationshipID] = identifier }
+        case PagesReader.Types.chart:
+            guard let graph = chart(object.message) else {
+                document.unsupportedFeatures.insert(.shapes)
+                return []
+            }
+            placed = graph
+        case PagesReader.Types.tableInfo:
+            if let table = placedTable(object, parents: parents) { tables.append(table) }
+            return []
         case PagesReader.Types.group:
-            return groupObjects(object.message, page: page)
+            return groupObjects(object.message, page: page, tables: &tables, parents: parents)
         default:
             document.unsupportedFeatures.insert(.shapes)
             return []
@@ -626,26 +758,54 @@ public struct PagesConverter {
         placed.isFloating = true
         placed.isHorizontalFromPage = true
         placed.verticalAnchor = .page
-        placed.horizontalOffset = geometry?.message(1)?.float(1) ?? 0
-        placed.verticalOffset = geometry?.message(1)?.float(2) ?? 0
+        placed.horizontalOffset += geometry?.message(1)?.float(1) ?? 0
+        placed.verticalOffset += geometry?.message(1)?.float(2) ?? 0
         placed.page = page
         (placed.wrap, placed.wrapSide, placed.wrapDistances) = Self.wrap(drawable?.message(3))
-        if object.type == PagesReader.Types.image { mask(&placed, by: object.message) }
         return [placed]
     }
 
     /// What a `TSD.GroupArchive` holds, each placed from the group's corner, the group
     /// where it sits on the page, and wrapped as the group is.
-    private mutating func groupObjects(_ message: ProtoMessage, page: Int) -> [InlineImage] {
+    private mutating func groupObjects(_ message: ProtoMessage, page: Int, tables: inout [Table], parents: [ProtoMessage]) -> [InlineImage] {
         let drawable = message.message(1)
-        let corner = drawable?.message(1)?.message(1)
+        let geometry = drawable?.message(1)
         let wrap = Self.wrap(drawable?.message(3))
-        return message.messages(2).flatMap { floatingObjects($0.optionalUInt(1), page: page) }.map { child in
+        let ancestors = geometry.map { parents + [$0] } ?? parents
+        return message.messages(2).flatMap {
+            floatingObjects($0.optionalUInt(1), page: page, tables: &tables, parents: ancestors)
+        }.map { child in
             var placed = child
-            placed.horizontalOffset += corner?.float(1) ?? 0
-            placed.verticalOffset += corner?.float(2) ?? 0
+            Self.place(&placed, in: geometry)
             (placed.wrap, placed.wrapSide, placed.wrapDistances) = wrap
             return placed
+        }
+    }
+
+    static func rotation(_ geometry: ProtoMessage?) -> Double {
+        guard let degrees = geometry?.float(4), degrees.isFinite else { return 0 }
+        return (-degrees).truncatingRemainder(dividingBy: 360)
+    }
+
+    static func place(_ child: inout InlineImage, in geometry: ProtoMessage?) {
+        let corner = geometry?.message(1)
+        let originX = child.horizontalOffset
+        let originY = child.verticalOffset
+        child.horizontalOffset += corner?.float(1) ?? 0
+        child.verticalOffset += corner?.float(2) ?? 0
+        let angle = rotation(geometry)
+        guard angle != 0, let size = geometry?.message(2),
+              let width = size.float(1), let height = size.float(2), width.isFinite, height.isFinite else { return }
+        let radians = angle * .pi / 180
+        let x = originX + (child.width - width) / 2
+        let y = originY + (child.height - height) / 2
+        child.horizontalOffset += x * (cos(radians) - 1) - y * sin(radians)
+        child.verticalOffset += x * sin(radians) + y * (cos(radians) - 1)
+        if case .shape(var shape) = child.object {
+            shape.rotation += angle
+            child.object = .shape(shape)
+        } else {
+            child.rotation += angle
         }
     }
 
@@ -671,15 +831,22 @@ public struct PagesConverter {
 
     /// A picture shown through a mask, cut to where the mask and the picture meet.
     private func mask(_ image: inout InlineImage, by message: ProtoMessage) {
-        guard let mask = archive[message.reference(5)]?.message.message(1)?.message(1),
-              let origin = mask.message(1), let size = mask.message(2),
+        guard let mask = archive[message.reference(5)], mask.type == PagesReader.Types.mask,
+              let geometry = mask.message.message(1)?.message(1), let size = geometry.message(2),
               image.width > 0, image.height > 0 else { return }
-        let x = origin.float(1) ?? 0
-        let y = origin.float(2) ?? 0
+        let x = geometry.message(1)?.float(1) ?? 0
+        let y = geometry.message(1)?.float(2) ?? 0
         let left = max(0, x), top = max(0, y)
         let right = min(image.width, x + (size.float(1) ?? image.width))
         let bottom = min(image.height, y + (size.float(2) ?? image.height))
-        guard right > left, bottom > top, left > 0 || top > 0 || right < image.width || bottom < image.height else { return }
+        guard right > left, bottom > top else { return }
+        let (preset, outline) = Self.outline(mask.message.message(2))
+        if preset != "rect" || outline != nil {
+            var style = ShapeSpec(geometry: preset, fillHex: nil, lineHex: nil, lineWidth: 0)
+            style.outline = outline
+            style.rotation = image.rotation
+            image.pictureStyle = style
+        }
         image.crop = ImageCrop(
             left: left / image.width, top: top / image.height,
             right: (image.width - right) / image.width, bottom: (image.height - bottom) / image.height
@@ -700,6 +867,7 @@ public struct PagesConverter {
         let height = size?.float(2) ?? 0
         guard width > 0 || height > 0 else { return nil }
         var spec = ShapeSpec(fillHex: nil, lineHex: nil, lineWidth: 0, isTextBox: message.bool(6) == true)
+        spec.rotation = Self.rotation(shapeArchive?.message(1)?.message(1))
         (spec.fillHex, spec.lineHex, spec.lineWidth) = shapeLook(shapeArchive?.reference(2))
         // Text of no colour of its own is black, as Pages draws it, on a fill; on the page, the page's ink.
         if spec.fillHex != nil { spec.textColorHex = "000000" }
@@ -866,6 +1034,7 @@ public struct PagesConverter {
                 .line(p(0, r)), .quadCurve(p(r, 0), control: p(0, 0)), .close,
             ]))
         case 1:
+            guard amount.isFinite else { return ("rect", nil) }
             let sides = Int(min(max(3, amount.rounded()), 64))
             let points = (0..<sides).map { index -> ShapePoint in
                 let angle = Double(index) * 2 * .pi / Double(sides) - .pi / 2
@@ -929,6 +1098,7 @@ public struct PagesConverter {
         let attachments = AttributeTable(storage.message(9))
         let footnotes = AttributeTable(storage.message(16))
         let smartFields = AttributeTable(storage.message(11))
+        let bookmarks = recording ? bookmarkMarkers(storage.message(15), text: text) : [:]
         // Text Pages has tracked as inserted or deleted, and ranges that are commented on.
         let insertions = AttributeTable(storage.message(21))
         let deletions = AttributeTable(storage.message(22))
@@ -988,16 +1158,24 @@ public struct PagesConverter {
                 pending = []
             }
             for index in start...min(end, text.count) {
+                if let markers = bookmarks[index] {
+                    flush()
+                    paragraph.inlines += markers
+                }
                 // A comment's range ends before the first character it leaves out, and starts at its first.
                 let highlight = index < text.count ? highlights.object(at: index) : nil
                 if highlight != openComment?.highlight, index < end || highlight == nil {
                     flush()
                     if let open = openComment {
+                        for reply in (replies[open.id] ?? []).reversed() {
+                            paragraph.inlines += CommentAnchors.end(reply, referenceStyleID: nil)
+                        }
                         paragraph.inlines += CommentAnchors.end(open.id, referenceStyleID: nil)
                         openComment = nil
                     }
                     if index < end, let highlight, let id = comment(highlight) {
                         paragraph.inlines.append(CommentAnchors.start(id))
+                        for reply in replies[id] ?? [] { paragraph.inlines.append(CommentAnchors.start(reply)) }
                         openComment = (highlight, id)
                     }
                 }
@@ -1039,7 +1217,10 @@ public struct PagesConverter {
                     switch attachment(attachmentID) {
                     case .image(let image):
                         // A shape is kept where it is in the Pages text, as it is not written back.
-                        if recording, let attachmentID, image.object == nil { body.images[image.relationshipID] = attachmentID }
+                        if recording, let attachmentID, image.object == nil {
+                            body.images[image.relationshipID] = attachmentID
+                            body.pictureObjects[image.relationshipID] = archive[attachmentID]?.message.reference(1)
+                        }
                         paragraph.inlines.append(Inline(.image(image), format: format, revision: revision))
                     case .table(let table):
                         if recording, let attachmentID { body.tables[table.id] = attachmentID }
@@ -1121,6 +1302,33 @@ public struct PagesConverter {
         return String(decoding: result, as: UTF16.self).trimmingCharacters(in: .newlines)
     }
 
+    private mutating func bookmarkMarkers(_ table: ProtoMessage?, text: [UInt16]) -> [Int: [Inline]] {
+        guard let table else { return [:] }
+        let entries = table.messages(1)
+        var markers: [Int: [Inline]] = [:]
+        var ids = Set<UInt64>()
+        var names = Set<String>()
+        body.hasOpaqueBookmarks = true
+        func boundary(_ index: Int) -> Bool {
+            index <= text.count && (index == text.count || !(0xDC00...0xDFFF).contains(text[index]))
+        }
+        for (index, entry) in entries.enumerated() {
+            guard let id = entry.reference(2) else { continue }
+            let start = Int(clamping: entry.uint(1))
+            let next = index + 1 < entries.count ? Int(clamping: entries[index + 1].uint(1)) : text.count
+            guard let field = archive[id], field.type == PagesReader.Types.bookmark,
+                  let name = field.message.string(2), !name.isEmpty, field.message.uint(4) == 0,
+                  ids.insert(id).inserted, names.insert(name.lowercased()).inserted,
+                  boundary(start), boundary(next), start <= next else { return [:] }
+            let end = field.message.uint(3) == 0 ? start : next
+            markers[start, default: []].append(BookmarkAnchors.start(id: String(id), name: name))
+            markers[end, default: []].append(BookmarkAnchors.end(id: String(id)))
+        }
+        body.bookmarks = ids
+        body.hasOpaqueBookmarks = false
+        return markers
+    }
+
     /// A link to the address a `TSWP.HyperlinkFieldArchive` holds, made the first time it is met.
     private mutating func hyperlink(_ identifier: UInt64) -> Hyperlink? {
         if let known = links[identifier] { return known }
@@ -1162,11 +1370,16 @@ public struct PagesConverter {
     private mutating func comment(_ identifier: UInt64) -> String? {
         if let known = comments[identifier] { return known }
         var id: String?
-        if let storage = archive[archive[identifier]?.message.reference(1)]?.message, storage.has(1) {
+        if let record = archive[identifier]?.message.reference(1),
+           let storage = archive[record]?.message, storage.has(1) {
             let comment = makeComment(storage, parentParaID: nil)
             id = comment.id
-            for reply in storage.messages(4).compactMap({ archive[$0.optionalUInt(1)]?.message }) {
-                _ = makeComment(reply, parentParaID: comment.paraID)
+            body.commentRecords[comment.id] = record
+            for child in storage.messages(4) {
+                guard let key = child.optionalUInt(1), let reply = archive[key]?.message else { continue }
+                let response = makeComment(reply, parentParaID: comment.paraID)
+                body.commentRecords[response.id] = key
+                replies[comment.id, default: []].append(response.id)
             }
         }
         comments[identifier] = .some(id)
@@ -1323,6 +1536,8 @@ public struct PagesConverter {
         switch drawable.type {
         case PagesReader.Types.image:
             if let image = image(drawable.message) { return .image(image) }
+        case PagesReader.Types.chart:
+            if let graph = chart(drawable.message) { return .image(graph) }
         case PagesReader.Types.tableInfo:
             if let table = table(drawable.message) { return .table(table) }
         case PagesReader.Types.shapeInfo:
@@ -1336,13 +1551,165 @@ public struct PagesConverter {
         return nil
     }
 
+    mutating func chart(_ message: ProtoMessage) -> InlineImage? {
+        guard let chart = message.message(10000), let grid = chart.message(7) else { return nil }
+        let rows = grid.messages(3).map { $0.messages(1).map { $0.float(1) ?? $0.float(2) } }
+        let width = rows.map(\.count).max() ?? 0
+        guard width > 0, rows.count <= 100_000 / width else { return nil }
+        let type = chart.uint(1)
+        var byColumn = chart.uint(5) == 2
+        if [5, 16, 25].contains(type), width == 1 || rows.count == 1 { byColumn = width == 1 }
+        let names = grid.strings(byColumn ? 2 : 1)
+        let labels = grid.strings(byColumn ? 1 : 2)
+        let count = byColumn ? width : rows.count
+        let length = byColumn ? rows.count : width
+        let kind: String
+        switch type {
+        case 1, 2, 6, 7, 12, 13, 17, 18, 20, 21: kind = "barChart"
+        case 3, 14: kind = "lineChart"
+        case 4, 8, 15, 19: kind = "areaChart"
+        case 5, 16: kind = "pieChart"
+        case 9, 23: kind = "scatterChart"
+        case 22, 24: kind = "bubbleChart"
+        case 10, 11: kind = "barChart"
+        case 25: kind = "doughnutChart"
+        case 27: kind = "radarChart"
+        default: return nil
+        }
+        let bars = [2, 7, 13, 18, 21].contains(type)
+        let stacked = [6, 7, 8, 17, 18, 19].contains(type)
+        let round = kind == "pieChart" || kind == "doughnutChart"
+        let bubble = kind == "bubbleChart"
+        let numeric = bubble || kind == "scatterChart"
+        let options = archive[chart.reference(10)]?.message.message(10000)
+        var xml = #"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart>"#
+        if options?.bool(21) == true, let title = options?.string(23), !title.isEmpty {
+            xml += #"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>\#(XMLLite.escape(title))</a:t></a:r></a:p></c:rich></c:tx></c:title>"#
+        }
+        xml += "<c:plotArea>"
+        var categories = ""
+        if !numeric {
+            categories = #"<c:cat><c:strLit><c:ptCount val="\#(length)"/>"#
+            for j in 0..<length {
+                let label = labels.indices.contains(j) ? labels[j] : String(j + 1)
+                categories += #"<c:pt idx="\#(j)"><c:v>\#(XMLLite.escape(label))</c:v></c:pt>"#
+            }
+            categories += "</c:strLit></c:cat>"
+            guard count <= 8_000_000 / categories.utf8.count else { return nil }
+        }
+        func values(_ tag: String, at i: Int) -> String {
+            var result = #"<c:\#(tag)><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="\#(length)"/>"#
+            for j in 0..<length {
+                let row = rows[byColumn ? j : i], column = byColumn ? i : j
+                if row.indices.contains(column), let value = row[column], value.isFinite {
+                    result += #"<c:pt idx="\#(j)"><c:v>\#(value)</c:v></c:pt>"#
+                }
+            }
+            return result + "</c:numLit></c:\(tag)>"
+        }
+        let separateX = numeric && chart.uint(2) == 1
+        let step = (separateX ? 1 : 0) + (bubble ? 2 : 1)
+        let seriesCount = (count - (numeric && !separateX ? 1 : 0)) / step
+        guard seriesCount > 0 else { return nil }
+        struct Group: Equatable {
+            let kind: String
+            let secondary: Bool
+        }
+        var groups = [Group](repeating: Group(kind: kind, secondary: false), count: seriesCount)
+        if type == 10 || type == 11 {
+            var styles: [Int: ProtoMessage] = [:]
+            for entry in chart.message(19)?.messages(2) ?? [] {
+                guard entry.uint(1) < UInt64(seriesCount) else { continue }
+                styles[Int(entry.uint(1))] = archive[entry.reference(2)]?.message.message(10000)
+            }
+            for i in groups.indices {
+                let style = styles[i]
+                let seriesKind: String
+                switch style?.uint(26) {
+                case 0 where style?.has(26) == true: seriesKind = "barChart"
+                case 1: seriesKind = "areaChart"
+                case 2: seriesKind = "lineChart"
+                default: seriesKind = i == 0 ? "barChart" : "lineChart"
+                }
+                let right = style?.has(64) == true ? style?.uint(64) == 1 : i > 0
+                groups[i] = Group(kind: seriesKind, secondary: type == 11 && right)
+            }
+        }
+        let dual = groups.contains { $0.secondary } && groups.contains { !$0.secondary }
+        var order: [Group] = []
+        for side in [false, true] {
+            for group in groups where group.secondary == side && !order.contains(group) { order.append(group) }
+        }
+        for group in order {
+            xml += "<c:\(group.kind)>"
+            if group.kind == "barChart" { xml += #"<c:barDir val="\#(bars ? "bar" : "col")"/>"# }
+            if kind == "scatterChart" {
+                xml += #"<c:scatterStyle val="marker"/>"#
+            } else if kind == "radarChart" {
+                xml += #"<c:radarStyle val="marker"/>"#
+            } else if round {
+                xml += #"<c:varyColors val="1"/>"#
+            } else if !numeric {
+                let grouping = stacked ? "stacked" : (group.kind == "barChart" ? "clustered" : "standard")
+                xml += #"<c:grouping val="\#(grouping)"/>"#
+            }
+            for i in groups.indices where groups[i] == group {
+                let y = i * step + (numeric ? 1 : 0)
+                let name = names.indices.contains(y) ? names[y] : String(i + 1)
+                xml += #"<c:ser><c:idx val="\#(i)"/><c:order val="\#(i)"/><c:tx><c:v>\#(XMLLite.escape(name))</c:v></c:tx>"#
+                if numeric {
+                    xml += values("xVal", at: separateX ? y - 1 : 0)
+                    xml += values("yVal", at: y)
+                    if bubble { xml += values("bubbleSize", at: y + 1) }
+                } else {
+                    xml += categories + values("val", at: y)
+                }
+                xml += "</c:ser>"
+            }
+            if stacked && kind == "barChart" { xml += #"<c:overlap val="100"/>"# }
+            if kind == "doughnutChart" { xml += #"<c:holeSize val="50"/>"# }
+            if !round {
+                xml += dual && group.secondary ? #"<c:axId val="3"/><c:axId val="4"/>"# : #"<c:axId val="1"/><c:axId val="2"/>"#
+            }
+            xml += "</c:\(group.kind)>"
+        }
+        if !round {
+            var axes = [(numeric ? "valAx" : "catAx", 1, bars ? "l" : "b", 2), ("valAx", 2, bars ? "b" : "l", 1)]
+            if dual { axes += [("catAx", 3, "t", 4), ("valAx", 4, "r", 3)] }
+            for (tag, id, pos, other) in axes {
+                xml += #"<c:\#(tag)><c:axId val="\#(id)"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#
+                if id == 3 { xml += #"<c:delete val="1"/>"# }
+                xml += #"<c:axPos val="\#(pos)"/><c:crossAx val="\#(other)"/>"#
+                if id == 4 { xml += #"<c:crosses val="max"/>"# }
+                xml += "</c:\(tag)>"
+            }
+        }
+        xml += "</c:plotArea>"
+        if options?.has(20) != true || options?.bool(20) == true { xml += #"<c:legend><c:legendPos val="b"/></c:legend>"# }
+        xml += "</c:chart></c:chartSpace>"
+        let bytes = Data(xml.utf8)
+        guard let root = try? XMLLite.parse(bytes), let spec = DrawingObjectReader.chart(root) else { return nil }
+        let id = document.package.unusedRelationshipID()
+        document.package.addedMedia[id] = .init(path: "word/charts/\(id).xml", data: bytes, fileExtension: "xml",
+                                               contentType: "application/vnd.openxmlformats-officedocument.drawingml.chart+xml")
+        document.unsupportedFeatures.insert(.simplifiedObjects)
+        let size = message.message(1)?.message(1)?.message(2)
+        return InlineImage(relationshipID: id, width: size?.float(1) ?? 360, height: size?.float(2) ?? 240, object: .chart(spec))
+    }
+
     /// A `TSD.ImageArchive`, at the size it is shown.
     private mutating func image(_ message: ProtoMessage) -> InlineImage? {
-        // The picture, or failing that, as a template may leave only that, its smaller copy.
-        guard let identifier = [message.reference(11), message.reference(12)].lazy.compactMap({ $0 })
-                .first(where: { archive.dataFile($0) != nil }),
-              let file = archive.dataFile(identifier),
-              let (data, fileExtension, contentType) = Self.wordImage(file.data) else { return nil }
+        // Prefer the visible adjustments, then the base picture and its fallback copies.
+        for field in [15, 17, 16, 11, 13, 12] {
+            guard let identifier = message.reference(field), let file = archive.dataFile(identifier),
+                  let image = Self.wordImage(file.data) else { continue }
+            return picture(message, identifier: identifier, image: image)
+        }
+        return nil
+    }
+
+    private mutating func picture(_ message: ProtoMessage, identifier: UInt64, image: (Data, String, String)) -> InlineImage {
+        let (data, fileExtension, contentType) = image
         let size = message.message(1)?.message(1)?.message(2)
         let natural = message.message(4) ?? message.message(9)
         let width = size?.float(1) ?? natural?.float(1) ?? 100
@@ -1352,7 +1719,18 @@ public struct PagesConverter {
             path: "word/media/pages-\(identifier).\(fileExtension)", data: data,
             fileExtension: fileExtension, contentType: contentType
         )
-        return InlineImage(relationshipID: id, width: width, height: height, xml: nil)
+        var picture = InlineImage(relationshipID: id, width: width, height: height, xml: nil)
+        let drawable = message.message(1)
+        picture.rotation = Self.rotation(drawable?.message(1))
+        if let description = drawable?.string(8), !description.isEmpty { picture.altText = description }
+        if let address = drawable?.string(4), let scheme = URL(string: address)?.scheme?.lowercased(),
+           ["https", "http", "mailto"].contains(scheme) {
+            let link = document.package.unusedRelationshipID()
+            document.package.addedLinks[link] = address
+            picture.clickRelationshipID = link
+        }
+        mask(&picture, by: message)
+        return picture
     }
 
     /// An image as Word reads it: PNG and JPEG as they are, anything else as PNG.
@@ -1373,6 +1751,8 @@ public struct PagesConverter {
         // Without ImageIO only what Word reads as it is: there is nothing to convert the rest with.
         if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return (data, "png", "image/png") }
         if data.starts(with: [0xFF, 0xD8, 0xFF]) { return (data, "jpeg", "image/jpeg") }
+        if data.starts(with: "GIF87a".utf8) || data.starts(with: "GIF89a".utf8) { return (data, "gif", "image/gif") }
+        if data.count >= 26, data.starts(with: "BM".utf8) { return (data, "bmp", "image/bmp") }
         return nil
         #endif
     }
@@ -1429,12 +1809,15 @@ public struct PagesConverter {
         var cells = (0..<rowCount).map { row in
             (0..<columnCount).map { column in TableCell(blocks: [], shadingHex: regionFill(row: row, column: column)) }
         }
+        var numbers = PagesNumbers(locale: locale)
+        let formulas = dataList(store.reference(6))
+        numbers.nextFormulaKey = archive[store.reference(6)]?.message.uint(2) ?? 1
         let tileStorage = store.message(3)
         let tileSize = Int(clamping: tileStorage?.optionalUInt(2) ?? 256)
         for tileEntry in tileStorage?.messages(1) ?? [] {
             let firstRow = Int(clamping: tileEntry.uint(1)).multipliedReportingOverflow(by: tileSize)
             guard !firstRow.overflow, let tile = archive[tileEntry.reference(2)]?.message else { continue }
-            for rowInfo in tile.messages(5) {
+            for (rowIndex, rowInfo) in tile.messages(5).enumerated() {
                 let position = firstRow.partialValue.addingReportingOverflow(Int(clamping: rowInfo.uint(1)))
                 // Pages has written both formats since 2019; older files have only the first.
                 let isNew = rowInfo.has(7)
@@ -1445,7 +1828,15 @@ public struct PagesConverter {
                 for column in 0..<min(columnCount, offsets.count / 2) {
                     let at = offsets.startIndex + column * 2
                     let offset = Int(offsets[at]) | Int(offsets[at + 1]) << 8
-                    guard offset != 0xFFFF, buffer.startIndex + offset * scale < buffer.endIndex else { continue }
+                    let address = PagesNumbers.Position(row: row, column: column)
+                    if offset == 0xffff {
+                        if isNew, CellValue.hasEmptyLegacyCell(rowInfo, column: column) {
+                            numbers.blanks[address] = PagesNumberFormat(kind: .automatic)
+                            numbers.text[address] = ""
+                        }
+                        continue
+                    }
+                    guard buffer.startIndex + offset * scale < buffer.endIndex else { continue }
                     let bytes = buffer[(buffer.startIndex + offset * scale)...]
                     let value = isNew ? CellValue(newStorage: bytes) : CellValue(oldStorage: bytes)
                     if let value {
@@ -1453,6 +1844,31 @@ public struct PagesConverter {
                         cells[row][column] = cell(
                             value, lists: lists, regionFill: regionFills[region], regionTextStyle: regionTextStyles[region]
                         )
+                        if value.type == 0, isNew, bytes.first == 5, CellValue.hasEmptyLegacyCell(rowInfo, column: column),
+                           bytes.dropFirst(8).prefix(4).reversed().reduce(UInt32(0), { $0 << 8 | UInt32($1) }) & ~0x7060 == 0 {
+                            numbers.blanks[address] = lists.numberFormat(value) ?? PagesNumberFormat(kind: .automatic)
+                            numbers.text[address] = ""
+                        }
+                        if value.type == 2 || value.type == 10 {
+                            if isNew, let tileID = tileEntry.reference(2),
+                               CellValue.hasEmptyLegacyCell(rowInfo, column: column) {
+                                numbers.record(cells[row][column].id, at: .init(row: row, column: column),
+                                               tile: tileID, row: rowIndex, offset: offset * scale, bytes: bytes,
+                                               format: lists.numberFormat(value), formulas: formulas)
+                            } else {
+                                numbers.supported = false
+                            }
+                        }
+                        if value.type == 3 || value.type == 9 {
+                            numbers.text[.init(row: row, column: column)] = cells[row][column].plainText
+                        }
+                        if value.type == 3, let key = value.stringKey, let list = store.reference(4),
+                           let tileID = tileEntry.reference(2), let entry = lists.strings[key], entry.uint(2) > 0,
+                           let positions = CellValue.stringOffsets(rowInfo, column: column, key: key) {
+                            body.stringCells[cells[row][column].id] = .init(
+                                list: list, key: key, tile: tileID, row: rowIndex, offsets: positions
+                            )
+                        }
                     }
                 }
             }
@@ -1462,7 +1878,8 @@ public struct PagesConverter {
         var spans = Array(repeating: Array(repeating: 1, count: columnCount), count: rowCount)
         var covered = Array(repeating: Array(repeating: false, count: columnCount), count: rowCount)
         var merges = Array(repeating: Array(repeating: TableCell.VerticalMerge?.none, count: columnCount), count: rowCount)
-        for region in mergedRegions(model.message, store: store) {
+        let regions = mergedRegions(model.message, store: store)
+        for region in regions {
             let rows = region.rows.clamped(to: 0..<rowCount)
             let columns = region.columns.clamped(to: 0..<columnCount)
             guard let top = rows.first, let left = columns.first, rows.count * columns.count > 1 else { continue }
@@ -1493,10 +1910,71 @@ public struct PagesConverter {
                 isHeader: row < headerRows
             )
         }
-        return Table(
+        let table = Table(
             rows: rows, gridColumns: grid,
             preservedPropertiesXML: nil, styleID: nil, hasBorders: true
         )
+        if !formulas.isEmpty && (!numbers.supported || numbers.definitions.count != formulas.count) {
+            body.unresolvedFormulaTables.insert(table.id)
+        }
+        if numbers.supported && (!numbers.cells.isEmpty || !numbers.blanks.isEmpty) { body.numberTables[table.id] = numbers }
+        let entries = tileStorage?.messages(1).sorted { $0.uint(1) < $1.uint(1) } ?? []
+        let tileIDs = entries.compactMap { $0.reference(2) }
+        if let id = info.reference(2), tileSize == 256, entries.count == (rowCount + 255) / 256,
+           Set(tileIDs).count == entries.count, entries.enumerated().allSatisfy({ index, entry in
+               guard entry.uint(1) == index, let tile = archive[entry.reference(2)], tile.type == 6002,
+                     tile.message.uint(6) == 5 else { return false }
+               let rows = tile.message.messages(5)
+               return rows.count == min(256, rowCount - index * 256) && rows.enumerated().allSatisfy { i, row in
+                   row.uint(1) == i && row.has(6) && row.has(7)
+               }
+           }), store.message(1)?.messages(2).count == 1,
+           archive[store.message(1)?.reference(2)]?.message.messages(2).count == rowCount,
+           archive[store.reference(2)]?.message.messages(2).count == columnCount,
+           archive[store.reference(4)] != nil, !store.has(13),
+           formulas.isEmpty || (numbers.supported && numbers.definitions.count == formulas.count),
+           headerRows <= 5, footerRows <= 5, headerRows + footerRows < rowCount,
+           headerColumns <= 5, headerColumns < columnCount,
+           ![14, 15, 40].contains(where: { model.message.uint($0) != 0 }),
+           !model.message.has(85), (model.message.message(47)?.message(2)?.messages(3).count ?? 0) == regions.count,
+           archive.objects(ofType: PagesReader.Types.tableInfo).filter({ $0.object.message.reference(2) == id }).count == 1 {
+            body.resizableTables[table.id] = id
+            if ownsTiles(tileIDs, model: id) { body.retileableTables.insert(table.id) }
+            if model.message.message(47)?.message(2) != nil, let name = model.message.string(1), UUID(uuidString: name) != nil {
+                body.mergeableTables.insert(table.id)
+            }
+            body.tableRegions[table.id] = .init(headerColumns: headerColumns, footerRows: footerRows, fills: regionFills)
+            for key in lists.styles.keys.sorted() where key <= UInt32.max {
+                if let style = lists.styles[key]?.reference(4), let fill = cellFill(style) {
+                    body.tableFills[table.id, default: [:]][fill ?? ""] = key
+                }
+            }
+        }
+        return table
+    }
+
+    private func ownsTiles(_ ids: [UInt64], model: UInt64) -> Bool {
+        guard let path = archive.locations[model],
+              let components = archive.objects(ofType: 11006).first?.object.message.messages(3) else { return false }
+        let tiles = Set(ids)
+        var owned = Set<UInt64>(), linked = Set<UInt64>()
+        for component in components {
+            guard let name = component.string(3) ?? component.string(2) else { continue }
+            let location = "Index/\(name).iwa"
+            let id = component.uint(1)
+            if tiles.contains(id) {
+                guard component.string(2) == "Tables/Tile", archive.locations[id] == location,
+                      component.messages(6).isEmpty, component.messages(7).isEmpty,
+                      owned.insert(id).inserted else { return false }
+            }
+            for reference in component.messages(6) where tiles.contains(reference.uint(1)) {
+                guard location == path else { return false }
+                linked.insert(reference.uint(1))
+            }
+        }
+        let locations = Set(ids.compactMap { archive.locations[$0] })
+        return owned == tiles && linked == tiles && locations.count == tiles.count &&
+            !archive.locations.contains { !tiles.contains($0.key) && locations.contains($0.value) }
     }
 
     /// `w:tcPr` for a cell, since the writer gives a cell only its width
@@ -1560,6 +2038,12 @@ public struct PagesConverter {
         /// Number formats, for cells in the format since 2019 and before.
         var formats: [UInt64: ProtoMessage]
         var formatsBefore2019: [UInt64: ProtoMessage]
+
+        func numberFormat(_ value: CellValue) -> PagesNumberFormat? {
+            let formats = value.isNewStorage ? formats : formatsBefore2019
+            let keys = value.type == 10 ? [value.currencyFormatKey, value.numberFormatKey] : [value.numberFormatKey, value.currencyFormatKey]
+            return keys.lazy.compactMap { $0.flatMap { formats[$0]?.message(6) } }.first.map(PagesNumberFormat.init)
+        }
     }
 
     /// What a cell's storage holds.
@@ -1635,6 +2119,38 @@ public struct PagesConverter {
             }
         }
 
+        static func hasEmptyLegacyCell(_ row: ProtoMessage, column: Int) -> Bool {
+            guard let buffer = row.bytes(3) else { return true }
+            guard let offsets = row.bytes(4), let offset = read(offsets, 2, at: column * 2) else { return false }
+            if offset == 0xffff { return true }
+            let base = Int(offset) * (row.bool(8) == true ? 4 : 1)
+            return read(buffer, 4, at: base) == 4 && read(buffer, 8, at: base + 4) == 0
+        }
+
+        static func stringOffsets(_ row: ProtoMessage, column: Int, key: UInt64) -> [Int: Int]? {
+            var positions: [Int: Int] = [:]
+            for field in [3, 6] where row.has(field) {
+                guard let offsets = row.bytes(field + 1), let buffer = row.bytes(field),
+                      let start = read(offsets, 2, at: column * 2), start != 0xffff else { return nil }
+                let base = Int(start) * (row.bool(8) == true ? 4 : 1)
+                guard let version = read(buffer, 1, at: base), let type = read(buffer, 1, at: base + 1) else { return nil }
+                let offset: Int
+                if field == 6 {
+                    guard version == 5, type == 3, let flags = read(buffer, 4, at: base + 8),
+                          flags & 8 != 0, flags & ~0x21068 == 0 else { return nil }
+                    offset = base + 12
+                } else {
+                    guard version == 4, let flags = read(buffer, 4, at: base + 4) else { return nil }
+                    if type == 0 && flags == 0 { continue }
+                    guard type == 3, flags & 0x10 != 0, flags & ~0x16 == 0 else { return nil }
+                    offset = base + 12 + (flags & 6).nonzeroBitCount * 4
+                }
+                guard read(buffer, 4, at: offset) == key else { return nil }
+                positions[field] = offset
+            }
+            return positions.isEmpty ? nil : positions
+        }
+
         private static func read(_ bytes: ArraySlice<UInt8>, _ count: Int, at offset: Int) -> UInt64? {
             let start = bytes.startIndex + offset
             guard start + count <= bytes.endIndex else { return nil }
@@ -1661,15 +2177,17 @@ public struct PagesConverter {
         case 3:
             text = value.stringKey.flatMap { lists.strings[$0]?.string(3) }
         case 9:
-            if let payload = archive[value.richKey.flatMap { lists.richText[$0]?.reference(9) }],
-               let storage = archive[payload.message.reference(1)], storage.type == PagesReader.Types.storage {
-                return TableCell(blocks: blocks(from: storage.message), shadingHex: shading)
+            if let entry = value.richKey.flatMap({ lists.richText[$0] }),
+               let payload = archive[entry.reference(9)], let id = payload.message.reference(1),
+               let storage = archive[id], storage.type == PagesReader.Types.storage {
+                let cell = TableCell(blocks: blocks(from: storage.message), shadingHex: shading)
+                if entry.uint(2) == 1 { body.cellStorage[cell.id] = id }
+                return cell
             }
             text = nil
+        case 0: text = ""
         case 2, 10:
-            let formats = value.isNewStorage ? lists.formats : lists.formatsBefore2019
-            let keys = value.type == 10 ? [value.currencyFormatKey, value.numberFormatKey] : [value.numberFormatKey, value.currencyFormatKey]
-            let format = keys.lazy.compactMap { $0.flatMap { formats[$0]?.message(6) } }.first.map(PagesNumberFormat.init)
+            let format = lists.numberFormat(value)
             text = (value.decimal ?? value.double).map { format?.text($0, locale: locale) ?? Self.numberText($0) }
         case 5:
             let formats = value.isNewStorage ? lists.formats : lists.formatsBefore2019
@@ -1786,8 +2304,9 @@ public struct PagesConverter {
     /// its page numbers start.
     private mutating func pageSetup(of sectionID: UInt64?, previous: PageSetup) -> PageSetup {
         var setup = previous
-        guard let section = archive[sectionID], section.type == PagesReader.Types.section else { return setup }
-        // The writer keeps what it does not model of a section, such as where its page numbers start, as it was read.
+        let section = archive[sectionID]
+        body.sectionIDs.append(section?.type == PagesReader.Types.section ? sectionID : nil)
+        guard let section, section.type == PagesReader.Types.section else { return setup }
         setup.preservedXML = setup.preservedXML?.replacing(#/<w:pgNumType\b[^>]*\/>/#, with: "")
         setup.pageNumberStart = nil
         if section.message.bool(21) == true, let start = section.message.optionalUInt(22) {
@@ -1815,6 +2334,14 @@ public struct PagesConverter {
                 ) else { continue }
                 let id = document.unusedHeaderFooterID(isFooter: isFooter)
                 document.headerFooters[id] = text
+                for (index, slot) in slots.prefix(3).enumerated() {
+                    guard let storage = archive[slot], storage.type == PagesReader.Types.storage else { continue }
+                    body.marginUses[slot, default: 0] += 1
+                    let column = text.paragraphPropertiesXML == nil ? 0 : index
+                    if let margin = PagesMargin(id: slot, storage: storage.message, archive: archive) {
+                        body.margins[id, default: [:]][column] = margin
+                    }
+                }
                 if isFooter {
                     setup.headerFooters.footers[kind] = id
                 } else {

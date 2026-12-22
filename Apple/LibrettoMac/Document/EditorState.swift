@@ -12,12 +12,24 @@ enum EditScope: Equatable {
     case table
     case pageSetup
     case comment
+    case form(String, String), stopProtection
     case review
     case other
 
     /// Typing, and editing a table's text, arrive a keystroke at a time; a
     /// colour dragged about in the Colours window, a colour at a time.
     var coalesces: Bool { self == .typing || self == .table || self == .textColor }
+
+    var protectedEdit: WordDocument.ProtectedEdit {
+        switch self {
+        case .typing: return .typing
+        case .table: return .table
+        case .form(let id, let value): return .form(id, value)
+        case .stopProtection: return .stop
+        case .comment: return .comment
+        default: return .other
+        }
+    }
 
     var actionName: String {
         switch self {
@@ -29,7 +41,7 @@ enum EditScope: Equatable {
         case .table: return String(localized: "Undo.Table")
         case .pageSetup: return String(localized: "Undo.PageSetup")
         case .comment: return String(localized: "Undo.Comment")
-        case .review: return String(localized: "Undo.Review")
+        case .form, .stopProtection, .review: return String(localized: "Undo.Review")
         case .other: return String(localized: "Undo.Edit")
         }
     }

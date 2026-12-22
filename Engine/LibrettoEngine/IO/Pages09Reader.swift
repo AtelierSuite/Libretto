@@ -180,6 +180,7 @@ private struct Pages09Converter {
     var document: WordDocument = {
         var document = WordDocument()
         document.importedFormat = .pages
+        document.styles.collapsesParagraphSpacing = false
         return document
     }()
 
@@ -234,17 +235,35 @@ private struct Pages09Converter {
         let pages = (drawables?.elements ?? []).filter { $0.name == "page-group" }
         if !pages.isEmpty, blocks.allSatisfy(Self.isBlank) {
             // A page layout document has no body text: its pages are what is placed on them.
-            blocks = pageLayoutBlocks(pages)
+            blocks = pageLayoutBlocks(pages, count: PagesConverter.pageStarts(in: blocks).count)
         } else if !pages.isEmpty {
             // Objects placed on a page of a word-processing document stay on their page, so the
             // body's first paragraph holds them, each fixed to its page.
-            let objects = pageObjects(pages).map { Inline(.image($0)) }
+            let ordered = Self.ordered(pages)
+            let firstPage = pages.contains { $0.attributes["page"] == "0" } ? 0 : 1
+            var objects: [Inline] = []
+            var tables: [(Int, Table)] = []
+            for page in ordered {
+                let index = max(firstPage, page.attributes["page"].flatMap(Int.init) ?? 1) - firstPage
+                for item in page.elements {
+                    if item.name == "tabular-info" {
+                        if let placed = placedTable(item) { tables.append((index, placed)) }
+                    } else if let image = floatingObject(item, page: index) {
+                        objects.append(Inline(.image(image)))
+                    }
+                }
+            }
             if let first = blocks.firstIndex(where: { if case .paragraph = $0 { true } else { false } }),
                case .paragraph(var paragraph) = blocks[first] {
                 paragraph.inlines.insert(contentsOf: objects, at: 0)
                 blocks[first] = .paragraph(paragraph)
             } else if !objects.isEmpty {
                 blocks.insert(.paragraph(Paragraph(inlines: objects)), at: 0)
+            }
+            let starts = PagesConverter.pageStarts(in: blocks)
+            for (page, table) in tables.reversed() {
+                let target = starts[min(page, starts.count - 1)]
+                blocks.insert(.table(table), at: target)
             }
         }
         // A table cannot end the document; Word wants a paragraph after it.
@@ -262,9 +281,13 @@ private struct Pages09Converter {
     /// What is placed on the pages, page by page: a paragraph for each page
     /// holding its pictures, shapes and text boxes, each where Pages places it
     /// on that page, its tables after it, and a page break between pages.
-    private mutating func pageLayoutBlocks(_ pages: [Node]) -> [Block] {
+    private mutating func pageLayoutBlocks(_ pages: [Node], count: Int) -> [Block] {
         var blocks: [Block] = []
-        for (index, page) in Self.ordered(pages).enumerated() {
+        let first = pages.contains { $0.attributes["page"] == "0" } ? 0 : 1
+        let layout = PagesConverter.layoutPages(pages, count: count) { page in
+            page.attributes["page"].flatMap(Int.init).map { max(0, $0) - first }
+        }
+        for (index, groups) in layout.enumerated() {
             if index > 0 {
                 if case .paragraph(var last) = blocks.last {
                     last.inlines.append(Inline(.pageBreak))
@@ -275,9 +298,9 @@ private struct Pages09Converter {
             }
             var objects: [InlineImage] = []
             var tables: [Table] = []
-            for item in page.elements {
+            for item in groups.flatMap(\.elements) {
                 if item.name == "tabular-info" {
-                    if let table = table(item) { tables.append(table) }
+                    if let table = placedTable(item) { tables.append(table) }
                     continue
                 }
                 // Nothing on the page has text around it to wrap.
@@ -297,20 +320,16 @@ private struct Pages09Converter {
         pages.sorted { ($0.attributes["page"].flatMap(Int.init) ?? 0) < ($1.attributes["page"].flatMap(Int.init) ?? 0) }
     }
 
-    /// The objects placed on the pages of a word-processing document, each
-    /// fixed to its page: Pages numbers them from one, unless one is page zero.
-    private mutating func pageObjects(_ pages: [Node]) -> [InlineImage] {
-        let numbers = pages.map { $0.attributes["page"].flatMap(Int.init) ?? 1 }
-        let first = numbers.contains(0) ? 0 : 1
-        return zip(pages, numbers).flatMap { page, number in
-            page.elements.compactMap { item -> InlineImage? in
-                guard item.name != "tabular-info" else {
-                    document.unsupportedFeatures.insert(.shapes)
-                    return nil
-                }
-                return floatingObject(item, page: max(0, number - first))
-            }
+    private mutating func placedTable(_ item: Node) -> Table? {
+        guard var placed = table(item) else {
+            document.unsupportedFeatures.insert(.shapes)
+            return nil
         }
+        if let origin = item.first("geometry")?.first("position")?.attributes {
+            PagesConverter.placeTable(&placed, atX: origin["x"].flatMap(Self.measure) ?? 0,
+                                      y: origin["y"].flatMap(Self.measure) ?? 0, margin: document.pageSetup.marginLeft)
+        }
+        return placed
     }
 
     /// A picture, shape or text box placed on a page, as an object floating

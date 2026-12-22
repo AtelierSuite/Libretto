@@ -35,57 +35,42 @@ public enum DocumentRenderer: Sendable {
         var labeler = ListLabeler(context: baseContext)
         var finalParagraph = Paragraph()
         var trailing: [Inline] = []
-        let columnWidths = finalSection.map { columnWidths(of: blocks, finalSection: $0) } ?? []
-        let linePitches = finalSection.map { linePitches(of: blocks, finalSection: $0) } ?? []
+        var sections = blocks.compactMap { block -> PageSetup? in
+            guard finalSection != nil, case .paragraph(let paragraph) = block else { return nil }
+            return paragraph.section
+        }.makeIterator()
+        var context = baseContext
+        func setSection(_ setup: PageSetup?) {
+            guard let setup else { return }
+            context.pageSetup = setup
+            context.linePitch = setup.linePitch.map { CGFloat($0) / 20 }
+            context.contentWidth = baseContext.contentWidth
+            if setup.hasColumns, let width = setup.columnFrames(width: setup.contentWidth).map(\.width).min() {
+                context.contentWidth = min(context.contentWidth, width)
+            }
+        }
+        setSection(sections.next() ?? finalSection)
 
         for (index, block) in blocks.enumerated() {
             let isLast = index == blocks.count - 1
-            var context = baseContext
-            if index < columnWidths.count, let width = columnWidths[index] {
-                context.contentWidth = min(context.contentWidth, width)
-            }
-            if index < linePitches.count { context.linePitch = linePitches[index] }
             switch block {
             case .paragraph(let paragraph):
                 let label = labeler.label(for: paragraph.properties)
                 let (text, leftover) = render(paragraph, label: label, context: context, withMark: !isLast)
                 output.append(text)
+                if paragraph.section != nil { setSection(sections.next() ?? finalSection) }
                 if isLast {
                     finalParagraph = paragraph
                     trailing = leftover
                 }
             case .table, .preserved:
-                output.append(renderBlock(block, context: context))
+                output.append(renderBlock(block, context: context, onPage: finalSection != nil))
                 // A block is followed by a paragraph, which Word insists on.
                 if isLast { finalParagraph = Paragraph() }
             }
         }
         respace(output, around: NSRange(location: 0, length: output.length), finalParagraph: finalParagraph, styles: baseContext.styles)
         return RenderedText(string: output, finalParagraph: finalParagraph, trailingMarkers: trailing)
-    }
-
-    /// The narrowest column of each block's section, for blocks in sections set in columns.
-    private static func columnWidths(of blocks: [Block], finalSection: PageSetup) -> [CGFloat?] {
-        var section = finalSection
-        var widths = [CGFloat?](repeating: nil, count: blocks.count)
-        // A section ends with the paragraph that holds its break.
-        for index in blocks.indices.reversed() {
-            if case .paragraph(let paragraph) = blocks[index], let own = paragraph.section { section = own }
-            guard section.hasColumns else { continue }
-            widths[index] = section.columnFrames(width: section.contentWidth).map { CGFloat($0.width) }.min()
-        }
-        return widths
-    }
-
-    /// The line pitch of each block's section's document grid, where it has one.
-    private static func linePitches(of blocks: [Block], finalSection: PageSetup) -> [CGFloat?] {
-        var section = finalSection
-        var pitches = [CGFloat?](repeating: nil, count: blocks.count)
-        for index in blocks.indices.reversed() {
-            if case .paragraph(let paragraph) = blocks[index], let own = paragraph.section { section = own }
-            pitches[index] = section.linePitch.map { CGFloat($0) / 20 }
-        }
-        return pitches
     }
 
     // MARK: - Paragraphs
@@ -104,18 +89,30 @@ public enum DocumentRenderer: Sendable {
         return attributes
     }
 
-    /// A paragraph's style; one that holds a display equation (`m:oMathPara`) is set as Word sets it, centred
-    /// unless the equation says otherwise, whatever the paragraph's own alignment.
     static func paragraphStyle(_ paragraph: Paragraph, context: RenderContext, label: ListLabelBox?) -> NSParagraphStyle {
         var style = Typography.paragraphStyle(paragraph.properties, context: context, isListItem: label != nil)
         if let start = label?.textStart, let adjusted = style.mutableCopy() as? NSMutableParagraphStyle {
             adjusted.firstLineHeadIndent = max(0, start)
             style = adjusted
         }
+        var reach: CGFloat = 0
+        for inline in paragraph.inlines {
+            let run = context.styles.resolvedRunStyle(inline.format.style, paragraphStyleID: paragraph.properties.styleID)
+            if let line = run.characterBorder, line.style != "none", run.isHidden != true {
+                reach = max(reach, CGFloat(line.space) + CGFloat(line.size) / 8 * (line.style == "double" ? 3 : 1))
+            }
+        }
+        if reach > 0, let adjusted = style.mutableCopy() as? NSMutableParagraphStyle {
+            adjusted.lineSpacing = max(adjusted.lineSpacing, 2 * reach + 1)
+            adjusted.paragraphSpacingBefore = max(adjusted.paragraphSpacingBefore, reach)
+            adjusted.paragraphSpacing = max(adjusted.paragraphSpacing, reach)
+            style = adjusted
+        }
+        let defaults = context.styles.mathDefaults.resolving(context.styles.resolvedParagraphProperties(paragraph.properties))
         guard let alignment = MathRenderer.displayAlignment(of: paragraph.inlines.compactMap {
             if case .paragraphChild(let xml, _) = $0.content { return xml }
             return nil
-        }), let adjusted = style.mutableCopy() as? NSMutableParagraphStyle else { return style }
+        }, defaults: defaults), let adjusted = style.mutableCopy() as? NSMutableParagraphStyle else { return style }
         adjusted.alignment = alignment
         return adjusted
     }
@@ -138,6 +135,26 @@ public enum DocumentRenderer: Sendable {
                 pending = []
             }
             output.append(piece)
+        }
+
+        func styled(_ string: String, _ format: RunFormat, _ attributes: [NSAttributedString.Key: Any]) -> NSMutableAttributedString {
+            let piece = NSMutableAttributedString(string: string, attributes: attributes)
+            guard !string.utf8.allSatisfy({ $0 < 128 }) else { return piece }
+            let styleID = paragraph.properties.styleID ?? context.styles.defaultParagraphStyleID
+            let style = context.styles.resolvedRunStyle(format.style, paragraphStyleID: styleID)
+            guard style.isHidden != true || context.showsHiddenText else { return piece }
+            var fonts: [FontScripts.Face: PlatformFont] = [:]
+            var offset = 0
+            for part in FontScripts.runs(string, style: style, styles: context.styles) {
+                let range = NSRange(location: offset, length: part.text.utf16.count)
+                offset += range.length
+                let face = part.face
+                if fonts[face] == nil {
+                    fonts[face] = Typography.font(for: face.applying(to: style), styles: context.styles)
+                }
+                if let font = fonts[face] { piece.addAttribute(.font, value: font, range: range) }
+            }
+            return piece
         }
 
         for inline in paragraph.inlines {
@@ -170,11 +187,34 @@ public enum DocumentRenderer: Sendable {
                     font: attributes[.font] as? PlatformFont
                 )
                 string = TextCharacters.attachment
-            case .paragraphChild(let xml, _) where MathRenderer.isEquation(xml):
-                // An equation stands in its line as its picture, sitting on the baseline.
-                attributes[.attachment] = equationAttachment(xml, attributes: attributes, context: context)
+            case .paragraphChild where inline.displayImage != nil:
+                if let image = inline.displayImage {
+                    attributes[.attachment] = imageAttachment(image, inline: inline, context: context)
+                }
                 attributes[.librettoToken] = InlineBox(inline, display: TextCharacters.attachment)
                 string = TextCharacters.attachment
+            case .paragraphChild(let xml, _) where MathRenderer.isEquation(xml):
+                // An equation stands in its line as its picture, sitting on the baseline.
+                attributes[.attachment] = equationAttachment(xml, attributes: attributes, context: context, paragraph: paragraph.properties)
+                attributes[.librettoToken] = InlineBox(inline, display: TextCharacters.attachment)
+                string = TextCharacters.attachment
+            case .paragraphChild(_, let display) where inline.combinedBrackets != nil || inline.rotatedCompression != nil:
+                if let image = groupedAttachment(inline, paragraph: paragraph, context: context) {
+                    attributes[.attachment] = image
+                    string = TextCharacters.attachment
+                } else {
+                    string = display ?? ""
+                }
+                attributes[.librettoToken] = InlineBox(inline, display: string)
+            case .runChild(_, let display) where inline.ruby != nil:
+                if let ruby = inline.ruby, let display,
+                   let image = rubyAttachment(display, ruby: ruby, paragraph: paragraph, context: context) {
+                    attributes[.attachment] = image
+                    string = TextCharacters.attachment
+                } else {
+                    string = display ?? ""
+                }
+                attributes[.librettoToken] = InlineBox(inline, display: string)
             case .runChild(_, let display), .paragraphChild(_, let display):
                 let shown = display ?? ""
                 let box = InlineBox(inline, display: shown)
@@ -192,7 +232,7 @@ public enum DocumentRenderer: Sendable {
                             )
                         ) { _, run in run }
                         look[.librettoToken] = box
-                        piece.append(NSAttributedString(string: run.text, attributes: look))
+                        piece.append(styled(run.text, run.format, look))
                     }
                     append(piece)
                     lastFormat = pieces.last?.format ?? inline.format
@@ -204,10 +244,11 @@ public enum DocumentRenderer: Sendable {
                 string = shown
             }
             guard !string.isEmpty else { continue }
-            append(NSMutableAttributedString(string: string, attributes: attributes))
+            append(styled(string, inline.format, attributes))
             lastFormat = inline.format
         }
 
+        finishSpacing(output, in: NSRange(location: 0, length: output.length), paragraph: paragraph, context: context)
         guard withMark else { return (output, pending) }
         // The mark looks like the text before it, so an empty paragraph is as
         // tall as one with text in it.
@@ -216,6 +257,12 @@ public enum DocumentRenderer: Sendable {
         ) { _, run in run }
         // A highlight or shading stops at the text; on the mark it would run on to the margin.
         attributes[.backgroundColor] = nil
+        attributes[.librettoEmphasis] = nil
+        attributes[.librettoCharacterBorder] = nil
+        attributes[.librettoFitText] = nil
+        attributes[.librettoReflection] = nil
+        attributes[.librettoGradient] = nil
+        attributes[.librettoStrokeGradient] = nil
         if !pending.isEmpty { attributes[.librettoMarkers] = MarkersBox(pending) }
         output.append(NSAttributedString(string: "\n", attributes: attributes))
         return (output, [])
@@ -248,6 +295,15 @@ public enum DocumentRenderer: Sendable {
         let attachment = ImageAttachment()
         attachment.inline = inline
         attachment.image = context.images.image(for: image, in: context.package, scheme: context.scheme) ?? PlatformImage.symbol("photo")
+        #if canImport(UIKit)
+        attachment.accessibilityLabel = image.accessibleDescription
+        attachment.accessibilityElementsHidden = image.isDecorative
+        #else
+        if let copy = attachment.image?.copy() as? NSImage {
+            copy.accessibilityDescription = image.accessibleDescription
+            attachment.image = copy
+        }
+        #endif
         // A floating picture takes no room in its line: the page layout sets it where it sits. It is
         // as tall as the text around it, so a paragraph holding nothing else keeps a line, as in Word.
         guard image.wrap == .inline else {
@@ -262,7 +318,7 @@ public enum DocumentRenderer: Sendable {
         // Never wider than the text, nor taller than a page, or it could not be laid out at all. An object
         // drawn past its frame, turned or with effects, takes that room in its line too, as in Word.
         let past = image.object.map { ObjectRenderer.overhang(for: $0, size: CGSize(width: image.width, height: image.height)) }
-            ?? .zero
+            ?? ObjectRenderer.pictureOverhang(image)
         let width = image.width + past.left + past.right
         let height = image.height + past.top + past.bottom
         let tallest = maximumHeight ?? context.contentHeight * 0.75
@@ -271,16 +327,113 @@ public enum DocumentRenderer: Sendable {
         return attachment
     }
 
+    private static func groupedAttachment(_ inline: Inline, paragraph: Paragraph, context: RenderContext) -> NSTextAttachment? {
+        func attributes(_ format: RunFormat, scale: CGFloat) -> [NSAttributedString.Key: Any] {
+            Typography.runAttributes(format.style, paragraph: paragraph.properties, hyperlink: inline.hyperlink,
+                                     revision: inline.revision, context: context, fontScale: scale)
+        }
+        let full = attributes(inline.format, scale: 1)
+        let font = full[.font] as? PlatformFont
+        if let compress = inline.rotatedCompression {
+            let text = NSMutableAttributedString()
+            for piece in inline.displayPieces(inline.plainText) {
+                text.append(NSAttributedString(string: piece.text, attributes: attributes(piece.format, scale: 1)))
+            }
+            let natural = text.size()
+            let width = compress ? min(natural.width, natural.height) : natural.width
+            let size = CGSize(width: ceil(natural.height), height: ceil(width))
+            let inset = max(0, size.height - natural.height) / 2
+            return textAttachment(size: size, font: font, label: inline.plainText, context: context, inset: inset) {
+                guard let graphics = PlatformGraphics.currentContext else { return }
+                graphics.saveGState()
+                defer { graphics.restoreGState() }
+                graphics.translateBy(x: 0, y: size.height)
+                graphics.rotate(by: -.pi / 2)
+                graphics.scaleBy(x: width / natural.width, y: 1)
+                text.draw(at: .zero)
+            }
+        }
+        guard let rows = inline.combinedRows, let brackets = inline.combinedBrackets else { return nil }
+        let left = NSAttributedString(string: String(brackets.prefix(1)), attributes: full)
+        let right = NSAttributedString(string: String(brackets.suffix(1)), attributes: full)
+        let lines = rows.map { row in
+            let line = NSMutableAttributedString()
+            for piece in row {
+                line.append(NSAttributedString(string: piece.text, attributes: attributes(piece.format, scale: 0.5)))
+            }
+            return line
+        }
+        let width = max(lines[0].size().width, lines[1].size().width)
+        let height = lines[0].size().height + lines[1].size().height
+        let size = CGSize(width: ceil(left.size().width + width + right.size().width), height: ceil(max(height, left.size().height)))
+        return textAttachment(size: size, font: font, label: inline.plainText, context: context) {
+            left.draw(at: CGPoint(x: 0, y: (size.height - left.size().height) / 2))
+            var y = (size.height - height) / 2
+            for line in lines {
+                line.draw(at: CGPoint(x: left.size().width + (width - line.size().width) / 2, y: y))
+                y += line.size().height
+            }
+            right.draw(at: CGPoint(x: left.size().width + width, y: (size.height - right.size().height) / 2))
+        }
+    }
+
+    private static func rubyAttachment(
+        _ base: String, ruby: Inline.Ruby, paragraph: Paragraph, context: RenderContext
+    ) -> NSTextAttachment? {
+        func line(_ string: String, _ style: RunStyle) -> NSAttributedString {
+            NSAttributedString(string: string, attributes: Typography.runAttributes(
+                style, paragraph: paragraph.properties, hyperlink: nil, context: context
+            ))
+        }
+        let main = line(base, ruby.baseStyle)
+        let reading = line(ruby.reading, ruby.readingStyle)
+        let body = main.size(), guide = reading.size()
+        let font = main.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont
+        let guideFont = reading.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont
+        let above = max(guide.height, CGFloat(ruby.raise ?? 0) / 2 + (guideFont?.ascender ?? 0) - (font?.ascender ?? 0))
+        let size = CGSize(width: ceil(max(body.width, guide.width)), height: ceil(above + body.height))
+        func offset(_ width: CGFloat) -> CGFloat {
+            switch ruby.alignment {
+            case "left": return 0
+            case "right": return size.width - width
+            default: return (size.width - width) / 2
+            }
+        }
+        return textAttachment(size: size, font: font, label: "\(base)（\(ruby.reading)）", context: context) {
+            reading.draw(at: CGPoint(x: offset(guide.width), y: 0))
+            main.draw(at: CGPoint(x: offset(body.width), y: above))
+        }
+    }
+
+    private static func textAttachment(
+        size: CGSize, font: PlatformFont?, label: String, context: RenderContext, inset: CGFloat = 0, draw: () -> Void
+    ) -> NSTextAttachment? {
+        guard size.width > 0, size.width <= 4096, size.height > 0, size.height <= 1024 else { return nil }
+        let attachment = NSTextAttachment()
+        attachment.image = PlatformImage.drawn(size: size) { _ in draw() }
+        #if canImport(UIKit)
+        attachment.accessibilityLabel = label
+        #else
+        attachment.image?.accessibilityDescription = label
+        #endif
+        let scale = min(1, max(1, context.contentWidth) / size.width)
+        attachment.bounds = CGRect(x: 0, y: ((font?.descender ?? 0) - inset) * scale, width: size.width * scale, height: size.height * scale)
+        return attachment
+    }
+
     public static func equationAttachment(
-        _ xml: String, attributes: [NSAttributedString.Key: Any], context: RenderContext
+        _ xml: String, attributes: [NSAttributedString.Key: Any], context: RenderContext, paragraph: ParagraphProperties? = nil
     ) -> NSTextAttachment {
         let font = attributes[.font] as? PlatformFont ?? .systemFont(ofSize: 11)
         let color = attributes[.foregroundColor] as? PlatformColor ?? context.defaultTextColor
         let attachment = NSTextAttachment()
-        guard let drawn = context.images.equation(xml, fontSize: font.pointSize, color: color) else { return attachment }
+        let defaults = paragraph.map { context.styles.mathDefaults.resolving(context.styles.resolvedParagraphProperties($0)) }
+            ?? context.styles.mathDefaults
+        guard let drawn = context.images.equation(xml, fontSize: font.pointSize, color: color, maxWidth: context.contentWidth, defaults: defaults) else { return attachment }
         attachment.image = drawn.image
+        let scale = min(1, max(1, context.contentWidth) / max(1, drawn.image.size.width))
         attachment.bounds = CGRect(
-            x: 0, y: -drawn.descent, width: min(drawn.image.size.width, context.contentWidth), height: drawn.image.size.height
+            x: 0, y: -drawn.descent * scale, width: drawn.image.size.width * scale, height: drawn.image.size.height * scale
         )
         return attachment
     }
@@ -294,11 +447,13 @@ public enum DocumentRenderer: Sendable {
         if case .preserved = block { style.paragraphSpacing = 0 } else { style.paragraphSpacing = 6 }
         style.lineSpacing = 0
         if case .table(let table) = block {
-            switch table.alignment {
-            case .center?: style.alignment = .center
-            case .trailing?: style.alignment = .right
+            let indent = table.alignment == nil ? CGFloat(max(0, table.indent ?? 0)) / 20 : 0
+            switch table.visualAlignment {
+            case .center: style.alignment = .center
+            case .trailing:
+                style.alignment = .right
+                style.tailIndent = -indent
             default:
-                let indent = CGFloat(max(0, table.indent ?? 0)) / 20
                 style.firstLineHeadIndent = indent
                 style.headIndent = indent
             }
@@ -308,30 +463,79 @@ public enum DocumentRenderer: Sendable {
 
     public static var blockFont: PlatformFont { .systemFont(ofSize: 1) }
 
-    public static func renderBlock(_ block: Block, context: RenderContext) -> NSAttributedString {
+    public static func renderBlock(_ block: Block, context: RenderContext, onPage: Bool = false) -> NSAttributedString {
         let output = NSMutableAttributedString()
-        let lineAttributes: [NSAttributedString.Key: Any] = [
+        var lineAttributes: [NSAttributedString.Key: Any] = [
             .font: blockFont, .paragraphStyle: blockParagraphStyle(for: block),
         ]
-        let pictures: [(image: PlatformImage, rowID: TableRow.ID?)]
+        var tableOffset: CGFloat?
+        var counts: [Int] = []
+        let pictures: [(image: PlatformImage, rowID: TableRow.ID?, widths: [CGFloat])]
         switch block {
         case .table(let table):
-            pictures = TableRenderer.rowImages(table, context: context).map { ($0.image, $0.rowID) }
+            var fitted = table
+            var rowContext = context
+            if onPage, let span = table.pageSpan(in: context.pageSetup) {
+                rowContext.contentWidth = span.width
+                fitted.preferredWidth = span.width
+                fitted.preferredFraction = nil
+                tableOffset = span.offset
+                lineAttributes[.paragraphStyle] = blockParagraphStyle()
+            }
+            let rows = TableRenderer.renderedRows(fitted, context: rowContext, onPage: onPage)
+            let (merges, groups) = table.paginationRowCounts(styles: context.styles)
+            let starts = rows.indices.filter { $0 == 0 || rows[$0].rowID != rows[$0 - 1].rowID } + [rows.count]
+            counts = Array(repeating: 1, count: rows.count)
+            if starts.count == groups.count + 1 {
+                let heights = rows.reduce(into: [CGFloat.zero]) { totals, row in
+                    totals.append((totals.last ?? 0) + row.image.size.height)
+                }
+                let headers = table.rows.prefix { $0.isHeader }.count
+                let headerHeight = heights[starts[headers]]
+                for source in groups.indices where groups[source] > 1 {
+                    let start = starts[source]
+                    let end = starts[source + groups[source]]
+                    let room = context.contentHeight - (source >= headers ? headerHeight : 0)
+                    if heights[end] - heights[start] <= room {
+                        counts[start] = end - start
+                    } else if source == 0, headers > 0, headers < groups.count {
+                        let firstGroup = starts[headers + merges[headers]]
+                        counts[start] = heights[firstGroup] <= room ? firstGroup : starts[headers] + 1
+                    } else if merges[source] > 1 {
+                        counts[start] = starts[source + merges[source]] - start
+                    }
+                }
+            }
+            pictures = rows.map { ($0.image, $0.rowID, $0.widths) }
         case .preserved(let preserved):
-            pictures = PreservedRenderer.images(preserved, context: context).map { ($0, nil) }
+            pictures = PreservedRenderer.images(preserved, context: context).map { ($0, nil, []) }
         case .paragraph:
             pictures = []
+        }
+        var floating = false
+        if onPage, case .table(let table) = block, table.position != nil,
+           pictures.reduce(CGFloat.zero, { $0 + $1.image.size.height }) <= context.contentHeight {
+            floating = true
+            let style = NSMutableParagraphStyle()
+            style.maximumLineHeight = 0.1
+            lineAttributes[.paragraphStyle] = style
         }
         for (index, picture) in pictures.enumerated() {
             let attachment = BlockAttachment()
             attachment.block = block
             attachment.rowID = picture.rowID
+            attachment.tableOffset = tableOffset
+            attachment.columnWidths = picture.widths
+            attachment.floatingRow = floating
+            if !floating, counts.indices.contains(index), counts[index] > 1 {
+                attachment.mergedHeight = pictures[index..<(index + counts[index])].reduce(0) { $0 + $1.image.size.height }
+            }
             attachment.image = picture.image
-            attachment.bounds = CGRect(origin: .zero, size: picture.image.size)
+            attachment.bounds = CGRect(origin: .zero, size: floating ? CGSize(width: 0.01, height: 0.01) : picture.image.size)
             var attributes = lineAttributes
             attributes[.attachment] = attachment
             output.append(NSAttributedString(string: TextCharacters.attachment, attributes: attributes))
-            if index < pictures.count - 1 {
+            if !floating && index < pictures.count - 1 {
                 output.append(NSAttributedString(string: TextCharacters.lineBreak, attributes: lineAttributes))
             }
         }
@@ -383,11 +587,10 @@ public enum DocumentRenderer: Sendable {
             covered = NSUnionRange(covered, string.paragraphRange(for: NSRange(location: NSMaxRange(covered), length: 0)))
         }
 
-        func paragraph(in paragraphRange: NSRange) -> ParagraphProperties? {
+        func paragraph(in paragraphRange: NSRange) -> Paragraph? {
             if paragraphRange.length > 0,
                storage.attribute(.librettoBlock, at: NSMaxRange(paragraphRange) - 1, effectiveRange: nil) != nil { return nil }
-            let properties = (paragraphBox(in: storage, paragraphRange: paragraphRange)?.paragraph ?? finalParagraph).properties
-            return styles.resolvedParagraphProperties(properties)
+            return paragraphBox(in: storage, paragraphRange: paragraphRange)?.paragraph ?? finalParagraph
         }
         func paragraphRange(before range: NSRange) -> NSRange? {
             range.location > 0 ? string.paragraphRange(for: NSRange(location: range.location - 1, length: 0)) : nil
@@ -403,13 +606,13 @@ public enum DocumentRenderer: Sendable {
             guard current.length > 0, let own = paragraph(in: current),
                   let style = storage.attribute(.paragraphStyle, at: current.location, effectiveRange: nil) as? NSParagraphStyle
             else { continue }
-            let styleID = own.styleID ?? styles.defaultParagraphStyleID
-            func matches(_ neighbour: NSRange?) -> Bool {
-                guard own.contextualSpacing == true, let neighbour, let other = paragraph(in: neighbour) else { return false }
-                return (other.styleID ?? styles.defaultParagraphStyleID) == styleID
-            }
-            let before = matches(paragraphRange(before: current)) ? 0 : CGFloat(own.spacingBefore ?? 0) / 20
-            let after = matches(paragraphRange(after: current)) ? 0 : CGFloat(own.spacingAfter ?? 0) / 20
+            let spacing = styles.paragraphSpacing(
+                styles.resolvedParagraphProperties(own.properties),
+                previous: paragraphRange(before: current).flatMap(paragraph),
+                next: paragraphRange(after: current).flatMap(paragraph)
+            )
+            let before = CGFloat(spacing.before) / 20
+            let after = CGFloat(spacing.after) / 20
             guard style.paragraphSpacingBefore != before || style.paragraphSpacing != after,
                   let adjusted = style.mutableCopy() as? NSMutableParagraphStyle else { continue }
             adjusted.paragraphSpacingBefore = before
@@ -433,10 +636,50 @@ public enum DocumentRenderer: Sendable {
         return storage.attribute(.librettoParagraph, at: range.location, effectiveRange: nil) as? ParagraphBox
     }
 
+    private static func finishSpacing(
+        _ text: NSMutableAttributedString, in range: NSRange, paragraph: Paragraph, context: RenderContext
+    ) {
+        let properties = context.styles.resolvedParagraphProperties(paragraph.properties)
+        if properties.spaceLatin == true || properties.spaceDigits == true {
+            enum Kind { case east, narrow, other }
+            var previous = Kind.other
+            var last = NSRange(location: range.location, length: 0)
+            for character in (text.string as NSString).substring(with: range) {
+                let current = NSRange(location: NSMaxRange(last), length: character.utf16.count)
+                guard let scalar = character.unicodeScalars.first else { continue }
+                let kind: Kind
+                if character.isLetter && FontScripts.isEastAsian(scalar) && !(0xFF01...0xFF60).contains(scalar.value) {
+                    kind = .east
+                } else if (properties.spaceDigits == true && (48...57).contains(scalar.value))
+                    || (properties.spaceLatin == true && character.isLetter && scalar.value < 0x0250) {
+                    kind = .narrow
+                } else {
+                    kind = .other
+                }
+                if (kind == .east && previous == .narrow) || (kind == .narrow && previous == .east) {
+                    let east = kind == .east ? current : last
+                    if let font = text.attribute(.font, at: east.location, effectiveRange: nil) as? PlatformFont {
+                        let kern = text.attribute(.kern, at: last.location, effectiveRange: nil) as? CGFloat ?? 0
+                        text.addAttribute(.kern, value: kern + font.pointSize / 8, range: last)
+                    }
+                }
+                previous = kind
+                last = current
+            }
+        }
+        text.enumerateAttribute(.librettoFitText, in: range) { value, group, _ in
+            guard let fit = value as? RunStyle.FitText else { return }
+            let natural = text.attributedSubstring(from: group).size().width
+            guard natural > 0 else { return }
+            let factor = Double(fit.width) / 20 / natural
+            text.addAttribute(.expansion, value: log(min(100, max(0.01, factor))), range: group)
+        }
+    }
+
     private static let displayKeys: [NSAttributedString.Key] = [
         .font, .foregroundColor, .backgroundColor, .underlineStyle, .strikethroughStyle, .baselineOffset,
         .underlineColor, .strikethroughColor, .kern, .expansion, .strokeWidth, .strokeColor, .shadow, .librettoAllCaps, .librettoHidden,
-        .librettoWavyUnderline,
+        .librettoWavyUnderline, .librettoEmphasis, .librettoCharacterBorder, .librettoFitText, .librettoGlow, .librettoReflection, .librettoGradient, .librettoStrokeGradient,
     ]
 
     private static func restyleParagraph(
@@ -469,8 +712,12 @@ public enum DocumentRenderer: Sendable {
         }
         let last = NSMaxRange(range) - 1
         if (storage.string as NSString).character(at: last) == TextCharacters.paragraphBreakUnit {
-            storage.removeAttribute(.backgroundColor, range: NSRange(location: last, length: 1))
+            let mark = NSRange(location: last, length: 1)
+            for key in [NSAttributedString.Key.backgroundColor, .librettoEmphasis, .librettoCharacterBorder, .librettoFitText, .librettoReflection, .librettoGradient, .librettoStrokeGradient] {
+                storage.removeAttribute(key, range: mark)
+            }
         }
+        finishSpacing(storage, in: range, paragraph: paragraph, context: context)
     }
 
     /// Renumbers every list paragraph, after paragraphs came or went or

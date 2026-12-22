@@ -104,7 +104,7 @@ final class PageCanvasView: NSView {
             context.saveGState()
             context.translateBy(x: frame.minX, y: frame.minY)
             for placed in floats[index] ?? [] where placed.behindText {
-                placed.image.drawUpright(in: placed.frame)
+                placed.draw()
             }
             if let borders = texts.pageBorders(forPage: index) {
                 let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -113,8 +113,8 @@ final class PageCanvasView: NSView {
             PageLayoutManager.drawLineNumbers(lineNumbers[index] ?? [], shape: shape, color: ink)
             headers?.draw(texts, page: index, of: pages, shape: shape)
             if let pageNotes = notes.byPage[index], let height = notes.heights[index] {
-                PageLayoutManager.drawNotes(pageNotes, in: CGRect(
-                    x: shape.margins.left, y: shape.margins.top + shape.contentHeight - height,
+                PageLayoutManager.drawNotes(pageNotes, separator: notes.separators[index], in: CGRect(
+                    x: shape.margins.left, y: notes.tops[index] ?? (shape.margins.top + shape.contentHeight - height),
                     width: shape.contentWidth, height: height
                 ), color: .labelColor)
             }
@@ -146,7 +146,7 @@ private final class FrontFloatsView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         for placed in floats where placed.frame.intersects(dirtyRect) {
-            placed.image.drawUpright(in: placed.frame)
+            placed.draw()
         }
     }
 }

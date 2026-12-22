@@ -145,10 +145,136 @@ struct DrawingTests {
             relationships: "<Relationship Id=\"rIdChart\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart\" Target=\"charts/chart1.xml\"/>"
         ))
         let (image, object) = try #require(object(document))
-        #expect(object == .chart(ChartSpec(kind: .column, title: "Sales", categories: ["North", "South", "West"],
-                                           series: [ChartSpec.Series(name: "2025", values: [4, 7.5, 2])], legend: nil)))
+        var series = ChartSpec.Series(name: "2025", values: [4, 7.5, 2])
+        series.barWidth = 0.7
+        var expected = ChartSpec(kind: .column, title: "Sales", categories: ["North", "South", "West"],
+                                 series: [series], legend: nil)
+        expected.headingLines = [.init(runs: [.init(value: "Sales", font: .init(size: 11, color: "000000", bold: true))])]
+        #expect(object == .chart(expected))
         let drawn = try #require(ImageStore().image(for: image, in: document.package))
         #expect(drawn.size == CGSize(width: 150, height: 100))
+    }
+
+    @Test func scatterAnnotations() throws {
+        let xml = """
+        <plotArea><scatterChart><ser>
+        <trendline><trendlineType val="linear"/></trendline>
+        <errBars><errDir val="y"/><errValType val="fixedVal"/><val val="1"/></errBars>
+        <xVal><numLit><pt idx="0"><v>0</v></pt><pt idx="1"><v>2</v></pt></numLit></xVal>
+        <yVal><numLit><pt idx="0"><v>0</v></pt><pt idx="1"><v>4</v></pt></numLit></yVal>
+        </ser></scatterChart></plotArea>
+        """
+        let root = try XMLLite.parse(Data("<chart>\(xml)</chart>".utf8))
+        let series = try #require(DrawingObjectReader.chart(root)?.series.first)
+        #expect(series.segments == [[0, 0, 0, 0.25], [1, 0.75, 1, 1], [0, 0, 1, 1]])
+    }
+
+    @Test func richDiagramLabel() throws {
+        let xml = """
+            <spTree><grpSpPr><xfrm><ext cx="2540000" cy="2540000"/></xfrm></grpSpPr>
+            <sp><spPr><xfrm><off x="0" y="0"/><ext cx="2540000" cy="1270000"/></xfrm></spPr>
+            <txBody><lstStyle><lvl2pPr algn="r"><defRPr sz="1400" b="1"/></lvl2pPr></lstStyle>
+            <p><pPr lvl="1"><spcBef><spcPts val="250"/></spcBef></pPr>
+            <r><t>Step </t></r><r><rPr b="0" i="1"/><t>1</t></r><br/><fld><t>Plan</t></fld></p>
+            </txBody></sp></spTree>
+            """
+        let group = try #require(DrawingObjectReader.group(XMLLite.parse(Data(xml.utf8))))
+        let paragraphs = try #require(group.shapes.first?.formattedParagraphs)
+        let label = try #require(paragraphs.first)
+        #expect(label.text == "Step 1\nPlan")
+        #expect(label.alignment == .trailing && label.spaceBefore == 2.5)
+        #expect(label.runs.map(\.style.isBold) == [true, false, true, true])
+        #expect(label.runs[1].style.isItalic == true)
+        let text = ObjectRenderer.formattedText(paragraphs, color: .black, centred: true, scale: 1.5)
+        let font = try #require(text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+        #expect(font.pointSize == 21)
+    }
+
+    @Test func nestedDiagramTransform() throws {
+        let xml = """
+            <spTree><grpSpPr><xfrm><off x="900" y="200"/><ext cx="2540000" cy="2540000"/>
+            <chOff x="100" y="100"/><chExt cx="400" cy="400"/></xfrm></grpSpPr>
+            <grpSp><grpSpPr><xfrm rot="5400000" flipH="1"><off x="200" y="200"/><ext cx="200" cy="200"/>
+            <chOff x="10" y="20"/><chExt cx="100" cy="100"/></xfrm></grpSpPr>
+            <sp><spPr><xfrm rot="600000"><off x="10" y="60"/><ext cx="20" cy="20"/></xfrm></spPr>
+            <txBody><bodyPr anchor="ctr"/><p><pPr><defRPr sz="1400"/></pPr><r><rPr lang="en-US"/>
+            <t>Start</t></r></p></txBody></sp></grpSp></spTree>
+            """
+        let group = try #require(DrawingObjectReader.group(XMLLite.parse(Data(xml.utf8))))
+        let node = try #require(group.shapes.first)
+        let frame = try #require(node.frame)
+        #expect(group.width == 200 && group.height == 200)
+        #expect(abs(frame.x - 90) < 0.001 && abs(frame.y - 130) < 0.001)
+        #expect(frame.width == 20 && frame.height == 20)
+        #expect(node.rotation == 80 && node.flipsHorizontally)
+        #expect(node.text == "Start" && node.fontSize == 14)
+    }
+
+    @Test func routedConnectors() throws {
+        for kind in ["bentConnector", "curvedConnector"] {
+            for count in 2...5 {
+                let xml = """
+                    <spPr><prstGeom prst="\(kind)\(count)"><avLst><gd name="adj1" fmla="val -25000"/>
+                    <gd name="adj2" fmla="val 60000"/><gd name="adj3" fmla="val 75000"/></avLst></prstGeom>
+                    <ln><tailEnd type="triangle"/></ln></spPr>
+                    """
+                var shape = ShapeSpec()
+                DrawingObjectReader.read(properties: try XMLLite.parse(Data(xml.utf8)), style: nil, into: &shape)
+                let route = try #require(shape.connectorDirections)
+                #expect(route.first == ShapePoint(x: count == 2 ? 1 : -1, y: 0))
+                let vertical = count == 2 || count == 4
+                #expect(route.last == ShapePoint(x: vertical ? 0 : 1, y: vertical ? 1 : 0))
+                #expect(shape.fillHex == nil && shape.lineEnd != nil)
+                #expect(shape.outline?.elements.count == (kind == "bentConnector" ? count + 1 : count))
+            }
+        }
+    }
+
+    @Test func diagramRelationships() throws {
+        let data = """
+        <dataModel><ptLst>
+        <pt modelId="b"><t><p><r><t>Second</t></r></p></t></pt>
+        <pt modelId="a"><t><p><r><t>First</t></r></p></t></pt>
+        <pt modelId="c"><t><p><r><t>Third</t></r></p></t></pt>
+        <pt modelId="root" type="doc"/></ptLst>
+        <cxnLst><cxn srcId="root" destId="a"/><cxn srcId="a" destId="c" srcOrd="1"/>
+        <cxn srcId="a" destId="b" srcOrd="0"/></cxnLst></dataModel>
+        """
+        let model = try XMLLite.parse(Data(data.utf8))
+        func layout(_ type: String) throws -> [ShapeSpec] {
+            let xml = "<layoutDef><layoutNode><alg type=\"\(type)\"/></layoutNode></layoutDef>"
+            return DiagramLayout.shapes(data: model, layout: try XMLLite.parse(Data(xml.utf8)), colors: nil)
+        }
+        let hierarchy = try layout("hierRoot")
+        #expect(hierarchy.filter { $0.geometry == "line" }.count == 4)
+        #expect(hierarchy.suffix(3).map(\.text) == ["First", "Second", "Third"])
+        let process = try layout("lin")
+        #expect(process.filter { $0.lineEnd != nil }.count == 2)
+        #expect(process.suffix(3).compactMap { $0.frame?.x } == [0, 148, 296])
+        let cycle = try layout("cycle")
+        #expect(cycle.filter { $0.lineEnd != nil }.count == 3)
+        let broken = data.replacingOccurrences(of: "srcId=\"root\"", with: "srcId=\"c\"")
+        let cyclic = try XMLLite.parse(Data(broken.utf8))
+        let nodes = DiagramLayout.shapes(data: cyclic, layout: nil, colors: nil)
+        #expect(nodes.filter { !$0.text.isEmpty }.count == 3)
+    }
+
+    @Test func diagramWithoutCachedDrawing() throws {
+        let data = """
+        <dataModel><ptLst><pt><t><p><r><t>One</t></r></p></t></pt>
+        <pt type="pres"><t><p><r><t>Duplicate</t></r></p></t></pt>
+        <pt type="node"><t><p><r><t>Two</t></r></p></t></pt></ptLst></dataModel>
+        """
+        let body = drawing("""
+        <a:graphic><a:graphicData uri="\(DrawingObjectReader.diagramURI)"><dgm:relIds r:dm="data"/></a:graphicData></a:graphic>
+        """)
+        let document = try DOCXReader.document(fromParts: parts(
+            body: body, extra: ["word/diagrams/data1.xml": data],
+            relationships: #"<Relationship Id="data" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="diagrams/data1.xml"/>"#
+        ))
+        guard case .diagram(let nodes)? = object(document)?.1 else { Issue.record("Missing diagram"); return }
+        #expect(nodes.map(\.text) == ["One", "Two"])
+        #expect(document.unsupportedFeatures.features.contains(.simplifiedObjects))
     }
 
     @Test("A SmartArt diagram is drawn from the shapes Word last laid it out as")
@@ -184,5 +310,19 @@ struct DrawingTests {
         #expect(parts.map(\.text) == ["Plan", "Do"])
         #expect(parts[1].frame == ShapeFrame(x: 100, y: 0, width: 50, height: 50))
         #expect(parts[0].fontSize == 18)
+
+        let local = try DOCXReader.document(fromParts: self.parts(
+            body: body, extra: ["word/diagrams/data1.xml": data, "word/diagrams/drawing1.xml": shapes,
+                                "word/diagrams/_rels/data1.xml.rels": """
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rIdDrawing" Type="\(DrawingObjectReader.diagramDrawingType)" Target="drawing1.xml"/>
+                </Relationships>
+                """],
+            relationships: #"<Relationship Id="rIdData" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="diagrams/data1.xml"/>"#
+        ))
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: local))
+        let (image, restored) = try #require(object(reopened))
+        #expect(restored == .diagram(parts))
+        #expect(ImageStore().image(for: image, in: reopened.package) != nil)
     }
 }

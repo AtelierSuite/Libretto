@@ -9,6 +9,7 @@ import Foundation
 public enum DOCXWriter: Sendable {
     public static func data(from document: WordDocument) throws -> Data {
         var parts = document.package.parts
+        document.writeProperties(to: &parts)
         var package = PackageEditor(parts: parts, documentPath: document.package.documentPath)
 
         parts[document.package.documentPath] = Data(documentXML(document).utf8)
@@ -65,6 +66,39 @@ public enum DOCXWriter: Sendable {
 
     // MARK: - Main part
 
+    private static func anchoringDrawings(in blocks: [Block]) -> [Block] {
+        guard blocks.contains(where: { block in
+            guard case .paragraph(let paragraph) = block else { return false }
+            return paragraph.inlines.contains { if case .image(let image) = $0.content { image.page != nil } else { false } }
+        }) else { return blocks }
+        let starts = PagesConverter.pageStarts(in: blocks)
+        guard starts.count > 1 else { return blocks }
+        var targets = [Int: Int]()
+        var page = 0
+        for (index, block) in blocks.enumerated() {
+            while page + 1 < starts.count, starts[page + 1] <= index { page += 1 }
+            if case .paragraph = block, targets[page] == nil { targets[page] = index }
+        }
+        var result = blocks
+        var moved = [Int: [Inline]]()
+        for (index, block) in blocks.enumerated() {
+            guard case .paragraph(var paragraph) = block else { continue }
+            paragraph.inlines.removeAll { inline in
+                guard case .image(let image) = inline.content, let page = image.page,
+                      let target = targets[page], target != index else { return false }
+                moved[target, default: []].append(inline)
+                return true
+            }
+            result[index] = .paragraph(paragraph)
+        }
+        for (index, drawings) in moved {
+            guard case .paragraph(var paragraph) = result[index] else { continue }
+            paragraph.inlines.insert(contentsOf: drawings, at: 0)
+            result[index] = .paragraph(paragraph)
+        }
+        return result
+    }
+
     public static func documentXML(_ document: WordDocument) -> String {
         var output = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         var attributes = document.package.rootAttributesXML
@@ -74,7 +108,7 @@ public enum DOCXWriter: Sendable {
             attributes += " xmlns:\(prefix)=\"\(uri)\""
         }
         output += "<w:document\(attributes)><w:body>"
-        let body = FieldBalancer.balanced(document.body)
+        let body = FieldBalancer.balanced(anchoringDrawings(in: document.body))
         var writer = BodyWriter()
         for block in body { writer.write(block) }
         output += writer.output
@@ -144,9 +178,10 @@ public struct BodyWriter: Sendable {
         }
 
         for inline in paragraph.inlines {
-            if inline.hyperlink != openLink {
+            let link = inline.hyperlink?.isFieldResult == true ? nil : inline.hyperlink
+            if link != openLink {
                 closeLink()
-                if let link = inline.hyperlink {
+                if let link {
                     output += "<w:hyperlink\(link.attributesXML)>"
                     openLink = link
                 }
@@ -242,11 +277,12 @@ public struct BodyWriter: Sendable {
         output += table.preservedPropertiesXML ?? Self.defaultTableProperties
         output += "<w:tblGrid>"
         for width in table.gridColumns { output += "<w:gridCol w:w=\"\(width)\"/>" }
+        output += table.gridChangeXML ?? ""
         output += "</w:tblGrid>"
         for row in table.rows {
             output += "<w:tr>"
             output += row.exceptionsXML ?? ""
-            output += row.preservedPropertiesXML ?? ""
+            output += row.preservedPropertiesXML ?? (row.isHeader ? "<w:trPr><w:tblHeader/></w:trPr>" : "")
             var column = 0
             for cell in row.cells {
                 output += "<w:tc>"
@@ -290,7 +326,102 @@ public struct BodyWriter: Sendable {
 /// wrapped and placed, around the graphic it held — the picture, or a shape.
 public enum DrawingWriter: Sendable {
     nonisolated(unsafe) private static let graphicPattern = #/<(?<prefix>[\w.\-]+):graphic\b.*</\k<prefix>:graphic>/#.dotMatchesNewlines()
-    nonisolated(unsafe) private static let documentProperties = #/<(?:[\w.\-]+:)?docPr\b[^>]*?\sid="(\d+)"[^>]*?\sname="([^"]*)"/#
+    private static func properties(for image: InlineImage, id: Int) -> String {
+        let fallback = "<wp:docPr id=\"\(id)\" name=\"Picture \(id)\"/>"
+        let original = image.xml.flatMap { xml -> String? in
+            let namespaces = DOCXPatcher.namespaceBindings(for: xml)
+            guard let drawing = XMLLite.fragment(xml, namespaces: namespaces),
+                  let container = drawing.children.first(where: { $0.name == "anchor" || $0.name == "inline" }),
+                  let properties = container.firstChild(named: "docPr") else { return nil }
+            return XMLLite.serialize(properties, inheritedNamespaces: namespaces)
+        } ?? fallback
+        return DOCXPatcher.editing(original) { updateProperties($0, image: image) } ?? original
+    }
+
+    private static func updateProperties(_ properties: XMLElement, image: InlineImage) {
+        if let alt = image.altText, alt != (properties.attribute("descr") ?? properties.attribute("title")) {
+            properties.setAttribute("descr", alt)
+        }
+        if image.clickLinkEdited || (image.xml == nil && image.clickRelationshipID != nil) {
+            updateClick(properties, id: image.clickRelationshipID)
+        }
+        updateDecorative(properties, image: image)
+        if let page = image.page, image.xml == nil {
+            let list = properties.firstChild(named: "extLst")
+            let xml = """
+                <a:ext uri="{377167CA-DC20-4CB4-A408-22BCA39FAD33}">\
+                <lib:fixedPage xmlns:lib="urn:atelier:libretto:drawing" val="\(page)"/></a:ext>
+                """
+            let parent = list ?? properties
+            if let node = XMLLite.fragment(list == nil ? "<a:extLst>\(xml)</a:extLst>" : xml, namespaces: OOXML.standardNamespaces) {
+                parent.insertChild(node, at: parent.children.count)
+            }
+        }
+    }
+
+    private static func updateClick(_ properties: XMLElement, id: String?) {
+        let click = properties.firstChild(named: "hlinkClick")
+        if let id {
+            if let click {
+                if click.attribute("id") != id {
+                    click.setAttribute(click.attribute("id") == nil ? "r:id" : "id", id)
+                    click.setAttribute("action", nil)
+                }
+            } else if let node = XMLLite.fragment("<a:hlinkClick/>", namespaces: OOXML.standardNamespaces) {
+                node.setAttribute("r:id", id)
+                properties.insertChild(node, at: 0)
+            }
+        } else if let click {
+            properties.removeChild(click)
+        }
+    }
+
+    private static func updateDecorative(_ properties: XMLElement, image: InlineImage) {
+        let list = properties.firstChild(named: "extLst")
+        if let flag = list?.children.compactMap({ $0.firstChild(named: "decorative") }).first {
+            flag.setAttribute("val", image.isDecorative ? "1" : "0")
+        } else if image.isDecorative {
+            let xml = """
+                <a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}">\
+                <adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext>
+                """
+            let parent = list ?? properties
+            let fragment = list == nil ? "<a:extLst>\(xml)</a:extLst>" : xml
+            if let node = XMLLite.fragment(fragment, namespaces: OOXML.standardNamespaces) {
+                parent.insertChild(node, at: parent.children.count)
+            }
+        }
+    }
+
+    private static func updateTransform(_ element: XMLElement, image: InlineImage) {
+        let angle = image.rotation.truncatingRemainder(dividingBy: 360)
+        element.setAttribute("rot", angle.isFinite && angle != 0 ? String(Int((angle * 60_000).rounded())) : nil)
+        element.setAttribute("flipH", image.flipsHorizontally ? "1" : nil)
+        element.setAttribute("flipV", image.flipsVertically ? "1" : nil)
+    }
+
+    static func updatingPicture(_ image: InlineImage, transform: Bool) -> String? {
+        guard let xml = image.xml, !image.isEdited else { return nil }
+        let namespaces = DOCXPatcher.namespaceBindings(for: xml)
+        guard let drawing = XMLLite.fragment(xml, namespaces: namespaces),
+              let container = drawing.children.first(where: { $0.name == "anchor" || $0.name == "inline" }) else { return nil }
+        if transform {
+            guard let shape = container.firstDescendant(atPath: "graphic/graphicData/pic/spPr") else { return nil }
+            let element: XMLElement
+            if let existing = shape.firstChild(named: "xfrm") {
+                element = existing
+            } else {
+                guard let new = XMLLite.fragment("<a:xfrm/>", namespaces: OOXML.standardNamespaces) else { return nil }
+                shape.insertChild(new, at: 0)
+                element = new
+            }
+            updateTransform(element, image: image)
+        } else {
+            guard let properties = container.firstChild(named: "docPr") else { return nil }
+            updateProperties(properties, image: image)
+        }
+        return XMLLite.serialize(drawing, inheritedNamespaces: namespaces)
+    }
 
     public static func xml(for image: InlineImage, id fallbackID: Int) -> String {
         let cx = Int(image.width * 12_700)
@@ -298,22 +429,21 @@ public enum DrawingWriter: Sendable {
         let made: String
         if case .shape(let shape) = image.object {
             made = shapeGraphic(shape)
+        } else if case .chart = image.object {
+            made = #"<a:graphic><a:graphicData uri="\#(DrawingObjectReader.chartURI)"><c:chart xmlns:c="\#(DrawingObjectReader.chartURI)" r:id="\#(XMLLite.escape(image.relationshipID))"/></a:graphicData></a:graphic>"#
         } else {
-            made = pictureGraphic(relationshipID: image.relationshipID, id: fallbackID)
+            made = pictureGraphic(relationshipID: image.relationshipID, id: fallbackID, frame: image.pictureStyle)
         }
         var graphic = image.xml.flatMap { xml in xml.firstMatch(of: graphicPattern).map { String($0.output.0) } } ?? made
-        graphic = resized(graphic, cx: cx, cy: cy, crop: image.crop)
+        graphic = resized(graphic, cx: cx, cy: cy, image: image)
         if case .shape(let shape) = image.object, image.xml != nil, shape.text != shape.originalText {
             graphic = retexted(graphic, shape)
         }
-        let properties = image.xml.flatMap { $0.firstMatch(of: documentProperties) }
-        let id = properties.map { String($0.output.1) } ?? String(fallbackID)
-        let name = properties.map { String($0.output.2) } ?? "Picture \(fallbackID)"
         let common = """
             <wp:extent cx="\(cx)" cy="\(cy)"/><wp:effectExtent l="0" t="0" r="0" b="0"/>
             """
         let tail = """
-            <wp:docPr id="\(id)" name="\(XMLLite.escape(name))"/>\
+            \(properties(for: image, id: fallbackID))\
             <wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>\(graphic)
             """
         guard image.wrap != .inline else {
@@ -338,14 +468,24 @@ public enum DrawingWriter: Sendable {
         case .topAndBottom: wrap = "<wp:wrapTopAndBottom/>"
         default: wrap = "<wp:wrapNone/>"
         }
+        func relative(_ size: InlineImage.RelativeSize?, _ axis: String, _ dimension: String) -> String {
+            guard let size else { return "" }
+            let value = Int((size.factor * 100_000).rounded())
+            return """
+                <wp14:sizeRel\(axis) xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" \
+                relativeFrom="\(XMLLite.escape(size.origin))"><wp14:pct\(dimension)>\(value)</wp14:pct\(dimension)></wp14:sizeRel\(axis)>
+                """
+        }
+        let sizes = relative(image.relativeWidth, "H", "Width") + relative(image.relativeHeight, "V", "Height")
         let behind = image.wrap == .behindText ? "1" : "0"
         let distances = image.wrapDistances
         func emu(_ points: Double) -> Int { Int((points * 12_700).rounded()) }
         return """
             <w:drawing><wp:anchor distT="\(emu(distances.top))" distB="\(emu(distances.bottom))" \
             distL="\(emu(distances.left))" distR="\(emu(distances.right))" simplePos="0" \
-            relativeHeight="251659264" behindDoc="\(behind)" locked="0" layoutInCell="1" allowOverlap="1">\
-            <wp:simplePos x="0" y="0"/>\(horizontal)\(vertical)\(common)\(wrap)\(tail)</wp:anchor></w:drawing>
+            relativeHeight="\(image.stackingOrder)" behindDoc="\(behind)" locked="0" \
+            layoutInCell="\(image.layoutInCell ? 1 : 0)" allowOverlap="\(image.allowsOverlap ? 1 : 0)">\
+            <wp:simplePos x="0" y="0"/>\(horizontal)\(vertical)\(common)\(wrap)\(tail)\(sizes)</wp:anchor></w:drawing>
             """
     }
 
@@ -361,6 +501,8 @@ public enum DrawingWriter: Sendable {
 
     /// A shape's graphic, for a shape or text box inserted in Libretto.
     public static func shapeGraphic(_ shape: ShapeSpec) -> String {
+        let angle = shape.rotation.truncatingRemainder(dividingBy: 360)
+        let rotation = angle.isFinite && angle != 0 ? " rot=\"\(Int((angle * 60_000).rounded()))\"" : ""
         let fill = shape.fillHex.map { "<a:solidFill><a:srgbClr val=\"\($0)\"/></a:solidFill>" } ?? "<a:noFill/>"
         let line = shape.lineHex.map {
             "<a:ln w=\"\(Int(shape.lineWidth * 12_700))\"><a:solidFill><a:srgbClr val=\"\($0)\"/></a:solidFill></a:ln>"
@@ -369,7 +511,7 @@ public enum DrawingWriter: Sendable {
             ? "" : "<wps:txbx><w:txbxContent>\(textParagraphs(shape, pPr: nil, rPr: nil))</w:txbxContent></wps:txbx>"
         return """
             <a:graphic><a:graphicData uri="\(DrawingObjectReader.shapeURI)"><wps:wsp>\
-            <wps:cNvSpPr\(shape.isTextBox ? " txBox=\"1\"" : "")/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm>\
+            <wps:cNvSpPr\(shape.isTextBox ? " txBox=\"1\"" : "")/><wps:spPr><a:xfrm\(rotation)><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm>\
             \(geometry(shape))\(fill)\(line)</wps:spPr>\(text)\
             <wps:bodyPr rot="0" vert="horz" wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" \
             anchor="\(shape.isTextBox ? "t" : "ctr")"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic>
@@ -381,7 +523,7 @@ public enum DrawingWriter: Sendable {
         guard let outline = shape.outline else {
             return "<a:prstGeom prst=\"\(XMLLite.escape(shape.geometry))\"><a:avLst/></a:prstGeom>"
         }
-        func emu(_ value: Double) -> Int { Int((value * 12_700).rounded()) }
+        func emu(_ value: Double) -> Int { Int(exactly: (value * 12_700).rounded()) ?? 0 }
         func point(_ point: ShapePoint) -> String { "<a:pt x=\"\(emu(point.x))\" y=\"\(emu(point.y))\"/>" }
         let path = outline.elements.map { element in
             switch element {
@@ -454,20 +596,32 @@ public enum DrawingWriter: Sendable {
     }
 
     /// A picture's graphic, for a picture inserted in Libretto.
-    public static func pictureGraphic(relationshipID: String, id: Int) -> String {
+    public static func pictureGraphic(relationshipID: String, id: Int, frame: ShapeSpec? = nil) -> String {
         """
         <a:graphic><a:graphicData uri="\(OOXML.pictureNamespace)"><pic:pic>\
         <pic:nvPicPr><pic:cNvPr id="\(id)" name="Picture \(id)"/><pic:cNvPicPr/></pic:nvPicPr>\
         <pic:blipFill><a:blip r:embed="\(relationshipID)"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
         <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm>\
-        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>
+        \(geometry(frame ?? ShapeSpec()))</pic:spPr></pic:pic></a:graphicData></a:graphic>
         """
     }
 
     /// The graphic at a new size, and a picture's crop.
-    private static func resized(_ graphic: String, cx: Int, cy: Int, crop: ImageCrop) -> String {
-        DOCXPatcher.editing(graphic) { root in
+    private static func resized(_ graphic: String, cx: Int, cy: Int, image: InlineImage) -> String {
+        let crop = image.crop
+        return DOCXPatcher.editing(graphic) { root in
             func visit(_ element: XMLElement) {
+                if element.name == "wgp" {
+                    // The enclosing extent scales the group. Child frames stay in group coordinates.
+                    if let extent = element.firstDescendant(atPath: "grpSpPr/xfrm/ext") {
+                        extent.setAttribute("cx", String(cx))
+                        extent.setAttribute("cy", String(cy))
+                    }
+                    return
+                }
+                if element.name == "xfrm", element.parent?.name == "spPr", image.object == nil {
+                    updateTransform(element, image: image)
+                }
                 if element.name == "ext", element.parent?.name == "xfrm" {
                     element.setAttribute("cx", String(cx))
                     element.setAttribute("cy", String(cy))
@@ -838,6 +992,12 @@ private struct PackageEditor {
     mutating func addMedia(_ media: DocumentPackage.AddedMedia, relationshipID: String) {
         parts[media.path] = media.data
         let target = media.path.hasPrefix("word/") ? String(media.path.dropFirst("word/".count)) : "/" + media.path
+        if media.contentType == "application/vnd.openxmlformats-officedocument.drawingml.chart+xml" {
+            let type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart"
+            relationships.append(#"<Relationship Id="\#(relationshipID)" Type="\#(type)" Target="\#(target)"/>"#)
+            overrides.append(#"<Override PartName="/\#(media.path)" ContentType="\#(media.contentType)"/>"#)
+            return
+        }
         relationships.append("<Relationship Id=\"\(relationshipID)\" Type=\"\(OOXML.imageType)\" Target=\"\(target)\"/>")
         defaults[media.fileExtension.lowercased()] = media.contentType
     }

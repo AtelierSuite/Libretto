@@ -114,7 +114,7 @@ extension DocumentTextController {
     /// Accepts or rejects every change in the document, tables and formatting changes among them.
     func resolveAllChanges(accept: Bool) {
         flush()
-        document.body = Revisions.resolve(document.body, accept: accept)
+        document.resolveRevisions(accept: accept)
         state?.pendingScope = .review
         render()
         onChange?(document)

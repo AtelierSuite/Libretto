@@ -10,31 +10,33 @@ extension WordDocument {
         guard hasMacros else { return self }
         var copy = self
         var parts = package.parts
-        let isMacroPart = { (path: String) -> Bool in
-            let name = path.lowercased()
-            return name.hasSuffix("vbaproject.bin") || name.hasSuffix("vbadata.xml")
-                || name.hasSuffix("vbaproject.bin.rels")
+        func macroPart(_ path: String) -> Bool {
+            let name = path.lowercased().split(separator: "/").last ?? ""
+            return ["vbaproject.bin", "vbaproject.bin.rels", "vbadata.xml", "vbaprojectsignature.bin",
+                    "vbaprojectsignatureagile.bin", "vbaprojectsignaturev3.bin"].contains(name)
         }
-        for path in parts.keys where isMacroPart(path) { parts[path] = nil }
+        for path in parts.keys where macroPart(path) { parts[path] = nil }
 
         let relationshipsPath = DOCXPaths.relationshipsPath(for: package.documentPath)
-        if let data = parts[relationshipsPath] {
-            let xml = String(decoding: data, as: UTF8.self)
-                .replacing(#/<Relationship\b[^>]*vbaProject[^>]*/>/#, with: "")
-            parts[relationshipsPath] = Data(xml.utf8)
+        if let data = parts[relationshipsPath], let root = try? XMLLite.parse(data) {
+            for link in root.children where link.attribute("Type")?.lowercased().hasSuffix("/vbaproject") == true {
+                root.removeChild(link)
+            }
+            if let xml = XMLLite.serialize(root) { parts[relationshipsPath] = Data(xml.utf8) }
         }
-        if let data = parts["[Content_Types].xml"] {
-            let xml = String(decoding: data, as: UTF8.self)
-                .replacing(#/<Override\b[^>]*(vbaProject|vbaData)[^>]*/>/#, with: "")
-                .replacing(#/<Default\b[^>]*vbaProject[^>]*/>/#, with: "")
-                .replacingOccurrences(
-                    of: "application/vnd.ms-word.document.macroEnabled.main+xml",
-                    with: "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
-                )
-            parts["[Content_Types].xml"] = Data(xml.utf8)
+        if let data = parts["[Content_Types].xml"], let root = try? XMLLite.parse(data) {
+            for entry in root.children {
+                let type = entry.attribute("ContentType")?.lowercased() ?? ""
+                if macroPart(entry.attribute("PartName") ?? "") || type.contains("vbaproject") || type.contains("vbadata") {
+                    root.removeChild(entry)
+                } else if type == "application/vnd.ms-word.document.macroenabled.main+xml" {
+                    entry.setAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml")
+                }
+            }
+            if let xml = XMLLite.serialize(root) { parts["[Content_Types].xml"] = Data(xml.utf8) }
         }
         copy.package.parts = parts
-        copy.package.relationships = package.relationships.filter { !$0.value.type.contains("vbaProject") }
+        copy.package.relationships = package.relationships.filter { !$0.value.type.lowercased().hasSuffix("/vbaproject") }
         copy.unsupportedFeatures.features.remove(.macros)
         return copy
     }

@@ -369,7 +369,7 @@ export class DocumentWindow {
       deleteColumn: { label: t("Table.DeleteColumn"), enabled: inTable, run: () => this.tableOperation("deleteColumn") },
       headerRow: { label: t("Table.Look.HeaderRow"), enabled: inTable, run: () => this.tableOperation("headerRow") },
       deleteTable: { label: t("ActionBar.DeleteTable"), enabled: inTable, run: () => this.tableOperation("deleteTable") },
-      trackChanges: { label: t("Review.TrackChanges"), enabled: rich, checked: info?.trackRevisions, run: () => this.engine.call("trackChanges", { on: !info?.trackRevisions }) },
+      trackChanges: { label: t("Review.TrackChanges"), enabled: rich && !info?.protection, checked: info?.trackRevisions, run: () => this.engine.call("trackChanges", { on: !info?.trackRevisions }) },
       acceptAll: { label: t("Review.AcceptAll"), enabled: rich && info?.hasRevisions, run: () => this.resolveRevisions(true) },
       rejectAll: { label: t("Review.RejectAll"), enabled: rich && info?.hasRevisions, run: () => this.resolveRevisions(false) },
       zoomIn: { label: t("Mac.Menu.ZoomIn"), shortcut: shortcut("="), enabled: rich, run: () => this.stepZoom(1) },
@@ -399,6 +399,7 @@ export class DocumentWindow {
   }
 
   run(id) {
+    if (this.engine.failure) return;
     const command = this.commands[id];
     if (!command || command.enabled === false) return;
     return Promise.resolve(command.run()).catch((error) => this.showMessage(error.message, "error"));
@@ -596,10 +597,10 @@ export class DocumentWindow {
   }
 
   async tableOperation(op) {
-    const look = this.pages.lookAtSelection();
+    const look = this.pages.lookAtSelection() ?? this.look;
     if (!look?.cell) return;
     await this.pages.sync();
-    await this.engine.call("table", { cell: look.cell, op });
+    await this.engine.call("table", { cell: look.cell, endCell: look.endCell, op });
   }
 
   async resolveRevisions(accept) {
@@ -659,10 +660,10 @@ export class DocumentWindow {
     await this.insertPictureBytes(file.bytes);
   }
 
-  async insertPictureBytes(bytes) {
-    const size = await new Promise((resolve) => {
+  pictureSize(blob) {
+    return new Promise((resolve) => {
       const image = new Image();
-      const url = URL.createObjectURL(new Blob([bytes]));
+      const url = URL.createObjectURL(blob);
       image.onload = () => {
         resolve({ width: image.naturalWidth * 0.75, height: image.naturalHeight * 0.75 });
         URL.revokeObjectURL(url);
@@ -673,6 +674,10 @@ export class DocumentWindow {
       };
       image.src = url;
     });
+  }
+
+  async insertPictureBytes(bytes) {
+    const size = await this.pictureSize(new Blob([bytes]));
     if (!size) {
       this.showMessage(t("Alert.Picture.Failed"), "error");
       return;
@@ -823,7 +828,10 @@ export class DocumentWindow {
           `<span class="ds-form__label"></span><span class="ds-form__control">${check("keepNext", t("Paragraph.KeepWithNext"), spacing.keepNext)}</span>`
           + `<span class="ds-form__label"></span><span class="ds-form__control">${check("pageBreakBefore", t("Paragraph.PageBreakBefore"), spacing.pageBreakBefore)}</span>`);
     } else if (this.inspectorPane === "table") {
-      body = section(t("Table.Section.RowsColumns"), `<span class="ds-form__label"></span><span class="ds-form__control app__inspector-buttons">${["rowAbove", "rowBelow", "columnBefore", "columnAfter"].map(button).join("")}</span>`
+      const formats = (info.cellFormats ?? []).map(({ op, label }) => `<option value="${escapeHTML(op)}">${escapeHTML(label)}</option>`).join("");
+      body = (info.protection ? "" : section(t("Table.Section.Cells"), row("", popup("cellFormat", t("Cells.Title"),
+        `<option value="">${escapeHTML(t("Cells.Title"))}</option>${formats}`))))
+        + section(t("Table.Section.RowsColumns"), `<span class="ds-form__label"></span><span class="ds-form__control app__inspector-buttons">${["rowAbove", "rowBelow", "columnBefore", "columnAfter"].map(button).join("")}</span>`
         + `<span class="ds-form__label"></span><span class="ds-form__control app__inspector-buttons">${["deleteRow", "deleteColumn"].map(button).join("")}</span>`)
         + section(t("Table.Section.Table"), `<span class="ds-form__label"></span><span class="ds-form__control app__inspector-buttons">${["headerRow", "deleteTable"].map(button).join("")}</span>`);
     } else if (this.isText || this.isPreview) {
@@ -836,20 +844,71 @@ export class DocumentWindow {
       body = rows ? section(t("CodeEditor.TextFile"), rows) : "";
     } else {
       const setup = info.pageSetup;
+      const starts = setup.numberStarts;
+      this.numberSection = Math.min(this.numberSection ?? 0, starts.length - 1);
+      const start = starts[this.numberSection];
+      const numberOptions = starts.map((_, index) =>
+        `<option value="${index}"${index === this.numberSection ? " selected" : ""}>${index + 1}</option>`).join("");
       const portrait = setup.width <= setup.height;
       const short = Math.min(setup.width, setup.height);
       const long = Math.max(setup.width, setup.height);
       const paper = PAPERS.find((candidate) => Math.abs(candidate.width - short) < 2 && Math.abs(candidate.height - long) < 2);
       const paperOptions = [...PAPERS.map((candidate) => `<option value="${candidate.key}"${candidate === paper ? " selected" : ""}>${escapeHTML(t(candidate.key))}</option>`),
         ...(paper ? [] : [`<option value="" selected>${escapeHTML(t("PageSetup.Paper.Custom", Math.round(short / 72 * 25.4), Math.round(long / 72 * 25.4)))}</option>`])].join("");
+      const vertical = [["top", "PageSetup.Top"], ["center", "Alignment.Center"], ["bottom", "PageSetup.Bottom"], ["both", "Alignment.Justified"]]
+        .map(([key, label]) => `<option value="${key}"${setup.vertical === key ? " selected" : ""}>${escapeHTML(t(label))}</option>`).join("");
       const margin = (key, label) => row(label, stepper(`margin:${key}`, label, Math.round(setup[key] / 72 * 25.4 * 10) / 10, 1) + `<span class="ds-caption">mm</span>`);
       body = section(t("PageSetup.Section.Paper"),
         row(t("PageSetup.Paper"), popup("paper", t("PageSetup.Paper"), paperOptions))
+        + row(t("PageSetup.Vertical"), popup("vertical", t("PageSetup.Vertical"), vertical))
         + row(t("PageSetup.Orientation"), popup("orientation", t("PageSetup.Orientation"),
           `<option value="portrait"${portrait ? " selected" : ""}>${escapeHTML(t("PageSetup.Portrait"))}</option><option value="landscape"${portrait ? "" : " selected"}>${escapeHTML(t("PageSetup.Landscape"))}</option>`)))
-        + section(t("PageSetup.Section.Margins"), margin("top", t("Mac.Page.Top")) + margin("bottom", t("Mac.Page.Bottom")) + margin("left", t("Mac.Page.Left")) + margin("right", t("Mac.Page.Right")))
+        + section(t("PageSetup.Section.Margins"), margin("top", t("Mac.Page.Top")) + margin("bottom", t("Mac.Page.Bottom")) + margin("left", t("Mac.Page.Left")) + margin("right", t("Mac.Page.Right"))
+          + margin("gutter", t("PageSetup.Gutter")) + (setup.mirror ? `<div class="ds-caption">${escapeHTML(t("PageSetup.Mirrored"))}</div>` : ""))
+        + section(t("PageSetup.Numbering"),
+          (starts.length > 1 ? row(t("PageSetup.Section"), popup("numberSection", t("PageSetup.Section"), numberOptions)) : "")
+          + check("restartNumbers", t("PageSetup.Restart"), start != null)
+          + (start == null ? "" : row(t("PageSetup.FirstNumber"), stepper("numberStart", t("PageSetup.FirstNumber"), start))))
+        + section(t("Bookmarks.Title"), (info.protection ? "" :
+          `<button class="ds-button" data-bookmark="add">${escapeHTML(t("Bookmarks.Add"))}</button>`)
+          + (info.bookmarks ?? []).map(({ name }, index) =>
+            `<div><button class="ds-button" data-bookmark="go" data-index="${index}">${escapeHTML(name)}</button>`
+            + (info.protection ? "" : ["Rename", "Link", "Reference", "Delete"].map((label) =>
+              `<button class="ds-button" data-bookmark="${label.toLowerCase()}" data-index="${index}">${escapeHTML(t("Bookmarks." + label))}</button>`
+            ).join("")) + "</div>").join(""), false)
+        + (info.protection ? section(info.protection, info.protectionAction
+          ? `<button type="button" data-stop-protection>${escapeHTML(info.protectionAction)}</button>` : "") : "")
+        + ["Forms.Title", "Properties.Title", "TextBoxes.Title", "Embedded.Title", "Pictures.Title", "Margins.Title"].map((heading) => {
+          const entries = (info.forms ?? []).map((field, index) => ({ field, index }))
+            .filter(({ field }) => (field.id.startsWith("property/") ? "Properties.Title"
+              : field.id.startsWith("margin/") ? "Margins.Title"
+              : field.id.startsWith("box/") ? "TextBoxes.Title"
+              : field.id.startsWith("embedded/") ? "Embedded.Title"
+              : field.id.startsWith("picture/") ? "Pictures.Title" : "Forms.Title") === heading);
+          if (!entries.length) return "";
+          return section(t(heading), entries.map(({ field, index }) => {
+            const attrs = `data-answer="${index}" aria-label="${escapeHTML(field.title)}"${field.locked ? " disabled" : ""}`;
+            if (field.kind === "picture") return row(field.title,
+              `<input type="file" accept="image/png,image/jpeg,image/gif" ${attrs}>`);
+            if (field.kind === "checkbox") return row(field.title, `<input type="checkbox" ${attrs}${field.value === "1" ? " checked" : ""}>`);
+            const options = field.options.map((option) => `<option${option === field.value ? " selected" : ""}>${escapeHTML(option)}</option>`).join("");
+            if (field.kind === "list") {
+              const empty = field.options.includes(field.value) ? "" : `<option disabled selected>${escapeHTML(field.value)}</option>`;
+              return row(field.title, `<select class="ds-popup__select" ${attrs}>${empty}${options}</select>`);
+            }
+            const choices = field.kind === "combo" ? ` list="options-${index}"` : "";
+            const limit = field.limit ? ` maxlength="${field.limit}"` : "";
+            return row(field.title, `<input class="ds-input" type="${field.kind === "date" ? "date" : "text"}" ${attrs}${choices}${limit} value="${escapeHTML(field.value)}">`
+              + (choices ? `<datalist id="options-${index}">${options}</datalist>` : ""));
+          }).join(""), heading === "Forms.Title");
+        }).join("")
         + section(t("Review.Section.Changes"),
           `<span class="ds-form__label"></span><span class="ds-form__control">${check("track", t("Review.TrackChanges"), info.trackRevisions)}</span>`
+          + row("", `<button class="ds-button" data-update-fields${info.protection ? " disabled" : ""}>${escapeHTML(t("Fields.Refresh"))}</button>`)
+          + (info.structure ?? []).map((change, index) => row(change.label,
+            ["Accept", "Reject"].map((action) =>
+              `<button class="ds-button" data-structure="${index}" data-action="${action}"${info.protection ? " disabled" : ""}>${escapeHTML(t("Structure." + action))}</button>`
+            ).join(""))).join("")
           + `<span class="ds-form__label"></span><span class="ds-form__control app__inspector-buttons">${["acceptAll", "rejectAll"].map(button).join("")}</span>`)
         + section(t("Panel.Comments.Title"), info.comments.length
           ? `<ul class="app__comments">${info.comments.map((comment) => `<li class="app__comment${comment.done ? " is-done" : ""}"><span class="ds-heading-compact">${escapeHTML(comment.author)}</span><span class="ds-document-content app__comment-text">${escapeHTML(comment.text)}</span></li>`).join("")}</ul>`
@@ -887,6 +946,79 @@ export class DocumentWindow {
         input.dispatchEvent(new Event("change"));
       });
     }
+    inspector.querySelector("[data-update-fields]")?.addEventListener("click", async () => {
+      try { await this.pages.updateFields(); }
+      catch (error) { this.showMessage(error.message, "error"); }
+    });
+    for (const button of inspector.querySelectorAll("[data-structure]")) {
+      const { id } = this.engine.info.structure[Number(button.dataset.structure)];
+      button.addEventListener("click", async () => {
+        try {
+          await this.pages.sync();
+          await this.engine.call("structure", { id, accept: button.dataset.action === "Accept" });
+        } catch (error) {
+          this.showMessage(error.message, "error");
+        }
+      });
+    }
+    for (const button of inspector.querySelectorAll("[data-bookmark]")) {
+      button.addEventListener("click", async () => {
+        const op = button.dataset.bookmark;
+        const entry = this.engine.info.bookmarks[Number(button.dataset.index)];
+        try {
+          if (op === "go") return await this.pages.goToBookmark(entry.name);
+          await this.pages.sync();
+          if (op === "reference") {
+            await this.withSelection(({ a }) => this.engine.call("bookmark", { op, name: entry.name, a }));
+          } else if (op === "link") {
+            await this.withSelection(({ a, f }) => this.engine.call("link", { a, f, address: "#" + entry.name,
+              text: a.p === f.p && a.o === f.o ? entry.name : undefined }));
+          } else if (op === "delete") {
+            await this.engine.call("bookmark", { op, name: entry.name });
+          } else {
+            const title = t(op === "add" ? "Bookmarks.Add" : "Bookmarks.Rename");
+            const selection = this.pages.selection();
+            const value = await this.askText(title, entry?.name ?? "", title);
+            if (!value?.trim()) return;
+            if (op === "add" && selection) {
+              await this.engine.call("bookmark", { op, name: value.trim(), a: selection.anchor, f: selection.focus });
+            } else if (op === "rename") {
+              await this.engine.call("bookmark", { op, name: entry.name, value: value.trim() });
+            }
+          }
+        } catch (error) {
+          this.showMessage(error.message, "error");
+        }
+      });
+    }
+    inspector.querySelector("[data-stop-protection]")?.addEventListener("click", async () => {
+      await this.pages.sync();
+      await this.engine.call("stopProtection");
+    });
+    for (const input of inspector.querySelectorAll("[data-answer]")) {
+      const field = this.engine.info.forms[Number(input.dataset.answer)];
+      input.addEventListener("change", async () => {
+        let value = input.type === "checkbox" ? (input.checked ? "1" : "0") : input.value;
+        try {
+          if (input.type === "file") {
+            const file = input.files[0];
+            if (!file) return;
+            if (!await this.pictureSize(file)) throw new Error(t("Alert.Picture.Failed"));
+            value = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result.split(",")[1]);
+              reader.onerror = () => reject(reader.error);
+              reader.readAsDataURL(file);
+            });
+          }
+          await this.pages.sync();
+          await this.engine.call("fillForm", { id: field.id, value });
+        } catch (error) {
+          this.showMessage(error.message, "error");
+          this.renderInspector();
+        }
+      });
+    }
     for (const field of inspector.querySelectorAll("[data-field]")) {
       field.addEventListener("change", () => this.inspectorChanged(field));
     }
@@ -897,6 +1029,10 @@ export class DocumentWindow {
     const value = field.type === "checkbox" ? field.checked : field.value;
     const setup = this.engine.info?.pageSetup;
     switch (name) {
+      case "cellFormat":
+        field.value = "";
+        if (value) return this.tableOperation(value);
+        break;
       case "font": return this.format({ f: value || null });
       case "size": return Number(value) > 0 && this.format({ z: Number(value) });
       case "color": return this.format({ c: value });
@@ -921,6 +1057,16 @@ export class DocumentWindow {
         const landscape = setup.width > setup.height;
         return this.engine.call("pageSetup", landscape ? { width: paper.height, height: paper.width } : { width: paper.width, height: paper.height });
       }
+      case "numberSection":
+        this.numberSection = Number(value);
+        return this.renderInspector();
+      case "numberStart":
+      case "restartNumbers": {
+        const numberStart = name === "restartNumbers" ? (value ? 1 : null) : Math.min(9999, Math.max(0, Math.round(Number(value))));
+        if (value === "" || numberStart === setup.numberStarts[this.numberSection]) return this.renderInspector();
+        return this.engine.call("pageSetup", { numberSection: this.numberSection, numberStart });
+      }
+      case "vertical": return this.engine.call("pageSetup", { vertical: value });
       case "orientation": {
         if (!setup) return;
         const landscape = value === "landscape";
@@ -968,10 +1114,22 @@ export class DocumentWindow {
         this.updateLook();
       })();
     });
-    this.engine.addEventListener("fatal", () => this.showMessage(t("Web.Error.Engine"), "error", {
-      action: { label: t("Web.Error.Reload"), run: () => location.reload() },
-      sticky: true,
-    }));
+    this.engine.addEventListener("fatal", () => {
+      this.root.querySelectorAll(".ds-sheet-backdrop").forEach((sheet) => sheet.remove());
+      this.banners.replaceChildren();
+      const dialog = document.createElement("dialog");
+      dialog.className = "ds-sheet ds-alert";
+      dialog.setAttribute("aria-labelledby", "engine-error");
+      dialog.innerHTML = `<div class="ds-sheet__body"><h2 class="ds-sheet__title" id="engine-error"></h2></div>
+        <div class="ds-sheet__buttons"><button class="ds-button ds-button--primary" type="button"></button></div>`;
+      dialog.querySelector("h2").textContent = t("Web.Error.Engine");
+      const reload = dialog.querySelector("button");
+      reload.textContent = t("Web.Error.Reload");
+      reload.addEventListener("click", () => location.reload());
+      dialog.addEventListener("cancel", (event) => event.preventDefault());
+      document.body.append(dialog);
+      dialog.showModal();
+    }, { once: true });
     for (const editor of [this.pages, this.code]) {
       editor.addEventListener("command", (event) => this.run(event.detail));
       editor.addEventListener("message", (event) => this.showMessage(event.detail, "error"));
@@ -1112,7 +1270,7 @@ export class DocumentWindow {
   // MARK: - Messages
 
   showMessage(text, kind = "info", { action = null, sticky = false } = {}) {
-    if (!text) return;
+    if (!text || this.engine.failure) return;
     const banner = document.createElement("div");
     banner.className = `ds-notification ds-notification--${kind === "info" ? "info" : kind} app__banner`;
     banner.setAttribute("role", kind === "error" ? "alert" : "status");
@@ -1244,8 +1402,9 @@ export class DocumentWindow {
         return;
       }
       if (!open) return;
-      await this.flushAutosave();
-      location.reload();
+      await this.flushEdits();
+      if (!(await this.flushAutosave())) return close();
+      if (open) location.reload();
     };
     backdrop.querySelector("[data-cancel]").addEventListener("click", close);
     retry.addEventListener("click", attempt);
@@ -1452,6 +1611,7 @@ export class DocumentWindow {
 
   showDocument(record) {
     this.document = record;
+    this.numberSection = 0;
     this.keptVersion = this.engine.state?.version;
     this.markdownView = this.engine.info?.isMarkdown ? (this.isText ? "source" : "rich") : null;
     this.root.classList.remove("is-empty");
@@ -1523,11 +1683,11 @@ export class DocumentWindow {
   }
 
   async flushAutosave() {
-    if (this.autosaveTimer) {
-      clearTimeout(this.autosaveTimer);
-      this.autosaveTimer = null;
-      await this.autosave();
-    }
+    clearTimeout(this.autosaveTimer);
+    this.autosaveTimer = null;
+    await this.draftTask;
+    if (this.hasUnkeptChanges) await this.autosave();
+    return !this.hasUnkeptChanges || window.confirm(t("Web.Error.DiscardDraft"));
   }
 
   /** Every edit typed so far, with the engine. */
@@ -1539,7 +1699,7 @@ export class DocumentWindow {
 
   async newDocument({ text = false } = {}) {
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
     const name = text ? t("Web.Document.UntitledText") : t("Web.Document.Untitled");
     this.pages.dispose();
     await this.engine.call("new", { name });
@@ -1556,12 +1716,12 @@ export class DocumentWindow {
   }
 
   /** @param {{ name: string, bytes: Uint8Array, handle?: FileSystemFileHandle }} file */
-  async openFile(file, { id = null, draftOf = null } = {}) {
+  async openFile(file, { id = null, draftOf = null, draft = false } = {}) {
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
     this.pages.dispose();
     try {
-      await this.engine.call("open", { name: file.name }, file.bytes);
+      await this.engine.call("open", { name: file.name, draft }, file.bytes);
     } catch (error) {
       this.showMessage(t("Web.Error.Open", file.name, error.message), "error");
       return;
@@ -1576,16 +1736,22 @@ export class DocumentWindow {
     const record = draftOf ?? existing ?? { id: id ?? crypto.randomUUID() };
     this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
     this.showNotices();
+    const current = this.document;
+    await this.drawing;
+    if (this.document !== current || this.isText || !this.pages.doc) return;
+    const changes = fonts.substitutions(this.pages.doc.runStyles);
+    if (changes.length) {
+      const items = changes.map(([name, replacement]) =>
+        t("Notice.MissingFonts.Item", name, replacement ?? t("Notice.MissingFonts.SystemFont")));
+      this.showMessage([t("Notice.FontChanges"), ...items].join(" · "), "info");
+    }
   }
 
   async openRecord(record) {
     if (record.draftAt) {
-      const bytes = await storage.readDraft(record.id);
+      const bytes = await storage.readDraft(record.id, record.draftStore);
       if (bytes) {
-        await this.openFile({ name: record.draftName ?? record.name, bytes, handle: record.handle }, { draftOf: record });
-        // The draft has unsaved changes: show it as edited.
-        this.engine.state.edited = true;
-        this.updateTitle();
+        await this.openFile({ name: record.draftName ?? record.name, bytes, handle: record.handle }, { draftOf: record, draft: true });
         return;
       }
     }
@@ -1603,7 +1769,7 @@ export class DocumentWindow {
 
   async closeDocument() {
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
     this.pages.dispose();
     this.showStart();
   }
@@ -1624,17 +1790,22 @@ export class DocumentWindow {
   }
 
   /** Keeps a copy of the open document on this device, so closing the window loses nothing. */
-  async autosave() {
+  autosave() {
     const record = this.document;
-    if (!this.hasUnkeptChanges) return;
-    const version = this.engine.state.version;
+    this.draftTask = Promise.resolve(this.draftTask).then(() => this.writeDraft(record));
+    return this.draftTask;
+  }
+
+  async writeDraft(record) {
+    if (this.document !== record || !this.hasUnkeptChanges) return;
     try {
       const { result, payload } = await this.engine.call("save", { keep: true });
-      if (await storage.writeDraft(record.id, payload)) {
+      const store = await storage.writeDraft(record.id, payload);
+      if (store) {
+        record.draftStore = store;
         record.draftAt = Date.now();
         record.draftName = result.fileName;
-        this.keptVersion = version;
-        await storage.saveRecord(record);
+        if (await storage.saveRecord(record) && this.document === record) this.keptVersion = result.version;
       }
     } catch {
       // A failed autosave leaves the last one in place; saving will report errors.
@@ -1650,33 +1821,39 @@ export class DocumentWindow {
     const record = this.document;
     if (!record) return;
     await this.flushEdits();
+    if (this.engine.info?.format === "pages") await this.engine.refreshInfo();
     const format = this.defaultFormat();
     const sameKind = record.handle && record.handle.name === format.fileName;
-    if (!sameKind) return this.saveAs();
+    if (record !== this.document || this.saving) return;
+    if (!sameKind) return this.saveAs(format);
+    this.saving = true;
     try {
-      const { payload } = await this.engine.call("save", { format: format.key });
+      const { result, payload } = await this.engine.call("save", { format: format.key, keep: true });
       if (!(await files.writeHandle(record.handle, payload))) return;
-      await this.saved(record);
+      await this.saved(record, result);
     } catch (error) {
       this.showMessage(error.message, "error");
+    } finally {
+      this.saving = false;
     }
   }
 
-  async saveAs(format = this.defaultFormat()) {
+  async saveAs(format) {
     const record = this.document;
     if (!record) return;
     await this.flushEdits();
+    if (!format && this.engine.info?.format === "pages") await this.engine.refreshInfo();
+    format ??= this.defaultFormat();
+    if (record !== this.document || this.saving) return;
+    this.saving = true;
     try {
       const { result, payload } = await this.engine.call("save", { format: format.key, keep: true });
       const saved = await files.saveFileAs(payload, result.fileName, { ...format, description: this.formatLabel(format.key).replace("…", "") });
-      if (!saved) return;
-      await this.engine.call("rename", { name: saved.name });
-      await this.engine.call("save", { format: format.key, keep: false }).catch(() => {});
-      record.name = saved.name;
-      if (saved.handle) record.handle = saved.handle;
-      await this.saved(record);
+      if (saved) await this.saved(record, result, saved);
     } catch (error) {
       this.showMessage(error.message, "error");
+    } finally {
+      this.saving = false;
     }
   }
 
@@ -1692,15 +1869,30 @@ export class DocumentWindow {
     }
   }
 
-  async saved(record) {
+  async saved(record, result, destination) {
+    if (this.document !== record) return;
+    await this.flushEdits();
+    await this.draftTask;
+    if (this.document !== record || !(await this.engine.call("saved", { revision: result.revision }))) return;
+    if (this.document !== record) return;
+    if (destination) {
+      record.name = destination.name;
+      record.handle = destination.handle;
+      await this.engine.call("rename", { name: destination.name });
+    }
+    if (this.document !== record || this.engine.state.version !== result.version) return;
     clearTimeout(this.autosaveTimer);
     this.autosaveTimer = null;
-    await storage.removeDraft(record.id);
-    delete record.draftAt;
-    delete record.draftName;
-    await storage.saveRecord({ ...record, openedAt: Date.now() });
-    if (this.engine.state) this.engine.state.edited = false;
-    this.keptVersion = this.engine.state?.version;
+    this.keptVersion = result.version;
+    this.draftTask = Promise.resolve(this.draftTask).then(async () => {
+      await storage.removeDraft(record.id);
+      delete record.draftAt;
+      delete record.draftName;
+      delete record.draftStore;
+      await storage.saveRecord({ ...record, openedAt: Date.now() });
+    });
+    await this.draftTask;
+    if (this.document !== record) return;
     this.updateTitle();
     this.showMessage(t("Web.Document.SavedAs", record.name), "success");
   }

@@ -105,6 +105,61 @@ struct PictureTests {
         #expect(image.rotation == 15)
         #expect(image.flipsHorizontally && !image.flipsVertically)
         #expect(image.altText == "A chart")
+        var edited = image
+        edited.isDecorative = true
+        edited.altText = "Updated & checked"
+        edited.rotation = -30
+        edited.flipsHorizontally = false
+        edited.flipsVertically = true
+        let xml = DrawingWriter.xml(for: edited, id: 1)
+        let body = """
+            <w:p xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                 xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                 xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:r>\(xml)</w:r></w:p>
+            """
+        let reopened = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        guard case .image(var result) = reopened.allParagraphs.first?.inlines.first?.content else {
+            Issue.record("Missing edited picture")
+            return
+        }
+        #expect(result.rotation == -30)
+        #expect(!result.flipsHorizontally && result.flipsVertically)
+        #expect(result.isDecorative)
+        #expect(result.altText == "Updated & checked")
+        #expect(result.accessibleDescription == nil)
+        result.isDecorative = false
+        let cleared = DrawingWriter.xml(for: result, id: 1)
+        #expect(cleared.contains("decorative"))
+        #expect(cleared.contains("val=\"0\""))
+        #expect(result.accessibleDescription == "Updated & checked")
+    }
+
+    @Test("Picture inspector updates the attachment label and keeps decorative descriptions on save")
+    func pictureInspector() throws {
+        let (controller, latest) = makeController()
+        controller.textView.selectedRange = NSRange(location: 0, length: 0)
+        controller.insertImage(png(width: 140, height: 80))
+        var doc = try #require(latest())
+        func field(_ key: String) throws -> String {
+            try #require(doc.pictureFields.first { $0.id.hasSuffix("/" + key) }?.id)
+        }
+        let alt = try field("alt")
+        let angle = try field("rotation")
+        let flag = try field("decorative")
+        #expect(doc.editInspectorField(alt, value: "River & bridge") == true)
+        #expect(doc.editInspectorField(angle, value: "NaN") == false)
+        #expect(doc.editInspectorField(angle, value: "30") == true)
+        let editor = DocumentTextController(document: doc, scheme: .light)
+        let attachment = try #require(editor.storage.attribute(.attachment, at: 0, effectiveRange: nil) as? ImageAttachment)
+        #expect(attachment.accessibilityLabel == "River & bridge")
+        #expect(doc.editInspectorField(flag, value: "1") == true)
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: doc))
+        let after = DocumentTextController(document: reopened, scheme: .light)
+        let hidden = try #require(after.storage.attribute(.attachment, at: 0, effectiveRange: nil) as? ImageAttachment)
+        #expect(hidden.accessibilityLabel == nil)
+        #expect(hidden.accessibilityElementsHidden)
+        guard case .image(let picture) = hidden.inline.content else { Issue.record("Missing picture"); return }
+        #expect(picture.rotation == 30 && picture.altText == "River & bridge")
     }
 
     @Test("Wrap distances come from the anchor, else the wrapping, else Word's own")
@@ -394,5 +449,255 @@ struct PictureTests {
         // Beside the apex there is room, lower down there is not.
         #expect(!right.isEmpty)
         #expect(right.allSatisfy { $0.width >= PageLayoutManager.narrowestWrap - 0.5 }, "\(right)")
+    }
+}
+
+extension PictureTests {
+    @Test func pictureEdges() throws {
+        let (controller, latest) = makeController()
+        controller.textView.selectedRange = NSRange(location: 0, length: 0)
+        controller.insertImage(png(width: 160, height: 80))
+        var parts = try Fixtures.written(try #require(latest()))
+        let effects = """
+            <a:ln w="38100"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:ln>
+            <a:effectLst><a:outerShdw blurRad="25400" dist="127000" dir="0"><a:srgbClr val="0000FF"/></a:outerShdw>
+            <a:softEdge rad="25400"/></a:effectLst>
+            """
+        let xml = Fixtures.text(parts, "word/document.xml")
+        parts["word/document.xml"] = Data(xml.replacingOccurrences(of: "</pic:spPr>", with: effects + "</pic:spPr>").utf8)
+        let document = try DOCXReader.document(fromParts: parts)
+        guard case .image(let picture)? = document.allParagraphs.first?.inlines.first?.content else {
+            Issue.record("Expected a picture")
+            return
+        }
+        #expect(picture.softEdge == 2)
+        #expect(picture.pictureStyle?.lineWidth == 3)
+        let image = try #require(ImageStore().image(for: picture, in: document.package))
+        #expect(abs(image.size.width - picture.width - 12) < 0.5)
+        let cg = try #require(image.cgImage)
+        let width = cg.width
+        var row = [UInt8](repeating: 0, count: 4 * width)
+        try row.withUnsafeMutableBytes { bytes in
+            let context = try #require(CGContext(data: bytes.baseAddress, width: width, height: 1, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(cg, in: CGRect(x: 0, y: -cg.height / 2, width: width, height: cg.height))
+        }
+        #expect(row[3] < 140)
+        let line = 4 * Int(2 * image.scale)
+        #expect(row[line + 1] > 200 && row[line] < 10)
+        let shadow = 4 * Int((picture.width + 5) * image.scale)
+        #expect(row[shadow + 2] > 200 && row[shadow] < 10)
+    }
+
+    @Test func pictureAdjustments() throws {
+        let (controller, latest) = makeController()
+        controller.textView.selectedRange = NSRange(location: 0, length: 0)
+        controller.insertImage(png(width: 80, height: 40))
+        let document = try #require(latest())
+        guard case .image(var picture)? = document.allParagraphs.first?.inlines.first?.content else {
+            Issue.record("Expected a picture")
+            return
+        }
+        let blip = try XMLLite.parse(Data("""
+            <blip><grayscl/><lum bright="10000" contrast="-50000"/><alphaModFix amt="50%"/></blip>
+            """.utf8))
+        let store = ImageStore()
+        let original = try #require(store.image(for: picture, in: document.package))
+        picture.colorMatrix = DrawingReader.pictureMatrix(blip)
+        let image = try #require(store.image(for: picture, in: document.package))
+        #expect(image !== original)
+        let cg = try #require(image.cgImage)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        try pixel.withUnsafeMutableBytes { bytes in
+            let context = try #require(CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        #expect(abs(Int(pixel[3]) - 128) <= 1)
+        #expect(pixel[0] == pixel[1] && pixel[1] == pixel[2])
+        #expect((45...109).contains(pixel[0]))
+    }
+
+    @Test func vectorAndRasterFallback() throws {
+        let (controller, latest) = makeController()
+        controller.textView.selectedRange = NSRange(location: 0, length: 0)
+        controller.insertImage(png(width: 80, height: 40))
+        var parts = try Fixtures.written(try #require(latest()))
+        let xml = Fixtures.text(parts, "word/document.xml")
+        let blip = try #require(xml.firstMatch(of: /<a:blip [^>]*?\/>/))
+        let extended = String(blip.0.dropLast(2)) + """
+            ><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">
+            <asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="Vector"/>
+            </a:ext></a:extLst></a:blip>
+            """
+        parts["word/document.xml"] = Data(xml.replacingOccurrences(of: String(blip.0), with: extended).utf8)
+        let path = "word/_rels/document.xml.rels"
+        parts[path] = Data(Fixtures.text(parts, path).replacingOccurrences(of: "</Relationships>", with: """
+            <Relationship Id="Vector" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/Vector.svg"/>
+            </Relationships>
+            """).utf8)
+        for valid in [true, false] {
+            parts["word/media/Vector.svg"] = Data((valid ? ##"<svg xmlns="http://www.w3.org/2000/svg" width="63" height="27" viewBox="0 0 63 27"><rect width="63" height="27" fill="#ec4321"/></svg>"## : "<svg").utf8)
+            let document = try DOCXReader.document(fromParts: parts)
+            guard case .image(let picture)? = document.allParagraphs.first?.inlines.first?.content else {
+                Issue.record("Expected embedded picture")
+                return
+            }
+            #expect(picture.svgRelationshipID == (valid ? "Vector" : nil))
+            let image = try #require(ImageStore().image(for: picture, in: document.package))
+            #expect(image.size == (valid ? CGSize(width: 63, height: 27) : CGSize(width: 80, height: 40)))
+        }
+    }
+
+    @Test func drawingOrderAndOverlap() throws {
+        let (controller, latest) = makeController()
+        controller.textView.selectedRange = NSRange(location: 0, length: 0)
+        controller.insertImage(png(width: 80, height: 40))
+        var document = try #require(latest())
+        var paragraph = try #require(document.allParagraphs.first)
+        guard case .image(var image)? = paragraph.inlines.first?.content else {
+            Issue.record("Expected a picture")
+            return
+        }
+        image.isFloating = true
+        image.wrap = .inFrontOfText
+        image.stackingOrder = 90
+        image.allowsOverlap = false
+        image.layoutInCell = false
+        paragraph.inlines[0].content = .image(image)
+        image.stackingOrder = 10
+        paragraph.inlines.insert(Inline(.image(image)), at: 1)
+        document.body = [.paragraph(paragraph)]
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let rendered = DocumentTextController(document: reopened, scheme: .light)
+        let floats = rendered.layoutManager.placedFloats
+        try #require(floats.count == 2)
+        #expect(floats.map(\.stackingOrder) == [10, 90])
+        #expect(floats[0].frame.minY >= floats[1].frame.maxY)
+        if case .image(let first)? = reopened.allParagraphs.first?.inlines.first?.content {
+            #expect(!first.layoutInCell)
+            #expect(!first.allowsOverlap)
+        }
+    }
+
+    @Test func relativePictureSizes() throws {
+        let (controller, latest) = makeController()
+        controller.textView.selectedRange = NSRange(location: 0, length: 0)
+        controller.insertImage(png(width: 200, height: 100))
+        controller.textView.selectedRange = NSRange(location: 0, length: 1)
+        controller.updateSelectedImage { $0.wrap = .inFrontOfText }
+        var parts = try Fixtures.written(try #require(latest()))
+        let relative = """
+            <wp14:sizeRelH relativeFrom="margin"><wp14:pctWidth>50000</wp14:pctWidth></wp14:sizeRelH>
+            <wp14:sizeRelV relativeFrom="page"><wp14:pctHeight>12500</wp14:pctHeight></wp14:sizeRelV>
+            """
+        let xml = Fixtures.text(parts, "word/document.xml")
+            .replacingOccurrences(of: "<wp:anchor ", with: #"<wp:anchor xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" "#)
+            .replacingOccurrences(of: "</wp:anchor>", with: relative + "</wp:anchor>")
+        parts["word/document.xml"] = Data(xml.utf8)
+        var document = try DOCXReader.document(fromParts: parts)
+        document.pageSetup.width = 14400
+        document.pageSetup.height = 15840
+        document.pageSetup.marginLeft = 1440
+        document.pageSetup.marginRight = 1440
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        let rendered = DocumentTextController(document: reopened, scheme: .light)
+        let frame = try #require(rendered.layoutManager.placedFloats.first?.frame)
+        #expect(abs(frame.width - 288) < 0.01)
+        #expect(abs(frame.height - 99) < 0.01)
+        rendered.textView.selectedRange = NSRange(location: 0, length: 1)
+        rendered.updateSelectedImage { $0.crop.left = 0.1 }
+        rendered.flush()
+        let cropped = Fixtures.text(try Fixtures.written(rendered.document), "word/document.xml")
+        #expect(cropped.contains("<wp14:pctWidth>50000</wp14:pctWidth>"))
+        rendered.updateSelectedImage { $0.width = 111 }
+        rendered.flush()
+        let resized = Fixtures.text(try Fixtures.written(rendered.document), "word/document.xml")
+        #expect(!resized.contains("wp14:pctWidth"))
+        #expect(resized.contains("<wp14:pctHeight>12500</wp14:pctHeight>"))
+    }
+
+    @Test("Picture annotations keep anchor attributes, effects and click targets")
+    func preserveDrawing() throws {
+        let body = """
+            <w:p><w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+            <wp:anchor relativeHeight="73" allowOverlap="0"><wp:extent cx="127000" cy="254000"/>
+            <wp:docPr name="Graph" id="7" descr="Before"><a:hlinkClick r:id="click"/></wp:docPr>
+            <a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:link="link"/></pic:blipFill>
+            <pic:spPr><a:effectLst><a:outerShdw blurRad="12700"/></a:effectLst></pic:spPr>
+            </pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>
+            """
+        var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        for (key, value) in [("alt", "After"), ("decorative", "1"), ("rotation", "45")] {
+            let id = try #require(doc.pictureFields.first { $0.id.hasSuffix("/" + key) }?.id)
+            let changed = doc.editInspectorField(id, value: value)
+            try #require(changed)
+        }
+        let xml = Fixtures.text(try Fixtures.written(doc), "word/document.xml")
+        for attribute in ["relativeHeight=\"73\"", "allowOverlap=\"0\"", "r:id=\"click\"", "blurRad=\"12700\"",
+                          "descr=\"After\"", "rot=\"2700000\"", "adec:decorative"] {
+            #expect(xml.contains(attribute))
+        }
+    }
+
+    @Test("Resizing a linked picture keeps its description and click link")
+    func linkedPicture() throws {
+        let body = """
+            <w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><wp:extent cx="127000" cy="254000"/>
+            <wp:docPr name="Graph" id="7" descr="A &amp; B"><a:hlinkClick r:id="click"/></wp:docPr>
+            <a:graphic><a:graphicData><a:blip r:link="link"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
+            """
+        let document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        guard case .image(var image) = document.allParagraphs.first?.inlines.first?.content else {
+            Issue.record("Missing picture")
+            return
+        }
+        #expect(image.relationshipID == "link")
+        #expect(image.altText == "A & B")
+        image.width = 25
+        let xml = DrawingWriter.xml(for: image, id: 1)
+        #expect(xml.contains("descr=\"A &amp; B\""))
+        #expect(xml.contains("r:id=\"click\""))
+        #expect(xml.contains("r:link=\"link\""))
+    }
+}
+
+extension PictureTests {
+    @Test("Editing a picture link leaves other users of the same relationship alone")
+    func pictureLinks() throws {
+        let body = """
+            <w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><wp:extent cx="127000" cy="254000"/>
+            <wp:docPr name="Graph" id="7"><a:hlinkClick r:id="rIdLink" tooltip="Report"/></wp:docPr>
+            <a:graphic><a:graphicData><a:blip r:link="link"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
+            """
+        var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body + body))
+        func links(_ document: WordDocument) -> [WordFormField] {
+            document.pictureFields.filter { $0.id.hasSuffix("/link") }
+        }
+        let original = "https://example.com/"
+        let replacement = "https://example.org/?q=1&lang=en"
+        #expect(links(doc).map(\.value) == [original, original])
+        let id = try #require(links(doc).first?.id)
+        let rejected = doc.editInspectorField(id, value: "javascript:alert(1)")
+        #expect(!rejected)
+        #expect(doc.package.addedLinks.isEmpty)
+        let firstEdit = doc.editInspectorField(id, value: "https://example.org/draft")
+        try #require(firstEdit)
+        let edited = doc.editInspectorField(id, value: replacement)
+        try #require(edited)
+        #expect(Array(doc.package.addedLinks.values) == [replacement])
+        let parts = try Fixtures.written(doc)
+        #expect(Fixtures.text(parts, "word/document.xml").contains("tooltip=\"Report\""))
+        doc = try DOCXReader.document(fromParts: parts)
+        #expect(links(doc).map(\.value) == [replacement, original])
+        let newID = try #require(links(doc).first?.id)
+        let cleared = doc.editInspectorField(newID, value: "")
+        try #require(cleared)
+        doc = try DOCXReader.document(fromParts: Fixtures.written(doc))
+        #expect(links(doc).map(\.value) == ["", original])
     }
 }

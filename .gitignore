@@ -35,5 +35,7 @@ Web/dist/
 
 # Windows app build output (Windows/build.ps1)
 Windows/build/
+Windows/EngineTests/bin/
+Windows/EngineTests/obj/
 Windows/Libretto/bin/
 Windows/Libretto/obj/

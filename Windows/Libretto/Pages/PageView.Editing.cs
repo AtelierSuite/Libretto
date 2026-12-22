@@ -279,7 +279,9 @@ public sealed partial class PageView
     void Vertical(int lines, bool extend)
     {
         if (CaretRect(focus) is not { } caret || layout == null) return;
-        goalX ??= (float)caret.X;
+        goalX ??= PlacementOf(focus) is { CellBounds: not null } rotated
+            ? rotated.Local(new((float)caret.X, (float)caret.Y)).X
+            : (float)caret.X;
         var position = focus;
         var direction = Math.Sign(lines);
         for (var step = 0; step < Math.Abs(lines); step++)
@@ -452,8 +454,9 @@ public sealed partial class PageView
         var head = new Paragraph
         {
             Id = Guid.NewGuid().ToString().ToUpperInvariant(), Origin = paragraph.Origin ?? paragraph.Id, Container = paragraph.Container,
-            Cell = paragraph.Cell, Look = paragraph.Look, Label = paragraph.Label, LabelStyle = paragraph.LabelStyle, StyleId = paragraph.StyleId,
+            Cell = paragraph.Cell, Look = paragraph.Look, Label = paragraph.Label, LabelStyle = paragraph.LabelStyle, Bullet = paragraph.Bullet, StyleId = paragraph.StyleId,
             Heading = paragraph.Heading, PageBreakBefore = paragraph.PageBreakBefore, KeepNext = paragraph.KeepNext,
+            KeepLines = paragraph.KeepLines, WidowControl = paragraph.WidowControl,
         };
         if (Tracking && !doc!.IsCode) MarkParagraph(head, "ins");
         head.Runs.AddRange(paragraph.Runs.Take(at));
@@ -631,6 +634,7 @@ public sealed partial class PageView
         if (!result.Ok)
         {
             Failed?.Invoke(result.Error ?? "");
+            await Refresh();
             return;
         }
         if (result.Result.ValueKind == JsonValueKind.Object && result.Result.TryGetProperty("labels", out var labels)) Relabel(labels);
@@ -650,6 +654,7 @@ public sealed partial class PageView
             byId ??= flat.GroupBy(paragraph => paragraph.Id, StringComparer.OrdinalIgnoreCase).ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
             if (!byId.TryGetValue(entry.Name, out var paragraph)) continue;
             var label = entry.Value.GetString();
+            if (paragraph.Label != label) paragraph.Bullet = null;
             paragraph.Label = string.IsNullOrEmpty(label) ? null : label;
             paragraph.Box = null;
             changed = true;
@@ -701,6 +706,37 @@ public sealed partial class PageView
     public Task ToggleList(string kind) => Command("list", new JsonObject { ["kind"] = kind });
     public Task Indent(int step) => Command("indent", new JsonObject { ["step"] = step });
     public Task AcceptRevisions(bool accept) => Command("revisions", new JsonObject { ["accept"] = accept }, selection: false);
+    public Task Bookmark(string operation, string name, string? value = null) =>
+        Command("bookmark", new JsonObject { ["op"] = operation, ["name"] = name, ["value"] = value }, selection: operation is "add" or "reference");
+
+    public void GoToBookmark(string id, int offset)
+    {
+        var paragraph = flat.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (paragraph != null) MoveTo(new Position(paragraph, Math.Clamp(offset, 0, paragraph.Length)), false);
+    }
+
+    public async Task UpdateFields()
+    {
+        if (layout == null || busy || IsCode) return;
+        await Flush();
+        var pages = new JsonObject();
+        foreach (var page in layout.Pages)
+        {
+            foreach (var placement in page.Placements)
+            {
+                var id = placement.Box.Paragraph.Id;
+                if (!pages.ContainsKey(id)) pages[id] = page.Number;
+            }
+        }
+        await Command("updateFields", new JsonObject { ["pages"] = pages, ["count"] = PageCount }, selection: false);
+    }
+
+    public Task ResolveStructure(string id, bool accept) =>
+        Command("structure", new JsonObject { ["id"] = id, ["accept"] = accept }, selection: false);
+
+    public Task StopProtection() => Command("stopProtection", new JsonObject(), selection: false);
+
+    public Task FillForm(string id, string value) => Command("fillForm", new JsonObject { ["id"] = id, ["value"] = value }, selection: false);
     public Task TrackChanges(bool on) => Command("trackChanges", new JsonObject { ["on"] = on }, selection: false);
     public Task PageSetup(JsonObject setup) => Command("pageSetup", setup, selection: false);
 
@@ -719,10 +755,10 @@ public sealed partial class PageView
     public Task TableOperation(string operation)
     {
         var cell = CurrentCell;
-        return cell == null ? Task.CompletedTask : Command("table", new JsonObject { ["op"] = operation, ["cell"] = cell }, selection: false);
+        return cell == null ? Task.CompletedTask : Command("table", new JsonObject { ["op"] = operation, ["cell"] = cell, ["endCell"] = anchor.Paragraph.Cell?.Id }, selection: false);
     }
 
-    public async Task InsertPicture(byte[] bytes)
+    public async Task InsertPicture(byte[] bytes, string? form = null)
     {
         if (doc == null || busy || IsCode) return;
         double width = 200, height = 150;
@@ -742,6 +778,11 @@ public sealed partial class PageView
         catch
         {
             Failed?.Invoke(Loc.T("Alert.Picture.Failed"));
+            return;
+        }
+        if (form != null)
+        {
+            await FillForm(form, Convert.ToBase64String(bytes));
             return;
         }
         SettleComposition();

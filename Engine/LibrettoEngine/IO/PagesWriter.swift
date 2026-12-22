@@ -13,16 +13,20 @@ import Foundation
 /// formatting takes a style Pages already has, or a variation of one made
 /// for it, as Pages itself makes them.
 ///
-/// Edits to what is set in the body, such as tables, pictures and notes,
-/// and to headers and footers, are not written; `hasUnsavableChanges` tells
+/// Unsupported table changes, new pictures and new headers
+/// or footers are not written. `hasUnsavableChanges` tells
 /// whether a document has any. A document Libretto cannot write back, such
-/// as a page layout one, is saved as it was read.
+/// as one from Pages '09, is saved as it was read.
 public enum PagesWriter: Sendable {
     /// The package's files with the document's edits saved into them.
     public static func files(for document: WordDocument) throws -> [String: Data] {
         guard let source = document.pagesSource else { throw CocoaError(.fileWriteUnsupportedScheme) }
         let files = try source.files()
         guard let body = source.body else { return files }
+        if let original = body.original?.document, !canSaveSetup(document, over: original) {
+            throw CocoaError(.fileWriteUnsupportedScheme)
+        }
+        if body.isPageLayout && hasUnsavableChanges(document) { throw CocoaError(.fileWriteUnsupportedScheme) }
         var writer = try PagesBodyWriter(files: files, document: document, body: body)
         return try writer.write()
     }
@@ -59,27 +63,419 @@ public enum PagesWriter: Sendable {
         return FileWrapper(directoryWithFileWrappers: children)
     }
 
+    static func pictures(_ document: WordDocument) -> [String: InlineImage] {
+        var result: [String: InlineImage] = [:]
+        for block in document.body {
+            guard case .paragraph(let paragraph) = block else { continue }
+            for inline in paragraph.inlines {
+                if case .image(let image) = inline.content, image.object == nil { result[image.pagesPictureKey] = image }
+            }
+        }
+        return result
+    }
+
+    struct GridEdit {
+        let model: UInt64
+        let rows: [Int?]
+        let columns: [Int?]
+        let widths: [Int]
+        let headerRows, headerColumns, footerRows: Int
+        var headerOnly = false
+        var merges: [Merge]?
+        var cleared: Set<PagesNumbers.Position> = []
+        var formulas: PagesNumbers.Relocation?
+        var additions: [PagesNumbers.Position: Decimal] = [:]
+        var converted: Set<PagesNumbers.Position> = []
+        var emptied: Set<PagesNumbers.Position> = []
+        var currencies: Set<PagesNumbers.Position> = []
+        var strings: [UUID: String] = [:]
+        var fills: [UUID: UInt64] = [:]
+    }
+
+    struct CellEdits {
+        var grid: GridEdit?
+        var inputs: [PagesNumbers.Position: Decimal] = [:]
+        var rich: [UInt64: [Block]] = [:]
+        var numbers: [(PagesNumbers.Cell, [UInt8])] = []
+        var strings: [(PagesBody.StringCell, String)] = []
+    }
+
+    private static func canWriteLink(_ link: Hyperlink?, body: PagesBody) -> Bool {
+        guard let link else { return true }
+        guard link.anchor == nil, let id = link.relationshipID else { return false }
+        if body.links[id] != nil { return true }
+        guard let url = link.url, let scheme = url.scheme?.lowercased() else { return false }
+        return ["https", "http", "mailto", "tel"].contains(scheme)
+    }
+
+    static func cellEdits(_ table: Table, original: Table, body: PagesBody, projected: Bool = false) -> CellEdits? {
+        var edits = CellEdits()
+        if table == original { return edits }
+        if !projected && zip(table.rows, original.rows).contains(where: { row, old in
+            row.cells.count != old.cells.count || zip(row.cells, old.cells).contains {
+                $0.gridSpan != $1.gridSpan || $0.verticalMerge != $1.verticalMerge
+            }
+        }) { return gridEdits(table, original: original, body: body) }
+        if table.gridColumns != original.gridColumns || table.rows.map(\.id) != original.rows.map(\.id)
+            || table.rows.map(\.isHeader) != original.rows.map(\.isHeader)
+            || table.rows.first?.cells.map(\.id) != original.rows.first?.cells.map(\.id) {
+            return gridEdits(table, original: original, body: body)
+        }
+        let numbers = body.numberTables[table.id]
+        var values: [PagesNumbers.Position: Decimal] = [:]
+        var textChanges: [PagesNumbers.Position: String] = [:]
+        var comparable = table
+        guard table.rows.count == original.rows.count else { return nil }
+        for row in table.rows.indices {
+            let cells = table.rows[row].cells
+            let old = original.rows[row].cells
+            guard cells.count == old.count else { return nil }
+            let starts = TableEditing.gridStarts(of: table.rows[row])
+            for column in cells.indices where cells[column].blocks != old[column].blocks {
+                let cell = cells[column]
+                guard cell.verticalMerge != .continue, !cell.blocks.isEmpty else { return nil }
+                comparable.rows[row].cells[column].blocks = old[column].blocks
+                if body.unresolvedFormulaTables.contains(table.id), old[column].plainText != cell.plainText { return nil }
+                let address = PagesNumbers.Position(row: row, column: starts[column])
+                if !projected, let numbers, cell.plainText != old[column].plainText,
+                   numbers.blanks[address] != nil || (cell.plainText.isEmpty && numbers.positions[cell.id] != nil) {
+                    return gridEdits(table, original: original, body: body)
+                }
+                if numbers?.definitions.isEmpty == false, let before = numbers?.text[address], before != cell.plainText {
+                    textChanges[address] = cell.plainText
+                }
+                if body.stringCells[cell.id] != nil || numbers?.positions[cell.id] != nil {
+                    guard cell.blocks.count == 1, case .paragraph(var paragraph) = cell.blocks[0],
+                          case .paragraph(let before) = old[column].blocks.first, let run = before.inlines.first else { return nil }
+                    var text = ""
+                    for var inline in paragraph.inlines {
+                        guard case .text(let value) = inline.content else { return nil }
+                        inline.content = run.content
+                        guard inline == run else { return nil }
+                        text += value
+                    }
+                    paragraph.inlines = before.inlines
+                    paragraph.id = before.id
+                    guard paragraph == before else { return nil }
+                    if let source = body.stringCells[cell.id] {
+                        if !projected, old[column].plainText.isEmpty, numbers?.definitions.isEmpty == false, body.resizableTables[table.id] != nil,
+                           PagesNumbers.insertedNumber(text) != nil {
+                            return gridEdits(table, original: original, body: body)
+                        }
+                        edits.strings.append((source, text))
+                    } else {
+                        guard let numbers, let position = numbers.positions[cell.id],
+                              let value = numbers.parse(text, at: position) else { return nil }
+                        values[position] = value
+                    }
+                    continue
+                }
+                guard let storage = body.cellStorage[cell.id], edits.rich[storage] == nil else { return nil }
+                for block in cell.blocks + old[column].blocks {
+                    guard case .paragraph(let paragraph) = block, paragraph.section == nil else { return nil }
+                    for inline in paragraph.inlines {
+                        guard canWriteLink(inline.hyperlink, body: body), inline.revision == nil else { return nil }
+                        switch inline.content {
+                        case .text, .tab, .lineBreak: break
+                        default: return nil
+                        }
+                    }
+                }
+                edits.rich[storage] = cell.blocks
+            }
+        }
+        if !values.isEmpty || !textChanges.isEmpty {
+            guard let updates = numbers?.updates(values, textChanges: textChanges) else { return nil }
+            edits.inputs = values
+            edits.numbers = updates
+        }
+        return comparable == original ? edits : nil
+    }
+
+    private static func gridEdits(_ table: Table, original: Table, body: PagesBody) -> CellEdits? {
+        guard let id = body.resizableTables[table.id], let regions = body.tableRegions[table.id], !original.rows.isEmpty,
+              !table.rows.isEmpty, !table.gridColumns.isEmpty, table.gridColumns.count <= 255,
+              table.rows.count <= 100_000 / table.gridColumns.count,
+              (table.rows.count - 1) / 256 == (original.rows.count - 1) / 256 || body.retileableTables.contains(table.id),
+              table.gridColumns.allSatisfy({ (1...1_000_000).contains($0) }),
+              let merges = mergeRanges(table), let oldMerges = mergeRanges(original) else { return nil }
+        var oldRows: [UUID: Int] = [:]
+        for (index, row) in original.rows.enumerated() {
+            guard oldRows.updateValue(index, forKey: row.id) == nil else { return nil }
+        }
+        let rows = table.rows.map { oldRows[$0.id] }
+        func ordered(_ positions: [Int?]) -> Bool {
+            let retained = positions.compactMap { $0 }
+            return !retained.isEmpty && zip(retained, retained.dropFirst()).allSatisfy { $0 < $1 }
+        }
+        guard ordered(rows) else { return nil }
+        var columns = Array<Int?>(repeating: nil, count: table.gridColumns.count)
+        let oldStarts = original.rows.map(TableEditing.gridStarts)
+        let starts = table.rows.map(TableEditing.gridStarts)
+        for (r, source) in rows.enumerated() {
+            guard let source else { continue }
+            let old = original.rows[source]
+            for (index, cell) in table.rows[r].cells.enumerated() {
+                guard let j = old.cells.firstIndex(where: { $0.id == cell.id }) else { continue }
+                let c = starts[r][index]
+                let previous = oldStarts[source][j]
+                if let existing = columns[c], existing != previous { return nil }
+                columns[c] = previous
+            }
+        }
+        if table.gridColumns == original.gridColumns, !oldMerges.isEmpty || !merges.isEmpty {
+            for c in columns.indices where columns[c] == nil { columns[c] = c }
+        }
+        guard ordered(columns) else { return nil }
+        let headers = table.rows.prefix(while: \.isHeader).count
+        let headerColumns = columns.lastIndex { $0.map { $0 < regions.headerColumns } ?? false }.map { $0 + 1 } ?? 0
+        let footerStart = rows.firstIndex { $0.map { $0 >= original.rows.count - regions.footerRows } ?? false } ?? rows.count
+        let footers = rows.count - footerStart
+        guard headers <= 5, footers <= 5, headers < footerStart, headerColumns <= 5, headerColumns < columns.count,
+              !table.rows.dropFirst(headers).contains(where: \.isHeader),
+              !merges.contains(where: { merge in
+                  (merge.left < headerColumns && merge.right >= headerColumns) ||
+                  (merge.top < headers && merge.bottom >= headers) ||
+                  (merge.top < footerStart && merge.bottom >= footerStart)
+              }) else { return nil }
+        var edit = GridEdit(model: id, rows: rows, columns: columns, widths: table.gridColumns,
+                            headerRows: headers, headerColumns: headerColumns, footerRows: footers)
+        edit.headerOnly = table.gridColumns == original.gridColumns && rows.count == original.rows.count && !rows.contains(nil) && !columns.contains(nil)
+        if merges != oldMerges {
+            guard body.mergeableTables.contains(table.id) else { return nil }
+            edit.merges = merges
+            edit.headerOnly = false
+        }
+        let calculated = body.numberTables[table.id]?.definitions.isEmpty == false
+        var textChanges: [PagesNumbers.Position: String] = [:]
+        var projected = table
+        projected.rows = original.rows
+        projected.gridColumns = original.gridColumns
+        for (r, row) in table.rows.enumerated() {
+            var kept = row
+            kept.cells = rows[r].map { original.rows[$0].cells } ?? []
+            for (index, cell) in row.cells.enumerated() {
+                let c = starts[r][index]
+                if calculated {
+                    let old = rows[r].flatMap { i in columns[c].map { PagesNumbers.Position(row: i, column: $0) } }
+                    if old == nil || old.flatMap({ body.numberTables[table.id]?.text[$0] }) != nil {
+                        textChanges[.init(row: r, column: c)] = cell.plainText
+                    }
+                }
+                if let i = rows[r] {
+                    for k in c..<(c + cell.gridSpan) {
+                        guard let old = columns[k] else { continue }
+                        let j = oldStarts[i].firstIndex(of: old)
+                        let covered = k != c || cell.verticalMerge == .continue
+                        let wasCovered = j.map { original.rows[i].cells[$0].verticalMerge == .continue } ?? true
+                        if covered != wasCovered {
+                            guard body.numberTables[table.id]?.cells[.init(row: i, column: old)] == nil else { return nil }
+                            edit.cleared.insert(.init(row: i, column: old))
+                            if covered { textChanges[.init(row: r, column: k)] = "" }
+                        }
+                    }
+                }
+                if cell.verticalMerge == .continue {
+                    guard cell.plainText.isEmpty else { return nil }
+                    continue
+                }
+                if let i = rows[r], let old = columns[c], let j = oldStarts[i].firstIndex(of: old),
+                   original.rows[i].cells[j].verticalMerge != .continue {
+                    let before = original.rows[i].cells[j]
+                    guard cell.id == before.id else { return nil }
+                    var copy = cell
+                    copy.gridSpan = before.gridSpan
+                    copy.verticalMerge = before.verticalMerge
+                    copy.preservedPropertiesXML = before.preservedPropertiesXML
+                    let source = PagesNumbers.Position(row: i, column: old)
+                    let target = PagesNumbers.Position(row: r, column: c)
+                    let numbers = body.numberTables[table.id]
+                    let blank = numbers?.blanks[source]
+                    let clearing = numbers?.positions[cell.id] == source && cell.plainText.isEmpty
+                    let converted = calculated && body.stringCells[cell.id] != nil && before.plainText.isEmpty
+                        ? PagesNumbers.insertedNumber(cell.plainText) : nil
+                    if before.plainText != cell.plainText, clearing || blank != nil || converted != nil {
+                        guard cell.blocks.count == 1, case .paragraph(var paragraph) = cell.blocks[0],
+                              case .paragraph(let original) = before.blocks.first,
+                              paragraph.inlines.allSatisfy({ inline in
+                                  guard case .text = inline.content else { return false }
+                                  guard let run = original.inlines.first else { return inline == Inline(inline.content) }
+                                  var check = inline
+                                  check.content = run.content
+                                  return check == run
+                              }) else { return nil }
+                        paragraph.id = original.id
+                        paragraph.inlines = original.inlines
+                        guard paragraph == original else { return nil }
+                        edit.headerOnly = false
+                        if clearing {
+                            guard numbers?.cells[source]?.formula == nil else { return nil }
+                            edit.emptied.insert(target)
+                        } else if let converted {
+                            edit.additions[target] = converted
+                            edit.converted.insert(source)
+                        } else if let value = numbers?.parse(cell.plainText, at: source), PagesNumbers.encode(value) != nil {
+                            edit.additions[target] = value
+                            if blank?.kind == .currency { edit.currencies.insert(target) }
+                        } else {
+                            guard blank?.kind == .automatic else { return nil }
+                            edit.strings[cell.id] = cell.plainText
+                        }
+                        copy.blocks = before.blocks
+                    }
+                    kept.cells[j] = copy
+                } else {
+                    guard cell.blocks.count == 1, case .paragraph(var paragraph) = cell.blocks[0] else { return nil }
+                    var text = ""
+                    for run in paragraph.inlines {
+                        guard case .text(let value) = run.content, run == Inline(.text(value)) else { return nil }
+                        text += value
+                    }
+                    paragraph.inlines = []
+                    var empty = Paragraph()
+                    empty.id = paragraph.id
+                    var plain = TableCell(blocks: cell.blocks)
+                    plain.id = cell.id
+                    plain.gridSpan = cell.gridSpan
+                    plain.verticalMerge = cell.verticalMerge
+                    let region = r < headers ? 0 : c < headerColumns ? 1 : r >= footerStart ? 2 : 3
+                    if cell.shadingHex != regions.fills[region] {
+                        let key = body.tableFills[table.id]?[cell.shadingHex ?? ""]
+                        guard key != nil || cell.shadingHex == nil else { return nil }
+                        edit.fills[cell.id] = key
+                    }
+                    plain.shadingHex = cell.shadingHex
+                    plain.preservedPropertiesXML = cell.preservedPropertiesXML
+                    guard paragraph == empty, cell == plain else { return nil }
+                    if calculated, let value = PagesNumbers.insertedNumber(text) {
+                        edit.additions[.init(row: r, column: c)] = value
+                    } else {
+                        edit.strings[cell.id] = text
+                    }
+                }
+            }
+            let previous = rows[r].map { original.rows[$0] } ?? TableRow(id: kept.id, cells: [])
+            if kept.isHeader != previous.isHeader {
+                kept.isHeader = previous.isHeader
+                kept.preservedPropertiesXML = previous.preservedPropertiesXML
+            }
+            if let i = rows[r] { projected.rows[i] = kept }
+            else if kept != previous { return nil }
+        }
+        guard var result = cellEdits(projected, original: original, body: body, projected: true) else { return nil }
+        if !edit.headerOnly, let numbers = body.numberTables[table.id], !numbers.definitions.isEmpty {
+            guard let moved = numbers.relocate(rows: rows, columns: columns, changes: result.inputs, additions: edit.additions,
+                                                textChanges: textChanges, emptied: edit.emptied) else { return nil }
+            edit.formulas = moved
+            result.numbers = moved.values
+        }
+        result.grid = edit
+        return result
+    }
+
+    fileprivate static var setupFields: [(Int, WritableKeyPath<PageSetup, Int>)] {
+        [(30, \.width), (31, \.height), (32, \.marginLeft), (33, \.marginRight), (34, \.marginTop),
+         (35, \.marginBottom), (36, \.headerDistance), (37, \.footerDistance)]
+    }
+
+    private static func canSaveSetup(_ document: WordDocument, over original: WordDocument) -> Bool {
+        var setup = document.pageSetup
+        guard setup.width > 0, setup.height > 0, document.evenAndOddHeaders == original.evenAndOddHeaders else { return false }
+        for (_, key) in setupFields { setup[keyPath: key] = original.pageSetup[keyPath: key] }
+        setup.pageNumberStart = original.pageSetup.pageNumberStart
+        return setup == original.pageSetup && numberingChanges(document, over: original) != nil
+    }
+
+    fileprivate static func numberingChanges(_ document: WordDocument, over original: WordDocument) -> [(UInt64, Int?)]? {
+        func sections(_ source: WordDocument) -> [(UUID?, Int?)] {
+            source.body.compactMap { block -> (UUID?, Int?)? in
+                guard case .paragraph(let paragraph) = block, let setup = paragraph.section else { return nil }
+                return (paragraph.id, setup.pageNumberStart)
+            } + [(nil, source.pageSetup.pageNumberStart)]
+        }
+        let before = sections(original)
+        let after = sections(document)
+        guard before.count == after.count else { return nil }
+        let ids = document.pagesSource?.body?.sectionIDs ?? []
+        var changes: [(UInt64, Int?)] = []
+        for index in after.indices {
+            guard before[index].0 == after[index].0 else { return nil }
+            let start = after[index].1
+            if start == before[index].1 { continue }
+            guard ids.count == after.count, let id = ids[index], ids.firstIndex(of: id) == ids.lastIndex(of: id),
+                  (0...9999).contains(start ?? 0) else { return nil }
+            changes.append((id, start))
+        }
+        return changes
+    }
+
     /// Whether a document has changes saving it as a Pages document would
-    /// not keep: to its tables, pictures, notes, headers and footers,
+    /// not keep: to its tables, new pictures or notes, headers and footers,
     /// sections or comments, or formatting Pages has no place for.
     public static func hasUnsavableChanges(_ document: WordDocument) -> Bool {
         guard let body = document.pagesSource?.body, let original = body.original?.document else { return false }
-        let setup = document.pageSetup
-        let originalSetup = original.pageSetup
-        let pageChanges: [Bool] = [
-            document.headerFooters != original.headerFooters, document.evenAndOddHeaders != original.evenAndOddHeaders,
-            setup.headerFooters != originalSetup.headerFooters, setup.columns != originalSetup.columns,
-            setup.columnSpacing != originalSetup.columnSpacing, setup.start != originalSetup.start,
-            setup.pageNumberFormat != originalSetup.pageNumberFormat, setup.pageNumberStart != originalSetup.pageNumberStart,
-        ]
-        if pageChanges.contains(true) { return true }
+        let boxes = original.pagesBoxes
+        let picturesBefore = pictures(original)
+        func normalized(_ image: InlineImage) -> InlineImage {
+            if let id = image.pagesTextStorage, let before = boxes[id] {
+                return PagesTextBoxes.normalized(image, original: before)
+            }
+            guard body.pictureObjects[image.pagesPictureKey] != nil, let before = picturesBefore[image.pagesPictureKey] else { return image }
+            var result = image
+            if let key = image.pagesOriginalPicture, body.replaceablePictures.contains(key),
+               document.package.addedMedia[image.relationshipID] != nil {
+                result.relationshipID = key
+                result.pagesOriginalPicture = nil
+            }
+            if image.crop.isValid && body.croppablePictures.contains(image.pagesPictureKey) {
+                result.crop = before.crop
+            }
+            result.width = before.width
+            result.height = before.height
+            result.rotation = before.rotation
+            result.altText = before.altText
+            result.isEdited = before.isEdited
+            if image.clickRelationshipID == nil || image.clickRelationshipID.flatMap({ document.package.addedLinks[$0] }) != nil {
+                result.clickRelationshipID = before.clickRelationshipID
+                result.clickLinkEdited = before.clickLinkEdited
+            }
+            if before.isFloating {
+                result.horizontalOffset = before.horizontalOffset
+                result.verticalOffset = before.verticalOffset
+            }
+            return result
+        }
+        guard canSaveSetup(document, over: original) else { return true }
+        if body.isPageLayout {
+            guard document.body.count == original.body.count,
+                  document.headerFooters == original.headerFooters, document.notes == original.notes,
+                  document.comments == original.comments, document.editedProperties.isEmpty,
+                  document.trackRevisions == original.trackRevisions else { return true }
+            for (current, old) in zip(document.body, original.body) where current != old {
+                switch (current, old) {
+                case (.paragraph(var paragraph), .paragraph(let before)):
+                    for index in paragraph.inlines.indices {
+                        if case .image(let image) = paragraph.inlines[index].content {
+                            paragraph.inlines[index].content = .image(normalized(image))
+                        }
+                    }
+                    if paragraph != before { return true }
+                case (.table(let table), .table(let before)):
+                    if cellEdits(table, original: before, body: body) == nil { return true }
+                default: return true
+                }
+            }
+            return false
+        }
+        if document.pagesMarginChanges() == nil { return true }
         let notes = Dictionary(original.notes.map { ($0.key, $0.text) }, uniquingKeysWith: { first, _ in first }) as [String: String]
-        if document.notes.contains(where: { notes[$0.key] != $0.text }) { return true }
-        // Comments can be taken away, but not added or changed.
-        if document.comments.contains(where: { !original.comments.contains($0) }) { return true }
+        for note in document.notes where notes[note.key] != note.text {
+            if note.kind != .footnote || body.notes[note.id] == nil || notes[note.key] == nil { return true }
+        }
+        if document.comments != original.comments && !canWriteComments(document, body: body) { return true }
         var originalBlocks: [UUID: Block] = [:]
         var images: [String: InlineImage] = [:]
-        // Shapes, and objects placed on the pages, stay in the Pages document as they are, not written back.
+        // Compare placed objects after accounting for the edits written separately.
         var kept: [InlineImage] = []
         var keptNow: [InlineImage] = []
         var revisions = Set<Revision>()
@@ -93,17 +489,29 @@ public enum PagesWriter: Sendable {
             }
             if let revision = block.paragraphs.first?.markRevision { revisions.insert(revision) }
         }
+        var openBookmark: String?
+        var pointAtCaret = false
+        var atStart = false
         let headings: [String?] = [ParagraphStyleChoice.heading1, .heading2, .heading3].map(\.defaultID)
         let styleIDs = Set<String?>([nil, document.styles.defaultParagraphStyleID, "Normal"] + headings)
         for block in document.body {
             switch block {
             case .table(let table):
-                guard case .table(let was) = originalBlocks[table.id], was == table else { return true }
+                guard case .table(let was) = originalBlocks[table.id],
+                      cellEdits(table, original: was, body: body) != nil else { return true }
             case .preserved:
                 return true
             case .paragraph(let paragraph):
+                pointAtCaret = false
+                atStart = false
                 let was: Paragraph? = if case .paragraph(let was) = originalBlocks[paragraph.id] { was } else { nil }
-                if paragraph.section != (was?.section ?? nil) { return true }
+                var section = paragraph.section
+                section?.pageNumberStart = was?.section?.pageNumberStart
+                if section != was?.section { return true }
+                if Fields.fields(in: paragraph.inlines).contains(where: {
+                    guard let command = Fields.words($0.code).first else { return true }
+                    return !["PAGE", "NUMPAGES"].contains(command.uppercased())
+                }) { return true }
                 let properties = paragraph.properties
                 if properties.borders != nil || properties.dropCap != nil || !styleIDs.contains(properties.styleID) {
                     return true
@@ -116,17 +524,33 @@ public enum PagesWriter: Sendable {
                 if let revision = paragraph.markRevision, !revisions.contains(revision) { return true }
                 for inline in paragraph.inlines {
                     if let revision = inline.revision, !revisions.contains(revision) { return true }
-                    if let id = inline.hyperlink?.relationshipID, body.links[id] == nil { return true }
+                    if let marker = BookmarkAnchors.marker(inline) {
+                        guard !body.hasOpaqueBookmarks else { return true }
+                        if marker.isStart {
+                            guard openBookmark == nil, !pointAtCaret, marker.name != nil else { return true }
+                            openBookmark = marker.id
+                            atStart = true
+                        } else {
+                            guard openBookmark == marker.id else { return true }
+                            openBookmark = nil
+                            pointAtCaret = atStart
+                        }
+                    } else if !inline.content.isMarker {
+                        pointAtCaret = false
+                        atStart = false
+                    }
+                    if !canWriteLink(inline.hyperlink, body: body) { return true }
                     let style = inline.format.style
                     if style.highlight != nil || style.characterSpacing != nil || style.characterStyleID != nil
                         || style.outline == true || style.shadow == true || style.emboss == true || style.imprint == true {
                         return true
                     }
                     switch inline.content {
-                    case .image(let image) where body.images[image.relationshipID] == nil:
-                        keptNow.append(image)
-                    case .image(let image):
-                        if images[image.relationshipID] != image { return true }
+                    case .image(let current):
+                        let image = normalized(current)
+                        let id = image.relationshipID
+                        if body.images[id] == nil { keptNow.append(image) }
+                        else if images[id] != image { return true }
                     case .note(let reference):
                         if body.notes[reference.id] == nil { return true }
                     default:
@@ -135,7 +559,46 @@ public enum PagesWriter: Sendable {
                 }
             }
         }
-        return keptNow != kept
+        return openBookmark != nil || keptNow != kept
+    }
+
+    fileprivate static func canWriteComments(_ document: WordDocument, body: PagesBody) -> Bool {
+        guard body.authorStorage != nil, body.storage != nil else { return false }
+        var roots: Set<String> = []
+        var parents: Set<String> = []
+        var ids: Set<String> = []
+        for comment in document.comments {
+            guard ids.insert(comment.id).inserted, !comment.isDone, comment.paragraphs.isEmpty else { return false }
+            if comment.parentParaID == nil {
+                roots.insert(comment.id)
+                if let key = comment.paraID, !parents.insert(key).inserted { return false }
+            }
+        }
+        guard document.comments.allSatisfy({ $0.parentParaID.map(parents.contains) ?? true }) else { return false }
+        var active: String?
+        var hasText = false
+        var closed: Set<String> = []
+        for block in document.body {
+            guard case .paragraph(let paragraph) = block else {
+                if active != nil { return false }
+                continue
+            }
+            for inline in paragraph.inlines {
+                if let marker = CommentAnchors.marker(inline) {
+                    guard roots.contains(marker.id) else { continue }
+                    if marker.kind == "commentRangeStart" {
+                        guard active == nil, !closed.contains(marker.id) else { return false }
+                        active = marker.id
+                        hasText = false
+                    } else if marker.kind == "commentRangeEnd" {
+                        guard active == marker.id, hasText else { return false }
+                        closed.insert(marker.id)
+                        active = nil
+                    }
+                } else if case .text(let value) = inline.content, !value.isEmpty { hasText = true }
+            }
+        }
+        return active == nil && closed == roots
     }
 
     /// Whether a file is one of the package's previews, which show the document as it was.
@@ -314,6 +777,8 @@ private struct PagesBodyWriter {
     /// The archives being changed, by their path.
     private var archives: [String: IWorkArchiveFile] = [:]
     private var lastIdentifier: UInt64
+    private var bookmarkChanged = false
+    private var commentsChanged: Bool { body.original.map { document.comments != $0.document.comments } ?? false }
     private let stylesheet: UInt64?
 
     /// Styles made for this save: their type, message, and the style each is a variation of.
@@ -344,10 +809,15 @@ private struct PagesBodyWriter {
         self.body = body
         archive = try IWorkArchive(files: files)
         converter = PagesConverter(archive: archive)
-        guard let storage = archive[body.storage], storage.type == PagesReader.Types.storage else {
-            throw IWorkError.notAnIWorkDocument
+        if let id = body.storage {
+            guard let storage = archive[id], storage.type == PagesReader.Types.storage else {
+                throw IWorkError.notAnIWorkDocument
+            }
+            stylesheet = storage.message.reference(2)
+        } else {
+            guard body.isPageLayout else { throw IWorkError.notAnIWorkDocument }
+            stylesheet = nil
         }
-        stylesheet = storage.message.reference(2)
         let metadata = archive.objects(ofType: Self.packageMetadataType).first?.object.message.uint(1) ?? 0
         lastIdentifier = max(metadata, archive.objects.keys.max() ?? 0)
     }
@@ -357,14 +827,316 @@ private struct PagesBodyWriter {
     /// The package's files with the document's edits saved into them; as
     /// they were, if there are none to save.
     mutating func write() throws -> [String: Data] {
-        guard let storage = archive[body.storage]?.message else { return files }
-        let written = writeStorage(storage)
+        let storage = archive[body.storage]?.message
+        var written = storage
+        if !body.isPageLayout, let storage, let id = body.storage {
+            written = try writeStorage(storage, id: id)
+        }
         let pageSetupChanged = try writePageSetup()
-        guard written.encoded != storage.encoded || pageSetupChanged else { return files }
-        try replace(body.storage, with: written, references: references(of: written, replacing: storage))
+        let boxesChanged = try writeTextBoxes()
+        let notesChanged = try writeNotes()
+        let picturesChanged = try writePictures()
+        let cellsChanged = try writeCells()
+        let margins = document.pagesMarginChanges() ?? [:]
+        for (id, storage) in margins { try replacePreservingReferences(id, storage) }
+        guard commentsChanged || bookmarkChanged || written?.encoded != storage?.encoded || pageSetupChanged || notesChanged || picturesChanged || cellsChanged || boxesChanged || !margins.isEmpty else { return files }
+        if !body.isPageLayout, let id = body.storage, let storage, let written {
+            try replace(id, with: written, references: references(of: written, replacing: storage, id: id))
+        }
         try registerMadeStyles()
+        let retired = Dictionary(grouping: Set(body.links.values).union(body.bookmarks)) { archive.locations[$0] }
+        for (path, ids) in retired {
+            if let path, archives[path] != nil { try removeUnused(Set(ids), in: path) }
+        }
+        if commentsChanged, let original = body.original?.document {
+            let roots = original.comments.filter { $0.parentParaID == nil }.compactMap { body.commentRecords[$0.id] }
+            let replies = original.comments.filter { $0.parentParaID != nil }.compactMap { body.commentRecords[$0.id] }
+            let retained = Set(document.comments.map(\.id))
+            let removed = Set(body.commentRecords.filter { !retained.contains($0.key) }.values)
+            let highlights = body.comments.filter { !retained.contains($0.value) }.keys
+            for ids in [Array(highlights), roots.filter(removed.contains), replies.filter(removed.contains)] {
+                for (path, keys) in Dictionary(grouping: ids, by: { archive.locations[$0] }) {
+                    if let path { try removeUnused(Set(keys), in: path) }
+                }
+            }
+        }
         for (path, file) in archives { files[path] = file.data }
         return files.filter { !PagesWriter.isPreview($0.key) }
+    }
+
+    private mutating func writeTextBoxes() throws -> Bool {
+        guard let original = body.original?.document else { return false }
+        let originals = original.pagesBoxes
+        var changed = false
+        for (id, image) in document.pagesBoxes {
+            guard case .shape(let shape) = image.object, case .shape(let before) = originals[id]?.object,
+                  shape.text != before.text, let storage = archive[id]?.message else { continue }
+            let written = try PagesTextBoxes.writing(shape, over: before, storage: storage)
+            try replacePreservingReferences(id, written)
+            changed = true
+        }
+        return changed
+    }
+
+    private mutating func writeCells() throws -> Bool {
+        guard let original = body.original?.document, !body.cellStorage.isEmpty || !body.stringCells.isEmpty || !body.numberTables.isEmpty || !body.resizableTables.isEmpty else { return false }
+        var tables: [UUID: Table] = [:]
+        for case .table(let table) in original.body { tables[table.id] = table }
+        var changed = false
+        var strings: [(PagesBody.StringCell, String)] = []
+        var patches: [UInt64: [CellPatch]] = [:]
+        var grids: [(PagesWriter.GridEdit, Table)] = []
+        for case .table(let table) in document.body {
+            guard let was = tables[table.id], let edits = PagesWriter.cellEdits(table, original: was, body: body) else { continue }
+            if let grid = edits.grid {
+                grids.append((grid, table))
+                for (cell, key) in grid.formulas?.keys ?? [] {
+                    var buffer = ProtoWriter()
+                    buffer.littleEndian(key, count: 4)
+                    patches[cell.tile, default: []].append(CellPatch(row: cell.row, field: 6, offset: cell.keyOffset, bytes: buffer.bytes))
+                }
+            }
+            strings += edits.strings
+            for (cell, bytes) in edits.numbers {
+                patches[cell.tile, default: []].append(CellPatch(row: cell.row, field: 6, offset: cell.offset, bytes: bytes))
+            }
+            for id in edits.rich.keys.sorted() {
+                guard let storage = archive[id]?.message, let blocks = edits.rich[id] else { throw IWorkError.notAnIWorkDocument }
+                let written = try writeStorage(storage, id: id, blocks: blocks)
+                let links = try references(of: written, replacing: storage, id: id)
+                try replace(id, with: written, references: links)
+                changed = true
+            }
+        }
+        try writeStrings(strings, patches: &patches)
+        try writeTiles(patches)
+        for (grid, table) in grids { try writeGrid(grid, table: table) }
+        return changed || !strings.isEmpty || !patches.isEmpty || !grids.isEmpty
+    }
+
+    private struct CellPatch {
+        let row: Int
+        let field: Int
+        let offset: Int
+        let bytes: [UInt8]
+    }
+
+    private mutating func writeStrings(_ edits: [(PagesBody.StringCell, String)], patches: inout [UInt64: [CellPatch]]) throws {
+        for (id, changes) in Dictionary(grouping: edits, by: { $0.0.list }) {
+            guard var list = archive[id]?.message else { throw IWorkError.notAnIWorkDocument }
+            var entries = list.messages(3)
+            var indices: [UInt64: Int] = [:]
+            var next = list.uint(2)
+            for (i, entry) in entries.enumerated() {
+                let key = entry.uint(1)
+                guard key <= UInt32.max, indices[key] == nil else { throw IWorkError.notAnIWorkDocument }
+                indices[key] = i
+                next = max(next, key + 1)
+            }
+            for (cell, text) in changes {
+                guard let index = indices[cell.key] else { throw IWorkError.notAnIWorkDocument }
+                var entry = entries[index]
+                let count = entry.uint(2)
+                entry.set(3, .bytes(Array(text.utf8)[...]))
+                if count == 1 {
+                    entries[index] = entry
+                } else {
+                    guard count > 1, next < UInt32.max else { throw IWorkError.notAnIWorkDocument }
+                    entries[index].set(2, .varint(count - 1))
+                    entry.set(1, .varint(next))
+                    entry.set(2, .varint(1))
+                    entries.append(entry)
+                    let bytes = (0..<4).map { UInt8(truncatingIfNeeded: next >> ($0 * 8)) }
+                    for (field, offset) in cell.offsets {
+                        patches[cell.tile, default: []].append(CellPatch(row: cell.row, field: field, offset: offset, bytes: bytes))
+                    }
+                    next += 1
+                    list.set(2, .varint(next))
+                }
+            }
+            list.replace(3, withMessages: entries)
+            try replacePreservingReferences(id, list)
+        }
+    }
+
+    private mutating func writeTiles(_ tiles: [UInt64: [CellPatch]]) throws {
+        for (id, changes) in tiles {
+            guard var tile = archive[id]?.message else { throw IWorkError.notAnIWorkDocument }
+            var rows = tile.messages(5)
+            for (index, cells) in Dictionary(grouping: changes, by: { $0.row }) {
+                guard rows.indices.contains(index) else { throw IWorkError.notAnIWorkDocument }
+                for (field, patches) in Dictionary(grouping: cells, by: { $0.field }) {
+                    guard let original = rows[index].bytes(field) else { throw IWorkError.notAnIWorkDocument }
+                    var bytes = Array(original)
+                    for patch in patches {
+                        let end = patch.offset + patch.bytes.count
+                        guard end <= bytes.count else { throw IWorkError.notAnIWorkDocument }
+                        bytes.replaceSubrange(patch.offset..<end, with: patch.bytes)
+                    }
+                    rows[index].set(field, .bytes(bytes[...]))
+                }
+            }
+            tile.replace(5, withMessages: rows)
+            try replacePreservingReferences(id, tile)
+        }
+    }
+
+    private mutating func replacePreservingReferences(_ id: UInt64, _ message: ProtoMessage) throws {
+        guard let path = archive.locations[id] else { throw IWorkError.notAnIWorkDocument }
+        let refs = try file(at: path).references(id)
+        try replace(id, with: message, references: refs)
+    }
+
+    private mutating func writePictures() throws -> Bool {
+        guard let original = body.original?.document, !body.pictureObjects.isEmpty else { return false }
+        let originals = PagesWriter.pictures(original)
+        var changed = false
+        for (key, picture) in PagesWriter.pictures(document) {
+            guard let id = body.pictureObjects[key], let was = originals[key],
+                  let item = archive[id], item.type == PagesReader.Types.image, let path = archive.locations[id],
+                  var drawable = item.message.message(1) else { continue }
+            var geometry = drawable.message(1) ?? ProtoMessage()
+            let before = geometry.encoded
+            func setPair(_ field: Int, _ x: Double, _ y: Double) {
+                var pair = geometry.message(field) ?? ProtoMessage()
+                pair.set(1, .fixed32(Float(x).bitPattern))
+                pair.set(2, .fixed32(Float(y).bitPattern))
+                geometry.set(field, message: pair)
+            }
+            let resized = picture.width != was.width || picture.height != was.height
+            let recropped = picture.crop != was.crop && body.croppablePictures.contains(key) && picture.crop.isValid
+            let crop = recropped ? picture.crop : was.crop
+            let width = picture.width / (1 - crop.left - crop.right)
+            let height = picture.height / (1 - crop.top - crop.bottom)
+            var message = item.message
+            var addedMask: UInt64?
+            if resized || recropped {
+                setPair(2, width, height)
+                if recropped {
+                    let mask = try writeCrop(picture, parent: id, path: path, existing: message.reference(5))
+                    if !message.has(5) {
+                        message.set(5, message: .reference(mask))
+                        addedMask = mask
+                    }
+                } else if let mask = message.reference(5), archive[mask]?.type == PagesReader.Types.mask {
+                    try scaleMask(mask, x: picture.width / was.width, y: picture.height / was.height)
+                }
+            }
+            if picture.rotation != was.rotation {
+                geometry.set(4, .fixed32(Float(-picture.rotation).bitPattern))
+            }
+            let moved = picture.horizontalOffset != was.horizontalOffset || picture.verticalOffset != was.verticalOffset
+            if was.isFloating && (moved || recropped || (resized && !crop.isEmpty)) {
+                setPair(1, picture.horizontalOffset - width * crop.left, picture.verticalOffset - height * crop.top)
+            }
+            if geometry.encoded != before { drawable.set(1, message: geometry) }
+            if picture.altText != was.altText {
+                if let text = picture.altText, !text.isEmpty { drawable.set(8, .bytes(Array(text.utf8)[...])) }
+                else { drawable.remove(8) }
+            }
+            if picture.clickRelationshipID != was.clickRelationshipID {
+                if let link = picture.clickRelationshipID, let address = document.package.addedLinks[link] {
+                    drawable.set(4, .bytes(Array(address.utf8)[...]))
+                } else { drawable.remove(4) }
+            }
+            var dataReferences: [UInt64]?
+            if picture.pagesOriginalPicture != nil {
+                let previous = PagesPicture.assets(in: message)
+                guard let data = document.package.addedMedia[picture.relationshipID]?.data,
+                      let media = PagesPicture(data) else { throw IWorkError.notAnIWorkDocument }
+                let asset = try writeMedia(media, replacing: previous, object: id, path: path)
+                for field in [10, 12, 13, 14, 15, 16, 17, 19] { message.remove(field) }
+                message.set(11, message: .reference(asset))
+                message.set(9, message: media.size)
+                let header = try file(at: path).objects.first { $0.identifier == id }?.header
+                let refs = header?.message(2)?.uints(6) ?? []
+                dataReferences = refs.filter { !previous.contains($0) } + [asset]
+            }
+            guard recropped || dataReferences != nil || drawable.encoded != item.message.message(1)?.encoded else { continue }
+            message.set(1, message: drawable)
+            var file = try file(at: path)
+            var references = file.references(id)
+            if let addedMask { references.append(addedMask) }
+            file.replace(id, with: message, references: references, dataReferences: dataReferences)
+            archives[path] = file
+            changed = true
+        }
+        return changed
+    }
+
+    private mutating func writeCrop(_ picture: InlineImage, parent: UInt64, path: String, existing: UInt64?) throws -> UInt64 {
+        let crop = picture.crop
+        var mask = archive[existing]?.message ?? ProtoMessage()
+        var drawable = mask.message(1) ?? ProtoMessage()
+        var frame = drawable.message(1) ?? ProtoMessage()
+        func pair(_ x: Double, _ y: Double) -> ProtoMessage {
+            var result = ProtoMessage()
+            result.set(1, .fixed32(Float(x).bitPattern))
+            result.set(2, .fixed32(Float(y).bitPattern))
+            return result
+        }
+        frame.set(1, message: pair(picture.width * crop.left / (1 - crop.left - crop.right),
+                                   picture.height * crop.top / (1 - crop.top - crop.bottom)))
+        frame.set(2, message: pair(picture.width, picture.height))
+        if existing == nil {
+            frame.set(3, .varint(3))
+            drawable.set(2, message: .reference(parent))
+        }
+        drawable.set(1, message: frame)
+        mask.set(1, message: drawable)
+        if let existing {
+            try replacePreservingReferences(existing, mask)
+            return existing
+        }
+        guard lastIdentifier < UInt64.max, let metadataID = archive.objects(ofType: Self.packageMetadataType).first?.identifier,
+              let metadataPath = archive.locations[metadataID],
+              var metadata = try file(at: metadataPath).message(metadataID) else { throw IWorkError.notAnIWorkDocument }
+        let id = nextIdentifier()
+        metadata.set(1, .varint(id))
+        try replacePreservingReferences(metadataID, metadata)
+        var file = try file(at: path)
+        let type = UInt64(PagesReader.Types.mask)
+        let version = file.version(ofType: type) ?? file.version(ofType: UInt64(PagesReader.Types.image)) ?? [1, 0, 5]
+        file.append(id, type: type, version: version, message: mask, references: [parent])
+        archives[path] = file
+        return id
+    }
+
+    private mutating func scaleMask(_ id: UInt64, x: Double, y: Double) throws {
+        guard x.isFinite, y.isFinite, x > 0, y > 0, var mask = archive[id]?.message,
+              var drawable = mask.message(1), var geometry = drawable.message(1) else { throw IWorkError.notAnIWorkDocument }
+        for key in [1, 2] {
+            guard var pair = geometry.message(key) else { continue }
+            if let a = pair.float(1) { pair.set(1, .fixed32(Float(a * x).bitPattern)) }
+            if let b = pair.float(2) { pair.set(2, .fixed32(Float(b * y).bitPattern)) }
+            geometry.set(key, message: pair)
+        }
+        drawable.set(1, message: geometry)
+        mask.set(1, message: drawable)
+        try replacePreservingReferences(id, mask)
+    }
+
+    private mutating func writeNotes() throws -> Bool {
+        var changed = false
+        for note in document.notes where note.kind == .footnote {
+            guard let attachment = body.notes[note.id],
+                  let id = archive[attachment]?.message.reference(2),
+                  let storage = archive[id]?.message, let path = archive.locations[id],
+                  converter.plainText(of: storage) != note.text else { continue }
+            let codes = Array(storage.strings(3).joined().utf16)
+            let prefix = codes.prefix { $0 < 32 && $0 != 9 || $0 == 0xFFFC }
+            let suffix = codes.dropFirst(prefix.count).reversed().prefix { $0 == 10 || $0 == 0x2029 }
+            let replacement = Array(prefix) + Array(note.text.utf16) + Array(suffix.reversed())
+            var content = NewText()
+            for code in replacement {
+                content.units.append(Unit(code: code, key: code == 0x2029 ? 10 : Int(code), paragraph: 0))
+            }
+            let written = try writeStorage(storage, id: id, replacement: content)
+            let references = try file(at: path).references(id)
+            try replace(id, with: written, references: references)
+            changed = true
+        }
+        return changed
     }
 
     // MARK: Archives
@@ -386,9 +1158,9 @@ private struct PagesBodyWriter {
 
     /// The objects a rewritten storage refers to: those it did, less those
     /// only its tables did and no longer do, and those its tables now do.
-    private func references(of written: ProtoMessage, replacing storage: ProtoMessage) throws -> [UInt64] {
-        guard let path = archive.locations[body.storage], let data = files[path] else { return [] }
-        let original = try archives[path]?.references(body.storage) ?? IWorkArchiveFile(data, name: path).references(body.storage)
+    private func references(of written: ProtoMessage, replacing storage: ProtoMessage, id: UInt64) throws -> [UInt64] {
+        guard let path = archive.locations[id], let data = files[path] else { return [] }
+        let original = try archives[path]?.references(id) ?? IWorkArchiveFile(data, name: path).references(id)
         let before = Set(Self.tableReferences(storage))
         let after = Self.tableReferences(written)
         let kept = original.filter { !before.contains($0) || after.contains($0) }
@@ -423,6 +1195,9 @@ private struct PagesBodyWriter {
     }
 
     private struct NewText {
+        var commentStarts: [String: Int] = [:]
+        var commentEnds: [String: Int] = [:]
+        var bookmarks: [(offset: Int, id: String, name: String?)] = []
         var units: [Unit] = []
         var inlines: [Inline] = []
         /// The paragraph each Pages paragraph is written from; `nil` for one that only holds a table.
@@ -436,10 +1211,10 @@ private struct PagesBodyWriter {
 
     /// The body's text from the document, as Pages keeps it: paragraphs
     /// ended by a break, pictures and tables as attachments, notes as their marks.
-    private func newText() -> NewText {
+    private func newText(_ blocks: [Block]) -> NewText {
         var text = NewText()
         var owed: UInt16?
-        for block in document.body {
+        for block in blocks {
             switch block {
             case .preserved: continue
             case .table(let table) where body.tables[table.id] == nil: continue
@@ -479,6 +1254,15 @@ private struct PagesBodyWriter {
         var fieldDepth = 0
         var fieldCode = ""
         for (position, inline) in paragraph.inlines.enumerated() {
+            if let marker = CommentAnchors.marker(inline) {
+                if marker.kind == "commentRangeStart" { text.commentStarts[marker.id] = text.units.count }
+                if marker.kind == "commentRangeEnd" { text.commentEnds[marker.id] = text.units.count }
+                continue
+            }
+            if let marker = BookmarkAnchors.marker(inline) {
+                text.bookmarks.append((text.units.count, marker.id, marker.name))
+                continue
+            }
             let index = text.inlines.count
             text.inlines.append(inline)
             func emit(_ code: UInt16, key: Int? = nil, object: UInt64? = nil) {
@@ -522,7 +1306,7 @@ private struct PagesBodyWriter {
                     text.paragraphs.append(paragraph)
                 }
             case .image(let image):
-                if let object = body.images[image.relationshipID] {
+                if let object = body.images[image.pagesPictureKey] {
                     emit(0xFFFC, key: Self.attachmentKey(object), object: object)
                 }
             case .note(let reference):
@@ -647,10 +1431,198 @@ private struct PagesBodyWriter {
 
     // MARK: The storage
 
-    private mutating func writeStorage(_ storage: ProtoMessage) -> ProtoMessage {
+    private mutating func writeComments(_ new: NewText, text: [Final], storageID: UInt64, into written: inout ProtoMessage) throws {
+        guard PagesWriter.canWriteComments(document, body: body),
+              let path = archive.locations[storageID], let registry = body.authorStorage,
+              let authorPath = archive.locations[registry], var authors = archive[registry]?.message,
+              UInt64(document.comments.count) <= (UInt64.max - lastIdentifier) / 3 else {
+            throw CocoaError(.fileWriteUnsupportedScheme)
+        }
+        guard !document.comments.isEmpty else {
+            written.remove(23)
+            return
+        }
+        var authorIDs: [String: UInt64] = [:]
+        for ref in authors.messages(1) {
+            if let id = ref.optionalUInt(1), let name = archive[id]?.message.string(1) { authorIDs[name] = id }
+        }
+        var added: [UInt64] = []
+        for comment in document.comments where authorIDs[comment.author] == nil {
+            let id = nextIdentifier()
+            var author = ProtoMessage()
+            author.set(1, .bytes(Array(comment.author.utf8)[...]))
+            try saveAnnotation(id, type: 212, in: authorPath, message: author, references: [])
+            authors.append(1, message: .reference(id))
+            added.append(id)
+            authorIDs[comment.author] = id
+        }
+        if !added.isEmpty {
+            let refs = try file(at: authorPath).references(registry)
+            try replace(registry, with: authors, references: refs + added)
+        }
+        var records: [String: UInt64] = [:]
+        for comment in document.comments {
+            records[comment.id] = body.commentRecords[comment.id] ?? nextIdentifier()
+        }
+        let replies = Dictionary(grouping: document.comments.filter { $0.parentParaID != nil }, by: \.parentParaID)
+        var offsets = Array(repeating: text.count, count: new.units.count + 1)
+        for (index, unit) in text.enumerated() {
+            if let source = unit.new { offsets[source] = index }
+        }
+        var highlights = Array<UInt64?>(repeating: nil, count: text.count)
+        let existing = Dictionary(body.comments.map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        for comment in document.comments {
+            guard let id = records[comment.id], let author = authorIDs[comment.author] else { throw IWorkError.corrupt("comment") }
+            var record = archive[id]?.message ?? ProtoMessage()
+            record.set(1, .bytes(Array(comment.text.utf8)[...]))
+            if !record.has(2), let date = comment.dateValue {
+                var created = ProtoMessage()
+                created.set(1, .fixed64(date.timeIntervalSinceReferenceDate.bitPattern))
+                record.set(2, message: created)
+            }
+            if !record.has(5) {
+                var uuid = ProtoMessage()
+                uuid.set(1, .varint(UInt64.random(in: 0...UInt64.max)))
+                uuid.set(2, .varint(UInt64.random(in: 0...UInt64.max)))
+                record.set(5, message: uuid)
+            }
+            record.set(3, message: .reference(author))
+            let children = (replies[comment.paraID] ?? []).compactMap { records[$0.id] }
+            record.replace(4, withMessages: children.map(ProtoMessage.reference))
+            try saveAnnotation(id, type: 3056, in: path, message: record, references: [author] + children)
+            guard comment.parentParaID == nil else { continue }
+            guard let start = new.commentStarts[comment.id], let end = new.commentEnds[comment.id],
+                  offsets[start] < offsets[end] else { throw CocoaError(.fileWriteUnsupportedScheme) }
+            let highlight = existing[comment.id] ?? nextIdentifier()
+            var marker = archive[highlight]?.message ?? ProtoMessage()
+            marker.set(1, message: .reference(id))
+            if !marker.has(2) { marker.set(2, .bytes(Array(UUID().uuidString.utf8)[...])) }
+            try saveAnnotation(highlight, type: 2013, in: path, message: marker, references: [id])
+            for i in offsets[start]..<offsets[end] { highlights[i] = highlight }
+        }
+        written.set(23, message: ObjectEntries(runs(highlights)).message)
+        try updateMetadata(addedTo: authorPath, annotations: added)
+    }
+
+    private mutating func saveAnnotation(_ id: UInt64, type: UInt64, in path: String, message: ProtoMessage,
+                                         references: [UInt64]) throws {
+        if archive[id] != nil {
+            try replace(id, with: message, references: references)
+        } else {
+            var file = try file(at: path)
+            file.append(id, type: type, version: file.version(ofType: type) ?? [1, 0, 5], message: message, references: references)
+            archives[path] = file
+        }
+    }
+
+    private mutating func writeBookmarks(_ new: NewText, text: [Final], storageID: UInt64, into written: inout ProtoMessage) throws {
+        guard !new.bookmarks.isEmpty else {
+            written.remove(15)
+            return
+        }
+        guard let path = archive.locations[storageID], new.bookmarks.count.isMultiple(of: 2) else {
+            throw CocoaError(.fileWriteUnsupportedScheme)
+        }
+        var offsets = Array(repeating: text.count, count: new.units.count + 1)
+        for (index, unit) in text.enumerated() {
+            if let source = unit.new { offsets[source] = index }
+        }
+        let type = UInt64(PagesReader.Types.bookmark)
+        var file = try file(at: path)
+        let version = file.version(ofType: type) ?? [1, 0, 5]
+        let previousID = lastIdentifier
+        var entries: [(index: Int, object: UInt64?)] = []
+        var keys = Set<String>()
+        for i in stride(from: 0, to: new.bookmarks.count, by: 2) {
+            let start = new.bookmarks[i], end = new.bookmarks[i + 1]
+            let lower = offsets[start.offset], upper = offsets[end.offset]
+            guard let name = start.name, !name.isEmpty, start.id == end.id, end.name == nil,
+                  keys.insert(start.id).inserted, lower <= upper else { throw CocoaError(.fileWriteUnsupportedScheme) }
+            let id: UInt64
+            var field: ProtoMessage
+            if let existing = UInt64(start.id), body.bookmarks.contains(existing), let original = file.message(existing) {
+                id = existing
+                field = original
+            } else {
+                guard lastIdentifier < UInt64.max else { throw IWorkError.notAnIWorkDocument }
+                id = nextIdentifier()
+                field = Self.smartField()
+            }
+            field.set(2, .bytes(Array(name.utf8)[...]))
+            field.set(3, .varint(upper > lower ? 1 : 0))
+            if body.bookmarks.contains(id) {
+                if let original = archive[id]?.message, original.string(2) != name || (original.uint(3) != 0) != (upper > lower) {
+                    bookmarkChanged = true
+                    file.replace(id, with: field, references: file.references(id))
+                }
+            } else {
+                field.set(4, .varint(0))
+                file.append(id, type: type, version: version, message: field, references: [])
+            }
+            if entries.last?.index == lower, entries.last?.object == nil { entries.removeLast() }
+            guard entries.last.map({ $0.index < lower }) ?? true else { throw CocoaError(.fileWriteUnsupportedScheme) }
+            if entries.isEmpty && lower > 0 { entries.append((0, nil)) }
+            entries.append((lower, id))
+            if upper > lower { entries.append((upper, nil)) }
+        }
+        written.set(15, message: ObjectEntries(entries).message)
+        archives[path] = file
+        if lastIdentifier != previousID { try updateMetadata(addedTo: path) }
+    }
+
+    private static func smartField() -> ProtoMessage {
+        var identity = ProtoMessage()
+        identity.set(1, .bytes(Array(UUID().uuidString.utf8)[...]))
+        var field = ProtoMessage()
+        field.set(1, message: identity)
+        return field
+    }
+
+    private mutating func linkFields(_ inlines: [Inline], storageID: UInt64) throws -> [String: UInt64] {
+        var fields: [String: UInt64] = [:]
+        var pending: [String: String] = [:]
+        for inline in inlines {
+            guard let link = inline.hyperlink, let key = link.relationshipID, fields[key] == nil else { continue }
+            let address = document.package.addedLinks[key] ?? link.url?.absoluteString
+            if let original = body.links[key], let target = archive[original]?.message.string(2), address == nil || address == target {
+                fields[key] = original
+                continue
+            }
+            guard let address, !address.isEmpty else { throw CocoaError(.fileWriteUnsupportedScheme) }
+            pending[key] = address
+        }
+        guard !pending.isEmpty else { return fields }
+        guard let path = archive.locations[storageID], UInt64(pending.count) <= UInt64.max - lastIdentifier,
+              let metadata = archive.objects(ofType: Self.packageMetadataType).first?.identifier,
+              let metadataPath = archive.locations[metadata], var message = try file(at: metadataPath).message(metadata) else {
+            throw IWorkError.notAnIWorkDocument
+        }
+        let type = UInt64(PagesReader.Types.hyperlink)
+        var file = try file(at: path)
+        let version = file.version(ofType: type) ?? [1, 0, 5]
+        for (key, address) in pending.sorted(by: { $0.key < $1.key }) {
+            var field = Self.smartField()
+            field.set(2, .bytes(Array(address.utf8)[...]))
+            let id = nextIdentifier()
+            file.append(id, type: type, version: version, message: field, references: [])
+            fields[key] = id
+        }
+        archives[path] = file
+        message.set(1, .varint(lastIdentifier))
+        try replacePreservingReferences(metadata, message)
+        return fields
+    }
+
+    private mutating func writeStorage(_ storage: ProtoMessage, id: UInt64, replacement: NewText? = nil, blocks: [Block]? = nil) throws -> ProtoMessage {
         let old = oldText(storage)
-        let new = newText()
-        let text = merged(old: old, new: new)
+        let new = replacement ?? newText(blocks ?? document.body)
+        let text: [Final]
+        if replacement != nil {
+            let matches = PagesTextAlignment.matches(old: old.codes.map(Int.init), new: new.units.map { Int($0.code) }, isBreak: Self.isBreak)
+            text = new.units.enumerated().map { Final(code: $0.element.code, old: matches[$0.offset], new: $0.offset) }
+        } else {
+            text = merged(old: old, new: new)
+        }
         var written = storage
 
         // Paragraphs: where each starts in the text written, and the one as read it most is.
@@ -774,23 +1746,34 @@ private struct PagesBodyWriter {
             }
             return values
         }
+        let links = try linkFields(new.inlines, storageID: id)
         func objectTable(_ number: Int, adjust: (Int, Final, UInt64?) -> UInt64? = { $2 }) {
-            guard storage.has(number) else { return }
+            guard storage.has(number) || (number == 11 && !links.isEmpty) else { return }
             let entries = ObjectEntries(storage.message(number))
             var values = remapped({ entries.object(at: $0) }, empty: nil)
             for index in values.indices { values[index] = adjust(index, text[index], values[index]) }
             written.set(number, message: ObjectEntries(runs(values)).message)
         }
-        for number in [12, 15, 17, 18, 27, 28] { objectTable(number) }
+        for number in [12, 17, 18, 27, 28] { objectTable(number) }
+        if id == body.storage, !body.hasOpaqueBookmarks, !new.bookmarks.isEmpty || !body.bookmarks.isEmpty {
+            try writeBookmarks(new, text: text, storageID: id, into: &written)
+        } else {
+            objectTable(15)
+        }
 
         // Links follow the document: a link it has is set, and one it took away is cleared.
         let linkObjects = Set(body.links.values)
+        var overlapsField = false
         objectTable(11) { _, unit, value in
             if isBreak(unit) { return value.flatMap { linkObjects.contains($0) ? nil : $0 } }
             guard let inline = inline(unit) else { return value }
-            if let id = inline.hyperlink?.relationshipID, let link = body.links[id] { return link }
+            if let id = inline.hyperlink?.relationshipID, let link = links[id] {
+                if unit.old != nil, let value, !linkObjects.contains(value) { overlapsField = true }
+                return link
+            }
             return value.flatMap { linkObjects.contains($0) ? nil : $0 }
         }
+        if overlapsField { throw CocoaError(.fileWriteUnsupportedScheme) }
         // Tracked changes stay where the document still tracks them; new text is not tracked.
         for (number, kind) in [(21, Revision.Kind.insertion), (22, .deletion)] where storage.has(number) {
             let entries = ObjectEntries(storage.message(number))
@@ -805,11 +1788,10 @@ private struct PagesBodyWriter {
             }
             written.set(number, message: ObjectEntries(runs(values)).message)
         }
-        // A comment taken away takes its highlight with it.
-        let commentIDs = Set(document.comments.map(\.id))
-        objectTable(23) { _, _, value in
-            guard let value, let id = body.comments[value] else { return value }
-            return commentIDs.contains(id) ? value : nil
+        if id == body.storage, commentsChanged {
+            try writeComments(new, text: text, storageID: id, into: &written)
+        } else {
+            objectTable(23)
         }
         for number in [19, 20] where storage.has(number) {
             let entries = ValueEntries(entries: (storage.message(number)?.messages(1) ?? []).map {
@@ -1333,26 +2315,26 @@ private struct PagesBodyWriter {
 
     /// Tells the package's metadata of the objects added: the last
     /// identifier in use, and that the body's component refers to them in another.
-    private mutating func updateMetadata(addedTo path: String) throws {
+    private mutating func updateMetadata(addedTo path: String, annotations: [UInt64]? = nil) throws {
         guard let identifier = archive.objects(ofType: Self.packageMetadataType).first?.identifier,
-              var metadata = archive[identifier]?.message else { return }
+              let metadataPath = archive.locations[identifier],
+              var metadata = try file(at: metadataPath).message(identifier) else { return }
         metadata.set(1, .varint(lastIdentifier))
-        let bodyPath = archive.locations[body.storage]
+        let bodyPath = body.storage.flatMap { archive.locations[$0] }
         func componentPath(_ component: ProtoMessage) -> String? {
             (component.string(3) ?? component.string(2)).map { "Index/\($0).iwa" }
         }
         var components = metadata.messages(3)
         let target = components.first { componentPath($0) == path }?.uint(1)
         if let target, bodyPath != path, let index = components.firstIndex(where: { componentPath($0) == bodyPath }) {
-            for made in madeStyles {
+            for id in annotations ?? madeStyles.map(\.identifier) {
                 var reference = ProtoMessage()
                 reference.append(1, .varint(target))
-                reference.append(2, .varint(made.identifier))
+                reference.append(2, .varint(id))
                 components[index].append(6, message: reference)
             }
             metadata.replace(3, withMessages: components)
         }
-        guard let metadataPath = archive.locations[identifier] else { return }
         var file = try file(at: metadataPath)
         file.replace(identifier, with: metadata, references: file.references(identifier))
         archives[metadataPath] = file
@@ -1362,25 +2344,655 @@ private struct PagesBodyWriter {
 
     /// Writes the page's size and margins, if they changed.
     private mutating func writePageSetup() throws -> Bool {
-        guard let original = body.original?.document.pageSetup,
-              let (identifier, object) = archive.objects(ofType: PagesReader.Types.document).first.map({ ($0.identifier, $0.object) })
-        else { return false }
         let setup = document.pageSetup
-        let fields: [(Int, Int, Int)] = [
-            (30, setup.width, original.width), (31, setup.height, original.height),
-            (32, setup.marginLeft, original.marginLeft), (33, setup.marginRight, original.marginRight),
-            (34, setup.marginTop, original.marginTop), (35, setup.marginBottom, original.marginBottom),
-            (36, setup.headerDistance, original.headerDistance), (37, setup.footerDistance, original.footerDistance),
-        ]
-        guard fields.contains(where: { $0.1 != $0.2 }) else { return false }
-        var root = object.message
-        for (field, value, was) in fields where value != was {
-            root.set(field, .fixed32(Float(Double(value) / 20).bitPattern))
+        guard let source = body.original?.document else { return false }
+        guard let changes = PagesWriter.numberingChanges(document, over: source) else {
+            throw CocoaError(.fileWriteUnsupportedScheme)
         }
-        guard let path = archive.locations[identifier] else { return false }
+        for (id, start) in changes {
+            guard var section = archive[id]?.message else { throw IWorkError.notAnIWorkDocument }
+            section.set(21, .varint(start == nil ? 0 : 1))
+            if let start { section.set(22, .varint(UInt64(start))) }
+            else { section.remove(22) }
+            try replacePreservingReferences(id, section)
+        }
+        let original = source.pageSetup
+        guard PagesWriter.setupFields.contains(where: { setup[keyPath: $0.1] != original[keyPath: $0.1] }) else {
+            return !changes.isEmpty
+        }
+        guard let entry = archive.objects(ofType: PagesReader.Types.document).first,
+              let path = archive.locations[entry.identifier] else { throw IWorkError.notAnIWorkDocument }
+        let identifier = entry.identifier
+        let resized = setup.width != original.width || setup.height != original.height
+        var root = entry.object.message
+        for (field, key) in PagesWriter.setupFields {
+            let value = setup[keyPath: key]
+            if value != original[keyPath: key] || (resized && field <= 31 && !root.has(field)) {
+                root.set(field, .fixed32(Float(Double(value) / 20).bitPattern))
+            }
+        }
         var file = try file(at: path)
         file.replace(identifier, with: root, references: file.references(identifier))
         archives[path] = file
         return true
+    }
+}
+
+extension PagesBodyWriter {
+    private mutating func writeMedia(_ media: PagesPicture, replacing previous: [UInt64], object: UInt64, path: String) throws -> UInt64 {
+        guard let identifier = archive.objects(ofType: Self.packageMetadataType).first?.identifier,
+              let metadataPath = archive.locations[identifier],
+              var metadata = try file(at: metadataPath).message(identifier) else { throw IWorkError.notAnIWorkDocument }
+        var components = metadata.messages(3)
+        var assets = metadata.messages(4)
+        guard let index = components.firstIndex(where: { ($0.string(3) ?? $0.string(2)).map { "Index/\($0).iwa" } == path }),
+              let primary = previous.first, let largest = assets.map({ $0.uint(1) }).max() else { throw IWorkError.notAnIWorkDocument }
+        var references = components[index].messages(7)
+        guard var replacement = references.first(where: { $0.uint(1) == primary }) else { throw IWorkError.notAnIWorkDocument }
+        let file = try file(at: path)
+        let elsewhere = Set(components.indices.filter { $0 != index }.flatMap { components[$0].messages(7).map { $0.uint(1) } })
+        let linked = Set(file.objects.filter { $0.identifier != object }.flatMap { $0.header.messages(2).flatMap { $0.uints(6) } })
+        let ids = Set(previous)
+        var obsolete = Set<UInt64>()
+        for i in references.indices.reversed() {
+            let id = references[i].uint(1)
+            guard ids.contains(id) else { continue }
+            let owners = references[i].messages(2)
+            let remaining = owners.filter { $0.uint(1) != object }
+            if linked.contains(id) || !remaining.isEmpty {
+                if owners.count != remaining.count { references[i].replace(2, withMessages: remaining) }
+            } else {
+                references.remove(at: i)
+                if !elsewhere.contains(id) { obsolete.insert(id) }
+            }
+        }
+
+        let asset: UInt64
+        if obsolete.contains(primary) {
+            asset = primary
+        } else {
+            guard largest < UInt64.max else { throw IWorkError.notAnIWorkDocument }
+            asset = largest + 1
+        }
+        replacement.set(1, .varint(asset))
+        if replacement.has(2) {
+            replacement.replace(2, withMessages: replacement.messages(2).filter { $0.uint(1) == object })
+        }
+        references.append(replacement)
+        components[index].replace(7, withMessages: references)
+        metadata.replace(3, withMessages: components)
+
+        func filename(_ record: ProtoMessage) -> String? { record.string(4) ?? record.string(3) }
+        let discarded = Set(assets.filter { obsolete.contains($0.uint(1)) }.compactMap(filename))
+        assets.removeAll { obsolete.contains($0.uint(1)) }
+        for old in discarded.subtracting(assets.compactMap(filename)) where !old.isEmpty {
+            files["Data/" + old] = nil
+        }
+        let name = "Picture-\(asset).\(media.fileExtension)"
+        let target = "Data/" + name
+        guard files[target] == nil else { throw IWorkError.corrupt(target) }
+        var info = ProtoMessage()
+        info.set(1, .varint(asset))
+        info.set(2, .bytes(media.digest[...]))
+        info.set(3, .bytes(Array("Picture.\(media.fileExtension)".utf8)[...]))
+        info.set(4, .bytes(Array(name.utf8)[...]))
+        info.set(18, .varint(UInt64(media.data.count)))
+        var dimensions = ProtoMessage()
+        dimensions.set(1, message: media.size)
+        var properties = ProtoMessage()
+        properties.set(100, message: dimensions)
+        info.set(10, message: properties)
+        assets.append(info)
+        metadata.replace(4, withMessages: assets)
+        try replacePreservingReferences(identifier, metadata)
+        files[target] = media.data
+        return asset
+    }
+}
+
+extension PagesBodyWriter {
+    private mutating func current(_ id: UInt64) throws -> ProtoMessage {
+        guard let path = archive.locations[id], let message = try file(at: path).message(id) else { throw IWorkError.notAnIWorkDocument }
+        return message
+    }
+
+    private mutating func writeGrid(_ grid: PagesWriter.GridEdit, table: Table) throws {
+        var model = try current(grid.model)
+        guard var store = model.message(4), let rowHeaders = store.message(1)?.reference(2),
+              let columnHeaders = store.reference(2), let storage = store.message(3),
+              let stringsID = store.reference(4) else { throw IWorkError.notAnIWorkDocument }
+        if model.uint(10) != grid.headerColumns {
+            model.set(10, .varint(UInt64(grid.headerColumns)))
+            if grid.headerColumns == 0 { model.remove(13) }
+        }
+        if model.uint(11) != grid.footerRows { model.set(11, .varint(UInt64(grid.footerRows))) }
+        if model.uint(9) != grid.headerRows {
+            model.set(9, .varint(UInt64(grid.headerRows)))
+            if grid.headerRows == 0 { model.remove(12) }
+            if grid.headerOnly {
+                try replacePreservingReferences(grid.model, model)
+                return
+            }
+        }
+        if let merges = grid.merges { try Self.writeMerges(merges, model: &model) }
+        if let moved = grid.formulas, let id = store.reference(6) {
+            var list = try current(id)
+            let keys = moved.entries.keys.sorted()
+            list.replace(3, withMessages: keys.compactMap { moved.entries[$0] })
+            list.set(2, .varint(max(list.uint(2), (keys.last ?? 0) + 1)))
+            try replacePreservingReferences(id, list)
+        }
+        let entries = storage.messages(1).sorted { $0.uint(1) < $1.uint(1) }
+        let tiles = entries.compactMap { $0.reference(2) }
+        let source = try tiles.flatMap { try current($0).messages(5) }
+        guard !tiles.isEmpty, tiles.count == entries.count, source.count == model.uint(6) else {
+            throw IWorkError.notAnIWorkDocument
+        }
+        var strings = try current(stringsID)
+        let largest = strings.messages(3).map { $0.uint(1) }.max() ?? 0
+        guard largest < UInt32.max else { throw IWorkError.notAnIWorkDocument }
+        var key = max(strings.uint(2), largest + 1)
+        var rows: [ProtoMessage] = []
+        for (index, previous) in grid.rows.enumerated() {
+            var row = source[previous ?? 0]
+            row.set(1, .varint(UInt64(index % 256)))
+            var cells = Array<UUID?>(repeating: nil, count: grid.columns.count)
+            for (start, cell) in zip(TableEditing.gridStarts(of: table.rows[index]), table.rows[index].cells) {
+                cells[start] = cell.id
+            }
+            let keys = try cells.map { cell -> UInt64? in
+                guard let cell, let text = grid.strings[cell] else { return nil }
+                guard key < UInt32.max else { throw IWorkError.notAnIWorkDocument }
+                var entry = ProtoMessage()
+                entry.set(1, .varint(key))
+                entry.set(2, .varint(1))
+                entry.set(3, .bytes(Array(text.utf8)[...]))
+                strings.append(3, message: entry)
+                key += 1
+                return key - 1
+            }
+            let styles = cells.map { $0.flatMap { grid.fills[$0] } }
+            let numbers = cells.indices.map { grid.additions[.init(row: index, column: $0)] }
+            let columns = grid.columns.map { column -> Int? in
+                guard let previous, let column, !grid.cleared.contains(.init(row: previous, column: column)) else { return nil }
+                return column
+            }
+            for field in [3, 6] where row.has(field) {
+                try Self.rebuildRow(&row, field: field, columns: columns, keys: keys, styles: styles, numbers: numbers, grid: grid, index: index)
+            }
+            rows.append(row)
+        }
+        if !grid.strings.isEmpty {
+            strings.set(2, .varint(key))
+            try replacePreservingReferences(stringsID, strings)
+        }
+        try releaseCells(in: source, grid: grid, store: store, oldWidth: Int(clamping: model.uint(7)))
+        if !grid.fills.isEmpty, let id = store.reference(5) {
+            var styles = try current(id)
+            var entries = styles.messages(3)
+            let counts = Dictionary(grouping: grid.fills.values, by: { $0 })
+            for i in entries.indices {
+                if let uses = counts[entries[i].uint(1)] {
+                    let total = entries[i].uint(2).addingReportingOverflow(UInt64(uses.count))
+                    guard !total.overflow else { throw IWorkError.notAnIWorkDocument }
+                    entries[i].set(2, .varint(total.partialValue))
+                }
+            }
+            styles.replace(3, withMessages: entries)
+            try replacePreservingReferences(id, styles)
+        }
+        let tileCount = (rows.count + 255) / 256
+        guard let modelPath = archive.locations[grid.model] else { throw IWorkError.notAnIWorkDocument }
+        var refs = try file(at: modelPath).references(grid.model)
+        var output = tiles
+        if tileCount != tiles.count {
+            output = try resizeTiles(tiles, count: tileCount, modelPath: modelPath, store: &store, refs: &refs)
+            model.set(4, message: store)
+        }
+        for (index, id) in output.enumerated() {
+            let start = index * 256
+            let chunk = Array(rows[start..<min(start + 256, rows.count)])
+            let path = try tilePath(id)
+            var file = try file(at: path)
+            guard var tile = file.message(id) else { throw IWorkError.notAnIWorkDocument }
+            tile.set(4, .varint(UInt64(chunk.count)))
+            tile.replace(5, withMessages: chunk)
+            file.replace(id, with: tile, references: file.references(id))
+            archives[path] = file
+        }
+        try writeHeaders(rowHeaders, order: grid.rows, count: grid.columns.count, widths: nil)
+        try writeHeaders(columnHeaders, order: grid.columns, count: grid.rows.count, widths: grid.widths)
+        if let id = model.reference(46) {
+            var ids = try current(id)
+            try Self.extendIDs(&ids, field: 1, order: grid.columns)
+            try Self.extendIDs(&ids, field: 4, order: grid.rows)
+            try replacePreservingReferences(id, ids)
+        }
+        if let id = model.reference(49) { try writeStrokes(id, grid: grid) }
+        let added = rows.count - source.count
+        model.set(6, .varint(UInt64(rows.count)))
+        model.set(7, .varint(UInt64(grid.columns.count)))
+        try replace(grid.model, with: model, references: refs)
+        if let (id, info) = archive.objects(ofType: PagesReader.Types.tableInfo).first(where: { $0.object.message.reference(2) == grid.model }),
+           var drawable = info.message.message(1), var geometry = drawable.message(1), var size = geometry.message(2) {
+            var message = info.message
+            let defaultHeight = max(1, model.float(16) ?? 20)
+            let height = max(Double(rows.count), (size.float(2) ?? Double(source.count) * defaultHeight) + Double(added) * defaultHeight)
+            size.set(1, .fixed32(Float(Double(grid.widths.reduce(0, +)) / 20).bitPattern))
+            size.set(2, .fixed32(Float(height).bitPattern))
+            geometry.set(2, message: size)
+            drawable.set(1, message: geometry)
+            message.set(1, message: drawable)
+            try replacePreservingReferences(id, message)
+        }
+    }
+
+    private func tilePath(_ id: UInt64) throws -> String {
+        if let path = archive.locations[id] { return path }
+        let path = "Index/Tables/Tile-\(id).iwa"
+        guard archives[path] != nil else { throw IWorkError.notAnIWorkDocument }
+        return path
+    }
+
+    private mutating func resizeTiles(_ tiles: [UInt64], count: Int, modelPath: String,
+                                      store: inout ProtoMessage, refs: inout [UInt64]) throws -> [UInt64] {
+        guard var storage = store.message(3),
+              let metadataID = archive.objects(ofType: Self.packageMetadataType).first?.identifier,
+              let metadataPath = archive.locations[metadataID], var metadata = try file(at: metadataPath).message(metadataID),
+              let prototype = tiles.first, let source = archive[prototype]?.message else { throw IWorkError.notAnIWorkDocument }
+        var components = metadata.messages(3)
+        func path(_ item: ProtoMessage) -> String { "Index/" + (item.string(3) ?? item.string(2) ?? "") + ".iwa" }
+        guard let owner = components.firstIndex(where: { path($0) == modelPath }),
+              let template = components.first(where: { $0.uint(1) == prototype && $0.string(2) == "Tables/Tile" })
+        else { throw IWorkError.notAnIWorkDocument }
+        var links = components[owner].messages(6)
+        var result = Array(tiles.prefix(count))
+        let retired = Set(tiles.dropFirst(count))
+        if !retired.isEmpty {
+            for i in components.indices where i != owner {
+                guard !components[i].messages(6).contains(where: { retired.contains($0.uint(1)) }) else { throw IWorkError.notAnIWorkDocument }
+            }
+            for id in retired {
+                let location = try tilePath(id)
+                guard let component = components.first(where: { $0.uint(1) == id }), path(component) == location,
+                      try file(at: location).objects.map(\.identifier) == [id] else { throw IWorkError.notAnIWorkDocument }
+                archives[location] = nil
+                files[location] = nil
+            }
+            refs.removeAll { retired.contains($0) }
+            links.removeAll { retired.contains($0.uint(1)) }
+        }
+        let version = try file(at: tilePath(prototype)).version(ofType: 6002) ?? [1]
+        while result.count < count {
+            guard lastIdentifier < UInt64.max else { throw IWorkError.notAnIWorkDocument }
+            let id = nextIdentifier()
+            let name = "Tables/Tile-\(id)"
+            let location = "Index/\(name).iwa"
+            guard files[location] == nil, archives[location] == nil else { throw IWorkError.corrupt(location) }
+            var component = template
+            component.set(1, .varint(id))
+            component.set(3, .bytes(Array(name.utf8)[...]))
+            components.append(component)
+            var file = try IWorkArchiveFile(Data(), name: location)
+            var tile = source
+            tile.remove(5)
+            file.append(id, type: 6002, version: version, message: tile, references: [])
+            archives[location] = file
+            links.append(.reference(id))
+            refs.append(id)
+            result.append(id)
+        }
+        components[owner].replace(6, withMessages: links)
+        components.removeAll { retired.contains($0.uint(1)) }
+        metadata.replace(3, withMessages: components)
+        metadata.set(1, .varint(lastIdentifier))
+        try replacePreservingReferences(metadataID, metadata)
+        var entries = storage.messages(1).sorted { $0.uint(1) < $1.uint(1) }
+        entries = Array(entries.prefix(count))
+        while entries.count < count {
+            var entry = ProtoMessage()
+            entry.set(1, .varint(UInt64(entries.count)))
+            entry.set(2, message: .reference(result[entries.count]))
+            entries.append(entry)
+        }
+        storage.replace(1, withMessages: entries)
+        store.set(3, message: storage)
+        return result
+    }
+
+    private static func rebuildRow(_ row: inout ProtoMessage, field: Int, columns: [Int?], keys: [UInt64?], styles: [UInt64?], numbers: [Decimal?],
+                                   grid: PagesWriter.GridEdit, index: Int) throws {
+        guard let data = row.bytes(field), let offsets = row.bytes(field + 1) else { throw IWorkError.notAnIWorkDocument }
+        let old = Array(data), positions = Array(offsets)
+        let scale = row.bool(8) == true ? 4 : 1
+        var ranges: [Int: Range<Int>] = [:]
+        var end = old.count
+        for i in (0..<(positions.count / 2)).reversed() {
+            let offset = Int(positions[2 * i]) | Int(positions[2 * i + 1]) << 8
+            if offset == 0xffff { continue }
+            let start = offset * scale
+            guard start < end else { throw IWorkError.notAnIWorkDocument }
+            ranges[i] = start..<end
+            end = start
+        }
+        var bytes: [UInt8] = []
+        var updated = [UInt8](repeating: 255, count: max(positions.count, columns.count * 2))
+        var count = 0
+        for (i, column) in columns.enumerated() {
+            let start = bytes.count
+            let address = PagesNumbers.Position(row: index, column: i)
+            if field == 6, grid.emptied.contains(address) {
+                guard let column, let range = ranges[column], range.count >= 28 else { throw IWorkError.notAnIWorkDocument }
+                var record = Array(old[range])
+                record[1] = 0
+                record[8] &= ~1
+                record.removeSubrange(12..<28)
+                bytes += record
+            } else if field == 6, let column, let range = ranges[column], range.count >= 12, old[range.lowerBound + 1] == 0,
+                      numbers[i] != nil || keys[i] != nil {
+                var record = Array(old[range])
+                if let value = numbers[i], let encoded = PagesNumbers.encode(value) {
+                    record[1] = grid.currencies.contains(address) ? 10 : 2
+                    record[8] |= 1
+                    record.insert(contentsOf: encoded, at: 12)
+                } else if let key = keys[i] {
+                    record[1] = 3
+                    record[8] |= 8
+                    record.insert(contentsOf: (0..<4).map { UInt8(truncatingIfNeeded: key >> (8 * $0)) }, at: 12)
+                } else { throw IWorkError.notAnIWorkDocument }
+                bytes += record
+            } else if let value = numbers[i], let encoded = PagesNumbers.encode(value) {
+                if field == 3 {
+                    bytes += [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                } else if let column, let range = ranges[column], range.count >= 16, old[range.lowerBound + 1] == 3,
+                          old[range.lowerBound + 8] & 31 == 8 {
+                    var record = Array(old[range])
+                    record[1] = 2
+                    record[8] = (record[8] & ~8) | 1
+                    record.replaceSubrange(12..<16, with: encoded)
+                    bytes += record
+                } else {
+                    bytes += [5, 2, 0, 0, 0, 0, 0, 0, styles[i] == nil ? 1 : 33, 0, 0, 0]
+                    bytes += encoded
+                    if let style = styles[i] {
+                        for n in 0..<4 { bytes.append(UInt8(truncatingIfNeeded: style >> (8 * n))) }
+                    }
+                }
+            } else if let key = keys[i] {
+                if field == 3 {
+                    bytes += [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                } else {
+                    bytes += [5, 3, 0, 0, 0, 0, 0, 0, styles[i] == nil ? 8 : 40, 0, 0, 0]
+                    for value in [key, styles[i]].compactMap({ $0 }) {
+                        for n in 0..<4 { bytes.append(UInt8(truncatingIfNeeded: value >> (8 * n))) }
+                    }
+                }
+            } else if let column, let range = ranges[column] {
+                bytes += old[range]
+            } else { continue }
+            let offset = start / scale
+            guard start.isMultiple(of: scale), offset < 0xffff else { throw IWorkError.notAnIWorkDocument }
+            updated[2 * i] = UInt8(truncatingIfNeeded: offset)
+            updated[2 * i + 1] = UInt8(offset >> 8)
+            count += 1
+        }
+        row.set(2, .varint(UInt64(count)))
+        row.set(field, .bytes(bytes[...]))
+        row.set(field + 1, .bytes(updated[...]))
+    }
+
+    private mutating func writeHeaders(_ id: UInt64, order: [Int?], count: Int, widths: [Int]?) throws {
+        var bucket = try current(id)
+        let headers = bucket.messages(2)
+        var result: [ProtoMessage] = []
+        for (index, previous) in order.enumerated() {
+            var header = previous.map { headers[$0] } ?? ProtoMessage()
+            header.set(1, .varint(UInt64(index)))
+            if let widths { header.set(2, .fixed32((Float(widths[index]) / 20).bitPattern)) }
+            if previous == nil {
+                if widths == nil { header.set(2, .fixed32(0)) }
+                header.set(3, .varint(0))
+            }
+            header.set(4, .varint(UInt64(count)))
+            result.append(header)
+        }
+        bucket.replace(2, withMessages: result)
+        try replacePreservingReferences(id, bucket)
+    }
+
+    private static func extendIDs(_ ids: inout ProtoMessage, field: Int, order: [Int?]) throws {
+        let previous = ids.messages(field)
+        guard order.contains(nil) || previous.count != order.count else { return }
+        let lookup = ids.uints(field + 2)
+        var indexed: [(Int, ProtoMessage)] = []
+        for (index, old) in order.enumerated() {
+            if let old {
+                guard lookup.indices.contains(old), lookup[old] < previous.count else { throw IWorkError.notAnIWorkDocument }
+                indexed.append((index, previous[Int(lookup[old])]))
+            } else {
+                var uid = ProtoMessage()
+                let bytes = withUnsafeBytes(of: UUID().uuid) { Array($0) }
+                for i in 0...1 {
+                    let value = bytes[(8 * i)..<(8 * i + 8)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+                    uid.set(i + 1, .varint(value))
+                }
+                indexed.append((index, uid))
+            }
+        }
+        indexed.sort { ($0.1.uint(2), $0.1.uint(1)) < ($1.1.uint(2), $1.1.uint(1)) }
+        var inverse = Array(repeating: UInt64(0), count: indexed.count)
+        for (i, pair) in indexed.enumerated() { inverse[pair.0] = UInt64(i) }
+        ids.replace(field, withMessages: indexed.map { $0.1 })
+        ids.replace(field + 1, with: indexed.map { .varint(UInt64($0.0)) })
+        ids.replace(field + 2, with: inverse.map { .varint($0) })
+    }
+
+    private mutating func writeStrokes(_ id: UInt64, grid: PagesWriter.GridEdit) throws {
+        guard let path = archive.locations[id] else { throw IWorkError.notAnIWorkDocument }
+        var sidecar = try current(id)
+        var refs = try file(at: path).references(id)
+        let before = lastIdentifier
+        var retired = Set<UInt64>()
+        func inherited(_ order: [Int?]) -> [Int] {
+            var source = order.compactMap { $0 }.first ?? 0
+            return order.map { index in
+                if let index { source = index }
+                return source
+            }
+        }
+        for field in 4...7 {
+            let order = field < 6 ? grid.columns : grid.rows
+            let along = inherited(field < 6 ? grid.rows : grid.columns)
+            var layers: [Int: UInt64] = [:]
+            for reference in sidecar.messages(field) {
+                let layer = reference.uint(1)
+                guard let object = archive[layer], object.type == 6306 else { throw IWorkError.notAnIWorkDocument }
+                layers[Int(clamping: object.message.uint(1))] = layer
+            }
+            var updated: [ProtoMessage] = []
+            for (index, source) in inherited(order).enumerated() {
+                guard let original = layers[source], var layer = archive[original]?.message else { continue }
+                var runs: [ProtoMessage] = []
+                for var run in layer.messages(2) {
+                    let start = run.uint(1)
+                    let length = run.uint(2)
+                    let covered = along.indices.filter { along[$0] >= start && UInt64(along[$0]) - start < length }
+                    guard let first = covered.first else { continue }
+                    run.set(1, .varint(UInt64(first)))
+                    run.set(2, .varint(UInt64(covered.count)))
+                    runs.append(run)
+                }
+                layer.set(1, .varint(UInt64(index)))
+                layer.replace(2, withMessages: runs)
+                if order[index] != nil {
+                    try replacePreservingReferences(original, layer)
+                    updated.append(.reference(original))
+                } else {
+                    guard lastIdentifier < UInt64.max else { throw IWorkError.notAnIWorkDocument }
+                    let new = nextIdentifier()
+                    var file = try file(at: path)
+                    file.append(new, type: 6306, version: file.version(ofType: 6306) ?? [1], message: layer, references: file.references(original))
+                    archives[path] = file
+                    updated.append(.reference(new))
+                    refs.append(new)
+                }
+            }
+            retired.formUnion(Set(layers.values).subtracting(updated.map { $0.uint(1) }))
+            sidecar.replace(field, withMessages: updated)
+        }
+        sidecar.set(2, .varint(UInt64(grid.columns.count)))
+        sidecar.set(3, .varint(UInt64(grid.rows.count)))
+        for field in 4...7 { retired.subtract(sidecar.messages(field).map { $0.uint(1) }) }
+        refs.removeAll { retired.contains($0) }
+        try replace(id, with: sidecar, references: refs)
+        try removeUnused(retired, in: path)
+        if before != lastIdentifier { try updateMetadata(addedTo: path) }
+    }
+}
+
+extension PagesBodyWriter {
+    private mutating func removeUnused(_ ids: Set<UInt64>, in path: String) throws {
+        guard !ids.isEmpty else { return }
+        var candidates = ids
+        if let metadata = archive.objects(ofType: Self.packageMetadataType).first?.object.message {
+            for component in metadata.messages(3) {
+                candidates.remove(component.uint(1))
+                candidates.subtract(component.messages(6).map { $0.uint(2) })
+            }
+        }
+        var file = try file(at: path)
+        file.removeUnreferenced(candidates)
+        archives[path] = file
+    }
+
+    private mutating func releaseCells(in rows: [ProtoMessage], grid: PagesWriter.GridEdit, store: ProtoMessage, oldWidth: Int) throws {
+        let retainedRows = Set(grid.rows.compactMap { $0 })
+        let retainedColumns = Set(grid.columns.compactMap { $0 })
+        guard !grid.cleared.isEmpty || !grid.converted.isEmpty || retainedRows.count < rows.count || retainedColumns.count < oldWidth else { return }
+        var used: [Int: [UInt64: UInt64]] = [:]
+        var dropped: [Int: [UInt64: UInt64]] = [:]
+        for (r, row) in rows.enumerated() {
+            guard let data = row.bytes(6), let offsets = row.bytes(7) else { throw IWorkError.notAnIWorkDocument }
+            for c in 0..<min(oldWidth, offsets.count / 2) {
+                let at = offsets.startIndex + 2 * c
+                let offset = Int(offsets[at]) | Int(offsets[at + 1]) << 8
+                guard offset != 0xffff else { continue }
+                let start = offset * (row.bool(8) == true ? 4 : 1)
+                guard start < data.count, let cell = PagesConverter.CellValue(newStorage: data[(data.startIndex + start)...]) else {
+                    throw IWorkError.notAnIWorkDocument
+                }
+                let kept = retainedRows.contains(r) && retainedColumns.contains(c) && !grid.cleared.contains(.init(row: r, column: c))
+                for (field, key) in [(4, cell.stringKey), (17, cell.richKey), (5, cell.styleKey), (5, cell.textStyleKey)] {
+                    guard let key else { continue }
+                    if kept && !(field == 4 && grid.converted.contains(.init(row: r, column: c))) { used[field, default: [:]][key, default: 0] += 1 }
+                    else { dropped[field, default: [:]][key, default: 0] += 1 }
+                }
+            }
+        }
+        for (field, counts) in dropped {
+            guard let id = store.reference(field), let path = archive.locations[id] else { throw IWorkError.notAnIWorkDocument }
+            var list = try current(id)
+            var kept: [ProtoMessage] = []
+            var payloads = Set<UInt64>()
+            for var entry in list.messages(3) {
+                let key = entry.uint(1)
+                if let count = counts[key] {
+                    let previous = entry.uint(2)
+                    let remaining = max(used[field]?[key] ?? 0, previous - min(previous, count))
+                    if remaining == 0 && field != 5 {
+                        if field == 17, let payload = entry.reference(9) { payloads.insert(payload) }
+                        continue
+                    }
+                    entry.set(2, .varint(remaining))
+                }
+                kept.append(entry)
+            }
+            list.replace(3, withMessages: kept)
+            payloads.subtract(kept.compactMap { $0.reference(9) })
+            let references = try file(at: path).references(id).filter { !payloads.contains($0) }
+            try replace(id, with: list, references: references)
+            let storage = Set(payloads.compactMap { archive[$0]?.message.reference(1) })
+            try removeUnused(payloads, in: path)
+            try removeUnused(storage, in: path)
+        }
+    }
+}
+
+extension PagesWriter {
+    struct Merge: Equatable {
+        let top: Int
+        var bottom: Int
+        let left: Int
+        let right: Int
+    }
+
+    private static func mergeRanges(_ table: Table) -> [Merge]? {
+        var ranges: [Merge] = []
+        var active: [Int: Int] = [:]
+        for (r, row) in table.rows.enumerated() {
+            var c = 0
+            var next: [Int: Int] = [:]
+            for cell in row.cells {
+                guard cell.gridSpan > 0, cell.gridSpan <= table.gridColumns.count - c else { return nil }
+                let right = c + cell.gridSpan - 1
+                if cell.verticalMerge == .continue {
+                    guard let index = active[c], ranges[index].right == right else { return nil }
+                    ranges[index].bottom = r
+                    next[c] = index
+                } else if cell.gridSpan > 1 || cell.verticalMerge == .restart {
+                    if cell.verticalMerge == .restart { next[c] = ranges.count }
+                    ranges.append(Merge(top: r, bottom: r, left: c, right: right))
+                }
+                c = right + 1
+            }
+            guard c == table.gridColumns.count else { return nil }
+            active = next
+        }
+        return ranges.filter { $0.top != $0.bottom || $0.left != $0.right }
+    }
+}
+
+extension PagesBodyWriter {
+    private static func writeMerges(_ ranges: [PagesWriter.Merge], model: inout ProtoMessage) throws {
+        guard var owner = model.message(47), var store = owner.message(2),
+              let name = model.string(1), let uuid = UUID(uuidString: name) else { throw IWorkError.notAnIWorkDocument }
+        var table = ProtoMessage(), reference = ProtoMessage(), sticky = ProtoMessage()
+        let bytes = withUnsafeBytes(of: uuid.uuid) { Array($0) }
+        for i in 0..<4 {
+            let word = bytes[(4 * i)..<(4 * i + 4)].reversed().reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+            table.set(i + 2, .varint(word))
+            sticky.set(i + 1, .varint(1))
+        }
+        reference.set(1, message: table)
+        func span(_ start: Int, _ end: Int) -> ProtoMessage {
+            var pair = ProtoMessage()
+            pair.set(1, .varint(UInt64(start)))
+            if start != end { pair.set(2, .varint(UInt64(end))) }
+            return pair
+        }
+        var entries: [ProtoMessage] = []
+        for (index, region) in ranges.enumerated() {
+            var range = ProtoMessage(), node = ProtoMessage(), function = ProtoMessage()
+            range.set(3, message: span(region.left, region.right))
+            range.set(4, message: span(region.top, region.bottom))
+            range.set(5, .varint(1))
+            node.set(1, .varint(67))
+            node.set(28, message: reference)
+            node.set(33, message: sticky)
+            node.set(40, message: range)
+            function.set(1, .varint(16))
+            function.set(2, .varint(168))
+            function.set(3, .varint(1))
+            var nodes = ProtoMessage(), formula = ProtoMessage(), entry = ProtoMessage()
+            nodes.replace(1, withMessages: [node, function])
+            formula.set(1, message: nodes)
+            entry.set(1, .varint(UInt64(index)))
+            entry.set(2, message: formula)
+            entries.append(entry)
+        }
+        store.set(2, .varint(UInt64(entries.count)))
+        store.replace(3, withMessages: entries)
+        owner.set(2, message: store)
+        model.set(47, message: owner)
     }
 }

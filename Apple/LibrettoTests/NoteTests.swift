@@ -1,4 +1,5 @@
 import Foundation
+import PDFKit
 import Testing
 import UIKit
 @testable import Libretto
@@ -130,5 +131,94 @@ struct NoteTests {
         let document = try #require(latest())
         #expect(document.notes.map(\.key) == [second])
         #expect(controller.textView.text == "A Bi")
+    }
+}
+
+extension NoteTests {
+    @Test func continuedNote() throws {
+        var parts = Fixtures.parts(body: #"<w:p><w:r><w:t>Claim</w:t><w:footnoteReference w:id="1"/></w:r></w:p>"#)
+        let content = (1000..<2300).map(String.init).joined(separator: " ")
+        parts["word/footnotes.xml"] = Data("""
+            <w:footnotes xmlns:w="\(Fixtures.w)">
+            <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:t>Sources</w:t></w:r></w:p></w:footnote>
+            <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:t>Continued</w:t></w:r></w:p></w:footnote>
+            <w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> \(content)</w:t></w:r></w:p></w:footnote>
+            </w:footnotes>
+            """.utf8)
+        let rels = String(decoding: parts["word/_rels/document.xml.rels"]!, as: UTF8.self)
+        parts["word/_rels/document.xml.rels"] = Data(rels.replacingOccurrences(of: "</Relationships>", with: """
+            <Relationship Id="rIdNotes" Type="\(OOXML.notesType(.footnote))" Target="footnotes.xml"/></Relationships>
+            """).utf8)
+        let original = try DOCXReader.document(fromParts: parts)
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: original))
+        let controller = DocumentTextController(document: reopened, scheme: .light)
+        let pages = controller.pageCount
+        #expect(pages > 1)
+        let fragments = (0..<pages).flatMap { controller.layoutManager.notesByPage[$0] ?? [] }
+        #expect(fragments.map(\.string).joined() == "1 " + content)
+        let pdf = try #require(PDFDocument(data: PDFExporter.data(from: reopened)))
+        #expect(pdf.pageCount == pages)
+        var numbers: [String] = []
+        for page in 0..<pages {
+            let text = try #require(pdf.page(at: page)?.string)
+            #expect(text.contains(page == 0 ? "Sources" : "Continued"))
+            numbers += text.split(whereSeparator: \.isWhitespace).filter { $0.count == 4 && Int($0) != nil }.map(String.init)
+        }
+        #expect(numbers.count == 1300)
+        #expect(numbers.joined(separator: " ") == content)
+    }
+
+    @Test func customMarks() throws {
+        let body = """
+            <w:p><w:r><w:t>Claim</w:t><w:footnoteReference w:id="1" w:customMarkFollows="1"/><w:t>†.</w:t></w:r>
+            <w:r><w:t>Next</w:t><w:footnoteReference w:id="2"/></w:r></w:p>
+            """
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body))
+        document.notes = [Note(kind: .footnote, id: "1", text: "Custom"), Note(kind: .footnote, id: "2", text: "Auto")]
+        for copy in [document, try DOCXReader.document(from: DOCXWriter.data(from: document))] {
+            let controller = DocumentTextController(document: copy, scheme: .light)
+            #expect(controller.textView.text == "Claim†.Next1")
+            #expect(controller.layoutManager.notesByPage[0]?.first?.string == "† Custom")
+        }
+    }
+
+    @Test func sectionNotePositions() throws {
+        let body = """
+            <w:p><w:r><w:t>First</w:t><w:footnoteReference w:id="1"/><w:endnoteReference w:id="2"/></w:r></w:p>
+            <w:p><w:pPr><w:sectPr><w:endnotePr><w:pos w:val="sectEnd"/></w:endnotePr></w:sectPr></w:pPr><w:r><w:t>Last</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Next</w:t><w:endnoteReference w:id="3"/></w:r></w:p>
+            """
+        let settings = #"<w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr>"#
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body, settings: settings))
+        document.notes = [Note(kind: .footnote, id: "1", text: "Below"), Note(kind: .endnote, id: "2", text: "Section"),
+                          Note(kind: .endnote, id: "3", text: "Document")]
+        let controller = DocumentTextController(document: document, scheme: .light)
+        let layout = controller.layoutManager
+        #expect(layout.notesByPage[0]?.count == 2)
+        #expect(layout.notesByPage[0]?.last?.string.hasSuffix("Section") == true)
+        #expect(layout.notesByPage[1]?.last?.string.hasSuffix("Document") == true)
+        let top = try #require(layout.noteTops[0])
+        #expect(top > layout.geometry.shape(0).margins.top)
+        #expect(top < layout.geometry.shape(0).margins.top + 100)
+    }
+
+    @Test func restartOnEachPage() throws {
+        let body = """
+            <w:p><w:r><w:t>First</w:t><w:footnoteReference w:id="1"/></w:r></w:p>
+            <w:p><w:r><w:t>Second</w:t><w:footnoteReference w:id="2"/></w:r></w:p>
+            <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Third</w:t><w:footnoteReference w:id="3"/></w:r></w:p>
+            """
+        let settings = "<w:footnotePr><w:numFmt w:val=\"upperRoman\"/><w:numStart w:val=\"4\"/><w:numRestart w:val=\"eachPage\"/></w:footnotePr>"
+        var document = try DOCXReader.document(fromParts: Fixtures.parts(body: body, settings: settings))
+        document.notes = (1...3).map { Note(kind: .footnote, id: String($0), text: "Source \($0)") }
+        let controller = DocumentTextController(document: document, scheme: .light)
+        #expect(controller.pageCount == 2)
+        #expect(controller.textView.text == "FirstIV\nSecondV\nThirdIV")
+        #expect(controller.layoutManager.notesByPage[1]?.first?.string == "IV Source 3")
+        #expect(controller.context.noteNumbers["footnote:3"] == "IV")
+        controller.flush()
+        let reopened = try DOCXReader.document(from: DOCXWriter.data(from: controller.document))
+        #expect(NoteNumbering.references(in: reopened.body).map(\.id) == ["1", "2", "3"])
+        #expect(PrintedPages(document: reopened).count == 2)
     }
 }

@@ -1,5 +1,10 @@
 #if canImport(UIKit) || canImport(AppKit)
 import SwiftUI
+import CoreText
+import CoreImage
+#if canImport(SwiftDraw)
+import SwiftDraw
+#endif
 #if canImport(UIKit)
 import UIKit
 #else
@@ -10,9 +15,11 @@ import AppKit
 public struct RenderContext: Sendable {
     public var styles: StyleSheet
     public var numbering: NumberingDefinitions
+    public var fieldProperties: [String: String] = [:]
     public var package: DocumentPackage
     public var scheme: ColorScheme
     /// Points.
+    public var pageSetup: PageSetup
     public var contentWidth: CGFloat
     public var contentHeight: CGFloat
     public var images: ImageStore
@@ -31,8 +38,10 @@ public struct RenderContext: Sendable {
     public init(document: WordDocument, scheme: ColorScheme, images: ImageStore) {
         styles = document.styles
         numbering = document.numbering
+        fieldProperties = document.fieldProperties
         package = document.package
         self.scheme = scheme
+        pageSetup = document.pageSetup
         contentWidth = document.pageSetup.contentWidth
         contentHeight = document.pageSetup.contentHeight
         self.images = images
@@ -57,7 +66,22 @@ public final class ImageStore: @unchecked Sendable {
         // Each part numbers its relationships for itself.
         let key = package.documentPath + "|" + id
         if let cached = images[key] { return cached }
-        guard let data = package.data(forRelationship: id), let image = PlatformImage(data: data) else { return nil }
+        guard let data = package.data(forRelationship: id) else { return nil }
+        #if canImport(SwiftDraw)
+        if package.relationships[id]?.target.lowercased().hasSuffix(".svg") == true {
+            guard data.count <= 16 * 1024 * 1024, let svg = SwiftDraw.SVG(data: data),
+                  svg.size.width.isFinite, svg.size.height.isFinite, svg.size.width > 0, svg.size.height > 0 else { return nil }
+            let scale = min(4, 4096 / max(svg.size.width, svg.size.height))
+            #if canImport(UIKit)
+            let rendered = svg.rasterize(scale: scale)
+            #else
+            let rendered = svg.rasterize(with: svg.size, scale: scale)
+            #endif
+            images[key] = rendered
+            return rendered
+        }
+        #endif
+        guard let image = PlatformImage(data: data) else { return nil }
         images[key] = image
         return image
     }
@@ -65,15 +89,16 @@ public final class ImageStore: @unchecked Sendable {
     private var equations: [String: (image: PlatformImage, descent: CGFloat)] = [:]
 
     /// An equation drawn at a size, in a colour.
-    public func equation(_ xml: String, fontSize: CGFloat, color: PlatformColor) -> (image: PlatformImage, descent: CGFloat)? {
-        let key = "\(xml.hashValue):\(fontSize):\(color.hashValue)"
+    public func equation(_ xml: String, fontSize: CGFloat, color: PlatformColor, maxWidth: CGFloat = .infinity,
+                         defaults: StyleSheet.MathDefaults = .init()) -> (image: PlatformImage, descent: CGFloat)? {
+        let key = "\(defaults.hashValue):\(maxWidth):\(xml.hashValue):\(fontSize):\(color.hashValue)"
         lock.lock()
         if let cached = equations[key] {
             lock.unlock()
             return cached
         }
         lock.unlock()
-        guard let drawn = MathRenderer.image(forXML: xml, fontSize: fontSize, color: color) else { return nil }
+        guard let drawn = MathRenderer.image(forXML: xml, fontSize: fontSize, color: color, maxWidth: maxWidth, defaults: defaults) else { return nil }
         lock.lock()
         equations[key] = drawn
         lock.unlock()
@@ -96,37 +121,128 @@ public final class ImageStore: @unchecked Sendable {
             lock.unlock()
             return drawn
         }
-        guard picture.rotation.truncatingRemainder(dividingBy: 360) != 0 || picture.flipsHorizontally || picture.flipsVertically else {
+        var picture = picture
+        if let id = picture.svgRelationshipID, let vector = image(forRelationship: id, in: package),
+           vector.size.width > 0, vector.size.height > 0, picture.crop.isEmpty || vector.cgImage != nil {
+            picture.relationshipID = id
+        }
+        let decorated = picture.pictureStyle != nil || picture.softEdge > 0
+        guard decorated || picture.colorMatrix != nil || picture.rotation.truncatingRemainder(dividingBy: 360) != 0 || picture.flipsHorizontally || picture.flipsVertically else {
             return croppedImage(for: picture, in: package)
         }
-        let key = "\(package.documentPath)|\(picture.relationshipID)#\(picture.crop)#\(picture.rotation),\(picture.flipsHorizontally),\(picture.flipsVertically)"
+        let key = "\(package.documentPath)|\(picture.relationshipID)#\(picture.pictureStyle.hashValue)#\(picture.softEdge)#\(picture.crop)#\(picture.colorMatrix ?? [])#\(picture.width)x\(picture.height)#\(picture.rotation),\(picture.flipsHorizontally),\(picture.flipsVertically)"
         lock.lock()
         if let cached = images[key] {
             lock.unlock()
             return cached
         }
         lock.unlock()
-        guard let source = croppedImage(for: picture, in: package) else { return nil }
+        guard var source = croppedImage(for: picture, in: package) else { return nil }
+        if let matrix = picture.colorMatrix, let adjusted = Self.adjusted(source, matrix: matrix) {
+            source = adjusted
+        }
+        if !decorated && picture.rotation == 0 && !picture.flipsHorizontally && !picture.flipsVertically {
+            lock.lock()
+            images[key] = source
+            lock.unlock()
+            return source
+        }
         let size = CGSize(width: picture.width, height: picture.height)
         let angle = picture.rotation * .pi / 180
         // Turned about its centre, and made smaller if need be so all of it stays inside its frame.
         let turned = CGRect(origin: .zero, size: size).applying(CGAffineTransform(rotationAngle: angle)).size
         let fit = min(1, size.width / max(turned.width, 1), size.height / max(turned.height, 1))
-        let result = PlatformImage.drawn(size: size) { context in
-            context.translateBy(x: size.width / 2, y: size.height / 2)
+        let past = ObjectRenderer.pictureOverhang(picture)
+        let canvas = past.around(CGRect(origin: .zero, size: size)).size
+        guard canvas.width.isFinite, canvas.height.isFinite, canvas.width > 0, canvas.height > 0 else { return source }
+        let scale = min(1, 2048 / max(canvas.width, canvas.height))
+        let target = CGSize(width: max(1, canvas.width * scale), height: max(1, canvas.height * scale))
+        let result = PlatformImage.drawn(size: target) { context in
+            context.scaleBy(x: scale, y: scale)
+            if let style = picture.pictureStyle, let shadow = style.shadow {
+                let offset = ObjectRenderer.shadowOffset(shadow, of: style)
+                let (base, scale) = ObjectRenderer.baseSpace(offset, ctm: context.ctm)
+                let ink = ObjectRenderer.color(shadow.colorHex).withAlphaComponent(shadow.alpha)
+                context.setShadow(offset: base, blur: shadow.blur * scale, color: ink.cgColor)
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
+            }
+            context.saveGState()
+            context.translateBy(x: past.left + size.width / 2, y: past.top + size.height / 2)
             context.rotate(by: angle)
             context.scaleBy(x: (picture.flipsHorizontally ? -1 : 1) * fit, y: (picture.flipsVertically ? -1 : 1) * fit)
             let frame = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
+            let mask = picture.pictureStyle.flatMap { style -> PlatformBezierPath? in
+                if let outline = style.outline { return ObjectRenderer.path(outline, in: frame) }
+                return style.geometry == "rect" ? nil : ObjectRenderer.path(style.geometry, in: frame)
+            }
+            context.saveGState()
+            mask?.addClip()
             #if canImport(UIKit)
             source.draw(in: frame)
             #else
             source.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             #endif
+            context.restoreGState()
+            if let style = picture.pictureStyle, let hex = style.lineHex {
+                let width = min(style.lineWidth, min(frame.width, frame.height) / 2)
+                context.setLineWidth(width)
+                context.setStrokeColor(ObjectRenderer.color(hex).withAlphaComponent(style.lineAlpha).cgColor)
+                if let dashes = style.lineDashes { context.setLineDash(phase: 0, lengths: dashes.map { $0 * width }) }
+                if mask != nil {
+                    ObjectRenderer.outlinePath(style, in: frame).stroke()
+                } else {
+                    context.stroke(frame.insetBy(dx: width / 2, dy: width / 2))
+                }
+            }
+            if picture.softEdge > 0 {
+                Self.soften(frame, radius: picture.softEdge, in: context)
+            }
+            context.restoreGState()
+            if picture.pictureStyle?.shadow != nil { context.endTransparencyLayer() }
         }
         lock.lock()
         images[key] = result
         lock.unlock()
         return result
+    }
+
+    private static func soften(_ frame: CGRect, radius: CGFloat, in context: CGContext) {
+        let colors = [PlatformColor.clear.cgColor, PlatformColor.black.cgColor] as CFArray
+        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) else { return }
+        context.setBlendMode(.destinationIn)
+        for _ in 0..<2 {
+            context.drawLinearGradient(gradient, start: CGPoint(x: frame.minX, y: 0),
+                                       end: CGPoint(x: frame.minX + radius, y: 0), options: [])
+            context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: frame.minY),
+                                       end: CGPoint(x: 0, y: frame.minY + radius), options: [])
+            context.rotate(by: .pi)
+        }
+    }
+
+    private static let filterContext = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
+
+    static func blurred(size: CGSize, radius: CGFloat, draw: (CGContext) -> Void) -> CGImage? {
+        guard let image = PlatformImage.drawn(size: size, draw).cgImage else { return nil }
+        let input = CIImage(cgImage: image)
+        let result = input.applyingGaussianBlur(sigma: radius * CGFloat(image.width) / size.width)
+        return filterContext.createCGImage(result, from: input.extent)
+    }
+
+    private static func adjusted(_ source: PlatformImage, matrix: [Double]) -> PlatformImage? {
+        guard let image = source.cgImage, matrix.count == 20 else { return nil }
+        func row(_ i: Int) -> CIVector {
+            CIVector(x: matrix[i], y: matrix[i + 1], z: matrix[i + 2], w: matrix[i + 3])
+        }
+        let filtered = CIImage(cgImage: image).applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": row(0), "inputGVector": row(5), "inputBVector": row(10), "inputAVector": row(15),
+            "inputBiasVector": CIVector(x: matrix[4], y: matrix[9], z: matrix[14], w: matrix[19]),
+        ])
+        guard let output = filterContext.createCGImage(filtered, from: filtered.extent) else { return nil }
+        #if canImport(UIKit)
+        return PlatformImage(cgImage: output, scale: source.scale, orientation: source.imageOrientation)
+        #else
+        return PlatformImage(cgImage: output, size: source.size)
+        #endif
     }
 
     private func croppedImage(for picture: InlineImage, in package: DocumentPackage) -> PlatformImage? {
@@ -210,7 +326,17 @@ public enum Typography: Sendable {
                 attributes[.underlineColor] = AdaptiveColor.platformTextColor(hex: color, on: backgroundHex, for: context.scheme)
             }
         }
-        if let scale = style.characterScale {
+        if let mark = style.emphasis, ["dot", "circle", "comma", "underDot"].contains(mark),
+           style.isHidden != true || context.showsHiddenText {
+            attributes[.librettoEmphasis] = mark
+        }
+        if let line = style.characterBorder, line.style != "none", style.isHidden != true || context.showsHiddenText {
+            attributes[.librettoCharacterBorder] = line
+        }
+        if let threshold = style.kerningThreshold, (style.fontSize ?? 22) < threshold { attributes[.kern] = 0 }
+        if let fit = style.fitText, style.isHidden != true || context.showsHiddenText {
+            attributes[.librettoFitText] = fit
+        } else if let scale = style.characterScale, scale != 100 {
             // TextKit stretches letters by the log of the factor.
             attributes[.expansion] = log(Double(scale) / 100)
         }
@@ -236,12 +362,27 @@ public enum Typography: Sendable {
             attributes[.kern] = CGFloat(spacing) / 20 * fontScale
         }
         let ink = attributes[.foregroundColor] as? PlatformColor ?? context.defaultTextColor
-        if style.outline == true {
+        if let alpha = style.fillAlpha { attributes[.foregroundColor] = ink.withAlphaComponent(alpha) }
+        if let gradient = style.textGradient { attributes[.librettoGradient] = gradient }
+        if let stroke = style.textStroke {
+            if let gradient = stroke.gradient { attributes[.librettoStrokeGradient] = gradient }
+            attributes[.strokeWidth] = -100 * stroke.width * fontScale / max(1, font.pointSize)
+            attributes[.strokeColor] = ObjectRenderer.color(stroke.colorHex).withAlphaComponent(stroke.alpha)
+        } else if style.outline == true {
             // Hollow letters: a positive stroke width draws the outline alone.
             attributes[.strokeWidth] = 3.0
             attributes[.strokeColor] = ink
         }
-        if style.shadow == true {
+        if let mirror = style.reflection, mirror.startAlpha > 0 || mirror.endAlpha > 0 {
+            attributes[.librettoReflection] = mirror
+        }
+        if let effect = style.textShadow {
+            let shadow = NSShadow()
+            shadow.shadowOffset = CGSize(width: effect.offset.x * fontScale, height: effect.offset.y * fontScale)
+            shadow.shadowBlurRadius = effect.blur * fontScale / 2
+            shadow.shadowColor = ObjectRenderer.color(effect.colorHex).withAlphaComponent(effect.alpha)
+            attributes[.shadow] = shadow
+        } else if style.shadow == true {
             let shadow = NSShadow()
             shadow.shadowOffset = CGSize(width: 1, height: 1)
             shadow.shadowBlurRadius = 1
@@ -255,6 +396,14 @@ public enum Typography: Sendable {
             edge.shadowColor = context.scheme == .dark ? PlatformColor.black : PlatformColor.white
             attributes[.shadow] = edge
             attributes[.foregroundColor] = ink.withAlphaComponent(0.6)
+        }
+        if let glow = style.textGlow, glow.radius > 0 {
+            let halo = NSShadow()
+            halo.shadowOffset = .zero
+            halo.shadowBlurRadius = glow.radius * fontScale
+            halo.shadowColor = ObjectRenderer.color(glow.colorHex).withAlphaComponent(glow.alpha)
+            if attributes[.shadow] == nil { attributes[.shadow] = halo }
+            else { attributes[.librettoGlow] = halo }
         }
         if let revision {
             // In the colour of whoever made the change: added text underlined, removed text struck through.
@@ -300,11 +449,23 @@ public enum Typography: Sendable {
     /// Word's `w:highlight` names.
     public static let highlightColors = RunStyle.highlightColors
 
-    private static let installedFamilies = Set(PlatformFont.installedFamilyNames)
+    private static let installedFamilies: Set<String> = {
+        var names = Set(PlatformFont.installedFamilyNames)
+        if !names.contains("Carlito") {
+            for face in ["Regular", "Bold", "Italic", "BoldItalic"] {
+                guard let file = Bundle.engine.url(forResource: "Carlito-" + face, withExtension: "ttf") else { continue }
+                if CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil), face == "Regular" {
+                    names.insert("Carlito")
+                }
+            }
+        }
+        return names
+    }()
 
     /// Office fonts iOS lacks, by what iOS has that looks most like them.
     private static let substitutes: [String: String] = [
-        "Cambria": "Georgia", "Constantia": "Georgia", "Book Antiqua": "Palatino",
+        "Times": "Times New Roman", "Arial CYR": "Arial",
+        "Calibri": "Carlito", "Cambria": "Georgia", "Constantia": "Georgia", "Book Antiqua": "Palatino",
         "Garamond": "Baskerville", "Century": "Georgia", "Consolas": "Menlo", "Lucida Console": "Menlo",
         "MS Mincho": "Hiragino Mincho ProN", "ＭＳ 明朝": "Hiragino Mincho ProN", "Yu Mincho": "Hiragino Mincho ProN",
         "游明朝": "Hiragino Mincho ProN", "MS Gothic": "Hiragino Sans", "ＭＳ ゴシック": "Hiragino Sans",
@@ -331,39 +492,41 @@ public enum Typography: Sendable {
 
     /// The installed family a font is drawn in: the font, or what stands in
     /// for it if it is not installed; `nil` for the system font.
-    public static func installedFamily(for requested: String?) -> String? {
+    public static func installedFamily(for requested: String?, styles: StyleSheet? = nil) -> String? {
         guard let requested, !requested.isEmpty else { return nil }
         if installedFamilies.contains(requested) { return requested }
-        return substitutes[requested].flatMap { installedFamilies.contains($0) ? $0 : nil }
+        let info = styles?.fonts[requested]
+        if let alternate = info?.alternate, !alternate.isEmpty, installedFamilies.contains(alternate) { return alternate }
+        if let family = substitutes[requested], installedFamilies.contains(family) { return family }
+        if let alternate = info?.alternate, let family = substitutes[alternate], installedFamilies.contains(family) { return family }
+        return info?.fallback.flatMap { installedFamilies.contains($0) ? $0 : nil }
     }
 
     /// The fonts a document's text is set in that are not installed, and
     /// what is drawn in their place, in alphabetical order.
     public static func fontSubstitutions(in document: WordDocument) -> [FontSubstitution] {
         var requested: Set<String> = []
-        // A run's font is down to its paragraph's style, its own character style and its own font.
-        var seen: Set<[String?]> = []
+        var cache: [[String?]: RunStyle] = [:]
         for paragraph in document.allParagraphs {
             let styleID = paragraph.properties.styleID ?? document.styles.defaultParagraphStyleID
             for inline in paragraph.inlines where !inline.plainText.isEmpty {
                 let direct = inline.format.style
-                let isEastAsian = FontScripts.hasEastAsian(inline.plainText)
-                guard seen.insert([
-                    styleID, direct.characterStyleID, direct.fontName, direct.eastAsianFontName, isEastAsian ? "ea" : nil,
-                ]).inserted else { continue }
-                let style = document.styles.resolvedRunStyle(direct, paragraphStyleID: styleID)
-                if let name = requestedFamily(style.fontName, styles: document.styles), !name.isEmpty {
+                let key = [styleID, direct.characterStyleID, direct.fontName, direct.eastAsianFontName, direct.complexScriptFontName]
+                let style = cache[key] ?? document.styles.resolvedRunStyle(direct, paragraphStyleID: styleID)
+                cache[key] = style
+                let parts = FontScripts.runs(inline.plainText, style: style, styles: document.styles)
+                if parts.isEmpty || parts.contains(where: { $0.face.family == nil }),
+                   let name = requestedFamily(style.fontName, styles: document.styles), !name.isEmpty {
                     requested.insert(name)
                 }
-                if isEastAsian, let name = requestedFamily(style.eastAsianFontName, styles: document.styles, script: .eastAsian),
-                   !name.isEmpty {
-                    requested.insert(name)
+                for part in parts {
+                    if let name = part.face.family, !name.isEmpty { requested.insert(name) }
                 }
             }
         }
         return requested.filter { !installedFamilies.contains($0) }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            .map { FontSubstitution(requested: $0, replacement: installedFamily(for: $0)) }
+            .map { FontSubstitution(requested: $0, replacement: installedFamily(for: $0, styles: document.styles)) }
     }
 
     public static func font(for style: RunStyle, styles: StyleSheet, scale: CGFloat = 1) -> PlatformFont {
@@ -371,7 +534,7 @@ public enum Typography: Sendable {
         if style.verticalAlignment == .superscript || style.verticalAlignment == .subscript { size *= 0.65 }
 
         var descriptor: PlatformFontDescriptor
-        if let family = installedFamily(for: requestedFamily(style.fontName, styles: styles)) {
+        if let family = installedFamily(for: requestedFamily(style.fontName, styles: styles), styles: styles) {
             descriptor = PlatformFontDescriptor(fontAttributes: [.family: family])
         } else {
             descriptor = PlatformFont.systemFont(ofSize: size).fontDescriptor
@@ -382,7 +545,14 @@ public enum Typography: Sendable {
             descriptor = descriptor.adding(bold: bold, italic: italic)
                 ?? PlatformFont.systemFont(ofSize: size).fontDescriptor.adding(bold: bold, italic: italic) ?? descriptor
         }
-        if style.smallCaps == true {
+        if !style.fontFeatures.isEmpty {
+            var features = style.fontFeatures
+            if style.smallCaps == true { features["smcp"] = true }
+            let settings = features.sorted { $0.key < $1.key }.map { tag, enabled -> [String: Any] in
+                [kCTFontOpenTypeFeatureTag as String: tag, kCTFontOpenTypeFeatureValue as String: enabled ? 1 : 0]
+            }
+            descriptor = descriptor.addingAttributes([.featureSettings: settings])
+        } else if style.smallCaps == true {
             // The font's own small capitals: lower case type, small caps selector.
             descriptor = descriptor.addingSmallCaps
         }
@@ -393,7 +563,7 @@ public enum Typography: Sendable {
         #endif
         // Text the font has no letters for goes to the fonts named for its script before the system's.
         let others = [(style.eastAsianFontName, Script.eastAsian), (style.complexScriptFontName, .complex)]
-            .compactMap { installedFamily(for: requestedFamily($0.0, styles: styles, script: $0.1)) }
+            .compactMap { installedFamily(for: requestedFamily($0.0, styles: styles, script: $0.1), styles: styles) }
             .filter { $0 != font.familyName }
             .map { family -> PlatformFontDescriptor in
                 let plain = PlatformFontDescriptor(fontAttributes: [.family: family])
@@ -454,10 +624,13 @@ public enum Typography: Sendable {
         let resolved = resolvedParagraph(direct, context: context)
         let indents = self.indents(direct: direct, resolved: resolved, context: context)
         let style = NSMutableParagraphStyle()
+        if context.styles.autoHyphenation && resolved.suppressAutoHyphens != true { style.hyphenationFactor = 1 }
+        if resolved.kinsoku == true { style.lineBreakStrategy = .standard }
+        if let rtl = resolved.rightToLeft { style.baseWritingDirection = rtl ? .rightToLeft : .leftToRight }
         switch resolved.alignment ?? .leading {
         case .leading: style.alignment = .natural
         case .center: style.alignment = .center
-        case .trailing: style.alignment = .right
+        case .trailing: style.alignment = resolved.rightToLeft == true ? .left : .right
         case .justified: style.alignment = .justified
         }
         style.headIndent = max(0, indents.left)
@@ -530,10 +703,12 @@ public enum Typography: Sendable {
 public struct ListLabeler: Sendable {
     public let context: RenderContext
     private var counter: ListCounter
+    private let picturePackage: DocumentPackage?
 
     public init(context: RenderContext) {
         self.context = context
         counter = ListCounter(styles: context.styles, numbering: context.numbering)
+        picturePackage = context.numbering.picturePart.map { context.package.seen(fromPartAt: $0) }
     }
 
     /// The label for the next paragraph, or `nil` if it is not in a list.
@@ -557,7 +732,13 @@ public struct ListLabeler: Sendable {
             ),
             styles: context.styles
         )
-        let width = (text as NSString).size(withAttributes: [.font: font]).width
+        var picture: CGImage?
+        var size = CGSize.zero
+        if let id = level.pictureID, let image = context.numbering.pictures[id], let picturePackage {
+            picture = context.images.image(for: image, in: picturePackage, scheme: context.scheme)?.cgImage
+            size = CGSize(width: image.width, height: image.height)
+        }
+        let width = picture == nil ? (text as NSString).size(withAttributes: [.font: font]).width : size.width
         let start: CGFloat
         switch level.alignment {
         case .left: start = position
@@ -579,7 +760,8 @@ public struct ListLabeler: Sendable {
         case .nothing:
             textStart = end
         }
-        return ListLabelBox(text: text, indent: position, alignment: level.alignment, textStart: textStart, style: style)
+        return ListLabelBox(text: text, indent: position, alignment: level.alignment, textStart: textStart,
+                            style: style, picture: picture, pictureSize: size)
     }
 
     private static let symbolFonts = ["symbol", "wingdings", "webdings"]

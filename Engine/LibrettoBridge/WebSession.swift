@@ -22,6 +22,7 @@ final class WebSession {
     /// The inlines the last render showed, by reference, which the page's
     /// edits name.
     private var references: [Inline] = []
+    private(set) var marginMedia: [String: (path: String, id: String)] = [:]
     /// Each list paragraph's label at the last render, to tell the page which have changed.
     private var labels: [UUID: String] = [:]
 
@@ -33,6 +34,8 @@ final class WebSession {
     private let revisionDate = Reviewer.now
 
     /// Counts edits, so the page knows to draw again and to autosave.
+    private let sessionID = UUID()
+    var revision: String { "\(sessionID.uuidString)/\(contentVersion)" }
     private(set) var contentVersion = 0
     private(set) var savedVersion = 0
 
@@ -40,8 +43,9 @@ final class WebSession {
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
 
-    init(file: WebDocument) {
+    init(file: WebDocument, draft: Bool = false) {
         self.file = file
+        if draft { savedVersion = -1 }
         if document.body.isEmpty { document.body = [.paragraph(Paragraph())] }
     }
 
@@ -55,6 +59,7 @@ final class WebSession {
         var renderer = WebRenderer(document: document)
         let output = renderer.render()
         references = renderer.references
+        marginMedia = renderer.marginMedia
         labels = currentLabels()
         return output
     }
@@ -124,7 +129,7 @@ final class WebSession {
     /// Typing joins the undo step of the typing before it, unless `newStep`
     /// says this edit starts one: the page says so after a Return, a paste or
     /// a move of the caret elsewhere.
-    func edit(_ blocks: [[String: Any]], newStep: Bool = false, author: String? = nil) {
+    func edit(_ blocks: [[String: Any]], newStep: Bool = false, author: String? = nil, trackText: Bool = false) -> Bool {
         var originals: [UUID: Block] = [:]
         var rows: [UUID: TableRow] = [:]
         var cells: [UUID: TableCell] = [:]
@@ -137,12 +142,77 @@ final class WebSession {
         if body.isEmpty { body = [.paragraph(Paragraph())] }
         // A table must be followed by a paragraph, which Word insists on.
         if case .paragraph = body.last {} else { body.append(.paragraph(Paragraph())) }
-        guard body != document.body else { return }
+        guard body != document.body else { return true }
+        if trackText && document.trackRevisions {
+            Self.mapParagraphs(in: &body) { paragraph in
+                guard case .paragraph(let old) = originals[paragraph.id], paragraph.inlines != old.inlines else { return }
+                trackReplacement(from: old, to: &paragraph, author: author ?? Reviewer.name)
+            }
+        }
+        if document.protection != nil {
+            var candidate = document
+            candidate.body = body
+            guard reader.package == document.package, document.permits(candidate, edit: .typing) else { return false }
+        }
         if newStep { lastTypingStep = nil }
         recordUndo(typing: true)
         document.body = body
         if reader.package != document.package { document.package = reader.package }
         changed()
+        return true
+    }
+
+    private func trackReplacement(from old: Paragraph, to new: inout Paragraph, author: String) {
+        func boundary(_ inline: Inline) -> Bool {
+            if case .text = inline.content { return false }
+            return true
+        }
+        let boundaries = old.inlines.filter(boundary)
+        guard boundaries == new.inlines.filter(boundary) else { return }
+        let before = old.inlines.split(omittingEmptySubsequences: false, whereSeparator: boundary)
+        let after = new.inlines.split(omittingEmptySubsequences: false, whereSeparator: boundary)
+        var result: [Inline] = []
+        for index in before.indices {
+            if index > 0 { result.append(boundaries[index - 1]) }
+            if before[index].elementsEqual(after[index]) { result.append(contentsOf: before[index]) }
+            else { result += trackedText(Array(before[index]), Array(after[index]), author: author) }
+        }
+        new.inlines = result
+    }
+
+    private func trackedText(_ old: [Inline], _ new: [Inline], author: String) -> [Inline] {
+        let before = old.map(\.plainText).joined(), after = new.map(\.plainText).joined()
+        guard before != after else { return new }
+        let prefix = zip(before, after).prefix { $0 == $1 }.count
+        let a = before.dropFirst(prefix), b = after.dropFirst(prefix)
+        let suffix = zip(a.reversed(), b.reversed()).prefix { $0 == $1 }.count
+        let start = before.prefix(prefix).utf16.count
+        let removed = a.dropLast(suffix).utf16.count
+        let inserted = b.dropLast(suffix).utf16.count
+        let original = split(old, at: start..<(start + removed))
+        let replacement = split(new, at: start..<(start + inserted))
+        var result: [Inline] = []
+        var offset = 0
+        for inline in original.inlines {
+            let end = offset + length(of: inline)
+            if end <= start { result.append(inline) }
+            offset = end
+        }
+        for var inline in original.inlines[original.selected] {
+            if inline.revision?.kind.adds == true && inline.revision?.author == author { continue }
+            if inline.revision == nil { inline.revision = Revision(kind: .deletion, author: author, date: revisionDate) }
+            result.append(inline)
+        }
+        for var inline in replacement.inlines[replacement.selected] {
+            inline.revision = Revision(kind: .insertion, author: author, date: revisionDate)
+            result.append(inline)
+        }
+        offset = 0
+        for inline in original.inlines {
+            if offset >= start + removed { result.append(inline) }
+            offset += length(of: inline)
+        }
+        return InlineNormalizer.normalized(result)
     }
 
     private static func index(
@@ -281,13 +351,16 @@ final class WebSession {
                 case "page": inlines.append(Inline(.pageBreak, format: template.format, hyperlink: nil, revision: template.revision))
                 case "col": inlines.append(Inline(.columnBreak, format: template.format, hyperlink: nil, revision: template.revision))
                 case "img":
-                    if let reference, case .image = reference.content { inlines.append(reference) }
+                    if let reference, reference.displayImage != nil { inlines.append(reference) }
+                    else if let reference, case .image = reference.content { inlines.append(reference) }
                 case "tok":
                     guard let reference else {
                         inlines += Self.textInlines(text, like: template)
                         break
                     }
-                    if text == WebRenderer.display(of: reference, noteNumbers: [:]) || run["same"] as? Bool == true {
+                    if case .note = reference.content {
+                        inlines.append(reference)
+                    } else if text == WebRenderer.display(of: reference, noteNumbers: [:]) || run["same"] as? Bool == true {
                         inlines.append(reference)
                     } else if !text.isEmpty {
                         // Edited: what it was is gone, and what is left is plain text.
@@ -846,6 +919,70 @@ final class WebSession {
         changed()
     }
 
+    func bookmarks(includingHidden: Bool = false) -> [[String: Any]] {
+        var results: [[String: Any]] = []
+        Self.forEachParagraph(in: document.body) { paragraph in
+            var offset = 0
+            for inline in paragraph.inlines {
+                if let name = BookmarkAnchors.marker(inline)?.name, includingHidden || !BookmarkAnchors.isHidden(name) {
+                    results.append(["name": name, "p": paragraph.id.uuidString, "o": offset])
+                }
+                offset += length(of: inline)
+            }
+        }
+        return results
+    }
+
+    func updateBookmark(_ name: String, replacement: String?) -> Bool {
+        var next = document
+        guard next.changeBookmark(name, to: replacement) else { return false }
+        recordUndo()
+        document = next
+        changed()
+        return true
+    }
+
+    func insertReference(_ name: String, at position: TextPosition) -> Bool {
+        guard let text = Fields.bookmarkTexts(in: document.body)[name],
+              let target = document.allParagraphs.first(where: { $0.id == position.paragraph }),
+              (0...length(of: target)).contains(position.offset) else { return false }
+        let shown = text.isEmpty ? name : text.replacingOccurrences(of: "\n", with: " ")
+        recordUndo()
+        Self.mapParagraphs(in: &document.body) { paragraph in
+            guard paragraph.id == position.paragraph else { return }
+            let at = cut(&paragraph.inlines, at: position.offset, afterMarkers: true)
+            let format = paragraph.inlines.prefix(at).last?.format ?? paragraph.inlines.first?.format ?? RunFormat()
+            paragraph.inlines.insert(contentsOf: Fields.inlines(code: "REF " + name + " \\h", result: shown, format: format), at: at)
+        }
+        changed()
+        return true
+    }
+
+    func addBookmark(_ name: String, from first: TextPosition, to second: TextPosition) -> Bool {
+        guard !name.isEmpty, BookmarkAnchors.validName(name) == name,
+              !BookmarkAnchors.names(in: document.body).contains(where: { $0.lowercased() == name.lowercased() }) else { return false }
+        let (start, end) = ordered(first, second)
+        let id = document.nextBookmarkID
+        let paragraphs = document.allParagraphs
+        for position in [start, end] {
+            guard let paragraph = paragraphs.first(where: { $0.id == position.paragraph }),
+                  (0...length(of: paragraph)).contains(position.offset) else { return false }
+        }
+        recordUndo()
+        Self.mapParagraphs(in: &document.body) { paragraph in
+            if paragraph.id == start.paragraph {
+                let index = cut(&paragraph.inlines, at: start.offset, afterMarkers: true)
+                paragraph.inlines.insert(BookmarkAnchors.start(id: id, name: name), at: index)
+            }
+            if paragraph.id == end.paragraph {
+                let index = cut(&paragraph.inlines, at: end.offset, afterMarkers: start == end)
+                paragraph.inlines.insert(BookmarkAnchors.end(id: id), at: index)
+            }
+        }
+        changed()
+        return true
+    }
+
     // MARK: - Comments
 
     /// Where each comment's text starts and ends, by comment ID.
@@ -1053,15 +1190,82 @@ final class WebSession {
         blocks = result
     }
 
+    func stopProtection() -> Bool {
+        var updated = document
+        guard updated.stopProtection() else { return false }
+        recordUndo()
+        document = updated
+        changed()
+        return true
+    }
+
+    func fillForm(_ id: String, value: String) -> Bool {
+        var updated = document
+        guard updated.editInspectorField(id, value: value) else { return false }
+        recordUndo()
+        document = updated
+        changed()
+        return true
+    }
+
+    func updateFields(_ pages: [String: Int], count: Int) {
+        var positions: [UUID: Int] = [:]
+        for (key, value) in pages {
+            if let id = UUID(uuidString: key) { positions[id] = value }
+        }
+        var updated = document
+        guard updated.refreshFields(pages: positions, count: count, fileName: file.fileName) else { return }
+        recordUndo()
+        document = updated
+        changed()
+    }
+
+    func resolveStructure(_ id: String, accept: Bool) -> Bool {
+        var updated = document
+        guard updated.resolveStructure(id, accept: accept) else { return false }
+        recordUndo()
+        document = updated
+        changed()
+        return true
+    }
+
     func acceptAllRevisions(_ accept: Bool) {
         recordUndo()
-        document.body = Revisions.resolve(document.body, accept: accept)
+        document.resolveRevisions(accept: accept)
         changed()
     }
 
     func setTrackRevisions(_ isOn: Bool) {
         document.trackRevisions = isOn
         changed()
+    }
+
+    private var sectionEnds: [Int] {
+        document.body.indices.filter {
+            if case .paragraph(let paragraph) = document.body[$0] { return paragraph.section != nil }
+            return false
+        }
+    }
+
+    var pageNumberStarts: [Int?] {
+        sectionEnds.map { index -> Int? in
+            if case .paragraph(let paragraph) = document.body[index] { return paragraph.section?.pageNumberStart }
+            return nil
+        } + [document.pageSetup.pageNumberStart]
+    }
+
+    func setPageNumberStart(_ start: Int?, section: Int) -> Bool {
+        let ends = sectionEnds
+        guard (0...ends.count).contains(section), (0...9999).contains(start ?? 0) else { return false }
+        if section == ends.count {
+            setPageSetup { $0.pageNumberStart = start }
+        } else if case .paragraph(var paragraph) = document.body[ends[section]] {
+            recordUndo()
+            paragraph.section?.pageNumberStart = start
+            document.body[ends[section]] = .paragraph(paragraph)
+            changed()
+        }
+        return true
     }
 
     func setPageSetup(_ change: (inout PageSetup) -> Void) {

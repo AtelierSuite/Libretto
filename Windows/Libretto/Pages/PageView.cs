@@ -5,10 +5,13 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Libretto.Engine;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Geometry;
+using Microsoft.Graphics.Canvas.Svg;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -38,9 +41,10 @@ public sealed partial class PageView : Grid
     readonly TextPainter painter = new();
     readonly DispatcherTimer blink = new() { Interval = TimeSpan.FromMilliseconds(530) };
     readonly DispatcherTimer syncTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
-    readonly Dictionary<string, CanvasBitmap?> pictures = new();
+    readonly Dictionary<(string Id, string? Svg), CanvasBitmap?> pictures = new();
 
     DocModel? doc;
+    public IReadOnlyList<string> FontChanges { get; private set; } = Array.Empty<string>();
     PageLayout? layout;
     List<Paragraph> flat = new();
     Dictionary<Paragraph, int> flatIndex = new();
@@ -129,6 +133,16 @@ public sealed partial class PageView : Grid
             next = DocModel.Parse(result.Result);
             if (doc != null && !doc.IsCode) Reuse(doc, next);
         }
+        FontChanges = next.Looks.Select(look =>
+        {
+            if (look.Stack is not { Length: > 1 } stack || stack[0] != '"') return null;
+            var end = stack.IndexOf('"', 1);
+            if (end < 2) return null;
+            var requested = stack[1..end];
+            var family = look.Family ?? "Segoe UI";
+            return requested.Equals(family, StringComparison.OrdinalIgnoreCase)
+                ? null : Loc.T("Notice.MissingFonts.Item", requested, family);
+        }).OfType<string>().Distinct().ToList();
         doc = next;
         pendingLength = 0;
         pendingPatch = null;
@@ -173,7 +187,7 @@ public sealed partial class PageView : Grid
 
     static string Signature(DocModel model, Paragraph paragraph)
     {
-        var builder = new StringBuilder(paragraph.Look.Raw).Append('|').Append(paragraph.Label).Append('|');
+        var builder = new StringBuilder(paragraph.Look.Raw).Append('|').Append(paragraph.Label).Append('|').Append(paragraph.Bullet?.Id);
         if (paragraph.Label != null) builder.Append(model.Looks[Math.Clamp(paragraph.LabelStyle, 0, model.Looks.Count - 1)].Key);
         foreach (var run in paragraph.Runs)
         {
@@ -292,7 +306,7 @@ public sealed partial class PageView : Grid
         }
         if (collapsed && focused && caretOn && CaretRect(focus) is { } caret)
         {
-            session.FillRectangle((float)caret.X, (float)caret.Y, Math.Max(1.5f / zoom, 1.5f), (float)caret.Height, painter.TextColor);
+            session.FillRectangle((float)caret.X, (float)caret.Y, Math.Max(1.5f / zoom, (float)caret.Width), Math.Max(1.5f / zoom, (float)caret.Height), painter.TextColor);
         }
     }
 
@@ -303,25 +317,34 @@ public sealed partial class PageView : Grid
         var startIndex = flatIndex.GetValueOrDefault(start.Paragraph);
         var endIndex = flatIndex.GetValueOrDefault(end.Paragraph);
         var collapsed = IsCollapsed || !onScreen;
-        if (!doc!.IsCode) DrawMargins(session, page, pageIndex, isDark);
+        if (!doc!.IsCode) DrawMargins(session, page, pageIndex, isDark, with);
         foreach (var decoration in page.Decorations)
         {
-            if (decoration.Rect.Bottom < top || decoration.Rect.Top > bottom) continue;
-            session.FillRectangle(decoration.Rect, decoration.Tone.For(isDark));
+            if (decoration.Rotation.IsIdentity && (decoration.Rect.Bottom < top || decoration.Rect.Top > bottom)) continue;
+            var original = session.Transform;
+            session.Transform = decoration.Rotation * original;
+            ParagraphBox.DrawDecoration(session, decoration, isDark);
+            session.Transform = original;
         }
         foreach (var set in page.Floats) if (set.Behind) with.DrawPicture(session, set.Picture, set.Rect);
         foreach (var placement in page.Placements)
         {
-            if (placement.Bottom < top || placement.Top > bottom) continue;
+            if (placement.TableRotation.IsIdentity &&
+                ((placement.CellBounds?.Bottom ?? placement.Bottom) < top || (placement.CellBounds?.Top ?? placement.Top) > bottom)) continue;
+            var transform = session.Transform;
+            if (!placement.TableRotation.IsIdentity) session.Transform = placement.TableRotation * transform;
+            using var clip = placement.CellBounds is { } cell ? session.CreateLayer(1, cell) : null;
+            if (clip != null) session.Transform = placement.Rotation * transform;
             (int, int)? selection = null;
             var paragraph = placement.Box.Paragraph;
-            if (!collapsed && flatIndex.TryGetValue(paragraph, out var index) && index >= startIndex && index <= endIndex)
+            if (!placement.RepeatedHeader && !collapsed && flatIndex.TryGetValue(paragraph, out var index) && index >= startIndex && index <= endIndex)
             {
                 selection = (index == startIndex ? start.Offset : 0, index == endIndex ? end.Offset : paragraph.Length + 1);
             }
             if (onScreen && commentRanges.Count > 0) DrawComments(session, placement);
             if (onScreen && matches.Count > 0) DrawMatches(session, placement);
             placement.Box.Draw(session, with, placement.X, placement.Top, placement.FirstLine, placement.LineCount, selection);
+            if (clip != null) session.Transform = transform;
             if (doc.IsCode && placement.FirstLine == 0 && flatIndex.TryGetValue(paragraph, out var line)) DrawLineNumber(session, placement, line + 1, isDark);
         }
         foreach (var set in page.Floats)
@@ -361,16 +384,154 @@ public sealed partial class PageView : Grid
         session.DrawText(number.ToString(), new Rect(0, placement.Top + 1, placement.X - 14, placement.Box.LineHeight[0]), color, format);
     }
 
-    void DrawMargins(CanvasDrawingSession session, PageInfo page, int index, bool dark)
+    static void DrawPageBorders(CanvasDrawingSession session, PageInfo page, Section setup, bool dark)
+    {
+        if (setup.Borders.Count == 0 || (setup.BorderDisplay == "firstPage" && !page.FirstOfSection)
+            || (setup.BorderDisplay == "notFirstPage" && page.FirstOfSection)) return;
+
+        float Inset(string key, double margin)
+        {
+            var space = setup.Borders.TryGetValue(key, out var line) ? line.Space + line.Width / 2 : 0;
+            return (setup.FromPageEdge ? space : (float)margin - space) * PX;
+        }
+        var left = page.X + Inset("l", page.LeftMargin);
+        var right = page.X + page.Width - Inset("r", page.RightMargin);
+        var top = page.Top + Inset("t", setup.Top);
+        var bottom = page.Top + page.Height - Inset("b", setup.Bottom);
+        if (left >= right || top >= bottom) return;
+        foreach (var (key, line) in setup.Borders)
+        {
+            var width = line.Width * PX;
+            if (width <= 0) continue;
+            using var stroke = new CanvasStrokeStyle
+            {
+                DashStyle = line.Style.Contains("dot") ? CanvasDashStyle.Dot :
+                    line.Style.Contains("dash") ? CanvasDashStyle.Dash : CanvasDashStyle.Solid,
+            };
+            void Draw(float offset, float thickness)
+            {
+                var x = key == "l" ? left : right;
+                var y = key == "t" ? top : bottom;
+                if (key is "t" or "b") session.DrawLine(left, y + offset, right, y + offset, line.Color.For(dark), thickness, stroke);
+                else session.DrawLine(x + offset, top, x + offset, bottom, line.Color.For(dark), thickness, stroke);
+            }
+            if (line.Style.StartsWith("double") || line.Style.StartsWith("thinthick") || line.Style.StartsWith("thickthin"))
+            {
+                Draw(-width / 3, Math.Max(0.5f * PX, width / 3));
+                Draw(width / 3, Math.Max(0.5f * PX, width / 3));
+            }
+            else Draw(0, width);
+        }
+    }
+
+    static void DrawWatermark(CanvasDrawingSession session, Section.Watermark mark, PageInfo page)
+    {
+        using var format = new CanvasTextFormat { FontSize = 100, WordWrapping = CanvasWordWrapping.NoWrap };
+        if (mark.Font.Length > 0) format.FontFamily = mark.Font;
+        using var label = new CanvasTextLayout(session, mark.Text, format, 0, 0);
+        var bounds = label.DrawBounds;
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        var original = session.Transform;
+        session.Transform = Matrix3x2.CreateScale((mark.Width > 0 ? mark.Width : 360) * PX / (float)bounds.Width,
+                (mark.Height > 0 ? mark.Height : 120) * PX / (float)bounds.Height)
+            * Matrix3x2.CreateRotation(mark.Angle * MathF.PI / 180)
+            * Matrix3x2.CreateTranslation(page.X + page.Width / 2, page.Top + page.Height / 2) * original;
+        session.DrawTextLayout(label, (float)(-bounds.X - bounds.Width / 2), (float)(-bounds.Y - bounds.Height / 2), mark.Ink);
+        session.Transform = original;
+    }
+
+    static void DrawMarginContent(CanvasDrawingSession session, TextPainter painter, PageInfo content, float x, float y, bool dark)
+    {
+        var original = session.Transform;
+        var translated = Matrix3x2.CreateTranslation(x - content.X, y - content.Top) * original;
+        session.Transform = translated;
+        foreach (var item in content.Decorations) ParagraphBox.DrawDecoration(session, item, dark);
+        foreach (var set in content.Floats) if (set.Behind) painter.DrawPicture(session, set.Picture, set.Rect);
+        foreach (var line in content.Placements)
+        {
+            using var clip = line.CellBounds is { } cell ? session.CreateLayer(1, cell) : null;
+            if (clip != null) session.Transform = line.Rotation * translated;
+            line.Box.Draw(session, painter, line.X, line.Top, line.FirstLine, line.LineCount, null);
+            session.Transform = translated;
+        }
+        foreach (var set in content.Floats) if (!set.Behind) painter.DrawPicture(session, set.Picture, set.Rect);
+        session.Transform = original;
+    }
+
+    void DrawMargins(CanvasDrawingSession session, PageInfo page, int index, bool dark, TextPainter with)
     {
         if (doc!.Sections.Count == 0) return;
         var setup = doc.Sections[Math.Min(page.Section, doc.Sections.Count - 1)];
+        DrawPageBorders(session, page, setup, dark);
         var kind = page.FirstOfSection && setup.TitlePage ? "first" : doc.EvenAndOdd && index % 2 == 1 ? "even" : "default";
         var color = dark ? Color.FromArgb(255, 0xA8, 0xA8, 0xA8) : Color.FromArgb(255, 0x52, 0x52, 0x52);
+        if (page.Notes.Count > 0)
+        {
+            using var format = new CanvasTextFormat { FontSize = 10 * PX, WordWrapping = CanvasWordWrapping.Wrap };
+            var x = page.X + (float)page.LeftMargin * PX;
+            var width = (float)(setup.Width - page.LeftMargin - page.RightMargin) * PX;
+            float y = page.Top + page.Height - (float)setup.Bottom * PX - page.NoteHeight;
+            if (page.Beneath)
+            {
+                float bottom = page.Top + (float)setup.Top * PX;
+                foreach (var p in page.Placements) bottom = Math.Max(bottom, (float)(p.CellBounds?.Bottom ?? p.Bottom));
+                foreach (var item in page.Decorations) bottom = Math.Max(bottom, (float)item.Rect.Bottom);
+                y = Math.Min(bottom, y);
+            }
+            y += 6 * PX;
+            if (page.RuleWidth > 0) session.DrawLine(x, y, x + page.RuleWidth, y, color, 0.5f * PX);
+            y += 6 * PX;
+            foreach (var note in page.Notes)
+            {
+                session.DrawText(note.Text, new Rect(x, y, width, note.Height), color, format);
+                y += note.Height;
+            }
+        }
+        if (page.LineNumbers.Count > 0)
+        {
+            using var numbers = new CanvasTextFormat
+            {
+                FontSize = 9 * PX, WordWrapping = CanvasWordWrapping.NoWrap,
+                HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center,
+            };
+            foreach (var mark in page.LineNumbers)
+            {
+                numbers.HorizontalAlignment = mark.RightToLeft ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Right;
+                var x = mark.RightToLeft ? mark.Edge : page.X;
+                var width = (mark.RightToLeft ? page.X + page.Width : mark.Edge) - x;
+                if (width > 0) session.DrawText(mark.Number.ToString(), new Rect(x, mark.Y, width, mark.Height), color, numbers);
+            }
+        }
+        var watermark = setup.Headers.GetValueOrDefault(kind)?.Mark ?? setup.Footers.GetValueOrDefault(kind)?.Mark;
+        if (watermark != null) DrawWatermark(session, watermark, page);
         foreach (var (parts, footer) in new[] { (setup.Headers, false), (setup.Footers, true) })
         {
             if (!parts.TryGetValue(kind, out var part)) continue;
-            var text = part.Text.Replace("{PAGE}", FormatNumber(page.Number, setup.NumberFormat)).Replace("{NUMPAGES}", layout!.Pages.Count.ToString());
+            string Resolve(string source)
+            {
+                if (!source.Contains('{')) return source;
+                var result = source.Replace("{PAGE}", FormatNumber(page.Number, setup.NumberFormat)).Replace("{NUMPAGES}", layout!.Pages.Count.ToString());
+                if (result.Contains("{SECTIONPAGES}")) result = result.Replace("{SECTIONPAGES}", layout.Pages.Count(p => p.Section == page.Section).ToString());
+                foreach (var reference in part.References) result = result.Replace(reference.Token, RunningTitle(reference, index));
+                return result;
+            }
+            var x = page.X + (float)page.LeftMargin * PX;
+            var width = (float)(setup.Width - page.LeftMargin - page.RightMargin) * PX;
+            if (part.Blocks.ValueKind == JsonValueKind.Array && part.Blocks.GetArrayLength() > 0)
+            {
+                if (!page.Margins.TryGetValue(footer, out var content))
+                {
+                    var model = doc.MarginContent(part, width / PX, setup.Height, Resolve);
+                    content = new PageLayout(model, CanvasDevice.GetSharedDevice(), width).Pages[0];
+                    page.Margins[footer] = content;
+                }
+                var bottom = content.Placements.Select(p => (float)(p.CellBounds?.Bottom ?? p.Bottom)).DefaultIfEmpty(content.Top).Max();
+                var y = footer ? page.Top + page.Height - (float)setup.FooterDistance * PX - (bottom - content.Top)
+                    : page.Top + (float)setup.HeaderDistance * PX;
+                DrawMarginContent(session, with, content, x, y, dark);
+                continue;
+            }
+            var text = Resolve(part.Text);
             using var format = new CanvasTextFormat
             {
                 FontSize = 10 * PX, WordWrapping = CanvasWordWrapping.Wrap,
@@ -380,14 +541,33 @@ public sealed partial class PageView : Grid
                 },
                 VerticalAlignment = footer ? CanvasVerticalAlignment.Bottom : CanvasVerticalAlignment.Top,
             };
-            var x = page.X + (float)setup.Left * PX;
-            var width = (float)(setup.Width - setup.Left - setup.Right) * PX;
             var rect = footer
                 ? new Rect(x, page.Top + page.Height - (float)setup.Bottom * PX, width, (float)(setup.Bottom - setup.FooterDistance) * PX)
                 : new Rect(x, page.Top + (float)setup.HeaderDistance * PX, width, Math.Max(12, (float)(setup.Top - setup.HeaderDistance) * PX));
             if (rect.Height < 8) rect.Height = 14 * PX;
             session.DrawText(text, rect, color, format);
         }
+    }
+
+    string RunningTitle(Section.StyleReference reference, int index)
+    {
+        if (layout == null) return "";
+        string? current = null, preceding = null;
+        for (int i = 0; i < layout.Pages.Count; i++)
+        {
+            foreach (var placement in layout.Pages[i].Placements)
+            {
+                if (placement.RepeatedHeader) continue;
+                var paragraph = placement.Box.Paragraph;
+                if (placement.FirstLine != 0 || !(string.Equals(paragraph.StyleId, reference.Style, StringComparison.OrdinalIgnoreCase)
+                    || (paragraph.Heading > 0 && paragraph.Heading.ToString() == reference.Style))) continue;
+                if (i < index) preceding = paragraph.Text;
+                else if (i > index) return current ?? preceding ?? paragraph.Text;
+                else if (current == null || reference.Last) current = paragraph.Text;
+            }
+            if (i == index && (current != null || preceding != null)) break;
+        }
+        return current ?? preceding ?? "";
     }
 
     static string FormatNumber(int number, string? format) => format switch
@@ -419,9 +599,10 @@ public sealed partial class PageView : Grid
     CanvasBitmap? PictureFor(Picture picture)
     {
         if (picture.Id == null) return null;
-        if (pictures.TryGetValue(picture.Id, out var bitmap)) return bitmap;
-        pictures[picture.Id] = null;
-        loading[picture.Id] = LoadPicture(picture.Id);
+        var key = (picture.Id, picture.SvgId);
+        if (pictures.TryGetValue(key, out var bitmap)) return bitmap;
+        pictures[key] = null;
+        loading[key] = LoadPicture(key, picture);
         return null;
     }
 
@@ -429,26 +610,74 @@ public sealed partial class PageView : Grid
     public async Task LoadPictures()
     {
         if (doc == null) return;
-        foreach (var id in doc.Flatten().SelectMany(paragraph => paragraph.Runs).Select(run => run.Picture?.Id).Distinct())
+        var paragraphs = doc.Flatten();
+        foreach (var setup in doc.Sections)
+            foreach (var part in setup.Headers.Values.Concat(setup.Footers.Values))
+                paragraphs.AddRange(doc.MarginContent(part, setup.Width, setup.Height, value => value).Flatten());
+        foreach (var paragraph in paragraphs)
+            if (paragraph.Bullet is Picture bullet) PictureFor(bullet);
+        void Preload(Picture item)
         {
-            if (id == null || pictures.ContainsKey(id)) continue;
-            pictures[id] = null;
-            loading[id] = LoadPicture(id);
+            PictureFor(item);
+            if (item.Chart == null) return;
+            foreach (var series in item.Chart.AllSeries)
+            {
+                if (series.Symbol?.Image is Picture image) PictureFor(image);
+                foreach (var marker in series.Symbols.Values)
+                    if (marker.Image is Picture point) PictureFor(point);
+            }
         }
+        foreach (var run in paragraphs.SelectMany(paragraph => paragraph.Runs))
+            if (run.Picture is Picture picture)
+            {
+                Preload(picture);
+                if (picture.Shapes != null)
+                    foreach (var shape in picture.Shapes)
+                        if (shape.Media is Picture member) Preload(member);
+            }
         await Task.WhenAll(loading.Values.ToArray());
         loading.Clear();
     }
 
-    readonly Dictionary<string, Task> loading = new();
+    readonly Dictionary<(string Id, string? Svg), Task> loading = new();
 
-    async Task LoadPicture(string id)
+    async Task LoadPicture((string Id, string? Svg) key, Picture picture)
     {
-        var result = await engine.Call("media", new JsonObject { ["id"] = id });
+        var device = CanvasDevice.GetSharedDevice();
+        if (key.Svg is string vector && CanvasSvgDocument.IsSupported(device))
+        {
+            CanvasRenderTarget? target = null;
+            try
+            {
+                var source = await engine.Call("media", new JsonObject { ["id"] = vector });
+                if (source.Ok && source.Payload != null)
+                {
+                    using var stream = new MemoryStream(source.Payload).AsRandomAccessStream();
+                    using var svg = await CanvasSvgDocument.LoadAsync(device, stream);
+                    float width = Math.Clamp((float)picture.Width * PX, 1, 2048);
+                    float height = Math.Clamp((float)picture.Height * PX, 1, 2048);
+                    target = new CanvasRenderTarget(device, width, height, 192);
+                    using (var session = target.CreateDrawingSession())
+                    {
+                        session.Clear(Color.FromArgb(0, 0, 0, 0));
+                        session.DrawSvg(svg, new Size(width, height));
+                    }
+                    pictures[key] = target;
+                    canvas.Invalidate();
+                    return;
+                }
+            }
+            catch (Exception)
+            {
+                target?.Dispose();
+            }
+        }
+        var result = await engine.Call("media", new JsonObject { ["id"] = key.Id });
         if (!result.Ok || result.Payload == null) return;
         try
         {
             using var stream = new MemoryStream(result.Payload).AsRandomAccessStream();
-            pictures[id] = await CanvasBitmap.LoadAsync(CanvasDevice.GetSharedDevice(), stream);
+            pictures[key] = await CanvasBitmap.LoadAsync(device, stream);
             canvas.Invalidate();
         }
         catch
@@ -482,7 +711,11 @@ public sealed partial class PageView : Grid
         if (PlacementOf(position) is not { } placement) return null;
         var box = placement.Box;
         var caret = box.Caret(position.Offset);
-        return new Rect(placement.X + box.TextX + caret.X, placement.Top + caret.Top - box.LineTop[placement.FirstLine], 1, caret.Height);
+        var start = new Vector2(placement.X + box.TextX + caret.X, placement.Top + caret.Top - box.LineTop[placement.FirstLine]);
+        if (placement.CellBounds == null) return new Rect(start.X, start.Y, 1, caret.Height);
+        var a = Vector2.Transform(start, placement.Rotation);
+        var b = Vector2.Transform(start + new Vector2(0, caret.Height), placement.Rotation);
+        return new Rect(Math.Min(a.X, b.X), a.Y, caret.Height, 1);
     }
 
     Position? PositionAt(Vector2 point)
@@ -504,10 +737,18 @@ public sealed partial class PageView : Grid
         var bestScore = float.MaxValue;
         foreach (var placement in page.Placements)
         {
-            if (!flatIndex.ContainsKey(placement.Box.Paragraph)) continue;
-            var vertical = point.Y < placement.Top ? placement.Top - point.Y : point.Y > placement.Bottom ? point.Y - placement.Bottom : 0;
+            if (placement.RepeatedHeader || !flatIndex.ContainsKey(placement.Box.Paragraph)) continue;
+            if (placement.CellBounds is { } bounds)
+            {
+                var hit = Matrix3x2.Invert(placement.TableRotation, out var inverse) ? Vector2.Transform(point, inverse) : point;
+                if (!bounds.Contains(new Point(hit.X, hit.Y))) continue;
+                if (best?.CellBounds == null) bestScore = float.MaxValue;
+            }
+            else if (best?.CellBounds != null) continue;
+            var local = placement.Local(point);
+            var vertical = local.Y < placement.Top ? placement.Top - local.Y : local.Y > placement.Bottom ? local.Y - placement.Bottom : 0;
             var right = placement.X + placement.Box.Width;
-            var sideways = point.X < placement.X ? placement.X - point.X : point.X > right ? point.X - right : 0;
+            var sideways = local.X < placement.X ? placement.X - local.X : local.X > right ? local.X - right : 0;
             var score = vertical * 1000 + sideways;
             if (score < bestScore)
             {
@@ -516,6 +757,7 @@ public sealed partial class PageView : Grid
             }
         }
         if (best == null) return null;
+        point = best.Local(point);
         var box = best.Box;
         var last = best.FirstLine + best.LineCount - 1;
         var y = point.Y - best.Top + box.LineTop[best.FirstLine];
@@ -537,6 +779,8 @@ public sealed partial class PageView : Grid
     void PlaceInput()
     {
         if (CaretRect(focus) is not { } caret) return;
+        var description = focus.Paragraph.RunAt(focus.Offset)?.Picture?.Alt ?? "";
+        if (AutomationProperties.GetHelpText(input) != description) AutomationProperties.SetHelpText(input, description);
         var x = caret.X * zoom + OriginX;
         var y = caret.Y * zoom - scrollY;
         input.Height = Math.Max(12, caret.Height * zoom);

@@ -100,6 +100,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     /// Renders the whole document into the text, keeping the selection
     /// roughly where it was.
     func render() {
+        textView.isEditable = document.allowsTyping
         // The cell being edited is drawn afresh with the rest; what was typed in it is left to its session.
         if let session = cellSession {
             cellSession = nil
@@ -119,17 +120,17 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     }
 
     func relayout() {
+        pageCount = NoteLayout.paginate(storage, document: document, context: &context,
+                                        manager: layoutManager, container: container, estimate: pageCount)
         refreshCommentRanges()
-        layoutManager.footnotes = NoteLayout.notes(in: storage, document: document, context: context)
-        layoutManager.sections = SectionLayout.spans(in: storage, final: document.pageSetup)
-        pageCount = layoutManager.layOutPages(in: container, startingWith: pageCount)
         view.update(
             geometry: geometry, pages: pageCount,
             texts: WordDocumentHeaderFooter(
                 document: document, layout: layoutManager, pages: pageCount
             ),
             context: context,
-            notes: PageNotes(byPage: layoutManager.notesByPage, heights: layoutManager.noteHeights),
+            notes: PageNotes(byPage: layoutManager.notesByPage, heights: layoutManager.noteHeights, tops: layoutManager.noteTops,
+                             separators: layoutManager.separatorsByPage),
             floats: layoutManager.floatsByPage, lineNumbers: layoutManager.lineNumberMarks()
         )
     }
@@ -139,7 +140,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     func update(document new: WordDocument, scheme newScheme: ColorScheme) {
         guard new != document || newScheme != scheme else { return }
         let newGeometry = PageGeometry(setup: new.pageSetup, gap: PagedDocumentView.pageGap)
-        let needsRender = newScheme != scheme || newGeometry != baseGeometry || new.body != lastBody
+        let needsRender = new.protection != document.protection || newScheme != scheme || newGeometry != baseGeometry || new.body != lastBody
             || new.styles != document.styles || new.numbering != document.numbering
         let marginsChanged = WordDocumentHeaderFooter(document: new) != WordDocumentHeaderFooter(document: document)
             || new.notes != document.notes
@@ -742,7 +743,10 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     }
 
     func setShading(_ hex: String?) {
-        editParagraphs { $0.shadingHex = hex.map { String($0.suffix(6)).uppercased() } }
+        editParagraphs {
+            $0.shadingHex = hex.map { String($0.suffix(6)).uppercased() }
+            $0.shadingPattern = nil
+        }
     }
 
     /// Borders around the paragraphs; none at all takes away any the style gives.
@@ -946,7 +950,8 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     }
 
     func insertTable(rows: Int, columns: Int) {
-        let columnWidth = Int(context.contentWidth * 20) / max(1, columns)
+        let tableContext = layoutManager.tableContext(at: textView.selectedRange.location, from: context)
+        let columnWidth = Int(tableContext.contentWidth * 20) / max(1, columns)
         let table = Table(
             rows: (0..<rows).map { _ in
                 TableRow(cells: (0..<columns).map { _ in TableCell(blocks: [.paragraph(Paragraph())]) })
@@ -954,7 +959,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
             gridColumns: Array(repeating: columnWidth, count: columns), preservedPropertiesXML: nil,
             styleID: nil, hasBorders: true
         )
-        let block = DocumentRenderer.renderBlock(.table(table), context: context)
+        let block = DocumentRenderer.renderBlock(.table(table), context: tableContext, onPage: true)
         let paragraph = paragraphRange(at: textView.selectedRange.location)
         let isEmpty = paragraph.length == (hasMark(paragraph) ? 1 : 0)
         if isEmpty, hasMark(paragraph) {
@@ -1147,7 +1152,8 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     func replaceTable(_ table: Table) {
         guard let range = lineRange(ofBlock: table.id) else { return }
         let selection = textView.selectedRange
-        let rendered = DocumentRenderer.renderBlock(.table(table), context: context)
+        let tableContext = layoutManager.tableContext(at: range.location, from: context)
+        let rendered = DocumentRenderer.renderBlock(.table(table), context: tableContext, onPage: true)
         storage.replaceCharacters(in: range, with: rendered)
         textView.selectedRange = NSRange(location: min(selection.location, range.location + rendered.length - 1), length: 0)
         relayout()
@@ -1203,6 +1209,38 @@ final class DocumentTextView: UITextView {
     }
 
     override var undoManager: UndoManager? { disabledUndoManager }
+
+    override func closestPosition(to point: CGPoint) -> UITextPosition? {
+        guard let index = controller?.layoutManager.verticalInsertionIndex(at: point) else { return super.closestPosition(to: point) }
+        return position(from: beginningOfDocument, offset: index)
+    }
+
+    override func caretRect(for position: UITextPosition) -> CGRect {
+        let rect = super.caretRect(for: position)
+        return controller?.layoutManager.verticalRect(rect) ?? rect
+    }
+
+    override func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
+        super.selectionRects(for: range).map { selection in
+            guard let rect = controller?.layoutManager.verticalRect(selection.rect) else { return selection }
+            return VerticalSelection(selection, rect: rect)
+        }
+    }
+
+    private final class VerticalSelection: UITextSelectionRect {
+        let source: UITextSelectionRect
+        let frame: CGRect
+        init(_ source: UITextSelectionRect, rect: CGRect) {
+            self.source = source
+            frame = rect
+            super.init()
+        }
+        override var rect: CGRect { frame }
+        override var isVertical: Bool { true }
+        override var containsStart: Bool { source.containsStart }
+        override var containsEnd: Bool { source.containsEnd }
+        override var writingDirection: NSWritingDirection { source.writingDirection }
+    }
 
     override var keyCommands: [UIKeyCommand]? {
         [

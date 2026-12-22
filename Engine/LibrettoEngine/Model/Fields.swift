@@ -7,6 +7,12 @@ public struct FieldEnvironment {
     public var pageOfParagraph: (Paragraph.ID) -> Int? = { _ in nil }
     /// The page number a bookmark starts on.
     public var pageOfBookmark: (String) -> Int? = { _ in nil }
+    public var properties: [String: String] = [:]
+    var paragraphOrder: [UUID: Int] = [:]
+    var bookmarkOrder: [String: Int] = [:]
+    var referenceNumber: (String, UUID, String, Bool) -> String? = { _, _, _, _ in nil }
+    var bookmarkNotes: [String: String] = [:]
+    var styleReference: (String, UUID, Bool) -> String? = { _, _, _ in nil }
     public var pageCount = 1
     public var now = Date()
     public var wordCount = 0
@@ -17,6 +23,9 @@ public struct FieldEnvironment {
     /// What a page number field with no format of its own shows, where every paragraph is on one
     /// page, as a header's are: the number as its section formats it.
     public var pageNumberText: String?
+    public var sectionPageCount: Int?
+    var marginTemplate = false
+    var tableReference: FieldFormula.Reference?
 
     public init(
         pageOfParagraph: @escaping (Paragraph.ID) -> Int? = { _ in nil },
@@ -113,6 +122,123 @@ public enum Fields: Sendable {
         return words
     }
 
+    static func hyperlink(_ code: String) -> Hyperlink? {
+        let parts = words(code)
+        guard parts.first?.uppercased() == "HYPERLINK" else { return nil }
+        var target: String?, anchor: String?
+        var i = 1
+        while i < parts.count {
+            let word = parts[i]
+            i += 1
+            switch word.lowercased() {
+            case "\\l", "\\o", "\\t", "\\*":
+                guard i < parts.count else { return nil }
+                if word.lowercased() == "\\l" { anchor = parts[i] }
+                i += 1
+            case "\\n", "\\m": continue
+            default:
+                guard target == nil, !word.hasPrefix("\\") else { return nil }
+                target = word
+            }
+        }
+        var link = Hyperlink(attributesXML: "")
+        link.isFieldResult = true
+        if let target, !target.isEmpty, !target.hasPrefix("#") {
+            guard var components = URLComponents(string: target), let scheme = components.scheme?.lowercased(),
+                  (["https", "http"].contains(scheme) && components.host?.isEmpty == false)
+                    || (scheme == "mailto" && !components.path.isEmpty) else { return nil }
+            if let anchor { components.fragment = anchor }
+            guard let url = components.url else { return nil }
+            link.url = url
+        } else {
+            guard let name = anchor ?? target.map({ String($0.dropFirst()) }), !name.isEmpty else { return nil }
+            link.anchor = name
+        }
+        return link
+    }
+
+    static func hiddenResult(_ value: String) -> InlineContent {
+        .runChild(xml: "<w:t xml:space=\"preserve\">\(XMLLite.escape(value))</w:t>", display: nil)
+    }
+
+    static func hideInstructionResults(_ inlines: inout [Inline], field: Located) {
+        var depth = 0
+        for i in (field.begin + 1)..<(field.separator ?? field.end) {
+            switch part(of: inlines[i]) {
+            case .begin?: depth += 1
+            case .end?: depth -= 1
+            default:
+                if depth > 0, case .text(let value) = inlines[i].content {
+                    inlines[i].content = hiddenResult(value)
+                }
+            }
+        }
+    }
+
+    private static func nestedResult(
+        _ source: [Inline], field: Located, depth: Int, evaluate: ([String]) -> String?
+    ) -> (value: String, code: [Inline])? {
+        guard depth < 24 else { return nil }
+        let instructions = Array(source[(field.begin + 1)..<(field.separator ?? field.end)])
+        let children = fields(in: instructions)
+        guard !children.isEmpty else {
+            guard let value = evaluate(words(field.code)) else { return nil }
+            return (value, instructions)
+        }
+        var cursor = 0, expanded = "", code: [Inline] = []
+        var quoted = false
+        let formula = field.code.trimmed.hasPrefix("=")
+        func appendLiteral(until end: Int) {
+            for inline in instructions[cursor..<end] {
+                code.append(inline)
+                if case .code(let text)? = part(of: inline) {
+                    expanded += text
+                    for character in text where character == "\"" { quoted.toggle() }
+                }
+            }
+        }
+        for child in children {
+            appendLiteral(until: child.begin)
+            let value: String
+            if isLocked(instructions[child.begin]) {
+                guard let separator = child.separator else { return nil }
+                var cached = ""
+                for inline in instructions[(separator + 1)..<child.end] {
+                    switch inline.content {
+                    case .text(let text): cached += text
+                    case .runChild(let xml, _):
+                        guard let node = XMLLite.fragment(xml, namespaces: DOCXPatcher.namespaceBindings(for: xml)),
+                              node.name == "t" else { return nil }
+                        cached += node.text
+                    default: return nil
+                    }
+                }
+                value = cached
+                code += instructions[child.begin...child.end]
+            } else {
+                guard let evaluated = nestedResult(instructions, field: child, depth: depth + 1, evaluate: evaluate) else { return nil }
+                value = evaluated.value
+                code.append(instructions[child.begin])
+                code += evaluated.code
+                let separator = child.separator.map { instructions[$0] }
+                    ?? Inline(.runChild(xml: "<w:fldChar w:fldCharType=\"separate\"/>", display: nil))
+                code.append(separator)
+                let format = child.separator.flatMap { $0 + 1 < child.end ? instructions[$0 + 1].format : nil }
+                code.append(Inline(hiddenResult(value), format: format ?? separator.format))
+                code.append(instructions[child.end])
+            }
+            guard !value.contains("\""), !value.hasPrefix("\\"), value.utf8.count <= 65536 else { return nil }
+            if !quoted && !formula {
+                expanded += "\"\(value)\""
+            } else { expanded += value }
+            guard expanded.utf8.count <= 65536 else { return nil }
+            cursor = child.end + 1
+        }
+        appendLiteral(until: instructions.count)
+        guard let value = evaluate(words(expanded)) else { return nil }
+        return (value, code)
+    }
+
     // MARK: - Updating
 
     /// The blocks with every field Libretto can work out given its result afresh.
@@ -121,8 +247,9 @@ public enum Fields: Sendable {
         var sequences: [String: Int] = [:]
         // A paragraph that carries a section's setup ends that section.
         var section = 1
-        func update(_ blocks: [Block]) -> [Block] {
-            blocks.map { block in
+        func update(_ blocks: [Block], environment: FieldEnvironment) -> [Block] {
+            let contents = Set(TableOfContents.spans(in: blocks).flatMap { Array($0.range) })
+            return blocks.enumerated().map { index, block in
                 switch block {
                 case .paragraph(var paragraph):
                     let before = paragraph.inlines
@@ -130,11 +257,26 @@ public enum Fields: Sendable {
                     // Each result put in moves the later fields' parts along by its change in length.
                     var offset = 0
                     defer { if paragraph.section != nil { section += 1 } }
+                    guard !contents.contains(index) else { return block }
                     for field in fields(in: before) where !isLocked(before[field.begin]) {
-                        let words = self.words(field.code)
-                        guard let result = result(of: words, paragraph: paragraph, section: section, environment: environment,
-                                                   bookmarks: bookmarks, sequences: &sequences) else { continue }
+                        let codeRange = (field.begin + 1)..<(field.separator ?? field.end)
                         let begin = field.begin + offset
+                        let result: String
+                        if before[codeRange].contains(where: { part(of: $0) == .begin }) {
+                            var counters = sequences
+                            guard let evaluated = nestedResult(before, field: field, depth: 0, evaluate: {
+                                self.result(of: $0, paragraph: paragraph, section: section, environment: environment,
+                                            bookmarks: bookmarks, sequences: &counters)
+                            }) else { continue }
+                            sequences = counters
+                            result = evaluated.value
+                            updated.replaceSubrange((begin + 1)..<(begin + 1 + codeRange.count), with: evaluated.code)
+                            offset += evaluated.code.count - codeRange.count
+                        } else {
+                            guard let value = self.result(of: words(field.code), paragraph: paragraph, section: section,
+                                                         environment: environment, bookmarks: bookmarks, sequences: &sequences) else { continue }
+                            result = value
+                        }
                         let end = field.end + offset
                         let separator = field.separator.map { $0 + offset }
                         let format = separator.flatMap { index in
@@ -156,9 +298,12 @@ public enum Fields: Sendable {
                     }
                     return .paragraph(paragraph)
                 case .table(var table):
+                    let formulas = TableFormulas(table, bookmarks: bookmarks)
                     for row in table.rows.indices {
                         for cell in table.rows[row].cells.indices {
-                            table.rows[row].cells[cell].blocks = update(table.rows[row].cells[cell].blocks)
+                            var local = environment
+                            local.tableReference = formulas.reference(row: row, cell: cell)
+                            table.rows[row].cells[cell].blocks = update(table.rows[row].cells[cell].blocks, environment: local)
                         }
                     }
                     return .table(table)
@@ -167,7 +312,7 @@ public enum Fields: Sendable {
                 }
             }
         }
-        return update(blocks)
+        return update(blocks, environment: environment)
     }
 
     /// Whether a field's begin is marked `w:fldLock`, which keeps its result as it is.
@@ -186,8 +331,20 @@ public enum Fields: Sendable {
             of: words, paragraph: paragraph, section: section, environment: environment, bookmarks: bookmarks, sequences: &sequences
         ) else { return nil }
         let switches = words.dropFirst()
-        guard let index = switches.firstIndex(of: "\\*"), index + 1 < switches.endIndex else { return result }
-        return text(result, switches[index + 1])
+        var output = result
+        if let index = switches.firstIndex(of: "\\#"), index + 1 < switches.endIndex {
+            guard let formatted = numericPicture(result, picture: switches[index + 1]) else { return nil }
+            output = formatted
+        }
+        for index in switches.indices where switches[index] == "\\*" && index + 1 < switches.endIndex {
+            let format = switches[index + 1]
+            if ["ordinal", "ordtext", "cardtext", "roman", "alphabetic"].contains(format.lowercased()),
+               let value = Int(output), (1...999_999).contains(value) {
+                output = number(value, format)
+            }
+            output = text(output, format)
+        }
+        return output
     }
 
     private static func unformattedResult(
@@ -201,26 +358,56 @@ public enum Fields: Sendable {
             return switches[index + 1]
         }
         let format = value(after: "\\*")
+        if type.hasPrefix("=") {
+            let expression = words.prefix { !$0.hasPrefix("\\") }.joined(separator: " ").dropFirst()
+            return FieldFormula.evaluate(String(expression), bookmarks: bookmarks, reference: environment.tableReference)
+        }
         switch type {
+        case "IF":
+            return conditional(switches)
         case "PAGE":
+            if environment.marginTemplate { return HeaderFooterText.pageNumberPlaceholder }
             if format == nil, let text = environment.pageNumberText { return text }
             return environment.pageOfParagraph(paragraph.id).map { number($0, format) }
-        case "NUMPAGES", "SECTIONPAGES":
+        case "NUMPAGES":
+            if environment.marginTemplate { return HeaderFooterText.pageCountPlaceholder }
             return number(environment.pageCount, format)
+        case "SECTIONPAGES":
+            if environment.marginTemplate { return "{SECTIONPAGES}" }
+            return number(environment.sectionPageCount ?? environment.pageCount, format)
         case "DATE", "TIME", "CREATEDATE", "SAVEDATE", "PRINTDATE":
             let picture = value(after: "\\@") ?? (type == "TIME" ? "h:mm am/pm" : "M/d/yyyy")
-            return date(environment.now, picture: picture)
+            if type == "DATE" || type == "TIME" { return date(environment.now, picture: picture) }
+            let key = type == "CREATEDATE" ? "CREATED" : type == "SAVEDATE" ? "MODIFIED" : "LASTPRINTED"
+            guard let stamp = environment.properties[key].flatMap(PropertyDate.init) else { return nil }
+            return date(stamp.date, picture: picture)
         case "SEQ":
             guard let name = switches.first else { return nil }
             if let reset = value(after: "\\r").flatMap({ Int($0) }) {
                 sequences[name] = reset
             } else if !switches.contains(where: { $0.lowercased() == "\\c" }) {
+                guard sequences[name] != Int.max else { return nil }
                 sequences[name, default: 0] += 1
             }
             if switches.contains(where: { $0.lowercased() == "\\h" }) { return "" }
             return number(sequences[name] ?? 1, format)
-        case "REF":
+        case "STYLEREF":
+            guard let style = switches.first else { return nil }
+            return environment.styleReference(style, paragraph.id, switches.contains("\\l"))
+        case "REF", "NOTEREF":
             guard let name = switches.first else { return nil }
+            let flags = switches.dropFirst().map { $0.lowercased() }
+            var position: String?
+            if flags.contains("\\p"), let target = environment.bookmarkOrder[name], let here = environment.paragraphOrder[paragraph.id],
+               target != here {
+                position = target < here ? String(localized: "Fields.Above", bundle: .engine) : String(localized: "Fields.Below", bundle: .engine)
+            }
+            if type == "NOTEREF" { return position ?? environment.bookmarkNotes[name] }
+            if let mode = flags.first(where: { ["\\n", "\\r", "\\w"].contains($0) }) {
+                guard let label = environment.referenceNumber(name, paragraph.id, mode, flags.contains("\\t")) else { return nil }
+                return position.map { label + " " + $0 } ?? label
+            }
+            if let position { return position }
             return bookmarks[name]
         case "PAGEREF":
             guard let name = switches.first else { return nil }
@@ -231,6 +418,19 @@ public enum Fields: Sendable {
             return number(environment.wordCount, format)
         case "NUMCHARS":
             return number(environment.characterCount, format)
+        case "AUTHOR", "TITLE", "SUBJECT", "KEYWORDS", "COMMENTS", "LASTSAVEDBY", "REVNUM":
+            guard switches.isEmpty || switches.first?.hasPrefix("\\") == true else { return nil }
+            return environment.properties[type]
+        case "DOCPROPERTY":
+            guard let name = switches.first, let property = environment.properties[name.uppercased()] else { return nil }
+            if let picture = value(after: "\\@"), let stamp = PropertyDate(property) {
+                return date(stamp.date, picture: picture, timeZone: stamp.zone)
+            }
+            return property
+        case "QUOTE":
+            guard let literal = switches.first, !literal.hasPrefix("\\"),
+                  switches.count == 1 || switches[1].hasPrefix("\\") else { return nil }
+            return literal
         case "FILENAME":
             guard let name = environment.fileName else { return nil }
             return switches.contains(where: { $0.lowercased() == "\\p" }) ? name : (name as NSString).lastPathComponent
@@ -275,21 +475,35 @@ public enum Fields: Sendable {
     }
 
     /// A date in Word's picture: `d`, `M`, `yy`, `H`, `h`, `mm`, `am/pm` and quoted text.
-    public static func date(_ date: Date, picture: String) -> String {
+    public static func date(_ date: Date, picture: String, timeZone: TimeZone? = nil) -> String {
+        dateFormatter(picture: picture, timeZone: timeZone).string(from: date)
+    }
+
+    static func dateFormatter(picture: String, timeZone: TimeZone? = nil) -> DateFormatter {
         var pattern = ""
+        var quoted = false
         var index = picture.startIndex
         while index < picture.endIndex {
             let rest = picture[index...]
-            if rest.lowercased().hasPrefix("am/pm") {
+            if quoted || rest.first == "'" {
+                if rest.first == "'" { quoted.toggle() }
+                pattern.append(picture[index])
+                index = picture.index(after: index)
+                continue
+            }
+            if rest.hasPrefix("ddd") {
+                let long = rest.hasPrefix("dddd")
+                pattern += long ? "EEEE" : "EEE"
+                index = picture.index(index, offsetBy: long ? 4 : 3)
+                continue
+            }
+            if rest.prefix(5).lowercased() == "am/pm" {
                 pattern += "a"
                 index = picture.index(index, offsetBy: 5)
                 continue
             }
             let character = picture[index]
             switch character {
-            case "'":
-                // Quoted text stays as it is, as it does in Unicode patterns.
-                pattern.append(character)
             case "d", "M", "y", "H", "h", "m", "s":
                 pattern.append(character)
             default:
@@ -299,8 +513,9 @@ public enum Fields: Sendable {
         }
         let formatter = DateFormatter()
         formatter.locale = Locale.current
+        if let timeZone { formatter.timeZone = timeZone }
         formatter.dateFormat = pattern
-        return formatter.string(from: date)
+        return formatter
     }
 
     /// Each bookmark's text, across the paragraphs it spans.

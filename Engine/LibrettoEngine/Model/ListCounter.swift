@@ -10,6 +10,46 @@ public struct ListCounter: Sendable {
     private var counters: [Int: [Int: Int]] = [:]
     /// Instances already met, whose overrides, if any, have started their levels over.
     private var started: Set<Int> = []
+    private(set) var currentReference: NumberReference?
+
+    struct NumberReference {
+        let list: ListReference
+        let counts: [Int: Int]
+
+        func label(in numbering: NumberingDefinitions, relativeTo source: Self?, full: Bool, suppressText: Bool) -> String? {
+            guard (0...8).contains(list.level) else { return nil }
+            var first = 0
+            if let source, source.list.numberingID == list.numberingID {
+                while first < min(source.list.level + 1, list.level), source.counts[first] == counts[first] {
+                    first += 1
+                }
+            }
+            var index = list.level
+            var parts: [String] = []
+            while index >= first {
+                guard let level = numbering.level(index, of: list.numberingID) else { return nil }
+                var pattern = level.text
+                if level.format == "bullet" { pattern = ListCounter.bullet(pattern) }
+                if level.format == "none" { pattern = "" }
+                let included = (first...index).filter { pattern.contains("%\($0 + 1)") }
+                if let lowest = included.first {
+                    if first > 0, (0..<first).contains(where: { pattern.contains("%\($0 + 1)") }),
+                       let start = pattern.range(of: "%\(lowest + 1)") {
+                        pattern = String(pattern[start.lowerBound...])
+                    }
+                    if suppressText {
+                        pattern.removeAll { $0.isLetter || $0.isWhitespace }
+                    }
+                    index = lowest
+                }
+                let value = ListCounter.expand(pattern, list: list, counts: counts, legal: level.isLegal, numbering: numbering)
+                parts.append(value.trimmingCharacters(in: .whitespacesAndNewlines))
+                if !full { break }
+                index -= 1
+            }
+            return parts.reversed().joined().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        }
+    }
 
     public init(styles: StyleSheet, numbering: NumberingDefinitions) {
         self.styles = styles
@@ -24,6 +64,7 @@ public struct ListCounter: Sendable {
 
     /// The label for the next paragraph, or `nil` if it is not in a list.
     public mutating func label(for direct: ParagraphProperties) -> String? {
+        currentReference = nil
         let resolved = styles.resolvedParagraphProperties(direct)
         guard let list = Self.listReference(resolved),
               let abstract = numbering.instances[list.numberingID],
@@ -46,9 +87,16 @@ public struct ListCounter: Sendable {
         }
         counters[abstract] = counts
 
+        currentReference = NumberReference(list: list, counts: counts)
         if level.format == "bullet" { return Self.bullet(level.text) }
         if level.format == "none" { return "" }
-        var result = level.text
+        return Self.expand(level.text, list: list, counts: counts, legal: level.isLegal, numbering: numbering)
+    }
+
+    private static func expand(
+        _ pattern: String, list: ListReference, counts: [Int: Int], legal: Bool, numbering: NumberingDefinitions
+    ) -> String {
+        var result = pattern
         for index in (0...8).reversed() {
             let placeholder = "%\(index + 1)"
             guard result.contains(placeholder) else { continue }
@@ -56,7 +104,7 @@ public struct ListCounter: Sendable {
             let start = format?.start ?? 1
             let value = counts[index] ?? start
             result = result.replacingOccurrences(
-                of: placeholder, with: Self.format(value, as: level.isLegal ? "decimal" : format?.format ?? "decimal")
+                of: placeholder, with: Self.format(value, as: legal ? "decimal" : format?.format ?? "decimal")
             )
         }
         return result

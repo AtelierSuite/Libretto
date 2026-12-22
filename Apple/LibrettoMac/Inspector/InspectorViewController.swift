@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import LibrettoEngine
 
 /// The sidebar beside the pages: formatting for the selection, the page
@@ -433,6 +434,10 @@ private final class TableSection: NSStackView {
     private var editor: PageEditor? { pane?.editor }
     private let grid = NSStackView()
     private let header = NSButton(checkboxWithTitle: String(localized: "Table.Look.HeaderRow"), target: nil, action: nil)
+    private let startCell = NSPopUpButton()
+    private let endCell = NSPopUpButton()
+    private let formats = NSPopUpButton(frame: .zero, pullsDown: true)
+    private var positions: [CellPosition] = []
     private var tableID: Table.ID?
     private var shown: Table?
 
@@ -462,7 +467,20 @@ private final class TableSection: NSStackView {
         ])
         columns.distribution = .fillEqually
         let delete = Self.button(String(localized: "ActionBar.DeleteTable"), self, #selector(deleteTable))
-        for view in [line, title, grid, header, rows, columns, delete] {
+        let range = NSStackView(views: [startCell, NSTextField(labelWithString: "–"), endCell])
+        startCell.widthAnchor.constraint(equalTo: endCell.widthAnchor).isActive = true
+        startCell.setAccessibilityLabel(TableEditing.CellFormat.startLabel)
+        endCell.setAccessibilityLabel(TableEditing.CellFormat.endLabel)
+        startCell.target = self
+        startCell.action = #selector(startChanged)
+        formats.addItem(withTitle: TableEditing.CellFormat.title)
+        for format in TableEditing.CellFormat.allCases {
+            formats.addItem(withTitle: format.label)
+            formats.lastItem?.representedObject = format
+        }
+        formats.target = self
+        formats.action = #selector(formatCells)
+        for view in [line, title, grid, range, formats, header, rows, columns, delete] {
             addArrangedSubview(view)
             if view !== title && view !== header { view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true }
         }
@@ -497,6 +515,17 @@ private final class TableSection: NSStackView {
             shown = table
             return
         }
+        let cells = table.rows.enumerated().flatMap { row, value in
+            TableEditing.gridStarts(of: value).map { CellPosition(row: row, column: $0) }
+        }
+        if tableID != table.id || cells != positions {
+            positions = cells
+            let labels = cells.map { "R\($0.row + 1)C\($0.column + 1)" }
+            for picker in [startCell, endCell] {
+                picker.removeAllItems()
+                picker.addItems(withTitles: labels)
+            }
+        }
         tableID = table.id
         shown = table
         grid.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -529,6 +558,17 @@ private final class TableSection: NSStackView {
         change(&table)
         shown = table
         editor.replaceTable(table)
+    }
+
+    @objc private func startChanged() {
+        endCell.selectItem(at: startCell.indexOfSelectedItem)
+    }
+
+    @objc private func formatCells() {
+        guard let format = formats.selectedItem?.representedObject as? TableEditing.CellFormat,
+              positions.indices.contains(startCell.indexOfSelectedItem), positions.indices.contains(endCell.indexOfSelectedItem) else { return }
+        let start = positions[startCell.indexOfSelectedItem], end = positions[endCell.indexOfSelectedItem]
+        edit { TableEditing.format(format, in: &$0, from: start, to: end) }
     }
 
     @objc private func cellEdited(_ sender: NSTextField) {
@@ -572,6 +612,9 @@ private final class PageInspector: InspectorPane {
     private let bottom = PointsField(range: 0...720, step: 6)
     private let left = PointsField(range: 0...720, step: 6)
     private let right = PointsField(range: 0...720, step: 6)
+    private let pageAlignment = NSPopUpButton()
+    private let gutter = PointsField(range: 0...720, step: 1)
+    private let mirrored = NSTextField(wrappingLabelWithString: PageSetup.mirroredTitle)
     private let restartNumbers = NSButton(checkboxWithTitle: String(localized: "PageSetup.PageNumbers.Restart"), target: nil, action: nil)
     private let startLabel = NSTextField(labelWithString: "")
     private let startStepper = NSStepper()
@@ -590,10 +633,15 @@ private final class PageInspector: InspectorPane {
         for (field, side) in [(top, 0), (bottom, 1), (left, 2), (right, 3)] {
             field.onChange = { [weak self] points in self?.setMargin(side, Int(points * 20)) }
         }
-        addSection(String(localized: "PageSetup.Section.Paper"), [paper, orientationControl])
+        pageAlignment.addItems(withTitles: PageSetup.VerticalAlignment.allCases.map(\.title))
+        pageAlignment.target = self
+        pageAlignment.action = #selector(pageAlignmentChosen)
+        gutter.onChange = { [weak self] points in self?.editor?.updateSection { $0.gutter = Int((points * 20).rounded()) } }
+        addSection(String(localized: "PageSetup.Section.Paper"), [paper, orientationControl, row(PageSetup.verticalTitle, pageAlignment)])
         addSection(String(localized: "PageSetup.Section.Margins"), [
             row(String(localized: "Mac.Page.Top"), top), row(String(localized: "Mac.Page.Bottom"), bottom),
             row(String(localized: "Mac.Page.Left"), left), row(String(localized: "Mac.Page.Right"), right),
+            row(PageSetup.gutterTitle, gutter), mirrored,
         ])
         restartNumbers.target = self
         restartNumbers.action = #selector(restartToggled)
@@ -613,7 +661,7 @@ private final class PageInspector: InspectorPane {
     }
 
     override func refresh(editor: PageEditor?, state: EditorState) {
-        for control in [paper, orientationControl, restartNumbers] as [NSControl] { control.isEnabled = editor != nil }
+        for control in [paper, orientationControl, pageAlignment, restartNumbers] as [NSControl] { control.isEnabled = editor != nil }
         guard let editor else { return }
         let setup = editor.currentSection.setup
         let short = min(setup.width, setup.height)
@@ -628,6 +676,9 @@ private final class PageInspector: InspectorPane {
         bottom.value = Double(setup.marginBottom) / 20
         left.value = Double(setup.marginLeft) / 20
         right.value = Double(setup.marginRight) / 20
+        pageAlignment.selectItem(withTitle: setup.verticalAlignment.title)
+        gutter.value = Double(setup.gutter) / 20
+        mirrored.isHidden = !setup.mirrorMargins
         restartNumbers.state = setup.pageNumberStart != nil ? .on : .off
         startStepper.isEnabled = setup.pageNumberStart != nil
         startStepper.integerValue = setup.pageNumberStart ?? 1
@@ -654,6 +705,12 @@ private final class PageInspector: InspectorPane {
         }
     }
 
+    @objc private func pageAlignmentChosen() {
+        let index = pageAlignment.indexOfSelectedItem
+        guard PageSetup.VerticalAlignment.allCases.indices.contains(index) else { return }
+        editor?.updateSection { $0.verticalAlignment = PageSetup.VerticalAlignment.allCases[index] }
+    }
+
     @objc private func orientationChosen() {
         let landscape = orientationControl.selectedSegment == 1
         editor?.updateSection { setup in
@@ -677,6 +734,21 @@ private final class PageInspector: InspectorPane {
 // MARK: - Review
 
 private final class ReviewInspector: InspectorPane {
+    private let restriction = NSTextField(wrappingLabelWithString: "")
+    private let stopButton = NSButton()
+    private lazy var refreshFields = NSButton(title: WordDocument.refreshFieldsTitle, target: self, action: #selector(updateFields))
+    private let structure = NSStackView()
+    private var shownChanges: [StructuralChange] = []
+    private let marks = NSPopUpButton()
+    private let markName = NSTextField()
+    private lazy var addMark = NSButton(title: BookmarkAnchors.add, target: self, action: #selector(addBookmark))
+    private lazy var renameMark = NSButton(title: BookmarkAnchors.renameTitle, target: self, action: #selector(renameBookmark))
+    private lazy var deleteMark = NSButton(title: BookmarkAnchors.deleteTitle, target: self, action: #selector(deleteBookmark))
+    private lazy var goMark = NSButton(title: BookmarkAnchors.go, target: self, action: #selector(goToBookmark))
+    private lazy var refMark = NSButton(title: BookmarkAnchors.reference, target: self, action: #selector(referenceBookmark))
+    private lazy var linkMark = NSButton(title: BookmarkAnchors.linkTitle, target: self, action: #selector(linkBookmark))
+    private let formFields = NSStackView()
+    private var shownFields: [WordFormField] = []
     private let tracking = NSButton(checkboxWithTitle: String(localized: "Review.TrackChanges"), target: nil, action: nil)
     private let author = NSTextField()
     private let comments = NSStackView()
@@ -684,18 +756,35 @@ private final class ReviewInspector: InspectorPane {
 
     override init() {
         super.init()
+        stopButton.target = self
+        stopButton.action = #selector(stopProtection)
+        addArrangedSubview(restriction)
+        addArrangedSubview(stopButton)
+        marks.target = self
+        marks.action = #selector(chooseBookmark)
+        markName.placeholderString = BookmarkAnchors.title
+        addSection(BookmarkAnchors.title, [marks, goMark, markName, addMark, NSStackView(views: [renameMark, deleteMark]), linkMark, refMark])
+        formFields.orientation = .vertical
+        formFields.alignment = .leading
+        formFields.spacing = 8
+        formFields.isHidden = true
+        addArrangedSubview(formFields)
+        formFields.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         tracking.target = self
         tracking.action = #selector(trackingToggled)
         author.placeholderString = String(localized: "Comment.DefaultAuthor")
         author.stringValue = UserDefaults.standard.string(forKey: Reviewer.nameKey) ?? ""
         author.target = self
         author.action = #selector(authorChanged)
+        structure.orientation = .vertical
+        structure.alignment = .leading
+        structure.isHidden = true
         comments.orientation = .vertical
         comments.alignment = .leading
         comments.spacing = 8
         empty.textColor = .secondaryLabelColor
         addSection(String(localized: "Review.Section.Changes"), [
-            tracking,
+            tracking, structure, refreshFields,
             buttons([
                 button(String(localized: "Review.Accept"), #selector(DocumentTextView.acceptChange(_:))),
                 button(String(localized: "Review.Reject"), #selector(DocumentTextView.rejectChange(_:))),
@@ -738,6 +827,45 @@ private final class ReviewInspector: InspectorPane {
     override func refresh(editor: PageEditor?, state: EditorState) {
         tracking.isEnabled = editor != nil
         guard let editor else { return }
+        let protection = editor.document.protection
+        tracking.isEnabled = protection == nil
+        restriction.isHidden = protection == nil
+        restriction.stringValue = protection?.label ?? ""
+        stopButton.isHidden = protection?.requiresPassword != false
+        stopButton.title = protection?.action ?? ""
+        refreshFields.isEnabled = protection == nil
+        let changes = editor.document.structuralChanges
+        if changes != shownChanges {
+            shownChanges = changes
+            structure.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            structure.isHidden = changes.isEmpty
+            for change in changes {
+                structure.addArrangedSubview(NSTextField(wrappingLabelWithString: change.label))
+                let choices = [true, false].map { accept in
+                    let title = accept ? String(localized: "Review.Accept") : String(localized: "Review.Reject")
+                    let choice = NSButton(title: title, target: self, action: #selector(resolveStructure(_:)))
+                    choice.identifier = NSUserInterfaceItemIdentifier(change.id)
+                    choice.tag = accept ? 1 : 0
+                    return choice
+                }
+                structure.addArrangedSubview(buttons(choices))
+            }
+        }
+        for row in structure.arrangedSubviews {
+            for case let button as NSButton in row.subviews { button.isEnabled = protection == nil }
+        }
+        let names = BookmarkAnchors.names(in: editor.document.body).filter { !BookmarkAnchors.isHidden($0) }
+        if names != marks.itemTitles {
+            let selected = marks.titleOfSelectedItem
+            marks.removeAllItems()
+            marks.addItems(withTitles: names)
+            if let selected, names.contains(selected) { marks.selectItem(withTitle: selected) }
+        }
+        marks.isEnabled = !names.isEmpty
+        goMark.isEnabled = marks.isEnabled
+        addMark.isEnabled = protection == nil
+        for button in [renameMark, deleteMark, linkMark, refMark] { button.isEnabled = protection == nil && !names.isEmpty }
+        showForms(editor.document.inspectorFields)
         tracking.state = editor.document.trackRevisions ? .on : .off
         let selected = Set(state.selectedCommentIDs)
         let all = editor.document.comments
@@ -766,6 +894,185 @@ private final class ReviewInspector: InspectorPane {
             card.widthAnchor.constraint(equalTo: comments.widthAnchor).isActive = true
         }
         comments.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+    }
+
+    @objc private func updateFields() { editor?.updateFields() }
+
+    @objc private func resolveStructure(_ sender: NSButton) {
+        guard let editor, let id = sender.identifier?.rawValue else { return }
+        editor.flush()
+        guard editor.document.resolveStructure(id, accept: sender.tag == 1) else { return }
+        editor.commitDocument(scope: .review)
+    }
+
+    @objc private func chooseBookmark() { markName.stringValue = marks.titleOfSelectedItem ?? "" }
+
+    @objc private func referenceBookmark() {
+        guard let editor, let name = marks.titleOfSelectedItem else { return }
+        editor.flush()
+        guard let text = Fields.bookmarkTexts(in: editor.document.body)[name] else { return }
+        let position = editor.selection.location
+        let shown = text.isEmpty ? name : text.replacingOccurrences(of: "\n", with: " ")
+        let field = Fields.inlines(code: "REF " + name + " \\h", result: shown, format: editor.runBox(forTypingAt: position).format)
+        let result = NSMutableAttributedString(string: shown, attributes: editor.typingAttributes(at: position))
+        let first = (shown as NSString).rangeOfComposedCharacterSequence(at: 0)
+        result.addAttribute(.librettoMarkers, value: MarkersBox(Array(field.prefix(3))), range: first)
+        editor.storage.beginEditing()
+        editor.storage.insert(result, at: position)
+        editor.attach([field[4]], at: position + result.length, nearText: false)
+        editor.storage.endEditing()
+        editor.selection = NSRange(location: position + result.length, length: 0)
+        editor.sync(scope: .other)
+    }
+
+    @objc private func goToBookmark() {
+        guard let editor, let name = marks.titleOfSelectedItem,
+              let range = BookmarkAnchors.ranges(in: editor.storage, trailing: editor.trailingMarkers)[name] else { return }
+        editor.selection = range
+        editor.selectionDidChange()
+        editor.textView.scrollRangeToVisible(range)
+        markName.stringValue = name
+    }
+
+    @objc private func addBookmark() {
+        guard let editor else { return }
+        editor.flush()
+        let name = markName.stringValue.trimmed
+        guard !name.isEmpty, name == BookmarkAnchors.validName(name),
+              !marks.itemTitles.contains(where: { $0.lowercased() == name.lowercased() }) else { NSSound.beep(); return }
+        let id = editor.document.nextBookmarkID
+        let range = editor.selection
+        editor.storage.beginEditing()
+        editor.attach([BookmarkAnchors.start(id: id, name: name)], at: range.location, nearText: true)
+        editor.attach([BookmarkAnchors.end(id: id)], at: NSMaxRange(range), nearText: range.length == 0)
+        editor.storage.endEditing()
+        editor.sync(scope: .other)
+        marks.selectItem(withTitle: name)
+    }
+
+    @objc private func renameBookmark() { changeBookmark(to: markName.stringValue.trimmed) }
+    @objc private func deleteBookmark() { changeBookmark(to: nil) }
+
+    private func changeBookmark(to replacement: String?) {
+        guard let editor, let name = marks.titleOfSelectedItem else { return }
+        editor.flush()
+        guard editor.document.changeBookmark(name, to: replacement) else { NSSound.beep(); return }
+        editor.commitDocument(scope: .other)
+        markName.stringValue = replacement ?? ""
+    }
+
+    @objc private func linkBookmark() {
+        guard let editor, let name = marks.titleOfSelectedItem else { return }
+        let range = editor.selectedLink?.range ?? editor.selection
+        let text = (editor.storage.string as NSString).substring(with: range)
+        editor.makeLink(address: "#" + name, text: text.isEmpty ? name : text)
+    }
+
+    @objc private func stopProtection() {
+        guard let editor else { return }
+        editor.flush()
+        guard editor.document.stopProtection() else { return }
+        shownFields = []
+        editor.commitDocument(scope: .stopProtection)
+    }
+
+    private func showForms(_ fields: [WordFormField]) {
+        guard fields != shownFields else { return }
+        shownFields = fields
+        formFields.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        formFields.isHidden = fields.isEmpty
+        guard !fields.isEmpty else { return }
+        var heading = ""
+        for field in fields {
+            let title = field.id.hasPrefix("margin/") ? WordDocument.marginsHeading
+                : field.id.hasPrefix("box/") ? WordDocument.textBoxesHeading
+                : field.id.hasPrefix("embedded/") ? WordDocument.embeddedHeading
+                : field.id.hasPrefix("picture/") ? WordDocument.picturesHeading
+                : field.id.hasPrefix("property/") ? WordDocument.propertiesHeading : WordFormField.heading
+            if title != heading {
+                formFields.addArrangedSubview(header(title))
+                heading = title
+            }
+            let control: NSControl
+            switch field.kind {
+            case .picture:
+                control = NSButton(title: String(localized: "Insert.Picture"), target: nil, action: nil)
+            case .checkbox:
+                let box = NSButton(checkboxWithTitle: field.title, target: nil, action: nil)
+                box.state = field.value == "1" ? .on : .off
+                control = box
+            case .list:
+                let menu = NSPopUpButton()
+                menu.addItems(withTitles: field.options)
+                menu.selectItem(withTitle: field.value)
+                if !field.options.contains(field.value) { menu.select(nil) }
+                control = menu
+            case .combo:
+                let combo = NSComboBox()
+                combo.addItems(withObjectValues: field.options)
+                combo.stringValue = field.value
+                control = combo
+            case .date:
+                let picker = NSDatePicker()
+                picker.datePickerElements = .yearMonthDay
+                picker.datePickerStyle = .textFieldAndStepper
+                picker.dateValue = dateFormat.date(from: field.value) ?? Date()
+                control = picker
+            case .text, .number:
+                control = NSTextField(string: field.value)
+            }
+            control.identifier = NSUserInterfaceItemIdentifier(field.id)
+            control.target = self
+            control.action = #selector(answer(_:))
+            control.isEnabled = !field.locked && editor?.document.allowsForms == true
+            control.setAccessibilityLabel(field.title)
+            if field.kind != .checkbox { formFields.addArrangedSubview(NSTextField(labelWithString: field.title)) }
+            formFields.addArrangedSubview(control)
+            control.widthAnchor.constraint(equalTo: formFields.widthAnchor).isActive = true
+        }
+    }
+
+    private var dateFormat: DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }
+
+    @objc private func answer(_ sender: NSControl) {
+        guard let id = sender.identifier?.rawValue else { return }
+        if shownFields.first(where: { $0.id == id })?.kind == .picture {
+            guard let window else { return }
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.png, .jpeg, .gif]
+            panel.beginSheetModal(for: window) { [weak self] response in
+                guard response == .OK, let url = panel.url, let bytes = try? Data(contentsOf: url), NSImage(data: bytes) != nil else { return }
+                self?.applyAnswer(id, value: bytes.base64EncodedString())
+            }
+            return
+        }
+        let value: String
+        if let menu = sender as? NSPopUpButton { value = menu.titleOfSelectedItem ?? "" }
+        else if let box = sender as? NSButton { value = box.state == .on ? "1" : "0" }
+        else if let picker = sender as? NSDatePicker { value = dateFormat.string(from: picker.dateValue) }
+        else { value = sender.stringValue }
+        applyAnswer(id, value: value)
+    }
+
+    private func applyAnswer(_ id: String, value: String) {
+        guard let editor else { return }
+        editor.flush()
+        guard editor.document.editInspectorField(id, value: value) else {
+            shownFields = []
+            showForms(editor.document.inspectorFields)
+            if let window {
+                let alert = NSAlert()
+                alert.messageText = WordFormField.invalid
+                alert.beginSheetModal(for: window)
+            }
+            return
+        }
+        editor.commitDocument(scope: .form(id, value))
     }
 
     @objc private func trackingToggled() {

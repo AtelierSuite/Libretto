@@ -8,6 +8,7 @@ namespace Libretto;
 
 public sealed partial class MainWindow
 {
+    bool saving;
     const int RecentLimit = 10;
     static readonly string RecentStore = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Libretto", "recent.json");
@@ -89,7 +90,7 @@ public sealed partial class MainWindow
     /// Whether the document can go: it has no changes, they were saved, or the user chose to lose them.
     async Task<bool> ConfirmDiscard()
     {
-        if (prompting) return false;
+        if (prompting || saving) return false;
         await view.Flush();
         await engine.Call("info");
         if (engine.State?.Edited != true) return true;
@@ -159,7 +160,7 @@ public sealed partial class MainWindow
         view.FocusEditor();
     }
 
-    async Task Open(string path)
+    async Task Open(string path, bool converting = false)
     {
         byte[] bytes;
         try
@@ -168,22 +169,23 @@ public sealed partial class MainWindow
         }
         catch (Exception error)
         {
-            await ShowMessage(Loc.T("Web.Error.Open", Path.GetFileName(path), error.Message));
+            if (!converting) await ShowMessage(Loc.T("Web.Error.Open", Path.GetFileName(path), error.Message));
             return;
         }
         var result = await engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path) }, bytes);
         if (!result.Ok)
         {
-            await ShowMessage(Loc.T("Web.Error.Open", Path.GetFileName(path), result.Error ?? ""));
+            if (!converting) await ShowMessage(Loc.T("Web.Error.Open", Path.GetFileName(path), result.Error ?? ""));
             return;
         }
         documentPath = path;
-        NoteRecent(path);
+        if (!converting) NoteRecent(path);
         await Loaded();
+        var warnings = new List<string>();
         if (Info.ValueKind == JsonValueKind.Object && Info.GetProperty("unsupported").GetArrayLength() > 0)
-        {
-            ShowNotice(Loc.T("Notice.UnsupportedFeatures.Message"), InfoBarSeverity.Warning);
-        }
+            warnings.Add(Loc.T("Notice.UnsupportedFeatures.Message"));
+        if (view.FontChanges.Count > 0) warnings.Add(Loc.T("Notice.FontChanges"));
+        if (warnings.Count > 0) ShowNotice(string.Join(" ", warnings), InfoBarSeverity.Warning);
     }
 
     List<(string Key, string Extension)> SaveFormats() => Info.ValueKind != JsonValueKind.Object ? new() : Info.GetProperty("saveFormats").EnumerateArray()
@@ -206,7 +208,7 @@ public sealed partial class MainWindow
     async Task<bool> Write(string path, string format, bool keep)
     {
         await view.Flush();
-        var result = await engine.Call("save", new JsonObject { ["format"] = format, ["keep"] = keep });
+        var result = await engine.Call("save", new JsonObject { ["format"] = format, ["keep"] = true, ["author"] = AuthorName });
         if (!result.Ok)
         {
             await ShowMessage(result.Error ?? "");
@@ -214,8 +216,13 @@ public sealed partial class MainWindow
         }
         try
         {
-            await File.WriteAllBytesAsync(path, result.Payload ?? []);
-            return true;
+            if (result.Payload == null && format is "docx" or "docm" or "pages")
+                throw new InvalidDataException();
+            await DocumentOutput.Write(path, result.Payload ?? []);
+            if (keep) return true;
+            await view.Flush();
+            var confirmed = await engine.Call("saved", new JsonObject { ["revision"] = result.Result.GetProperty("revision").GetString() });
+            return confirmed.Ok && confirmed.Result.GetBoolean();
         }
         catch (Exception error)
         {
@@ -234,6 +241,19 @@ public sealed partial class MainWindow
 
     async Task<bool> Save(bool choose)
     {
+        if (saving) return false;
+        saving = true;
+        try { return await SaveDocument(choose); }
+        finally { saving = false; }
+    }
+
+    async Task<bool> SaveDocument(bool choose)
+    {
+        if (Info.ValueKind == JsonValueKind.Object && Info.GetProperty("format").GetString() == "pages")
+        {
+            await view.Flush();
+            await RefreshInfo();
+        }
         var formats = SaveFormats();
         if (formats.Count == 0) return false;
         var path = documentPath;
@@ -285,15 +305,16 @@ public sealed partial class MainWindow
     {
         if (Info.ValueKind != JsonValueKind.Object) return;
         var panel = new StackPanel { Spacing = 10, MaxWidth = 420 };
-        void Add(string key, string property)
+        void Add(string key, IReadOnlyList<string> items)
         {
-            var items = Info.GetProperty(property).EnumerateArray().Select(item => item.GetString() ?? "").ToList();
             if (items.Count == 0) return;
             panel.Children.Add(new TextBlock { Text = Loc.T(key), TextWrapping = TextWrapping.Wrap });
             panel.Children.Add(new TextBlock { Text = string.Join("\n", items.Select(item => "• " + item)), TextWrapping = TextWrapping.Wrap, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
         }
-        Add("Notice.UnsupportedFeatures.Message", "unsupported");
-        Add("Notice.DrawnDifferently.Message", "drawnDifferently");
+        List<string> Items(string property) => Info.GetProperty(property).EnumerateArray().Select(item => item.GetString() ?? "").ToList();
+        Add("Notice.UnsupportedFeatures.Message", Items("unsupported"));
+        Add("Notice.DrawnDifferently.Message", Items("drawnDifferently"));
+        Add("Notice.FontChanges", view.FontChanges);
         await Ask(new ContentDialog { Title = Loc.T("Toolbar.UnsupportedFeatures.Label"), Content = new ScrollViewer { Content = panel, MaxHeight = 420 }, CloseButtonText = Loc.T("Common.OK") });
     }
 
@@ -313,16 +334,17 @@ public sealed partial class MainWindow
         await view.InsertTable((int)Math.Clamp(double.IsNaN(rows.Value) ? 3 : rows.Value, 1, 100), (int)Math.Clamp(double.IsNaN(columns.Value) ? 3 : columns.Value, 1, 20));
     }
 
-    async Task InsertPicture()
+    internal async Task InsertPicture(string? form = null)
     {
         var picker = new FileOpenPicker { ViewMode = PickerViewMode.Thumbnail };
         WinRT.Interop.InitializeWithWindow.Initialize(picker, Handle);
-        foreach (var extension in new[] { ".png", ".jpg", ".jpeg", ".gif", ".bmp" }) picker.FileTypeFilter.Add(extension);
+        foreach (var extension in new[] { ".png", ".jpg", ".jpeg", ".gif" }) picker.FileTypeFilter.Add(extension);
+        if (form == null) picker.FileTypeFilter.Add(".bmp");
         var file = await picker.PickSingleFileAsync();
         if (file == null) return;
         try
         {
-            await view.InsertPicture(await File.ReadAllBytesAsync(file.Path));
+            await view.InsertPicture(await File.ReadAllBytesAsync(file.Path), form);
         }
         catch (Exception error)
         {

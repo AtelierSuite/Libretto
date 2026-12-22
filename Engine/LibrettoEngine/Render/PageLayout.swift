@@ -1,5 +1,6 @@
 #if canImport(UIKit) || canImport(AppKit)
 import SwiftUI
+import CoreText
 #if canImport(UIKit)
 import UIKit
 #else
@@ -20,12 +21,18 @@ public struct PageGeometry: Equatable, Sendable {
     public struct Shape: Equatable, Sendable {
         public var size: CGSize
         public var margins: PlatformEdgeInsets
+        fileprivate var mirrored: Bool
+        public var textDirection: PageSetup.TextDirection
+        var lineLength: CGFloat { textDirection.isVertical ? contentHeight : contentWidth }
+        var lineBreadth: CGFloat { textDirection.isVertical ? min(contentWidth, contentHeight) : contentHeight }
 
         public init(setup: PageSetup) {
             size = setup.size
+            mirrored = setup.mirrorMargins
+            textDirection = setup.textDirection
             margins = PlatformEdgeInsets(
-                top: CGFloat(setup.marginTop) / 20, left: CGFloat(setup.marginLeft) / 20,
-                bottom: CGFloat(setup.marginBottom) / 20, right: CGFloat(setup.marginRight) / 20
+                top: CGFloat(setup.layoutMargins.top) / 20, left: CGFloat(setup.layoutMargins.left) / 20,
+                bottom: CGFloat(setup.marginBottom) / 20, right: CGFloat(setup.layoutMargins.right) / 20
             )
             // Margins so wide there is no page left would leave nowhere for text.
             let minimum: CGFloat = 72
@@ -64,18 +71,30 @@ public struct PageGeometry: Equatable, Sendable {
         }
     }
 
-    public func shape(_ index: Int) -> Shape { shapes[min(max(0, index), shapes.count - 1)] }
+    public func shape(_ index: Int) -> Shape {
+        var result = shapes[min(max(0, index), shapes.count - 1)]
+        if result.mirrored && index % 2 == 1 {
+            (result.margins.left, result.margins.right) = (result.margins.right, result.margins.left)
+        }
+        return result
+    }
 
     /// The first page's size and margins.
     public var pageSize: CGSize { shapes[0].size }
     public var margins: PlatformEdgeInsets { shapes[0].margins }
 
     /// Where the container's left edge is on a page: the leftmost any page's text starts.
-    public var textLeft: CGFloat { shapes.map(\.margins.left).min() ?? 0 }
+    public var textLeft: CGFloat {
+        shapes.map { $0.mirrored ? min($0.margins.left, $0.margins.right) : $0.margins.left }.min() ?? 0
+    }
     /// The container's width: to the rightmost any page's text reaches.
     public var contentWidth: CGFloat {
-        (shapes.map { $0.size.width - $0.margins.right }.max() ?? 0) - textLeft
+        (shapes.map { $0.size.width - ($0.mirrored ? min($0.margins.left, $0.margins.right) : $0.margins.right) }.max() ?? 0) - textLeft
     }
+    var layoutWidth: CGFloat {
+        max(contentWidth, (shapes.map { ($0.mirrored ? max($0.margins.left, $0.margins.right) : $0.margins.left) + $0.lineLength }.max() ?? 0) - textLeft)
+    }
+
     /// The least height of text on any page: what must fit on whichever page it falls.
     public var contentHeight: CGFloat { shapes.map(\.contentHeight).min() ?? 0 }
     /// The least width of text on any page.
@@ -94,20 +113,20 @@ public struct PageGeometry: Equatable, Sendable {
 
     /// The band between page `index`'s text and the next page's.
     public func band(after index: Int, reserving reserve: CGFloat = 0) -> CGRect {
-        let top = textBottom(index) - reserve
-        return CGRect(x: -1, y: top, width: contentWidth + 2, height: textTop(index + 1) - top)
+        let top = textTop(index) + shape(index).lineBreadth - reserve
+        return CGRect(x: -1, y: top, width: layoutWidth + 2, height: textTop(index + 1) - top)
     }
 
     /// What lies beside page `index`'s text in a container wider than it.
     public func sides(of index: Int) -> [CGRect] {
         let shape = self.shape(index)
         let left = shape.margins.left - textLeft
-        let right = left + shape.contentWidth
+        let right = left + shape.lineLength
         let top = textTop(index)
         let height = shape.contentHeight
         var result: [CGRect] = []
         if left > 0.5 { result.append(CGRect(x: -1, y: top, width: left + 1, height: height)) }
-        if contentWidth - right > 0.5 { result.append(CGRect(x: right, y: top, width: contentWidth - right + 1, height: height)) }
+        if layoutWidth - right > 0.5 { result.append(CGRect(x: right, y: top, width: layoutWidth - right + 1, height: height)) }
         return result
     }
 
@@ -150,10 +169,14 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     public var activeCommentRanges: [NSRange] = []
     /// Whether kept blocks, which cannot be edited, are outlined: on screen, not in print.
     public var outlinesKeptBlocks = false
+    var drawsCharacterBorders = true
 
     public init(geometry: PageGeometry) {
         self.geometry = geometry
         super.init()
+        #if os(macOS)
+        usesFontLeading = false
+        #endif
         delegate = self
         allowsNonContiguousLayout = false
     }
@@ -168,7 +191,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
 
     public func configure(_ container: NSTextContainer, pages: Int) {
         configuredPages = pages
-        container.size = CGSize(width: geometry.contentWidth, height: geometry.totalHeight(pages: pages + 1))
+        container.size = CGSize(width: geometry.layoutWidth, height: geometry.totalHeight(pages: pages + 1))
         container.lineFragmentPadding = 0
         container.exclusionPaths = (0..<pages).flatMap { page in
             [PlatformBezierPath(rect: geometry.band(after: page, reserving: noteHeights[page] ?? 0))]
@@ -281,7 +304,10 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
 
     /// Notes to set at the foot of the page their reference falls on: where
     /// the reference is in the text, and the note as it is drawn.
-    public var footnotes: [(location: Int, text: NSAttributedString)] = []
+    public var footnotes: [(location: Int, text: NSAttributedString, kind: NoteKind, beneath: Bool)] = []
+    var noteSeparators: [(kind: NoteKind, continuation: Bool, separator: PageNotes.Separator)] = []
+    public private(set) var separatorsByPage: [Int: PageNotes.Separator] = [:]
+    public private(set) var noteTops: [Int: CGFloat] = [:]
     /// What each page keeps clear at its foot for its notes, and the notes.
     public private(set) var noteHeights: [Int: CGFloat] = [:]
     public private(set) var notesByPage: [Int: [NSAttributedString]] = [:]
@@ -297,6 +323,10 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// notes are placed again until they settle, a few times at most.
     @discardableResult
     public func layOutPages(in container: NSTextContainer, startingWith estimate: Int) -> Int {
+        if !verticalSpacing.isEmpty {
+            verticalSpacing.removeAll()
+            invalidateLayout(forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0), actualCharacterRange: nil)
+        }
         var pages = layOutText(in: container, startingWith: estimate)
         // Drop caps are placed the same way: where the paragraph they start falls decides where they go.
         // So are the pages' sizes, where sections differ: a page is shaped as the section it starts in.
@@ -324,7 +354,68 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             configure(container, pages: pages)
             pages = layOutText(in: container, startingWith: pages)
         }
-        return pages
+        if sections.contains(where: { $0.setup.verticalAlignment != .top }), let storage = textStorage, numberOfGlyphs > 0 {
+            alignPages()
+            if !verticalSpacing.isEmpty {
+                let range = NSRange(location: 0, length: storage.length)
+                invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+                let alignedPages = layOutText(in: container, startingWith: pages)
+                if alignedPages != pages {
+                    verticalSpacing.removeAll()
+                    invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+                    pages = layOutText(in: container, startingWith: pages)
+                }
+            }
+        }
+        positionNotes()
+        return max(pages, (notesByPage.keys.max() ?? -1) + 1)
+    }
+
+    private func positionNotes() {
+        noteTops.removeAll(keepingCapacity: true)
+        guard footnotes.contains(where: { $0.beneath }), let storage = textStorage else { return }
+        var beneath: [Int: Bool] = [:]
+        for note in footnotes where note.location < storage.length {
+            let glyph = glyphIndexForCharacter(at: note.location)
+            guard glyph < numberOfGlyphs else { continue }
+            let page = geometry.page(containing: lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + 0.5)
+            beneath[page] = (beneath[page] ?? true) && note.beneath
+        }
+        enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: numberOfGlyphs)) { rect, used, _, _, _ in
+            let page = self.geometry.page(containing: rect.minY + 0.5)
+            guard beneath[page] == true, let height = self.noteHeights[page] else { return }
+            let shape = self.geometry.shape(page)
+            let bottom = used.maxY - self.geometry.textTop(page)
+            let top = shape.margins.top + min(bottom, shape.contentHeight - height)
+            self.noteTops[page] = max(self.noteTops[page] ?? 0, top)
+        }
+    }
+
+    private var verticalSpacing: [Int: CGFloat] = [:]
+
+    private func alignPages() {
+        var lines: [Int: [(location: Int, bottom: CGFloat)]] = [:]
+        enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: numberOfGlyphs)) { rect, used, _, glyphs, _ in
+            let page = self.geometry.page(containing: rect.minY + 0.5)
+            guard self.pageSections.indices.contains(page) else { return }
+            let setup = self.sections[self.pageSections[page]].setup
+            guard setup.verticalAlignment != .top, !setup.hasColumns else { return }
+            let location = self.characterIndexForGlyph(at: glyphs.location)
+            lines[page, default: []].append((location, used.maxY))
+        }
+        for (page, entries) in lines {
+            guard let first = entries.first, let last = entries.last else { continue }
+            let extra = geometry.textBottom(page) - (noteHeights[page] ?? 0) - last.bottom - 1
+            guard extra > 0 else { continue }
+            switch sections[pageSections[page]].setup.verticalAlignment {
+            case .center: verticalSpacing[first.location] = extra / 2
+            case .bottom: verticalSpacing[first.location] = extra
+            case .both where entries.count > 1:
+                let gap = extra / CGFloat(entries.count - 1)
+                for line in entries.dropFirst() { verticalSpacing[line.location] = gap }
+            default: break
+            }
+        }
     }
 
     // MARK: - Floating pictures
@@ -335,6 +426,33 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         public var page: Int
         public var image: PlatformImage
         public var behindText: Bool
+        public internal(set) var isTableRow = false
+        var angle: CGFloat = 0
+        var centerOffset: CGFloat = 0
+
+        public var tableTransform: CGAffineTransform {
+            guard angle != 0 else { return .identity }
+            let x = frame.midX, y = frame.minY + centerOffset
+            return CGAffineTransform(translationX: x, y: y).rotated(by: angle).translatedBy(x: -x, y: -y)
+        }
+
+        public func contains(_ point: CGPoint) -> Bool {
+            frame.contains(point.applying(tableTransform.inverted()))
+        }
+
+        public func draw(at origin: CGPoint = .zero) {
+            guard angle != 0, let context = PlatformGraphics.currentContext else {
+                image.drawUpright(in: frame.offsetBy(dx: origin.x, dy: origin.y))
+                return
+            }
+            context.saveGState()
+            context.translateBy(x: origin.x, y: origin.y)
+            context.concatenate(tableTransform)
+            image.drawUpright(in: frame)
+            context.restoreGState()
+        }
+        var stackingOrder: UInt32 = 0
+        var allowsOverlap = true
         /// The picture's character in the text, which takes no room of its own.
         public var location: Int
 
@@ -361,7 +479,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// How far a floating object at `scale` is drawn past its frame, and how far text keeps clear past it.
     private static func overhangs(_ picture: InlineImage, scale: CGFloat)
         -> (drawn: ObjectRenderer.Overhang, kept: ObjectRenderer.Overhang) {
-        guard let object = picture.object else { return (.zero, .zero) }
+        guard let object = picture.object else { return (ObjectRenderer.pictureOverhang(picture).scaled(by: scale), .zero) }
         let size = CGSize(width: picture.width, height: picture.height)
         return (
             ObjectRenderer.overhang(for: object, size: size).scaled(by: scale),
@@ -375,8 +493,11 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let shape = geometry.shape(page)
         let isOnPage = picture.isHorizontalFromPage && picture.verticalAnchor == .page
         let room = isOnPage ? shape.size : CGSize(width: shape.contentWidth, height: shape.contentHeight * 0.9)
-        let scale = min(1, room.width / max(picture.width, 1), room.height / max(picture.height, 1))
-        return CGSize(width: picture.width * scale, height: picture.height * scale)
+        let size = picture.resolvedSize(pageWidth: shape.size.width, pageHeight: shape.size.height,
+                                        left: shape.margins.left, right: shape.margins.right,
+                                        top: shape.margins.top, bottom: shape.margins.bottom)
+        let scale = min(1, room.width / max(size.width, 1), room.height / max(size.height, 1))
+        return CGSize(width: size.width * scale, height: size.height * scale)
     }
 
     /// The room the first line of a paragraph makes above itself for the
@@ -436,7 +557,84 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let string = storage.string as NSString
         var floats: [PlacedFloat] = []
         var exclusions: [CGRect] = []
+        var tableEnd = 0
         storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if let row = value as? BlockAttachment, row.floatingRow {
+                guard range.location >= tableEnd, case .table(let table) = row.block, let position = table.position else { return }
+                var images: [(Int, PlatformImage)] = []
+                tableEnd = range.location
+                while tableEnd < storage.length,
+                      let part = storage.attribute(.attachment, at: tableEnd, effectiveRange: nil) as? BlockAttachment,
+                      part.floatingRow, case .table(let same) = part.block, same.id == table.id, let image = part.image {
+                    images.append((tableEnd, image))
+                    tableEnd += 1
+                }
+                let glyph = glyphIndexForCharacter(at: range.location)
+                guard glyph < numberOfGlyphs, let width = images.first?.1.size.width else { return }
+                let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                let page = geometry.page(containing: line.minY + 0.01)
+                let shape = geometry.shape(page)
+                let height = images.reduce(CGFloat.zero) { $0 + $1.1.size.height }
+                let pageTop = geometry.textTop(page) - shape.margins.top
+                let pageX = position.horizontal == "page"
+                let left = (pageX ? 0 : shape.margins.left) - geometry.textLeft
+                let room = (pageX ? shape.size.width : shape.contentWidth) - width
+                let x: CGFloat
+                switch position.xSpec {
+                case "center": x = left + room / 2
+                case "right": x = left + room
+                case "left": x = left
+                case "inside": x = left + (page.isMultiple(of: 2) ? 0 : room)
+                case "outside": x = left + (page.isMultiple(of: 2) ? room : 0)
+                default: x = left + position.x
+                }
+                // A full-width exclusion can push its own anchor below the table.
+                var anchor = geometry.textTop(page)
+                if glyph > 0 {
+                    let previous = lineFragmentRect(forGlyphAt: glyph - 1, effectiveRange: nil)
+                    if geometry.page(containing: previous.minY) == page {
+                        let style = storage.attribute(.paragraphStyle, at: range.location - 1, effectiveRange: nil) as? NSParagraphStyle
+                        anchor = min(line.minY, previous.maxY + (style?.paragraphSpacing ?? 0))
+                    }
+                }
+                let start = position.vertical == "page" ? pageTop : position.vertical == "margin" ? geometry.textTop(page) : anchor
+                let bottom = position.vertical == "page" ? pageTop + shape.size.height : geometry.textBottom(page)
+                var y: CGFloat
+                switch position.ySpec {
+                case "top": y = start
+                case "bottom": y = bottom - height
+                case "center": y = (start + bottom - height) / 2
+                default: y = start + position.y
+                }
+                for prior in floats where prior.page == page && (!position.allowsOverlap || !prior.allowsOverlap) {
+                    if prior.frame.intersects(CGRect(x: x, y: y, width: width, height: height)) { y = prior.frame.maxY }
+                }
+                let origin = max(-geometry.textLeft, min(x, shape.size.width - geometry.textLeft - width))
+                y = max(pageTop, min(y, pageTop + shape.size.height - height))
+                let distance = position.distances
+                let angle = CGFloat(position.rotation) * .pi / 180
+                let center = y + height / 2
+                let turned = CGRect(x: -width / 2, y: -height / 2, width: width, height: height)
+                    .applying(CGAffineTransform(rotationAngle: angle)).offsetBy(dx: origin + width / 2, dy: center)
+                let minX = turned.minX - distance.left
+                let maxX = turned.maxX + distance.right
+                let leading = minX - shape.margins.left + geometry.textLeft < Self.narrowestWrap ? -1 : minX
+                let trailing = shape.size.width - shape.margins.right - geometry.textLeft - maxX < Self.narrowestWrap
+                    ? geometry.contentWidth + 1 : maxX
+                exclusions.append(CGRect(x: leading, y: turned.minY - distance.top, width: trailing - leading,
+                                         height: turned.height + distance.top + distance.bottom))
+                for (location, image) in images {
+                    let frame = CGRect(origin: CGPoint(x: origin, y: y), size: image.size)
+                    var placed = PlacedFloat(frame: frame, page: page, image: image, behindText: false, location: location)
+                    placed.isTableRow = true
+                    placed.angle = angle
+                    placed.centerOffset = center - y
+                    placed.allowsOverlap = position.allowsOverlap
+                    floats.append(placed)
+                    y += frame.height
+                }
+                return
+            }
             guard let attachment = value as? ImageAttachment, case .image(let picture) = attachment.inline.content,
                   picture.wrap != .inline, let image = attachment.image else { return }
             let paragraph = string.paragraphRange(for: NSRange(location: range.location, length: 0))
@@ -469,11 +667,18 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             case .margin: y = geometry.textTop(page) + picture.verticalOffset
             case .page: y = geometry.textTop(page) - shape.margins.top + picture.verticalOffset
             }
-            let placed = CGRect(x: pageX - geometry.textLeft, y: y, width: size.width, height: size.height)
-            floats.append(PlacedFloat(
-                frame: drawn.around(placed), page: page, image: image, behindText: picture.wrap == .behindText,
-                location: range.location
-            ))
+            var placed = CGRect(x: pageX - geometry.textLeft, y: y, width: size.width, height: size.height)
+            for prior in floats.filter({ $0.page == page && (!picture.allowsOverlap || !$0.allowsOverlap) })
+                .sorted(by: { $0.frame.minY < $1.frame.minY }) where prior.frame.intersects(placed) {
+                if prior.frame.maxY + placed.height <= geometry.textBottom(page) {
+                    placed.origin.y = prior.frame.maxY
+                }
+            }
+            var item = PlacedFloat(frame: drawn.around(placed), page: page, image: image,
+                                   behindText: picture.wrap == .behindText, location: range.location)
+            item.stackingOrder = picture.stackingOrder
+            item.allowsOverlap = picture.allowsOverlap
+            floats.append(item)
             let frame = kept.around(placed)
             // Clear of the picture by the document's wrap distances.
             let distance = picture.wrapDistances
@@ -520,6 +725,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             default: break
             }
         }
+        floats.sort { $0.stackingOrder < $1.stackingOrder }
         return (floats, exclusions)
     }
 
@@ -542,7 +748,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// Draws the floating pictures on a page, behind the text or in front of it.
     public func drawFloats(onPage page: Int, behindText: Bool, at origin: CGPoint) {
         for placed in placedFloats where placed.behindText == behindText && placed.page == page {
-            placed.image.drawUpright(in: placed.frame.offsetBy(dx: origin.x, dy: origin.y))
+            placed.draw(at: origin)
         }
     }
 
@@ -552,7 +758,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let first = geometry.page(containing: lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).midY)
         let last = geometry.page(containing: lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil).midY)
         for placed in placedFloats where placed.behindText == behindText && (first...last).contains(placed.page) {
-            placed.image.drawUpright(in: placed.frame.offsetBy(dx: origin.x, dy: origin.y))
+            placed.draw(at: origin)
         }
     }
 
@@ -618,33 +824,92 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
 
     private func placeNotes() -> (byPage: [Int: [NSAttributedString]], heights: [Int: CGFloat]) {
         guard let storage = textStorage else { return ([:], [:]) }
+        separatorsByPage.removeAll(keepingCapacity: true)
         var byPage: [Int: [NSAttributedString]] = [:]
-        for note in footnotes where note.location < storage.length {
+        var heights: [Int: CGFloat] = [:]
+        var page = 0
+        let ordered = footnotes.compactMap { note -> (page: Int, kind: NoteKind, text: NSAttributedString)? in
+            guard note.location < storage.length else { return nil }
             let glyph = glyphIndexForCharacter(at: note.location)
-            guard glyph < numberOfGlyphs else { continue }
+            guard glyph < numberOfGlyphs else { return nil }
             let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            byPage[geometry.page(containing: line.midY), default: []].append(note.text)
-        }
-        let heights = Dictionary(uniqueKeysWithValues: byPage.map { page, texts in
-            let shape = geometry.shape(page)
-            let height = texts.reduce(Self.noteSeparatorSpace) { total, text in
-                total + ceil(text.boundingRect(
-                    with: CGSize(width: shape.contentWidth, height: .greatestFiniteMagnitude),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
-                ).height) + 2
+            return (geometry.page(containing: line.minY + 0.5), note.kind, note.text)
+        }.sorted { $0.page < $1.page }
+        for note in ordered {
+            page = max(page, note.page)
+            var offset = 0
+            let setter = CTFramesetterCreateWithAttributedString(note.text)
+            while offset < note.text.length {
+                let shape = geometry.shape(page)
+                let width = shape.contentWidth
+                if heights[page] == nil {
+                    let continued = page > note.page
+                    let separator = noteSeparators.first { $0.kind == note.kind && $0.continuation == continued }?.separator
+                        ?? PageNotes.Separator(rule: continued ? .full : .short, label: NSAttributedString(string: ""))
+                    separatorsByPage[page] = separator
+                    heights[page] = Self.separatorHeight(separator, width: width)
+                }
+                let limit = shape.contentHeight * 0.6
+                let used = heights[page] ?? 0
+                let available = limit - used - 2
+                let remaining = note.text.length - offset
+                var fit = CFRange()
+                _ = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(location: offset, length: remaining),
+                    nil, CGSize(width: max(width, 1), height: max(1, available)), &fit)
+                var length = min(remaining, fit.length)
+                if length == 0 && byPage[page] != nil {
+                    page += 1
+                    continue
+                }
+                let typesetter = CTFramesetterGetTypesetter(setter)
+                if length == 0 {
+                    length = CTTypesetterSuggestLineBreak(typesetter, offset, max(width, 1))
+                    if length == 0 { length = (note.text.string as NSString).rangeOfComposedCharacterSequence(at: offset).length }
+                }
+                var fragment = note.text.attributedSubstring(from: NSRange(location: offset, length: length))
+                var height = Self.noteHeight(fragment, width: width)
+                // Core Text and NSString drawing may use different line leading.
+                var constraint = available
+                while height > available && length > 1 {
+                    constraint -= max(1, height - available)
+                    guard constraint > 0 else { break }
+                    _ = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(location: offset, length: remaining),
+                        nil, CGSize(width: max(width, 1), height: constraint), &fit)
+                    guard fit.length > 0, fit.length < length else { break }
+                    length = fit.length
+                    fragment = note.text.attributedSubstring(from: NSRange(location: offset, length: length))
+                    height = Self.noteHeight(fragment, width: width)
+                }
+                if height > available && byPage[page] != nil {
+                    page += 1
+                    continue
+                }
+                byPage[page, default: []].append(fragment)
+                heights[page] = min(shape.contentHeight * 0.9, used + height + 2)
+                offset += length
+                if offset < note.text.length { page += 1 }
             }
-            // Never so much that the page has no room left for its own text.
-            return (page, min(height, shape.contentHeight * 0.6))
-        })
+        }
         return (byPage, heights)
     }
 
-    /// Draws a page's notes at its foot, under a short rule.
+    private static func noteHeight(_ text: NSAttributedString, width: CGFloat) -> CGFloat {
+        ceil(text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                               options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height)
+    }
+
+    private static func separatorHeight(_ separator: PageNotes.Separator?, width: CGFloat) -> CGFloat {
+        guard let separator, separator.label.length > 0 else { return noteSeparatorSpace }
+        return noteHeight(separator.label, width: width) + (separator.rule == .none ? 2 : noteSeparatorSpace)
+    }
+
     // MARK: - Line numbers
 
     /// A line's number, where it goes on its page: the line's top and height, and how far left of the text it ends.
     public struct LineNumberMark: Equatable, Sendable {
         public var number: Int
+        public var edge: CGFloat
+        public var rightToLeft: Bool
         public var y: CGFloat
         public var height: CGFloat
         public var distance: CGFloat
@@ -680,35 +945,42 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             guard count % max(1, numbering.countBy) == 0 else { return }
             let shape = self.geometry.shape(page)
             marks[page, default: []].append(LineNumberMark(
-                number: count, y: used.minY - self.geometry.textTop(page) + shape.margins.top,
+                number: count, edge: self.geometry.textLeft + (self.sections[sectionIndex].setup.rightToLeft ? rect.maxX : rect.minX),
+                rightToLeft: self.sections[sectionIndex].setup.rightToLeft, y: used.minY - self.geometry.textTop(page) + shape.margins.top,
                 height: used.height, distance: CGFloat(numbering.distance)
             ))
         }
         return marks
     }
 
-    /// Draws a page's line numbers right-aligned in its left margin, the page's top-left corner at the origin.
     public static func drawLineNumbers(_ marks: [LineNumberMark], shape: PageGeometry.Shape, color: PlatformColor) {
-        let style = NSMutableParagraphStyle()
-        style.alignment = .right
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: PlatformFont.systemFont(ofSize: 9), .foregroundColor: color, .paragraphStyle: style,
+            .font: PlatformFont.systemFont(ofSize: 9), .foregroundColor: color,
         ]
         for mark in marks {
             let text = NSAttributedString(string: String(mark.number), attributes: attributes)
-            let height = ceil(text.size().height)
-            let right = shape.margins.left - mark.distance
-            guard right > 0 else { continue }
-            // Level with the line's last baseline, near enough for one line of ordinary text.
-            text.draw(in: CGRect(x: 0, y: mark.y + mark.height - height - 1, width: right, height: height))
+            let size = text.size()
+            let x = mark.rightToLeft ? mark.edge + mark.distance : mark.edge - mark.distance - size.width
+            guard x >= 0 else { continue }
+            text.draw(at: CGPoint(x: x, y: mark.y + mark.height - ceil(size.height) - 1))
         }
     }
 
-    public static func drawNotes(_ notes: [NSAttributedString], in frame: CGRect, color: PlatformColor) {
+    public static func drawNotes(_ notes: [NSAttributedString], separator: PageNotes.Separator? = nil, in frame: CGRect, color: PlatformColor) {
         guard !notes.isEmpty else { return }
-        color.withAlphaComponent(0.5).setFill()
-        PlatformGraphics.fill(CGRect(x: frame.minX, y: frame.minY + noteSeparatorSpace / 2 - 0.25, width: min(144, frame.width / 3), height: 0.5))
-        var y = frame.minY + noteSeparatorSpace
+        let rule = separator?.rule ?? .short
+        if rule != .none {
+            color.withAlphaComponent(0.5).setFill()
+            let width = rule == .full ? frame.width : min(144, frame.width / 3)
+            PlatformGraphics.fill(CGRect(x: frame.minX, y: frame.minY + noteSeparatorSpace / 2 - 0.25, width: width, height: 0.5))
+        }
+        let space = separatorHeight(separator, width: frame.width)
+        if let label = separator?.label, label.length > 0 {
+            let offset = rule == .none ? CGFloat.zero : noteSeparatorSpace
+            label.draw(with: CGRect(x: frame.minX, y: frame.minY + offset, width: frame.width, height: space - offset),
+                       options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        }
+        var y = frame.minY + space
         for text in notes {
             let rect = CGRect(x: frame.minX, y: y, width: frame.width, height: frame.maxY - y)
             text.draw(with: rect, options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine], context: nil)
@@ -730,7 +1002,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             // time; measuring the text once without pages, then laying it out
             // on roughly as many pages as that needs, is far quicker.
             container.exclusionPaths = []
-            container.size = CGSize(width: geometry.contentWidth, height: 10_000_000)
+            container.size = CGSize(width: geometry.layoutWidth, height: 10_000_000)
             columnsEnabled = false
             ensureLayout(for: container)
             columnsEnabled = true
@@ -819,6 +1091,23 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return glyphRange.length
     }
 
+    public func layoutManager(
+        _ layoutManager: NSLayoutManager, shouldBreakLineByHyphenatingBeforeCharacterAt charIndex: Int
+    ) -> Bool {
+        guard styles.doNotHyphenateCaps, let storage = textStorage, charIndex > 0, charIndex < storage.length else { return true }
+        let string = storage.string as NSString
+        var start = charIndex
+        var end = charIndex
+        while start > 0, let scalar = UnicodeScalar(string.character(at: start - 1)), CharacterSet.letters.contains(scalar) {
+            start -= 1
+        }
+        while end < string.length, let scalar = UnicodeScalar(string.character(at: end)), CharacterSet.letters.contains(scalar) {
+            end += 1
+        }
+        let word = string.substring(with: NSRange(location: start, length: end - start))
+        return word != word.uppercased() || word == word.lowercased()
+    }
+
     // MARK: - Page breaks
 
     public func layoutManager(
@@ -874,14 +1163,44 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             lineFragmentRect, used: lineFragmentUsedRect, baseline: baselineOffset,
             characters: characters, glyphs: glyphRange, in: textContainer
         )
+        let padding = storage.emphasisPadding(in: characters)
+        if padding.above + padding.below > 0 {
+            lineFragmentRect.pointee.size.height += padding.above + padding.below
+            lineFragmentUsedRect.pointee.origin.y += padding.above
+            baselineOffset.pointee += padding.above
+            spaced = true
+        }
         if reserveFloats(
             lineFragmentRect, used: lineFragmentUsedRect, baseline: baselineOffset, characters: characters
         ) {
             spaced = true
         }
+        if let extra = verticalSpacing[characters.location] {
+            lineFragmentRect.pointee.size.height += extra
+            lineFragmentUsedRect.pointee.origin.y += extra
+            baselineOffset.pointee += extra
+            spaced = true
+        }
+        if geometry.page(containing: lineFragmentRect.pointee.minY + 0.5) % 2 == 1,
+           let box = storage.attribute(.librettoParagraph, at: characters.location, effectiveRange: nil) as? ParagraphBox,
+           styles.resolvedParagraphProperties(box.paragraph.properties).mirrorsIndents == true,
+           let style = storage.attribute(.paragraphStyle, at: characters.location, effectiveRange: nil) as? NSParagraphStyle {
+            let shift = (style.headIndent + style.tailIndent) * (style.baseWritingDirection == .rightToLeft ? 1 : -1)
+            lineFragmentRect.pointee.origin.x += shift
+            lineFragmentUsedRect.pointee.origin.x += shift
+            spaced = true
+        }
         var endsPage = isBreak(string.character(at: last))
             || (last > 0 && string.character(at: last) == TextCharacters.paragraphBreakUnit
                 && isBreak(string.character(at: last - 1)))
+        if !endsPage, !inColumns, last + 1 < string.length,
+           let row = storage.attribute(.attachment, at: last + 1, effectiveRange: nil) as? BlockAttachment,
+           row.mergedHeight > 0 {
+            let rect = lineFragmentRect.pointee
+            let page = geometry.page(containing: rect.minY + 0.5)
+            let bottom = geometry.textBottom(page) - (noteHeights[page] ?? 0)
+            endsPage = rect.maxY + row.mergedHeight > bottom + 0.5 && row.mergedHeight <= bottom - geometry.textTop(page)
+        }
         if !endsPage, string.character(at: last) == TextCharacters.paragraphBreakUnit, last + 1 < string.length,
            storage.attribute(.librettoBlock, at: last + 1, effectiveRange: nil) == nil,
            let box = storage.attribute(.librettoParagraph, at: last + 1, effectiveRange: nil) as? ParagraphBox {
@@ -901,7 +1220,10 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                     bottom = columnBottom(section: nextSection, page: page, column: column, of: frames.count)
                 }
                 let left = bottom - rect.maxY
-                if left > 0, let needed = keptHeight(startingAt: last + 1, properties: next, available: left, width: rect.width),
+                if !inColumns, box.paragraph.renderedPageHint == page + 1,
+                   left <= min(72, (bottom - geometry.textTop(page)) * 0.1) {
+                    endsPage = true
+                } else if left > 0, let needed = keptHeight(startingAt: last + 1, properties: next, available: left, width: rect.width),
                    needed > left, needed < geometry.contentHeight * 0.9 {
                     if let column, column + 1 < frames.count {
                         // On to the next column: the line reaches the column's foot, and the container does the rest.
@@ -918,7 +1240,8 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         // the page after that too, if the next page is not the kind it wants.
         var skipsPage = false
         if !endsPage, string.character(at: last) == TextCharacters.paragraphBreakUnit,
-           let next = sectionStarted(byMarkAt: last), next.setup.start != .continuous {
+           let next = sectionStarted(byMarkAt: last),
+           next.setup.start != .continuous || next.setup.textDirection != sections[section(at: last)].setup.textDirection {
             endsPage = true
             let following = geometry.page(containing: lineFragmentRect.pointee.minY + 0.5) + 1
             // Page numbers count from one: an even page has an odd index.
@@ -1063,7 +1386,8 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let page = geometry.page(containing: line.minY + 0.5)
         guard abs(line.minY - geometry.textTop(page)) < 1 else { return nil }
         let height = rows.images.reduce(0) { $0 + $1.size.height }
-        return height > 0 && height < geometry.shape(page).contentHeight / 2 ? height : nil
+        let available = geometry.textBottom(page) - (noteHeights[page] ?? 0) - line.minY
+        return height > 0 && height + line.height <= available + 0.5 ? height : nil
     }
 
     /// Draws the header rows above each row given room for them.
@@ -1211,6 +1535,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 return other.page == decoration.page && other.column == decoration.column
                     && other.properties.borders == decoration.properties.borders
                     && other.properties.shadingHex == decoration.properties.shadingHex
+                    && other.properties.shadingPattern == decoration.properties.shadingPattern
                     && other.paragraph.location != decoration.paragraph.location
                     && (NSMaxRange(other.paragraph) == decoration.paragraph.location
                         || NSMaxRange(decoration.paragraph) == other.paragraph.location)
@@ -1230,7 +1555,9 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 rect.size.height = max(rect.height, decorations[index + 1].rect.minY - rect.minY)
             }
             let frame = rect.offsetBy(dx: origin.x, dy: origin.y)
-            if let fill = decoration.properties.shadingHex.flatMap({ AdaptiveColor.platformColor(hex: $0, for: scheme, isText: false) }) {
+            if let pattern = decoration.properties.shadingPattern, let context = PlatformGraphics.currentContext {
+                pattern.draw(in: frame, context: context, scheme: scheme)
+            } else if let fill = decoration.properties.shadingHex.flatMap({ AdaptiveColor.platformColor(hex: $0, for: scheme, isText: false) }) {
                 fill.setFill()
                 PlatformGraphics.fill(frame)
             }
@@ -1288,6 +1615,10 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     public override func glyphIndex(
         for point: CGPoint, in container: NSTextContainer, fractionOfDistanceThroughGlyph partialFraction: UnsafeMutablePointer<CGFloat>?
     ) -> Int {
+        if abs(point.y) < geometry.totalHeight(pages: 100_000), numberOfGlyphs > 0,
+           let transform = writingTransform(on: geometry.page(containing: point.y), origin: .zero) {
+            return super.glyphIndex(for: point.applying(transform.inverted()), in: container, fractionOfDistanceThroughGlyph: partialFraction)
+        }
         guard hasColumns, numberOfGlyphs > 0 else {
             return super.glyphIndex(for: point, in: container, fractionOfDistanceThroughGlyph: partialFraction)
         }
@@ -1342,22 +1673,130 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     private func wholePages(_ bounds: CGRect) -> CGRect {
         // Views ask for everything with rects of no end, which cover whole pages already.
         let limit = geometry.totalHeight(pages: 100_000)
-        guard hasColumns, !bounds.isNull, !bounds.isEmpty, !bounds.isInfinite,
+        guard hasColumns || geometry.shapes.contains(where: { $0.textDirection.isVertical }), !bounds.isNull, !bounds.isEmpty, !bounds.isInfinite,
               bounds.minY.isFinite, bounds.maxY.isFinite, bounds.minY > -limit, bounds.maxY < limit else { return bounds }
         let first = geometry.page(containing: bounds.minY)
         let last = geometry.page(containing: bounds.maxY)
         let top = min(bounds.minY, geometry.textTop(first))
         let bottom = max(bounds.maxY, geometry.textBottom(last))
-        return CGRect(x: 0, y: top, width: max(bounds.maxX, geometry.contentWidth), height: bottom - top)
+        return CGRect(x: 0, y: top, width: max(bounds.maxX, geometry.layoutWidth), height: bottom - top)
     }
 
-    // MARK: - Comments
+    public func verticalInsertionIndex(at point: CGPoint) -> Int? {
+        guard let container = textContainers.first, numberOfGlyphs > 0, abs(point.y) < geometry.totalHeight(pages: 100_000),
+              writingTransform(on: geometry.page(containing: point.y), origin: .zero) != nil else { return nil }
+        var fraction: CGFloat = 0
+        let glyph = glyphIndex(for: point, in: container, fractionOfDistanceThroughGlyph: &fraction)
+        guard glyph < numberOfGlyphs, let storage = textStorage else { return nil }
+        let index = characterIndexForGlyph(at: glyph)
+        let string = storage.string as NSString
+        guard index < string.length, fraction >= 0.5, string.character(at: index) != TextCharacters.paragraphBreakUnit else {
+            return min(index, string.length)
+        }
+        return NSMaxRange(string.rangeOfComposedCharacterSequence(at: index))
+    }
+
+    public func verticalRect(_ rect: CGRect) -> CGRect? {
+        guard !rect.isNull, rect.midY.isFinite, abs(rect.midY) < geometry.totalHeight(pages: 100_000),
+              let transform = writingTransform(on: geometry.page(containing: rect.midY), origin: .zero) else { return nil }
+        return rect.applying(transform)
+    }
+
+    private func writingTransform(on page: Int, origin: CGPoint) -> CGAffineTransform? {
+        let shape = geometry.shape(page)
+        guard shape.textDirection.isVertical else { return nil }
+        let left = origin.x + shape.margins.left - geometry.textLeft
+        let top = origin.y + geometry.textTop(page)
+        if shape.textDirection == .verticalLeft {
+            return CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: left - top, ty: top - left)
+        }
+        if shape.textDirection == .up {
+            return CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: left - top, ty: top + shape.contentHeight + left)
+        }
+        return CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: left + shape.contentWidth + top, ty: top - left)
+    }
+
+    private func drawLines(_ glyphs: NSRange, at origin: CGPoint, background: Bool) {
+        guard let graphics = PlatformGraphics.currentContext, let storage = textStorage else { return }
+        let string = storage.string as NSString
+        var horizontalStart = glyphs.location
+        func drawHorizontal(until end: Int) {
+            guard end > horizontalStart else { return }
+            let range = NSRange(location: horizontalStart, length: end - horizontalStart)
+            if background { self.pageBackground(range, at: origin) }
+            else { self.pageGlyphs(range, at: origin) }
+        }
+        enumerateLineFragments(forGlyphRange: glyphs) { rect, used, _, line, _ in
+            let part = NSIntersectionRange(line, glyphs)
+            guard part.length > 0 else { return }
+            let page = self.geometry.page(containing: rect.minY + 0.5)
+            let direction = self.geometry.shape(page).textDirection
+            guard direction.isVertical else { return }
+            drawHorizontal(until: part.location)
+            horizontalStart = NSMaxRange(part)
+            graphics.saveGState()
+            defer { graphics.restoreGState() }
+            if var transform = self.writingTransform(on: page, origin: origin) {
+                if direction == .verticalLeft {
+                    transform.c = -1
+                    transform.tx += 2 * (origin.y + used.midY)
+                }
+                graphics.concatenate(transform)
+            }
+            if background {
+                self.pageBackground(part, at: origin)
+                if !self.drawsCharacterBorders {
+                    self.drawCharacterBorders(for: part, at: origin, scheme: self.scheme)
+                }
+                return
+            }
+            var start = part.location
+            let end = NSMaxRange(part)
+            for glyph in start..<end {
+                let index = self.characterIndexForGlyph(at: glyph)
+                guard index < string.length else { continue }
+                let unit = string.character(at: index)
+                if unit == 0x30FC || (0x3008...0x3011).contains(unit) || unit == 0xFF08 || unit == 0xFF09 { continue }
+                let rotated = unit == TextCharacters.attachmentUnit &&
+                    (storage.attribute(.librettoToken, at: index, effectiveRange: nil) as? InlineBox)?.inline.rotatedCompression != nil
+                if rotated && direction != .up { continue }
+                guard rotated || direction == .verticalRight || direction == .verticalLeft ||
+                        (0x2E80...0xA4CF).contains(unit) || (0xAC00...0xDBFF).contains(unit) ||
+                        (0xF900...0xFAFF).contains(unit) || (0xFF01...0xFFEF).contains(unit) else { continue }
+                if start < glyph { self.drawText(NSRange(location: start, length: glyph - start), at: origin) }
+                let x = rect.minX + self.location(forGlyphAt: glyph).x
+                let next = glyph + 1 < NSMaxRange(line) ? rect.minX + self.location(forGlyphAt: glyph + 1).x : used.maxX
+                let center = CGPoint(x: origin.x + (x + next) / 2, y: origin.y + used.midY)
+                graphics.saveGState()
+                graphics.translateBy(x: center.x, y: center.y)
+                graphics.rotate(by: rotated ? .pi : direction == .up ? .pi / 2 : -.pi / 2)
+                if unit == 0x3001 || unit == 0x3002 || unit == 0xFF0C || unit == 0xFF0E {
+                    let shift = (next - x) * 0.55
+                    graphics.translateBy(x: shift, y: -shift)
+                }
+                graphics.translateBy(x: -center.x, y: -center.y)
+                self.drawText(NSRange(location: glyph, length: 1), at: origin)
+                graphics.restoreGState()
+                start = glyph + 1
+            }
+            if start < end { self.drawText(NSRange(location: start, length: end - start), at: origin) }
+            self.drawEmphasis(for: part, at: origin)
+        }
+        drawHorizontal(until: NSMaxRange(glyphs))
+    }
 
     public override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
+        if geometry.shapes.contains(where: { $0.textDirection.isVertical }) {
+            drawLines(glyphsToShow, at: origin, background: true)
+        } else { pageBackground(glyphsToShow, at: origin) }
+    }
+
+    private func pageBackground(_ glyphsToShow: NSRange, at origin: CGPoint) {
         drawParagraphDecorations(forGlyphRange: glyphsToShow, at: origin)
         if outlinesKeptBlocks { drawKeptBlockOutlines(forGlyphRange: glyphsToShow, at: origin) }
         drawFloats(behindText: true, forGlyphRange: glyphsToShow, at: origin)
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        if drawsCharacterBorders { drawCharacterBorders(for: glyphsToShow, at: origin, scheme: scheme) }
         guard !commentRanges.isEmpty, let container = textContainers.first else { return }
         let shown = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
         for range in commentRanges where range.length > 0 && NSIntersectionRange(range, shown).length > 0 {
@@ -1452,9 +1891,129 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         context.restoreGState()
     }
 
+    public override func showCGGlyphs(
+        _ glyphs: UnsafePointer<CGGlyph>, positions: UnsafePointer<CGPoint>, count: Int, font: PlatformFont,
+        textMatrix: CGAffineTransform, attributes: [NSAttributedString.Key: Any], in context: CGContext
+    ) {
+        let fill = attributes[.librettoGradient] as? ShapeGradient
+        let stroke = attributes[.librettoStrokeGradient] as? ShapeGradient
+        let reflection = attributes[.librettoReflection] as? RunStyle.Reflection
+        guard fill != nil || stroke != nil || reflection != nil else {
+            super.showCGGlyphs(glyphs, positions: positions, count: count, font: font, textMatrix: textMatrix, attributes: attributes, in: context)
+            return
+        }
+        let path = CGMutablePath()
+        for index in 0..<count {
+            guard let glyph = CTFontCreatePathForGlyph(font as CTFont, glyphs[index], nil) else { continue }
+            var matrix = textMatrix
+            matrix.tx = positions[index].x
+            matrix.ty = positions[index].y
+            path.addPath(glyph, transform: matrix)
+        }
+        guard !path.isEmpty else {
+            super.showCGGlyphs(glyphs, positions: positions, count: count, font: font, textMatrix: textMatrix, attributes: attributes, in: context)
+            return
+        }
+        let box = path.boundingBoxOfPath
+        func paint(_ gradient: ShapeGradient, over mask: CGPath, in context: CGContext) {
+            context.saveGState()
+            context.addPath(mask)
+            context.clip()
+            ObjectRenderer.fill(gradient, of: ShapeSpec(), in: box, context: context)
+            context.restoreGState()
+        }
+        func drawInk(in context: CGContext) {
+            let percent = (attributes[.strokeWidth] as? NSNumber)?.doubleValue ?? 0
+            if percent <= 0 {
+                if let fill { paint(fill, over: path, in: context) }
+                else {
+                    context.addPath(path)
+                    context.fillPath()
+                }
+            }
+            if percent != 0 {
+                let width = abs(percent) * font.pointSize / 100
+                if let stroke {
+                    let outline = path.copy(strokingWithWidth: width, lineCap: .butt, lineJoin: .round, miterLimit: 10)
+                    paint(stroke, over: outline, in: context)
+                } else {
+                    context.saveGState()
+                    context.setLineWidth(width)
+                    context.addPath(path)
+                    context.strokePath()
+                    context.restoreGState()
+                }
+            }
+        }
+        if let mirror = reflection, mirror.scaleX != 0, mirror.scaleY != 0 {
+            let x = box.minX + box.width * mirror.anchorX, y = box.minY + box.height * mirror.anchorY
+            let transform = CGAffineTransform(a: mirror.scaleX, b: mirror.skewY, c: mirror.skewX, d: mirror.scaleY,
+                                             tx: x + mirror.x, ty: y + mirror.y).translatedBy(x: -x, y: -y)
+            let fade = ShapeGradient(stops: [
+                .init(position: mirror.start, colorHex: "FFFFFF", alpha: mirror.startAlpha),
+                .init(position: mirror.end, colorHex: "FFFFFF", alpha: mirror.endAlpha),
+            ], kind: .linear(angle: mirror.fadeAngle, scaled: false))
+            context.saveGState()
+            context.setShadow(offset: .zero, blur: 0, color: nil)
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            context.saveGState()
+            let frame = box.applying(transform).insetBy(dx: -2 * mirror.blur, dy: -2 * mirror.blur)
+            if mirror.blur > 0, frame.width > 0, frame.height > 0, frame.width <= 2048, frame.height <= 2048,
+               frame.width * frame.height <= 1_000_000,
+               let image = ImageStore.blurred(size: frame.size, radius: mirror.blur / 2, draw: { bitmap in
+                   bitmap.translateBy(x: -frame.minX, y: -frame.minY)
+                   bitmap.concatenate(transform)
+                   if let ink = attributes[.foregroundColor] as? PlatformColor { bitmap.setFillColor(ink.cgColor) }
+                   if let edge = attributes[.strokeColor] as? PlatformColor { bitmap.setStrokeColor(edge.cgColor) }
+                   drawInk(in: bitmap)
+               }) {
+                context.translateBy(x: frame.minX, y: frame.maxY)
+                context.scaleBy(x: 1, y: -1)
+                context.draw(image, in: CGRect(origin: .zero, size: frame.size))
+            } else {
+                context.concatenate(transform)
+                drawInk(in: context)
+            }
+            context.restoreGState()
+            context.setBlendMode(.destinationIn)
+            ObjectRenderer.fill(fade, of: ShapeSpec(), in: box.applying(transform), context: context)
+            context.endTransparencyLayer()
+            context.restoreGState()
+        }
+        drawInk(in: context)
+    }
+
+    private func drawText(_ glyphs: NSRange, at origin: CGPoint) {
+        guard let storage = textStorage, let graphics = PlatformGraphics.currentContext else {
+            super.drawGlyphs(forGlyphRange: glyphs, at: origin)
+            return
+        }
+        let shown = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        storage.enumerateAttribute(.librettoGlow, in: shown) { value, range, _ in
+            let part = NSIntersectionRange(glyphs, self.glyphRange(forCharacterRange: range, actualCharacterRange: nil))
+            guard part.length > 0 else { return }
+            if let glow = value as? NSShadow, let color = glow.shadowColor as? PlatformColor {
+                graphics.saveGState()
+                graphics.setShadow(offset: .zero, blur: glow.shadowBlurRadius, color: color.cgColor)
+                graphics.beginTransparencyLayer(auxiliaryInfo: nil)
+                super.drawGlyphs(forGlyphRange: part, at: origin)
+                graphics.endTransparencyLayer()
+                graphics.restoreGState()
+            } else {
+                super.drawGlyphs(forGlyphRange: part, at: origin)
+            }
+        }
+    }
+
     public override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
+        if geometry.shapes.contains(where: { $0.textDirection.isVertical }) {
+            drawLines(glyphsToShow, at: origin, background: false)
+        } else { pageGlyphs(glyphsToShow, at: origin) }
+    }
+
+    private func pageGlyphs(_ glyphsToShow: NSRange, at origin: CGPoint) {
         if dropCaps.isEmpty {
-            super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+            drawText(glyphsToShow, at: origin)
         } else {
             // A drop cap's own line is not drawn; its letter is, large, beside the next paragraph.
             var remaining = [glyphsToShow]
@@ -1476,11 +2035,12 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                     cap.letter.draw(at: CGPoint(x: origin.x + cap.origin.x, y: origin.y + cap.origin.y))
                 }
             }
-            for range in remaining where range.length > 0 { super.drawGlyphs(forGlyphRange: range, at: origin) }
+            for range in remaining where range.length > 0 { drawText(range, at: origin) }
         }
         guard let storage = textStorage else { return }
         let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
         let string = storage.string as NSString
+        drawEmphasis(for: glyphsToShow, at: origin)
         drawTabLeaders(in: characters, at: origin)
         drawRepeatedHeaders(forGlyphRange: glyphsToShow, at: origin)
         drawFloats(behindText: false, forGlyphRange: glyphsToShow, at: origin)
@@ -1588,12 +2148,123 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         }
         let text = NSAttributedString(string: label.text, attributes: attributes)
         var x = origin.x + line.minX + label.indent
+        let width = label.picture == nil ? text.size().width : label.pictureSize.width
         switch label.alignment {
         case .left: break
-        case .center: x -= text.size().width / 2
-        case .right: x -= text.size().width
+        case .center: x -= width / 2
+        case .right: x -= width
+        }
+        if let picture = label.picture {
+            let y = origin.y + line.minY + baseline - (font.xHeight + label.pictureSize.height) / 2
+            let rect = CGRect(origin: CGPoint(x: x, y: y), size: label.pictureSize)
+            #if canImport(UIKit)
+            UIImage(cgImage: picture).draw(in: rect)
+            #else
+            NSImage(cgImage: picture, size: rect.size).draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            #endif
+            return
         }
         text.draw(at: CGPoint(x: x, y: origin.y + line.minY + baseline - font.ascender))
+    }
+}
+
+extension NSAttributedString {
+    func emphasisPadding(in range: NSRange) -> (above: CGFloat, below: CGFloat) {
+        var above: CGFloat = 0, below: CGFloat = 0
+        enumerateAttribute(.librettoEmphasis, in: range) { value, part, _ in
+            guard let mark = value as? String else { return }
+            self.enumerateAttributes(in: part) { attributes, _, _ in
+                guard let font = attributes[.font] as? PlatformFont, attributes[.attachment] == nil,
+                      (attributes[.paragraphStyle] as? NSParagraphStyle)?.maximumLineHeight == 0 else { return }
+                let extra = ceil(font.pointSize * 0.34)
+                if mark == "underDot" { below = max(below, extra) }
+                else { above = max(above, extra) }
+            }
+        }
+        return (above, below)
+    }
+}
+
+extension NSLayoutManager {
+    func drawEmphasis(for glyphs: NSRange, at origin: CGPoint) {
+        guard glyphs.length > 0, let storage = textStorage, let container = textContainers.first,
+              let graphics = PlatformGraphics.currentContext else { return }
+        let shown = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let text = storage.string as NSString
+        storage.enumerateAttribute(.librettoEmphasis, in: shown) { value, range, _ in
+            guard let mark = value as? String else { return }
+            graphics.saveGState()
+            defer { graphics.restoreGState() }
+            var index = range.location
+            while index < NSMaxRange(range) {
+                let cluster = text.rangeOfComposedCharacterSequence(at: index)
+                defer { index = NSMaxRange(cluster) }
+                guard cluster.location == index, let character = text.substring(with: cluster).first,
+                      !character.isWhitespace, !character.isPunctuation, character != "\u{fffc}",
+                      let font = storage.attribute(.font, at: index, effectiveRange: nil) as? PlatformFont else { continue }
+                let run = self.glyphRange(forCharacterRange: cluster, actualCharacterRange: nil)
+                guard run.length > 0, self.characterIndexForGlyph(at: run.location) == index else { continue }
+                let rect = self.boundingRect(forGlyphRange: run, in: container)
+                let line = self.lineFragmentRect(forGlyphAt: run.location, effectiveRange: nil)
+                let baseline = line.minY + self.location(forGlyphAt: run.location).y
+                let size = font.pointSize
+                let y = mark == "underDot" ? baseline - font.descender + size * 0.15 : baseline - font.ascender - size * 0.15
+                let center = CGPoint(x: origin.x + rect.midX, y: origin.y + y)
+                let color = storage.attribute(.foregroundColor, at: index, effectiveRange: nil) as? PlatformColor ?? .black
+                color.setFill()
+                color.setStroke()
+                let radius = size * (mark == "circle" ? 0.125 : 0.1)
+                let dot = CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
+                switch mark {
+                case "circle":
+                    graphics.setLineWidth(size * 0.045)
+                    graphics.strokeEllipse(in: dot)
+                case "comma":
+                    graphics.setLineCap(.round)
+                    graphics.setLineWidth(size * 0.11)
+                    graphics.beginPath()
+                    graphics.move(to: CGPoint(x: center.x + radius * 0.6, y: center.y - radius))
+                    graphics.addQuadCurve(to: CGPoint(x: center.x - radius * 0.6, y: center.y + radius),
+                                          control: CGPoint(x: center.x + radius * 0.6, y: center.y))
+                    graphics.strokePath()
+                default: graphics.fillEllipse(in: dot)
+                }
+            }
+        }
+    }
+
+    func drawCharacterBorders(for glyphs: NSRange, at origin: CGPoint, scheme: ColorScheme) {
+        guard glyphs.length > 0, let storage = textStorage, let container = textContainers.first else { return }
+        let shown = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let text = storage.string as NSString
+        storage.enumerateAttribute(.librettoCharacterBorder, in: text.paragraphRange(for: shown)) { value, range, _ in
+            guard let line = value as? BorderLine, NSIntersectionRange(range, shown).length > 0 else { return }
+            let color = AdaptiveColor.platformColor(hex: line.colorHex ?? "000000", for: scheme, isText: true)
+                ?? (scheme == .dark ? .white : .black)
+            let gap = CGFloat(line.space) + CGFloat(line.size) / 16 * (line.style == "double" ? 3 : 1)
+            let run = self.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            self.enumerateLineFragments(forGlyphRange: NSIntersectionRange(run, glyphs)) { _, used, _, fragment, _ in
+                let selected = NSIntersectionRange(run, fragment)
+                guard selected.length > 0 else { return }
+                self.enumerateEnclosingRects(forGlyphRange: selected, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                             in: container) { bounds, _ in
+                    var ink = bounds.intersection(used)
+                    guard !ink.isEmpty else { return }
+                    let index = self.characterIndexForGlyph(at: selected.location)
+                    if let style = storage.attribute(.paragraphStyle, at: index, effectiveRange: nil) as? NSParagraphStyle,
+                       let font = storage.attribute(.font, at: index, effectiveRange: nil) as? PlatformFont {
+                        let natural = ceil(font.ascender - font.descender + font.leading)
+                        ink.size.height = min(ink.height, max(natural, ink.height - style.lineSpacing))
+                    }
+                    let box = ink.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -gap, dy: -gap)
+                    let corners = [CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY),
+                                   CGPoint(x: box.maxX, y: box.maxY), CGPoint(x: box.minX, y: box.maxY)]
+                    for i in corners.indices {
+                        PageLayoutManager.strokeBorder(line, from: corners[i], to: corners[(i + 1) % 4], color: color)
+                    }
+                }
+            }
+        }
     }
 }
 #endif

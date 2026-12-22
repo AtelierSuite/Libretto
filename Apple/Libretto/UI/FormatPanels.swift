@@ -469,6 +469,14 @@ struct PageSetupPanel: View {
                         Text(localizedKey("SectionStart.\(start.rawValue)")).tag(start)
                     }
                 }
+                Picker(PageSetup.verticalTitle, selection: Binding(
+                    get: { setup.verticalAlignment },
+                    set: { alignment in change { $0.verticalAlignment = alignment } }
+                )) {
+                    ForEach(PageSetup.VerticalAlignment.allCases, id: \.self) { alignment in
+                        Text(alignment.title).tag(alignment)
+                    }
+                }
                 Picker("PageSetup.Columns", selection: Binding(
                     get: { setup.columns },
                     set: { columns in change { $0.columns = columns } }
@@ -494,6 +502,15 @@ struct PageSetupPanel: View {
             }
 
             Section("PageSetup.Section.Margins") {
+                if setup.mirrorMargins { Text(PageSetup.mirroredTitle).foregroundStyle(.secondary) }
+                Stepper(value: Binding(
+                    get: { Double(setup.gutter) / 20 },
+                    set: { points in change { $0.gutter = Int((points * 20).rounded()) } }
+                ), in: 0...720, step: 1) {
+                    LabeledContent(PageSetup.gutterTitle, value: Measurement(
+                        value: Double(setup.gutter) / 1440 * 25.4, unit: UnitLength.millimeters
+                    ).formatted(.measurement(width: .abbreviated, usage: .asProvided, numberFormatStyle: .number.precision(.fractionLength(1)))))
+                }
                 ForEach(MarginPreset.allCases) { preset in
                     Button {
                         change { setup in

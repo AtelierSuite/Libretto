@@ -109,12 +109,15 @@ public enum DOCXPatcher: Sendable {
             func flag(_ value: Bool?) -> [String: String]? { value.map { $0 ? [:] : ["val": "0"] } }
             if new.keepNext != old.keepNext { set("keepNext", flag(new.keepNext)) }
             if new.keepLines != old.keepLines { set("keepLines", flag(new.keepLines)) }
+            if new.spaceLatin != old.spaceLatin { set("autoSpaceDE", flag(new.spaceLatin)) }
+            if new.spaceDigits != old.spaceDigits { set("autoSpaceDN", flag(new.spaceDigits)) }
             if new.widowControl != old.widowControl { set("widowControl", flag(new.widowControl)) }
             if new.contextualSpacing != old.contextualSpacing { set("contextualSpacing", flag(new.contextualSpacing)) }
+            if new.mirrorsIndents != old.mirrorsIndents { set("mirrorIndents", flag(new.mirrorsIndents)) }
             if new.suppressesLineNumbers != old.suppressesLineNumbers {
                 set("suppressLineNumbers", flag(new.suppressesLineNumbers))
             }
-            if new.shadingHex != old.shadingHex {
+            if new.shadingHex != old.shadingHex || new.shadingPattern != old.shadingPattern {
                 set("shd", new.shadingHex.map { ["val": "clear", "color": "auto", "fill": $0] })
             }
             if new.borders != old.borders {
@@ -162,17 +165,19 @@ public enum DOCXPatcher: Sendable {
                     numPr.insertChild(.word("numId", ["val": String(list.numberingID)]), at: 1)
                 }
             }
-            if new.spacingBefore != old.spacingBefore || new.spacingAfter != old.spacingAfter
+            let beforeChanged = new.spacingBefore != old.spacingBefore || new.automaticBefore != old.automaticBefore
+            let afterChanged = new.spacingAfter != old.spacingAfter || new.automaticAfter != old.automaticAfter
+            if beforeChanged || afterChanged
                 || new.lineSpacing != old.lineSpacing {
                 let spacing = child("spacing", of: pPr)
-                if new.spacingBefore != old.spacingBefore {
+                if beforeChanged {
                     spacing.setWordAttribute("before", new.spacingBefore.map(String.init))
-                    spacing.setWordAttribute("beforeAutospacing", nil)
+                    spacing.setWordAttribute("beforeAutospacing", new.automaticBefore.map { $0 ? "1" : "0" })
                     spacing.setWordAttribute("beforeLines", nil)
                 }
-                if new.spacingAfter != old.spacingAfter {
+                if afterChanged {
                     spacing.setWordAttribute("after", new.spacingAfter.map(String.init))
-                    spacing.setWordAttribute("afterAutospacing", nil)
+                    spacing.setWordAttribute("afterAutospacing", new.automaticAfter.map { $0 ? "1" : "0" })
                     spacing.setWordAttribute("afterLines", nil)
                 }
                 if new.lineSpacing != old.lineSpacing {
@@ -250,17 +255,34 @@ public enum DOCXPatcher: Sendable {
                     let theme = name == RunStyle.majorThemeFont ? "major" + role
                         : name == RunStyle.minorThemeFont ? "minor" + role : nil
                     for slot in slots { element.setWordAttribute(slot, theme == nil ? name : nil) }
+                    if role == "Bidi" { element.setWordAttribute("csTheme", nil) }
                     for slot in themes { element.setWordAttribute(slot, theme) }
                 }
                 if element.attributes.isEmpty { rPr.removeChild(element) }
             }
-            if new.isBold != old.isBold { set(["b", "bCs"], toggle(new.isBold)) }
-            if new.isItalic != old.isItalic { set(["i", "iCs"], toggle(new.isItalic)) }
+            if new.isBold != old.isBold { set(["b"], toggle(new.isBold)) }
+            if new.complexScriptBold != old.complexScriptBold || new.isBold != old.isBold {
+                set(["bCs"], toggle((new.complexScriptBold ?? new.isBold)))
+            }
+            if new.isItalic != old.isItalic { set(["i"], toggle(new.isItalic)) }
+            if new.complexScriptItalic != old.complexScriptItalic || new.isItalic != old.isItalic {
+                set(["iCs"], toggle((new.complexScriptItalic ?? new.isItalic)))
+            }
             if new.isStruckThrough != old.isStruckThrough { set(["strike"], toggle(new.isStruckThrough)) }
             if new.allCaps != old.allCaps { set(["caps"], toggle(new.allCaps)) }
             if new.isHidden != old.isHidden { set(["vanish"], toggle(new.isHidden)) }
-            if new.underline != old.underline || new.underlineStyle != old.underlineStyle {
-                set(["u"], new.underline.map { ["val": $0 ? new.underlineStyle ?? "single" : "none"] })
+            if new.underline != old.underline || new.underlineStyle != old.underlineStyle || new.underlineColorHex != old.underlineColorHex {
+                if let enabled = new.underline {
+                    let line = rPr.firstChild(named: "u") ?? XMLElement.word("u")
+                    if line.parent == nil { rPr.insertChild(line, at: rPr.children.count) }
+                    line.setWordAttribute("val", enabled ? new.underlineStyle ?? "single" : "none")
+                    if new.underlineColorHex != old.underlineColorHex {
+                        for name in ["themeColor", "themeTint", "themeShade"] { line.setWordAttribute(name, nil) }
+                        line.setWordAttribute("color", new.underlineColorHex)
+                    }
+                } else {
+                    set(["u"], nil)
+                }
             }
             if new.isDoubleStruckThrough != old.isDoubleStruckThrough { set(["dstrike"], toggle(new.isDoubleStruckThrough)) }
             if new.smallCaps != old.smallCaps { set(["smallCaps"], toggle(new.smallCaps)) }
@@ -272,8 +294,14 @@ public enum DOCXPatcher: Sendable {
                 set(["spacing"], new.characterSpacing.map { ["val": String($0)] })
             }
             if new.position != old.position { set(["position"], new.position.map { ["val": String($0)] }) }
-            if new.colorHex != old.colorHex { set(["color"], new.colorHex.map { ["val": $0] }) }
-            if new.fontSize != old.fontSize { set(["sz", "szCs"], new.fontSize.map { ["val": String($0)] }) }
+            if new.colorHex != old.colorHex {
+                set(["color"], new.colorHex.map { ["val": $0] })
+                rPr.children(named: "textFill").forEach(rPr.removeChild)
+            }
+            if new.fontSize != old.fontSize { set(["sz"], new.fontSize.map { ["val": String($0)] }) }
+            if new.complexScriptSize != old.complexScriptSize || new.fontSize != old.fontSize {
+                set(["szCs"], (new.complexScriptSize ?? new.fontSize).map { ["val": String($0)] })
+            }
             if new.highlight != old.highlight { set(["highlight"], new.highlight.map { ["val": $0] }) }
             if new.verticalAlignment != old.verticalAlignment {
                 set(["vertAlign"], new.verticalAlignment.map { ["val": $0.rawValue] })
@@ -332,6 +360,22 @@ public enum DOCXPatcher: Sendable {
                 numbering.setWordAttribute("start", setup.pageNumberStart.map(String.init))
                 if numbering.attributes.isEmpty { sectPr.removeChild(numbering) }
             }
+            if (setup.original?.textDirection ?? .horizontal) != setup.textDirection {
+                sectPr.children(named: "textDirection").forEach(sectPr.removeChild)
+                if setup.textDirection != .horizontal {
+                    sectPr.insertChild(.word("textDirection", ["val": setup.textDirection.rawValue]), at: sectPr.children.count)
+                }
+            }
+            if setup.original?.rightToLeft != setup.rightToLeft {
+                sectPr.children(named: "bidi").forEach(sectPr.removeChild)
+                if setup.rightToLeft { sectPr.insertChild(.word("bidi"), at: sectPr.children.count) }
+            }
+            if setup.original?.verticalAlignment != setup.verticalAlignment {
+                sectPr.children(named: "vAlign").forEach(sectPr.removeChild)
+                if setup.verticalAlignment != .top {
+                    sectPr.insertChild(.word("vAlign", ["val": setup.verticalAlignment.rawValue]), at: sectPr.children.count)
+                }
+            }
             let size = child("pgSz", of: sectPr)
             size.setWordAttribute("w", String(setup.width))
             size.setWordAttribute("h", String(setup.height))
@@ -343,7 +387,8 @@ public enum DOCXPatcher: Sendable {
             margins.setWordAttribute("end", nil)
             margins.setWordAttribute("left", String(setup.marginLeft))
             margins.setWordAttribute("right", String(setup.marginRight))
-            for (name, value) in [("header", setup.headerDistance), ("footer", setup.footerDistance), ("gutter", 0)]
+            margins.setWordAttribute("gutter", String(setup.gutter))
+            for (name, value) in [("header", setup.headerDistance), ("footer", setup.footerDistance)]
             where margins.attribute(name) == nil {
                 margins.setWordAttribute(name, String(value))
             }

@@ -29,7 +29,7 @@ public final class PrintedPages {
     private let headers: HeaderFooterRenderer
 
     public init(document: WordDocument) {
-        let context = RenderContext(document: document, scheme: .light, images: ImageStore())
+        var context = RenderContext(document: document, scheme: .light, images: ImageStore())
         let rendered = DocumentRenderer.render(document.body, context: context, finalSection: document.pageSetup)
         headers = HeaderFooterRenderer(context: context)
 
@@ -40,13 +40,13 @@ public final class PrintedPages {
         layoutManager = PageLayoutManager(geometry: PageGeometry(setup: document.pageSetup, gap: 0))
         // A page's floating pictures may sit in its margins, or cover it, past what its text is clipped to.
         layoutManager.drawsFloatsWithText = false
+        layoutManager.drawsCharacterBorders = false
         layoutManager.styles = document.styles
-        layoutManager.footnotes = NoteLayout.notes(in: storage, document: document, context: context)
-        layoutManager.sections = SectionLayout.spans(in: storage, final: document.pageSetup)
         container = PageTextContainer()
         layoutManager.addTextContainer(container)
         storage.addLayoutManager(layoutManager)
-        let pages = layoutManager.layOutPages(in: container, startingWith: 4)
+        let pages = NoteLayout.paginate(storage, document: document, context: &context,
+                                        manager: layoutManager, container: container, estimate: 4)
         // The pages as they settled, each section's at its own size.
         let geometry = layoutManager.geometry
         texts = WordDocumentHeaderFooter(
@@ -68,11 +68,16 @@ public final class PrintedPages {
 
         layoutManager.drawFloats(onPage: page, behindText: true, at: origin)
         graphics.saveGState()
-        graphics.clip(to: CGRect(
+        let clip = CGRect(
             x: shape.margins.left - 40, y: shape.margins.top - 2,
             width: shape.contentWidth + 80, height: shape.contentHeight + 4
-        ))
+        )
+        graphics.clip(to: clip)
         layoutManager.drawBackground(forGlyphRange: glyphs, at: origin)
+        graphics.restoreGState()
+        if !shape.textDirection.isVertical { layoutManager.drawCharacterBorders(for: glyphs, at: origin, scheme: .light) }
+        graphics.saveGState()
+        graphics.clip(to: clip)
         layoutManager.drawGlyphs(forGlyphRange: glyphs, at: origin)
         graphics.restoreGState()
         layoutManager.drawFloats(onPage: page, behindText: false, at: origin)
@@ -83,8 +88,8 @@ public final class PrintedPages {
         PageLayoutManager.drawLineNumbers(lineNumbers[page] ?? [], shape: shape, color: .darkGray)
         headers.draw(texts, page: page, of: count, shape: shape)
         if let notes = layoutManager.notesByPage[page], let height = layoutManager.noteHeights[page] {
-            PageLayoutManager.drawNotes(notes, in: CGRect(
-                x: shape.margins.left, y: shape.margins.top + shape.contentHeight - height,
+            PageLayoutManager.drawNotes(notes, separator: layoutManager.separatorsByPage[page], in: CGRect(
+                x: shape.margins.left, y: layoutManager.noteTops[page] ?? (shape.margins.top + shape.contentHeight - height),
                 width: shape.contentWidth, height: height
             ), color: .black)
         }

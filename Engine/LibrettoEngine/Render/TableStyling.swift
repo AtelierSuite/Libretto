@@ -5,6 +5,7 @@ import Foundation
 public struct CellAppearance: Equatable, Sendable {
     /// Six-digit RGB; the cell's own shading, else its style's.
     public var fillHex: String?
+    public var shadingPattern: ShapePattern?
     public var condition = TableCondition()
     /// The line on each of the cell's four sides, where it has one: its own, its style's or the
     /// table's, and the heavier of its own and its neighbour's where they meet.
@@ -25,6 +26,14 @@ public struct CellAppearance: Equatable, Sendable {
             self.bottom = bottom
             self.right = right
         }
+    }
+
+    public func paragraphDefaults(_ defaults: ParagraphProperties, first: Bool, last: Bool) -> ParagraphProperties {
+        var base = defaults
+        // The document's inter-paragraph spacing is not extra padding at the cell edges.
+        if first { base.spacingBefore = nil }
+        if last { base.spacingAfter = nil }
+        return base.merged(with: condition.paragraphProperties)
     }
 
     public init(fillHex: String? = nil, condition: TableCondition = TableCondition()) {
@@ -72,6 +81,7 @@ public enum TableStyling: Sendable {
                     appearance.condition = appearance.condition.merged(with: condition)
                 }
                 appearance.fillHex = cell.shadingHex ?? appearance.condition.fillHex
+                appearance.shadingPattern = cell.shadingHex == nil ? appearance.condition.shadingPattern : cell.shadingPattern
                 appearance.verticalAlignment = cell.verticalAlignment ?? appearance.condition.verticalAlignment ?? .top
                 return appearance
             }
@@ -130,6 +140,7 @@ public enum TableStyling: Sendable {
                 if let left = margins.left { points.left = Double(left) / 20 }
                 if let bottom = margins.bottom { points.bottom = Double(bottom) / 20 }
                 if let right = margins.right { points.right = Double(right) / 20 }
+                if table.rightToLeft { (points.left, points.right) = (points.right, points.left) }
                 appearances[rowIndex][cellIndex].margins = points
             }
             starts.append(rowStarts)
@@ -156,9 +167,32 @@ public enum TableStyling: Sendable {
                 let after = cellIndex + 1 < edges[rowIndex].count ? edges[rowIndex][cellIndex + 1][.left] : nil
                 var drawn: [TableBorders.Side: BorderLine] = [:]
                 for (side, neighbour) in [(TableBorders.Side.top, above), (.bottom, below), (.left, before), (.right, after)] {
-                    if let line = heavier(mine[side] ?? Edge(), neighbour) { drawn[side] = line }
+                    let otherRow = side == .top ? rowIndex - 1 : side == .bottom ? rowIndex + 1 : rowIndex
+                    let separated = table.rows[rowIndex].spacing(in: table) > 0
+                        || (table.rows.indices.contains(otherRow) && table.rows[otherRow].spacing(in: table) > 0)
+                    if let line = heavier(mine[side] ?? Edge(), separated ? nil : neighbour) { drawn[side] = line }
+                }
+                if table.rightToLeft {
+                    let left = drawn[.left]
+                    drawn[.left] = drawn[.right]
+                    drawn[.right] = left
                 }
                 appearances[rowIndex][cellIndex].borders = drawn
+            }
+        }
+        for merge in table.verticalMerges {
+            let head = merge[0]
+            let base = appearances[head.row][head.cell]
+            for part in merge.dropLast() { appearances[part.row][part.cell].borders[.bottom] = nil }
+            for part in merge.dropFirst() {
+                var appearance = appearances[part.row][part.cell]
+                appearance.borders[.top] = nil
+                appearance.fillHex = base.fillHex
+                appearance.shadingPattern = base.shadingPattern
+                for side in [TableBorders.Side.left, .right] {
+                    if let line = base.borders[side] { appearance.borders[side] = line }
+                }
+                appearances[part.row][part.cell] = appearance
             }
         }
         return appearances

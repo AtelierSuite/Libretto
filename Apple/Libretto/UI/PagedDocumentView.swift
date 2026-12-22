@@ -108,7 +108,8 @@ final class PagedDocumentView: UIView, UIScrollViewDelegate, UIGestureRecognizer
         for (index, page) in pageViews.enumerated() {
             page.frame = geometry.pageFrame(index).offsetBy(dx: Self.inset, dy: Self.inset)
             page.configure(texts, page: index, of: pages, shape: geometry.shape(index), headers: headers)
-            page.configureNotes(notes.byPage[index] ?? [], height: notes.heights[index] ?? 0, shape: geometry.shape(index))
+            page.configureNotes(notes.byPage[index] ?? [], height: notes.heights[index] ?? 0, top: notes.tops[index],
+                                separator: notes.separators[index], shape: geometry.shape(index))
             page.configureFloats(floats[index] ?? [])
             page.configureLineNumbers(lineNumbers[index] ?? [], shape: geometry.shape(index))
             frontViews[index].frame = page.frame
@@ -206,6 +207,9 @@ final class PagedDocumentView: UIView, UIScrollViewDelegate, UIGestureRecognizer
 
 /// A page's footnotes, under a short rule.
 private final class NotesView: UIView {
+    var separator: PageNotes.Separator? {
+        didSet { if separator != oldValue { setNeedsDisplay() } }
+    }
     var notes: [NSAttributedString] = [] {
         didSet { if notes != oldValue { setNeedsDisplay() } }
     }
@@ -222,7 +226,7 @@ private final class NotesView: UIView {
     }
 
     override func draw(_ rect: CGRect) {
-        PageLayoutManager.drawNotes(notes, in: bounds, color: .label)
+        PageLayoutManager.drawNotes(notes, separator: separator, in: bounds, color: .label)
     }
 }
 
@@ -249,7 +253,7 @@ private final class FloatsView: UIView {
 
     override func draw(_ rect: CGRect) {
         for placed in floats where placed.behindText == behindText && placed.frame.intersects(rect) {
-            placed.image.drawUpright(in: placed.frame)
+            placed.draw()
         }
     }
 }
@@ -360,11 +364,13 @@ final class PageBackgroundView: UIView {
         behindView.floats = floats
     }
 
-    func configureNotes(_ notes: [NSAttributedString], height: CGFloat, shape: PageGeometry.Shape) {
+    func configureNotes(_ notes: [NSAttributedString], height: CGFloat, top: CGFloat?,
+                        separator: PageNotes.Separator?, shape: PageGeometry.Shape) {
         notesView.isHidden = notes.isEmpty
         notesView.notes = notes
+        notesView.separator = separator
         notesView.frame = CGRect(
-            x: shape.margins.left, y: shape.margins.top + shape.contentHeight - height,
+            x: shape.margins.left, y: top ?? (shape.margins.top + shape.contentHeight - height),
             width: shape.contentWidth, height: height
         )
     }

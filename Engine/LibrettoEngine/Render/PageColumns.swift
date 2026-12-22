@@ -36,9 +36,15 @@ public final class PageTextContainer: NSTextContainer {
                   let placed = layout.columnPlacement(proposing: proposedRect, at: characterIndex) {
             proposed = placed
         }
-        let rect = super.lineFragmentRect(
+        var rect = super.lineFragmentRect(
             forProposedRect: proposed, at: characterIndex, writingDirection: baseWritingDirection, remaining: remainingRect
         )
+        if let storage = layoutManager?.textStorage, characterIndex < storage.length,
+           let row = storage.attribute(.attachment, at: characterIndex, effectiveRange: nil) as? BlockAttachment,
+           let offset = row.tableOffset {
+            rect.origin.x += offset
+            rect.size.width = row.bounds.width + 1
+        }
         if let remaining = remainingRect?.pointee, !remaining.isEmpty { remainder = remaining } else { remainder = nil }
         return rect
     }
@@ -57,6 +63,17 @@ extension PageLayoutManager {
         return setup.columnFrames(width: Double(shape.contentWidth)).map {
             CGRect(x: left + CGFloat($0.x), y: geometry.textTop(page), width: CGFloat($0.width), height: shape.contentHeight)
         }
+    }
+
+    public func tableContext(at location: Int, from context: RenderContext) -> RenderContext {
+        let index = section(at: location)
+        guard sections.indices.contains(index) else { return context }
+        let setup = sections[index].setup
+        var result = context
+        result.pageSetup = setup
+        let columns = setup.columnFrames(width: setup.contentWidth)
+        result.contentWidth = CGFloat(columns.map(\.width).min() ?? setup.contentWidth)
+        return result
     }
 
     /// The first character of section `index`.
@@ -91,7 +108,10 @@ extension PageLayoutManager {
                 let bottom = columnBottom(section: index, page: page, column: column, of: frames.count)
                 let top = columnTop(section: index, page: page)
                 let full = y + proposed.height > bottom + 0.5 && y > top + 0.5
-                if full || breaksColumn(before: characterIndex) {
+                let group = characterIndex < storage.length
+                    ? (storage.attribute(.attachment, at: characterIndex, effectiveRange: nil) as? BlockAttachment)?.mergedHeight ?? 0 : 0
+                let moveGroup = group > 0 && group <= bottom - top && previous.maxY + group > bottom + 0.5
+                if full || moveGroup || breaksColumn(before: characterIndex) {
                     if column + 1 < frames.count {
                         column += 1
                         y = top

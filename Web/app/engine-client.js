@@ -18,7 +18,7 @@ export class EngineError extends Error {
 const PAGE_EDITS = new Set(["edit", "setText"]);
 /** Commands after which the document's details may have changed. */
 const DOCUMENT_COMMANDS = new Set([
-  "new", "open", "rename", "save", "undo", "redo", "style", "revisions", "trackChanges", "setLanguage", "pageSetup", "markdownMode",
+  "new", "open", "rename", "save", "undo", "redo", "style", "revisions", "updateFields", "structure", "bookmark", "fillForm", "stopProtection", "trackChanges", "setLanguage", "pageSetup", "markdownMode",
 ]);
 
 export class EngineClient extends EventTarget {
@@ -34,14 +34,20 @@ export class EngineClient extends EventTarget {
     this.state = null;
     this.info = null;
     this.worker.addEventListener("message", (event) => this.receive(event.data));
-    this.worker.addEventListener("error", (event) => {
-      for (const { reject } of this.pending.values()) reject(new EngineError(event.message || "The engine could not start.", { fatal: true }));
-      this.pending.clear();
-      this.dispatchEvent(new CustomEvent("fatal", { detail: event.message }));
-    });
+    this.worker.addEventListener("error", (event) => this.stop(event.message));
+  }
+
+  stop(message) {
+    if (this.failure) return;
+    this.failure = new EngineError(message || "The engine could not start.", { fatal: true });
+    this.worker.terminate();
+    for (const { reject } of this.pending.values()) reject(this.failure);
+    this.pending.clear();
+    this.dispatchEvent(new CustomEvent("fatal", { detail: message }));
   }
 
   receive({ id, response, payload, error, fatal, progress }) {
+    if (fatal) return this.stop(error);
     if (progress) {
       this.dispatchEvent(new CustomEvent("progress", { detail: progress }));
       return;
@@ -51,7 +57,6 @@ export class EngineClient extends EventTarget {
     this.pending.delete(id);
     if (error) {
       entry.reject(new EngineError(error, { fatal }));
-      if (fatal) this.dispatchEvent(new CustomEvent("fatal", { detail: error }));
       return;
     }
     entry.resolve({ response, payload });
@@ -59,6 +64,7 @@ export class EngineClient extends EventTarget {
 
   /** Sends a raw request; resolves with { response, payload }. */
   send(request, payload) {
+    if (this.failure) return Promise.reject(this.failure);
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });

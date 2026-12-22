@@ -236,6 +236,88 @@ struct ShapeTests {
         #expect(!document.unsupportedFeatures.features.contains(.simplifiedObjects))
     }
 
+    @Test func customOutline() throws {
+        var shape = ShapeSpec()
+        shape.outline = ShapeOutline(width: 1, height: 1, elements: [
+            .move(.init(x: 0, y: 0)), .line(.init(x: 1, y: 0)),
+            .quadCurve(.init(x: 0, y: 1), control: .init(x: 0.5, y: 1)), .close
+        ])
+        let document = try Self.document(body: Self.anchored(DrawingWriter.shapeGraphic(shape)))
+        guard case .shape(let imported)? = Self.objects(document).first else { Issue.record("Missing shape"); return }
+        #expect(imported.outline == shape.outline)
+    }
+
+    @Test func ellipticalArcs() throws {
+        func outline(_ sweep: String) throws -> ShapeOutline? {
+            let geometry = """
+            <a:custGeom><a:avLst><a:gd name="factor" fmla="val 2"/></a:avLst>
+            <a:gdLst><a:gd name="radius" fmla="*/ w 1 factor"/></a:gdLst>
+            <a:pathLst><a:path w="200" h="100"><a:moveTo><a:pt x="r" y="vc"/></a:moveTo>
+            <a:arcTo wR="radius" hR="hd2" stAng="0" swAng="\(sweep)"/></a:path></a:pathLst></a:custGeom>
+            """
+            let graphic = Self.shape().replacingOccurrences(of: #"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#, with: geometry)
+            let document = try Self.document(body: Self.anchored(graphic))
+            guard case .shape(let imported)? = Self.objects(document).first else { Issue.record("Missing sector"); return nil }
+            return imported.outline
+        }
+        for sweep in ["cd8", "-2700000"] {
+            let path = try #require(try outline(sweep))
+            guard case .curve(let end, _, _) = path.elements.last else { Issue.record("Missing arc"); return }
+            let dx = (end.x - 0.5) * 2
+            let dy = end.y - 0.5
+            #expect(abs(dx - abs(dy)) < 1e-8)
+            #expect((dy < 0) == sweep.hasPrefix("-"))
+            #expect(abs(dx * dx + 4 * dy * dy - 1) < 1e-8)
+        }
+        for sweep in ["21600000", "-21600000"] {
+            let path = try #require(try outline(sweep))
+            guard case .curve(let end, _, _) = path.elements.last else { Issue.record("Missing circle"); return }
+            #expect(end == ShapePoint(x: 1, y: 0.5))
+            #expect(path.elements.count >= 5)
+        }
+        #expect(try outline("unknown") == nil)
+        #expect(try outline("1e300") == nil)
+    }
+
+    @Test func shapeDescriptions() throws {
+        let drawing = Self.anchored(Self.shape(text: "Sales"))
+        let labelled = drawing.replacingOccurrences(of: #"name="Shape""#, with: #"name="Shape" descr="" title="Monthly sales""#)
+        let decorative = drawing.replacingOccurrences(of: #"name="Shape"/>"#, with: """
+        name="Shape" descr="Ignored"><a:extLst><a:ext uri="decorative">
+        <adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/>
+        </a:ext></a:extLst></wp:docPr>
+        """)
+        let document = try Self.document(body: labelled + decorative)
+        let images = document.allParagraphs.flatMap(\.inlines).compactMap { inline -> InlineImage? in
+            if case .image(let image) = inline.content { return image }
+            return nil
+        }
+        try #require(images.count == 2)
+        #expect(images[0].accessibleDescription == "Monthly sales")
+        #expect(images[1].isDecorative && images[1].accessibleDescription == nil)
+    }
+
+    @Test func nestedGroupTransforms() throws {
+        let xml = Self.group
+            .replacingOccurrences(of: #"<wpg:grpSpPr><a:xfrm><a:off x="0""#, with: #"<wpg:grpSpPr><a:xfrm flipH="1"><a:off x="0""#)
+            .replacingOccurrences(of: #"<a:xfrm><a:off x="1000""#, with: #"<a:xfrm rot="5400000"><a:off x="1000""#)
+        let document = try Self.document(body: Self.anchored(xml, width: 2_540_000, height: 1_270_000))
+        guard case .group(let group)? = Self.objects(document).first else { Issue.record("no group"); return }
+        #expect(group.shapes[0].frame?.x == 0)
+        let rect = try #require(group.shapes[1].frame)
+        #expect(abs(rect.x - 112.5) < 0.001)
+        #expect(abs(rect.y + 12.5) < 0.001)
+        #expect(group.shapes[1].rotation == -90)
+        #expect(group.shapes.allSatisfy { $0.flipsHorizontally })
+        let inline = try #require(document.allParagraphs.first?.inlines.first)
+        guard case .image(var drawing) = inline.content else { Issue.record("no drawing"); return }
+        drawing.width *= 2
+        drawing.height *= 2
+        let resized = DrawingWriter.xml(for: drawing, id: 1)
+        #expect(resized.contains(#"<a:ext cx="1270000" cy="635000""#))
+        #expect(resized.contains(#"<a:ext cx="5080000" cy="2540000""#))
+    }
+
     @Test("A group's shapes are drawn where they are in it")
     func drawsGroup() throws {
         let document = try Self.document(body: Self.anchored(Self.group, width: 2_540_000, height: 1_270_000))
@@ -294,6 +376,35 @@ struct ShapeTests {
         #expect(shapes[1].text.hasSuffix("Line 8 of the run"))
         #expect(shapes[1].isTextBox)
         #expect(!document.unsupportedFeatures.features.contains(.simplifiedObjects))
+    }
+
+    @Test("Linked boxes flow through each column before continuing in the next shape")
+    func linkedColumns() throws {
+        let labels = Self.linkedBoxes(lines: 5).replacingOccurrences(of: " of the run", with: "")
+        let body = labels.replacingOccurrences(
+            of: "<w:p><w:r><w:rPr>", with: #"<w:p><w:pPr><w:spacing w:after="0" w:before="0" w:line="240"/></w:pPr><w:r><w:rPr>"#
+        ).replacingOccurrences(
+            of: "<wps:bodyPr ", with: #"<wps:bodyPr numCol="2" spcCol="127000" rtlCol="1" "#
+        )
+        let objects = Self.objects(try Self.document(body: body))
+        try #require(objects.count == 2)
+        guard case .shape(let second) = objects[1] else {
+            Issue.record("Missing linked shape")
+            return
+        }
+        #expect(second.linkedText?.index == 2)
+        #expect(second.linkedText?.areas.map(\.x) == [80, 0, 80, 0])
+        let size = CGSize(width: 150, height: 50)
+        let image = ObjectRenderer.image(for: objects[0], size: size)
+        for x in [0, 80] {
+            #expect(Self.darkPixels(Self.crop(image, CGRect(x: x, y: 0, width: 70, height: 50))) > 10)
+        }
+        #expect(Self.darkPixels(ObjectRenderer.image(for: objects[1], size: size)) == 0)
+        let turned = body.replacingOccurrences(of: "<wps:bodyPr ", with: #"<wps:bodyPr vert="vert270" "#)
+        let vertical = Self.objects(try Self.document(body: turned))
+        if case .shape(let next) = vertical[1] {
+            #expect(next.linkedText?.areas.first == ShapeFrame(x: 30, y: 0, width: 20, height: 150))
+        }
     }
 
     @Test("Text that overflows the first linked box is drawn in the next, and only there")

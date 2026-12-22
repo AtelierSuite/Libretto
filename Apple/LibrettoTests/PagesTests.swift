@@ -439,6 +439,23 @@ struct PagesTests {
         #expect(!Self.document.isLaidOutOnPages)
     }
 
+    @Test("Blank layout pages survive edits and Word export")
+    func sparseLayout() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../Web/engine/tests/BlankPages.pages")
+        var sparse = try PagesReader.document(from: Data(contentsOf: url))
+        let field = try #require(sparse.textBoxFields.last)
+        let edited = sparse.editInspectorField(field.id, value: "Fourth-page edit")
+        #expect(edited)
+        let native = try PagesReader.document(fromFiles: PagesWriter.files(for: sparse))
+        #expect(native.textBoxFields.last?.value == "Fourth-page edit")
+        let copy = try DOCXReader.document(from: DOCXWriter.data(from: sparse))
+        for layout in [sparse, native, copy] {
+            #expect(layout.allParagraphs.map { Self.objects($0).map(\.page) } == [[], [1], [], [3], []])
+            #expect(layout.allParagraphs.map { $0.inlines.last?.content == .pageBreak } == [true, true, true, true, false])
+        }
+    }
+
     @Test("A page layout document's pages follow one another, a page break between them")
     func pageLayoutPages() throws {
         let document = try PagesReader.document(from: Data(
@@ -480,6 +497,154 @@ struct PagesTests {
         #expect(xml.contains("<wp:positionH relativeFrom=\"page\"><wp:posOffset>4826000</wp:posOffset></wp:positionH>"))
         #expect(xml.contains("<wp:wrapSquare wrapText=\"largest\"/>"))
         #expect(xml.contains("Text box on the page"))
+        let copy = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(copy.allParagraphs.flatMap(Self.objects).map(\.page) == [0, 0, 0, 1])
+
+        var split = document
+        var paragraph = paragraphs[0]
+        paragraph.inlines.append(Inline(.pageBreak))
+        split.body = [.paragraph(paragraph), .paragraph(Paragraph())]
+        let anchored = try DOCXReader.document(from: DOCXWriter.data(from: split))
+        #expect(anchored.allParagraphs.map { Self.objects($0).count } == [3, 1])
+        #expect(Self.objects(anchored.allParagraphs[1]).first.flatMap(Self.shape)?.text == "Second page box")
+    }
+
+    @Test func singleColumnSlices() throws {
+        let files = try PagesReader.unwrapped(ZipArchive.entries(in: PagesWriterTests.data("Sample.pages")))
+        var converter = PagesConverter(archive: try IWorkArchive(files: files))
+        var grid = ProtoMessage()
+        for (name, number) in [("Blue", 3.0), ("Gold", 7.0)] {
+            grid.append(1, .bytes(Array(name.utf8)[...]))
+            var value = ProtoMessage()
+            value.set(1, .fixed64(number.bitPattern))
+            var row = ProtoMessage()
+            row.append(1, message: value)
+            grid.append(3, message: row)
+        }
+        for type: UInt64 in [5, 25] {
+            var data = ProtoMessage()
+            data.set(1, .varint(type))
+            data.set(5, .varint(1))
+            data.set(7, message: grid)
+            var drawable = ProtoMessage()
+            drawable.set(10000, message: data)
+            guard case .chart(let chart) = converter.chart(drawable)?.object else { Issue.record("Missing slices"); return }
+            #expect(chart.categories == ["Blue", "Gold"])
+            #expect(chart.series.map(\.values) == [[3, 7]])
+        }
+    }
+
+    @Test func mixedPageCharts() throws {
+        let original = try PagesReader.document(from: PagesWriterTests.data("Mixed.pages"))
+        let word = try DOCXWriter.data(from: original)
+        let parts = try ZipArchive.entries(in: word)
+        let charts = parts.filter { $0.key.hasPrefix("word/charts/") }.values.map { String(decoding: $0, as: UTF8.self) }
+        let dual = try #require(charts.first { $0.contains("Sales &amp; Rate") })
+        #expect(dual.contains(#"<c:axPos val="r"/><c:crossAx val="3"/><c:crosses val="max"/>"#))
+        #expect(dual.contains(#"<c:axId val="3"/><c:axId val="4"/></c:lineChart>"#))
+        for document in [original, try DOCXReader.document(from: word)] {
+            let plots = document.allParagraphs.flatMap(\.inlines).compactMap { run -> ChartSpec? in
+                guard case .image(let image) = run.content, case .chart(let plot) = image.object else { return nil }
+                return plot
+            }
+            let sales = try #require(plots.first { $0.title == "Sales & Rate" })
+            #expect(sales.series.map(\.secondary) == [false, true])
+            #expect(sales.yTicks == [-2, 0, 2, 4, 6])
+            #expect(sales.secondaryTicks == [0, 250, 500, 750, 1000])
+            let mixed = try #require(plots.first { $0.title == "Mixed" })
+            #expect(mixed.series.map { $0.kind ?? mixed.kind } == [.column, .area, .line])
+            #expect(mixed.secondaryTicks.isEmpty)
+            let donut = try #require(plots.first { $0.kind == .doughnut })
+            #expect(donut.legend == nil)
+            #expect(donut.ringRadii == [0.5, 0.5 + 1.0 / 6, 0.5 + 1.0 / 3, 1])
+            #expect(plots.first { $0.kind == .radar }?.categories == ["A", "B", "C", "D"])
+        }
+    }
+
+    @Test func numericPageCharts() throws {
+        let original = try PagesReader.document(from: PagesWriterTests.data("Plot.pages"))
+        let word = try DOCXWriter.data(from: original)
+        let parts = try ZipArchive.entries(in: word)
+        let charts = parts.filter { $0.key.hasPrefix("word/charts/") }.values
+        #expect(charts.count == 2)
+        for bytes in charts {
+            let xml = String(decoding: bytes, as: UTF8.self)
+            #expect(xml.components(separatedBy: "<c:valAx>").count == 3)
+            #expect(!xml.contains("<c:catAx>"))
+        }
+        for document in [original, try DOCXReader.document(from: word)] {
+            let plots = document.allParagraphs.flatMap(\.inlines).compactMap { run -> ChartSpec? in
+                guard case .image(let image) = run.content, case .chart(let plot) = image.object else { return nil }
+                return plot
+            }
+            let scatter = try #require(plots.first { $0.kind == .scatter })
+            try #require(scatter.series.map(\.name) == ["North", "South"])
+            #expect(scatter.series[0].markers.map(\.index) == [0, 2])
+            #expect(scatter.series[0].markers.map(\.x) == [0, 1])
+            let bubble = try #require(plots.first { $0.kind == .bubble })
+            try #require(bubble.series.map(\.name) == ["East", "West"])
+            #expect(bubble.series[1].markers.map(\.x) == [0, 1])
+            #expect(bubble.series[0].markers.map(\.size) == [sqrt(0.2), sqrt(0.4)])
+        }
+    }
+
+    @Test func pageChartExport() throws {
+        var grid = ProtoMessage()
+        for name in ["Q1", "Q2"] { grid.append(1, .bytes(Array(name.utf8)[...])) }
+        for name in ["A & B", "C"] { grid.append(2, .bytes(Array(name.utf8)[...])) }
+        for values in [[1.0, 2], [3, 4]] {
+            var row = ProtoMessage()
+            for value in values {
+                var cell = ProtoMessage()
+                cell.set(1, .fixed64(value.bitPattern))
+                row.append(1, message: cell)
+            }
+            grid.append(3, message: row)
+        }
+        var data = ProtoMessage()
+        data.set(1, .varint(6))
+        data.set(5, .varint(2))
+        data.set(7, message: grid)
+        var drawable = ProtoMessage()
+        drawable.set(10000, message: data)
+        let files = try PagesReader.unwrapped(ZipArchive.entries(in: PagesWriterTests.data("Sample.pages")))
+        var converter = PagesConverter(archive: try IWorkArchive(files: files))
+        let imported = converter.chart(drawable)
+        let image = try #require(imported)
+        converter.document.body = [.paragraph(Paragraph(inlines: [Inline(.image(image))]))]
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: converter.document))
+        guard case .image(let picture) = saved.allParagraphs.first?.inlines.first?.content,
+              case .chart(let chart) = picture.object else { Issue.record("Missing chart"); return }
+        #expect(chart.isStacked && chart.kind == .column)
+        #expect(chart.categories == ["Q1", "Q2"])
+        #expect(chart.series.map(\.name) == ["A & B", "C"])
+        #expect(chart.series.map(\.values) == [[1, 3], [2, 4]])
+    }
+
+    @Test func rotatedGroupPlacement() throws {
+        func point(_ x: Float, _ y: Float) -> ProtoMessage {
+            var pair = ProtoMessage()
+            pair.set(1, .fixed32(x.bitPattern))
+            pair.set(2, .fixed32(y.bitPattern))
+            return pair
+        }
+        var geometry = ProtoMessage()
+        geometry.set(1, message: point(20, 30))
+        geometry.set(2, message: point(100, 100))
+        geometry.set(4, .fixed32(Float(90).bitPattern))
+        var picture = InlineImage(relationshipID: "rId1", width: 20, height: 20)
+        picture.rotation = 30
+        PagesConverter.place(&picture, in: geometry)
+        #expect(abs(picture.horizontalOffset - 20) < 0.001)
+        #expect(abs(picture.verticalOffset - 110) < 0.001)
+        #expect(picture.rotation == -60)
+        var box = InlineImage(relationshipID: "", width: 20, height: 20, object: .shape(ShapeSpec()))
+        PagesConverter.place(&box, in: geometry)
+        #expect(Self.shape(box)?.rotation == -90)
+        let xml = DrawingWriter.xml(for: box, id: 1)
+        #expect(xml.contains(#"rot="-5400000""#))
+        geometry.set(4, .fixed32(Float.nan.bitPattern))
+        #expect(PagesConverter.rotation(geometry) == 0)
     }
 
     @Test("A password-protected document is recognised")

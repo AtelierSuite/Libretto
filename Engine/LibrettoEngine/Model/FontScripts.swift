@@ -20,6 +20,67 @@ public enum FontScripts: Sendable {
         text.unicodeScalars.contains(where: isEastAsian)
     }
 
+    public static func isComplex(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0590...0x08FF, 0x0900...0x0FFF, 0x1000...0x109F, 0x1780...0x17FF, 0x1800...0x18AF,
+             0x1900...0x1C7F, 0xA800...0xA8FF, 0xA980...0xA9FF, 0xAA00...0xAA7F, 0xABC0...0xABFF,
+             0xFB1D...0xFDFF, 0xFE70...0xFEFC, 0x10D00...0x10D3F, 0x11000...0x11FFF,
+             0x1E900...0x1E95F, 0x1EE00...0x1EEFF:
+            return true
+        default: return false
+        }
+    }
+
+    public struct Face: Hashable, Sendable {
+        public var family: String?
+        var size: Int?
+        var bold: Bool?
+        var italic: Bool?
+
+        public func applying(to original: RunStyle) -> RunStyle {
+            var style = original
+            if let family { style.fontName = family }
+            if let size { style.fontSize = size }
+            if let bold { style.isBold = bold }
+            if let italic { style.isItalic = italic }
+            return style
+        }
+    }
+
+    public static func runs(_ text: String, style: RunStyle, styles: StyleSheet) -> [(text: Substring, face: Face)] {
+        func resolve(_ name: String?, major: String?, minor: String?) -> String? {
+            switch name {
+            case RunStyle.majorThemeFont: return major
+            case RunStyle.minorThemeFont: return minor
+            default: return name
+            }
+        }
+        let east = Face(family: resolve(style.eastAsianFontName, major: styles.majorEastAsianFont, minor: styles.minorEastAsianFont))
+        let complex = Face(
+            family: resolve(style.complexScriptFontName, major: styles.majorComplexScriptFont, minor: styles.minorComplexScriptFont),
+            size: style.complexScriptSize == style.fontSize ? nil : style.complexScriptSize,
+            bold: style.complexScriptBold == style.isBold ? nil : style.complexScriptBold,
+            italic: style.complexScriptItalic == style.isItalic ? nil : style.complexScriptItalic
+        )
+        let plain = Face()
+        guard east != plain || complex != plain else { return [] }
+        var runs: [(Substring, Face)] = []
+        var start = text.startIndex
+        var current = plain
+        for index in text.indices {
+            let character = text[index]
+            guard let scalar = character.unicodeScalars.first, !character.isWhitespace else { continue }
+            let face = isEastAsian(scalar) ? east : isComplex(scalar) ? complex : plain
+            if face == current { continue }
+            if index > start { runs.append((text[start..<index], current)) }
+            current = face
+            start = index
+        }
+        if runs.isEmpty && current == plain { return [] }
+        runs.append((text[start...], current))
+        return runs
+    }
+
     private static let eastAsianNames = [
         "mincho", "gothic", "hiragino", "meiryo", "yu ", "yugo", "yumin", "kaku", "maru", "osaka", "klee", "tsukushi",
         "simsun", "simhei", "nsimsun", "fangsong", "kaiti", "yahei", "dengxian", "pingfang", "songti", "heiti", "stsong",

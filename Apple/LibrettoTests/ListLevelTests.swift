@@ -107,6 +107,29 @@ struct ListLevelTests {
         #expect(abs((style?.firstLineHeadIndent ?? 0) - (width + space)) < 0.01)
     }
 
+    @Test func pictureBullets() throws {
+        var parts = Fixtures.parts(body: Self.item("First", list: 1, level: 0) + Self.item("Second", list: 2, level: 0))
+        let xml = """
+        <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+        <w:numPicBullet w:numPicBulletId="4"><w:pict><v:shape style="width:16px;height:9pt"><v:imagedata r:id="rId1"/></v:shape></w:pict></w:numPicBullet><w:numPicBullet w:numPicBulletId="5"><w:pict><v:shape style="width:16px;height:9pt"><v:imagedata r:id="rId2"/></v:shape></w:pict></w:numPicBullet>
+        <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlPicBulletId w:val="4"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum>
+        <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+        <w:num w:numId="2"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlPicBulletId w:val="5"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:lvlOverride></w:num>
+        </w:numbering>
+        """
+        parts["word/numbering.xml"] = Data(xml.utf8)
+        parts["word/_rels/numbering.xml.rels"] = Data(#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/marker.png"/></Relationships>"#.utf8)
+        parts["word/media/marker.png"] = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgmMYAAAEwAJd8UM2mAAAAAElFTkSuQmCC")
+        let document = try DOCXReader.document(fromParts: parts)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        var labeler = ListLabeler(context: RenderContext(document: saved, scheme: .light, images: ImageStore()))
+        let labels = saved.allParagraphs.compactMap { labeler.label(for: $0.properties) }
+        try #require(labels.count == 2)
+        #expect(labels[0].picture?.width == 1)
+        #expect(labels[0].pictureSize == CGSize(width: 12, height: 9))
+        #expect(labels[1].picture == nil && labels[1].text == "•")
+    }
+
     @Test("A marker wider than its hanging indent pushes the text to the next tab stop")
     func wideMarker() throws {
         let document = try document([(3, 0)])

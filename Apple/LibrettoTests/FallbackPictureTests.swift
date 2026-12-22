@@ -198,6 +198,50 @@ struct FallbackPictureTests {
         #expect(document.unsupportedFeatures.drawnDifferentlyFeatures.isEmpty)
     }
 
+    @Test func embeddedWordText() throws {
+        let inner = Fixtures.parts(body: "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Guest</w:t></w:r></w:p>")
+        let path = "word/embeddings/letter.docx"
+        func read(_ parts: [String: Data], type: String = "Embed") throws -> WordDocument {
+            let data = try ZipArchive.archive(entries: parts.map { ($0.key, $0.value) })
+            return try document(
+                body: "<w:p><w:r><w:object><o:OLEObject Type=\"\(type)\" ProgID=\"Word.Document.12\" r:id=\"letter\"/></w:object></w:r></w:p>",
+                extra: [path: data],
+                relationships: #"<Relationship Id="letter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="embeddings/letter.docx"/>"#
+            )
+        }
+        var doc = try read(inner)
+        let field = try #require(doc.embeddedFields.first)
+        #expect(field.value == "Guest")
+        #expect(doc.editInspectorField(field.id, value: " Zoë & 小林 ") == true)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: doc))
+        #expect(saved.embeddedFields.first?.value == " Zoë & 小林 ")
+        let bytes = try #require(saved.package.parts[path])
+        let nested = try DOCXReader.document(from: bytes)
+        #expect(nested.allParagraphs.first?.plainText == " Zoë & 小林 ")
+        let written = try ZipArchive.entries(in: bytes)
+        for (name, data) in inner where name != "word/document.xml" { #expect(written[name] == data) }
+        var restricted = inner
+        restricted["word/settings.xml"] = Data(#"<settings><documentProtection enforcement="1"/></settings>"#.utf8)
+        #expect(try read(restricted).embeddedFields.isEmpty)
+        #expect(try read(inner, type: "Link").embeddedFields.isEmpty)
+        var signed = inner
+        signed["_xmlsignatures/sig1.xml"] = Data()
+        #expect(try read(signed).embeddedFields.isEmpty)
+    }
+
+    @Test func embeddedPackagePreview() throws {
+        let bytes = try ZipArchive.archive(entries: [("docProps/thumbnail.png", Self.png)])
+        let doc = try document(
+            body: #"<w:p><w:r><w:object w:dxaOrig="1440"><o:OLEObject Type="Embed" ProgID="Excel.Sheet.12" r:id="sheet"/></w:object></w:r></w:p>"#,
+            extra: ["word/embeddings/book.xlsx": bytes],
+            relationships: #"<Relationship Id="sheet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="embeddings/book.xlsx"/>"#
+        )
+        let preview = try #require(images(doc).first)
+        #expect(preview.width == 72 && preview.isStandIn)
+        #expect(doc.package.data(forRelationship: preview.relationshipID) == Self.png)
+        #expect(try Fixtures.written(doc)["word/embeddings/book.xlsx"] == bytes)
+    }
+
     @Test("An embedded object is drawn from its preview when that is a picture every platform draws", arguments: [true, false])
     func embeddedObjectPreview(isPNG: Bool) throws {
         let body = """

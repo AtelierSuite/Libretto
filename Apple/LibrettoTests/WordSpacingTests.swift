@@ -47,6 +47,40 @@ struct WordSpacingTests {
         return Laid(storage: storage, layoutManager: layoutManager, container: container, pages: pages)
     }
 
+    @Test("A nearby saved Word page start guides layout without creating a manual break")
+    func savedPageStarts() throws {
+        func read(at index: Int, pages: Int = 2, prefix: String = "") throws -> WordDocument {
+            let body = (0..<27).map { i in
+                let hint = i == index ? prefix + "<w:lastRenderedPageBreak/>" : ""
+                return """
+                <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="400" w:lineRule="exact"/></w:pPr>
+                <w:r>\(hint)<w:t>Line \(i + 1)</w:t></w:r></w:p>
+                """
+            }.joined()
+            var parts = Fixtures.parts(body: body)
+            parts["docProps/app.xml"] = Data("<Properties><Pages>\(pages)</Pages></Properties>".utf8)
+            var document = try DOCXReader.document(fromParts: parts)
+            document.pageSetup.height = 12000
+            document.pageSetup.marginTop = 1000
+            document.pageSetup.marginBottom = 1000
+            return document
+        }
+        var document = try read(at: 23)
+        let laid = Self.layOut(document)
+        #expect(laid.pages == 2)
+        #expect(laid.line(of: "Line 23").page == 0)
+        #expect(laid.line(of: "Line 24").page == 1)
+        guard case .paragraph(var marked) = document.body[23] else { Issue.record("Expected paragraph"); return }
+        #expect(marked.properties.pageBreakBefore != true)
+        #expect(marked.renderedPageHint == 1)
+        marked.inlines = [Inline(.text("Edited"))]
+        document.body[23] = .paragraph(marked)
+        #expect(Self.layOut(document).line(of: "Edited").page == 0)
+        #expect(try Self.layOut(read(at: 2)).line(of: "Line 3").page == 0)
+        #expect(try Self.layOut(read(at: 23, pages: 3)).line(of: "Line 24").page == 0)
+        #expect(try Self.layOut(read(at: 23, prefix: "<w:t>Earlier</w:t>")).line(of: "Line 24").page == 0)
+    }
+
     /// One-line paragraphs of exact height, on pages with `textHeight` points of text each.
     static func document(
         count: Int, line: Int, before: Int = 0, after: Int = 0, textHeight: Int, rule: LineSpacing.Rule = .exact,
@@ -75,12 +109,13 @@ struct WordSpacingTests {
     static func wordPages(count: Int, line: Int, before: Int, after: Int, textHeight: Int) -> [Int] {
         var page = 0
         var y = 0
-        return (0..<count).map { _ in
-            if y + before + line > textHeight {
+        return (0..<count).map { index in
+            let gap = index == 0 ? before : max(before, after)
+            if y + gap + line > textHeight {
                 page += 1
-                y = line + after
+                y = line
             } else {
-                y += before + line + after
+                y += gap + line
             }
             return page
         }
@@ -106,6 +141,25 @@ struct WordSpacingTests {
         print("PAGINATION widow control \(widowControl) line \(line) before \(before) after \(after) height \(textHeight): "
             + "Word \(word.last! + 1) pages, Libretto \(pages.last! + 1); \(drifted) of \(count) paragraphs on another page")
         #expect(pages == word)
+    }
+
+    @Test func adjoiningGaps() throws {
+        var document = Self.document(count: 4, line: 20, before: 12, after: 8, textHeight: 240)
+        guard case .paragraph(var second) = document.body[1] else { return }
+        second.properties.spacingAfter = 360
+        document.body[1] = .paragraph(second)
+        let layout = Self.layOut(document)
+        let firstY = layout.line(of: "Paragraph 0").used.minY
+        let secondY = layout.line(of: "Paragraph 1").used.minY
+        let thirdY = layout.line(of: "Paragraph 2").used.minY
+        #expect(abs(secondY - firstY - 32) < 0.5)
+        #expect(abs(thirdY - secondY - 38) < 0.5)
+        let saved = try DOCXReader.document(from: DOCXWriter.data(from: document))
+        #expect(saved.allParagraphs[1].properties.spacingAfter == 360)
+        #expect(saved.allParagraphs[2].properties.spacingBefore == 240)
+        document.styles.collapsesParagraphSpacing = false
+        let separate = Self.layOut(document)
+        #expect(abs(separate.line(of: "Paragraph 1").used.minY - separate.line(of: "Paragraph 0").used.minY - 40) < 0.5)
     }
 
     @Test("The space after a paragraph runs off the foot of the page")
@@ -155,5 +209,47 @@ struct WordSpacingTests {
         #expect(abs(tall.used.height - 30) < 0.01)
         let short = Self.layOut(Self.document(count: 2, line: 4, textHeight: 400, rule: .atLeast)).line(of: "Paragraph 1")
         #expect(short.used.height > 10)
+    }
+}
+
+extension WordSpacingTests {
+    @Test func automaticSpacingAndHyphenation() throws {
+        let settings = """
+            <w:autoHyphenation/><w:hyphenationZone w:val="300"/><w:consecutiveHyphenLimit w:val="2"/>
+            <w:doNotHyphenateCaps/><w:compat><w:doNotUseHTMLParagraphAutoSpacing/></w:compat>
+            """
+        let body = """
+            <w:p><w:pPr><w:spacing w:before="900" w:beforeLines="200" w:beforeAutospacing="on"
+              w:afterAutospacing="1" w:after="100"/></w:pPr><w:r><w:t>Typesetting</w:t></w:r></w:p>
+            <w:p><w:pPr><w:suppressAutoHyphens/></w:pPr><w:r><w:t>Hyphenation</w:t></w:r></w:p>
+            """
+        var doc = try DOCXReader.document(fromParts: Fixtures.parts(body: body, settings: settings))
+        let context = RenderContext(document: doc, scheme: .light, images: ImageStore())
+        let properties = doc.allParagraphs.map(\.properties)
+        let styles = properties.map { Typography.paragraphStyle($0, context: context, isListItem: false) }
+        #expect(styles[0].paragraphSpacingBefore == 5)
+        #expect(styles[0].paragraphSpacing == 10)
+        #expect(styles[0].hyphenationFactor == 1)
+        #expect(styles[1].hyphenationFactor == 0)
+        #expect(doc.styles.hyphenationZone == 300)
+        #expect(doc.styles.consecutiveHyphenLimit == 2)
+        #expect(doc.styles.doNotHyphenateCaps)
+        let manager = PageLayoutManager(geometry: PageGeometry(setup: doc.pageSetup, gap: 20))
+        manager.styles = doc.styles
+        let storage = NSTextStorage(string: "LIBRETTO Typesetting")
+        storage.addLayoutManager(manager)
+        #expect(!manager.layoutManager(manager, shouldBreakLineByHyphenatingBeforeCharacterAt: 3))
+        #expect(manager.layoutManager(manager, shouldBreakLineByHyphenatingBeforeCharacterAt: 12))
+        var sheet = StyleSheet()
+        sheet.defaultParagraphProperties = properties[0]
+        #expect(sheet.resolvedParagraphProperties(ParagraphProperties()).spacingAfter == 280)
+        #expect(sheet.resolvedParagraphProperties(ParagraphProperties(spacingAfter: 30)).spacingAfter == 30)
+        guard case .paragraph(var first) = doc.body[0] else { Issue.record("No paragraph"); return }
+        first.properties.spacingBefore = 900
+        doc.body[0] = .paragraph(first)
+        let reopened = try DOCXReader.document(fromParts: Fixtures.written(doc))
+        let spacing = reopened.styles.resolvedParagraphProperties(reopened.allParagraphs[0].properties)
+        #expect(spacing.spacingBefore == 900)
+        #expect(spacing.spacingAfter == 200)
     }
 }

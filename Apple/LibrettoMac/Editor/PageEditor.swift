@@ -95,6 +95,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
 
     /// Renders the whole document into the text, keeping the selection roughly where it was.
     func render() {
+        textView.isEditable = document.allowsTyping
         refreshContext()
         let previous = selection
         let rendered = DocumentRenderer.render(document.body, context: context, finalSection: document.pageSetup)
@@ -109,17 +110,17 @@ final class PageEditor: NSObject, NSTextViewDelegate {
     }
 
     func relayout() {
+        pageCount = NoteLayout.paginate(storage, document: document, context: &context,
+                                        manager: layoutManager, container: container, estimate: pageCount)
         refreshCommentRanges()
-        layoutManager.footnotes = NoteLayout.notes(in: storage, document: document, context: context)
-        layoutManager.sections = SectionLayout.spans(in: storage, final: document.pageSetup)
-        pageCount = layoutManager.layOutPages(in: container, startingWith: pageCount)
         canvas.update(
             geometry: geometry, pages: pageCount,
             texts: WordDocumentHeaderFooter(
                 document: document, layout: layoutManager, pages: pageCount
             ),
             context: context,
-            notes: PageNotes(byPage: layoutManager.notesByPage, heights: layoutManager.noteHeights),
+            notes: PageNotes(byPage: layoutManager.notesByPage, heights: layoutManager.noteHeights, tops: layoutManager.noteTops,
+                             separators: layoutManager.separatorsByPage),
             floats: layoutManager.floatsByPage, lineNumbers: layoutManager.lineNumberMarks()
         )
     }
@@ -128,7 +129,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
     func update(document new: WordDocument, scheme newScheme: ColorScheme) {
         guard new != document || newScheme != scheme else { return }
         let newGeometry = PageGeometry(setup: new.pageSetup, gap: PageCanvasView.pageGap)
-        let needsRender = newScheme != scheme || newGeometry != baseGeometry || new.body != lastBody
+        let needsRender = new.protection != document.protection || newScheme != scheme || newGeometry != baseGeometry || new.body != lastBody
             || new.styles != document.styles || new.numbering != document.numbering
         let marginsChanged = WordDocumentHeaderFooter(document: new) != WordDocumentHeaderFooter(document: document)
             || new.notes != document.notes
@@ -772,7 +773,8 @@ final class PageEditor: NSObject, NSTextViewDelegate {
     }
 
     func insertTable(rows: Int, columns: Int) {
-        let columnWidth = Int(context.contentWidth * 20) / max(1, columns)
+        let tableContext = layoutManager.tableContext(at: selection.location, from: context)
+        let columnWidth = Int(tableContext.contentWidth * 20) / max(1, columns)
         let table = Table(
             rows: (0..<rows).map { _ in
                 TableRow(cells: (0..<columns).map { _ in TableCell(blocks: [.paragraph(Paragraph())]) })
@@ -780,7 +782,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
             gridColumns: Array(repeating: columnWidth, count: columns), preservedPropertiesXML: nil,
             styleID: nil, hasBorders: true
         )
-        let block = DocumentRenderer.renderBlock(.table(table), context: context)
+        let block = DocumentRenderer.renderBlock(.table(table), context: tableContext, onPage: true)
         let paragraph = paragraphRange(at: selection.location)
         let isEmpty = paragraph.length == (hasMark(paragraph) ? 1 : 0)
         if isEmpty, hasMark(paragraph) {
@@ -978,7 +980,8 @@ final class PageEditor: NSObject, NSTextViewDelegate {
     func replaceTable(_ table: Table) {
         guard let range = lineRange(ofBlock: table.id) else { return }
         let current = selection
-        let rendered = DocumentRenderer.renderBlock(.table(table), context: context)
+        let tableContext = layoutManager.tableContext(at: range.location, from: context)
+        let rendered = DocumentRenderer.renderBlock(.table(table), context: tableContext, onPage: true)
         storage.replaceCharacters(in: range, with: rendered)
         selection = NSRange(location: min(current.location, range.location + rendered.length - 1), length: 0)
         relayout()

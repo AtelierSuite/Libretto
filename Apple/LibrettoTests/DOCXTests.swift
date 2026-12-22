@@ -185,6 +185,20 @@ struct DOCXWritingTests {
         #expect(Fixtures.text(parts, "word/document.xml").contains("cx=\"1270000\""))
     }
 
+    @Test func signedMacroConversion() throws {
+        var document = try Fixtures.document(macroEnabled: true)
+        let signature = "word/vbaProjectSignatureAgile.bin"
+        document.package.parts[signature] = Data([1, 2, 3])
+        let types = Fixtures.text(document.package.parts, "[Content_Types].xml").replacingOccurrences(
+            of: "</Types>", with: #"<Override PartName="/word/vbaProjectSignatureAgile.bin" ContentType="application/vnd.ms-office.vbaProjectSignatureAgile"></Override></Types>"#
+        )
+        document.package.parts["[Content_Types].xml"] = Data(types.utf8)
+        #expect(try Fixtures.written(document)[signature] == Data([1, 2, 3]))
+        let plain = try Fixtures.written(document.withoutMacros)
+        #expect(plain[signature] == nil)
+        #expect(!Fixtures.text(plain, "[Content_Types].xml").contains("vbaProject"))
+    }
+
     @Test("Saving as .docx takes the macros out")
     func removesMacros() throws {
         let document = try Fixtures.document(macroEnabled: true).withoutMacros

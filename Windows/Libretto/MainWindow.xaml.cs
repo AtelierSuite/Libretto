@@ -103,12 +103,21 @@ public sealed partial class MainWindow : Window
         var strings = new JsonObject();
         foreach (var (key, value) in Loc.Table) strings[key] = value;
         await engine.Call("init", new JsonObject { ["strings"] = strings, ["locale"] = CultureInfo.CurrentCulture.Name });
+        var arguments = Environment.GetCommandLineArgs();
+        var pdf = Array.IndexOf(arguments, "--pdf");
+        if (pdf > 0)
+        {
+            if (pdf > 1 && pdf + 1 < arguments.Length && openPath != null && File.Exists(openPath))
+            {
+                await Open(openPath, converting: true);
+                if (documentPath != null && view.HasDocument) await ConvertToPdf(arguments[pdf + 1]);
+            }
+            Environment.Exit(1);
+            return;
+        }
         if (openPath != null && File.Exists(openPath)) await Open(openPath);
         else await NewDocument(false);
         view.FocusEditor();
-        var arguments = Environment.GetCommandLineArgs();
-        var pdf = Array.IndexOf(arguments, "--pdf");
-        if (pdf > 0 && pdf + 1 < arguments.Length && view.HasDocument) await ConvertToPdf(arguments[pdf + 1]);
     }
 
     // MARK: - Building
@@ -354,7 +363,7 @@ public sealed partial class MainWindow : Window
             case "previousChange": view.SelectChange(false); break;
             case "link": await EditLink(); break;
             case "removeLink": await view.RemoveLink(); break;
-            case "openLink": OpenLink(); break;
+            case "openLink": await OpenLink(view.LinkAddress); break;
             case "addComment": await AddComment(); break;
             case "print": await Print(); focus = false; break;
             case "exportPDF": await ExportPdf(); break;
@@ -486,7 +495,7 @@ public sealed partial class MainWindow : Window
         TrackButton.IsChecked = tracking;
         if (trackItem != null) trackItem.IsChecked = tracking;
         var unsupported = Info.GetProperty("unsupported").GetArrayLength() + Info.GetProperty("drawnDifferently").GetArrayLength();
-        UnsupportedButton.Visibility = unsupported > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UnsupportedButton.Visibility = unsupported > 0 || view.FontChanges.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         syncing = true;
         if (isText && Info.TryGetProperty("languages", out var languages))
@@ -614,6 +623,7 @@ public sealed partial class MainWindow : Window
             if (look?.Link == true)
             {
                 menu.Items.Add(new MenuFlyoutSeparator());
+                if (view.LinkAddress?.StartsWith('#') == true) menu.Items.Add(Command("Bookmarks.Go", "openLink"));
                 menu.Items.Add(Item(Loc.T("Mac.Menu.InsertLink"), () => Run("link"), "Ctrl+K"));
                 menu.Items.Add(Command("Link.Remove", "removeLink"));
             }

@@ -53,12 +53,26 @@ extension TableEditing {
                 tcPr.children(named: "vMerge").forEach(tcPr.removeChild)
             } }
             fresh.shadingHex = cell.shadingHex
+            fresh.shadingPattern = cell.shadingPattern
             return fresh
         })
         row.preservedPropertiesXML = model.preservedPropertiesXML.flatMap { trPr in
             DOCXPatcher.editing(trPr) { $0.children(named: "tblHeader").forEach($0.removeChild) }
         }
-        table.rows.insert(row, at: below ? index + 1 : index)
+        let target = below ? index + 1 : index
+        if target > 0, target < table.rows.count {
+            let next = table.rows[target]
+            let starts = gridStarts(of: next)
+            for (i, start) in gridStarts(of: row).enumerated() {
+                if let j = starts.firstIndex(of: start), next.cells[j].verticalMerge == .continue,
+                   row.cells[i].gridSpan == next.cells[j].gridSpan {
+                    setVerticalMerge(&row.cells[i], .continue)
+                }
+            }
+        }
+        let extendsHeader = target < table.rows.count && table.rows[target].isHeader && table.rows.prefix(target).allSatisfy(\.isHeader)
+        table.rows.insert(row, at: target)
+        if extendsHeader { setHeader(in: &table, row: target, true) }
     }
 
     /// Deletes a row; a vertical merge it started carries on from the row after.
@@ -133,9 +147,14 @@ extension TableEditing {
         }
         guard table.gridColumns.indices.contains(column) else { return }
         table.gridColumns[column] = max(144, width)
+        table.preferredWidth = nil
+        table.preferredFraction = nil
+        table.autoFit = false
         clearWidths(&table)
         table.preservedPropertiesXML = patchTable(table.preservedPropertiesXML) { tblPr in
             // A fixed width for the whole table would fight the columns'.
+            tblPr.children(named: "tblLayout").forEach(tblPr.removeChild)
+            tblPr.insertChild(.word("tblLayout", ["type": "fixed"]), at: tblPr.children.count)
             tblPr.children(named: "tblW").forEach(tblPr.removeChild)
             tblPr.insertChild(.word("tblW", ["w": "0", "type": "auto"]), at: tblPr.children.count)
         }
@@ -209,7 +228,8 @@ extension TableEditing {
 
     /// Whether a rectangle of cells can be merged: it covers whole cells only.
     public static func canMerge(_ table: Table, rows: ClosedRange<Int>, columns: ClosedRange<Int>) -> Bool {
-        guard rows.count > 1 || columns.count > 1, rows.upperBound < table.rows.count else { return false }
+        guard rows.lowerBound >= 0, columns.lowerBound >= 0, rows.upperBound < table.rows.count,
+              columns.upperBound < table.columnCount, rows.count > 1 || columns.count > 1 else { return false }
         for index in rows {
             let row = table.rows[index]
             let starts = gridStarts(of: row)
@@ -217,6 +237,10 @@ extension TableEditing {
                 let end = start + max(1, row.cells[cell].gridSpan) - 1
                 let overlaps = end >= columns.lowerBound && start <= columns.upperBound
                 if overlaps && (start < columns.lowerBound || end > columns.upperBound) { return false }
+                if overlaps && index == rows.lowerBound && row.cells[cell].verticalMerge == .continue { return false }
+                if overlaps && index == rows.upperBound && index + 1 < table.rows.count,
+                   let below = cellIndex(in: table.rows[index + 1], coveringColumn: start),
+                   table.rows[index + 1].cells[below].verticalMerge == .continue { return false }
             }
         }
         return true
@@ -224,12 +248,192 @@ extension TableEditing {
 
     // MARK: - Appearance
 
+    public enum CellFormat: String, CaseIterable, Sendable {
+        case alignTop, alignCenter, alignBottom
+        case borderSingle, borderDouble, borderDotted, borderDashed, borderNone
+        case margin0, margin3, margin6, margin12
+        case wrap, noWrap, fitText
+        case rowAuto, rowMinimum, row24, row36, rowKeep, rowSplit
+        case tableLeft, tableCenter, tableRight
+        case mergeCells, splitCell
+
+        public static var title: String { String(localized: "Cells.Title", bundle: .engine) }
+        public static var startLabel: String { String(localized: "Cells.Start", bundle: .engine) }
+        public static var endLabel: String { String(localized: "Cells.End", bundle: .engine) }
+
+        public var label: String {
+            switch self {
+            case .mergeCells: return String(localized: "Cells.mergeCells", bundle: .engine)
+            case .splitCell: return String(localized: "Cells.splitCell", bundle: .engine)
+            case .alignTop: return String(localized: "Cells.alignTop", bundle: .engine)
+            case .alignCenter: return String(localized: "Cells.alignCenter", bundle: .engine)
+            case .alignBottom: return String(localized: "Cells.alignBottom", bundle: .engine)
+            case .borderSingle: return String(localized: "Cells.borderSingle", bundle: .engine)
+            case .borderDouble: return String(localized: "Cells.borderDouble", bundle: .engine)
+            case .borderDotted: return String(localized: "Cells.borderDotted", bundle: .engine)
+            case .borderDashed: return String(localized: "Cells.borderDashed", bundle: .engine)
+            case .borderNone: return String(localized: "Cells.borderNone", bundle: .engine)
+            case .wrap: return String(localized: "Cells.wrap", bundle: .engine)
+            case .noWrap: return String(localized: "Cells.noWrap", bundle: .engine)
+            case .tableLeft: return String(localized: "Cells.tableLeft", bundle: .engine)
+            case .tableCenter: return String(localized: "Cells.tableCenter", bundle: .engine)
+            case .tableRight: return String(localized: "Cells.tableRight", bundle: .engine)
+            case .rowKeep: return String(localized: "Cells.rowKeep", bundle: .engine)
+            case .rowSplit: return String(localized: "Cells.rowSplit", bundle: .engine)
+            case .rowAuto: return String(localized: "Cells.rowAuto", bundle: .engine)
+            case .rowMinimum: return String(localized: "Cells.rowMinimum", bundle: .engine)
+            case .row24: return String(localized: "Cells.row24", bundle: .engine)
+            case .row36: return String(localized: "Cells.row36", bundle: .engine)
+            case .fitText: return String(localized: "Cells.fitText", bundle: .engine)
+            case .margin0: return String(localized: "Cells.margin0", bundle: .engine)
+            case .margin3: return String(localized: "Cells.margin3", bundle: .engine)
+            case .margin6: return String(localized: "Cells.margin6", bundle: .engine)
+            case .margin12: return String(localized: "Cells.margin12", bundle: .engine)
+            }
+        }
+    }
+
+    public static func format(_ format: CellFormat, in table: inout Table, from start: CellPosition, to end: CellPosition) {
+        let columns = min(start.column, end.column)...max(start.column, end.column)
+        let rows = min(start.row, end.row)...max(start.row, end.row)
+        switch format {
+        case .mergeCells:
+            if canMerge(table, rows: rows, columns: columns) { merge(in: &table, rows: rows, columns: columns) }
+            return
+        case .splitCell:
+            var origin = start
+            while origin.row > 0, table.rows.indices.contains(origin.row),
+                  let i = cellIndex(in: table.rows[origin.row], coveringColumn: origin.column),
+                  table.rows[origin.row].cells[i].verticalMerge == .continue { origin.row -= 1 }
+            split(in: &table, at: origin)
+            return
+        case .tableLeft, .tableCenter, .tableRight:
+            let alignment: ParagraphAlignment = format == .tableLeft ? .leading : format == .tableCenter ? .center : .trailing
+            let logical: ParagraphAlignment = alignment == .center ? .center
+                : (alignment == .trailing) != table.rightToLeft ? .trailing : .leading
+            if table.position != nil {
+                table.positionedAlignment = alignment
+                table.position?.x = 0
+                table.position?.xSpec = alignment.rawValue
+            }
+            table.alignment = logical == .leading ? nil : logical
+            table.indent = nil
+            table.preservedPropertiesXML = patchTable(table.preservedPropertiesXML) { properties in
+                properties.children(named: "jc").forEach(properties.removeChild)
+                properties.children(named: "tblInd").forEach(properties.removeChild)
+                properties.insertChild(.word("jc", ["val": logical.rawValue]), at: properties.children.count)
+                if let position = properties.firstChild(named: "tblpPr") {
+                    position.setWordAttribute("tblpX", nil)
+                    position.setWordAttribute("tblpXSpec", alignment.rawValue)
+                }
+            }
+            return
+        case .rowKeep, .rowSplit:
+            let keep = format == .rowKeep
+            for index in table.rows.indices where rows.contains(index) {
+                let source = table.rows[index].preservedPropertiesXML ?? "<w:trPr/>"
+                guard let xml = DOCXPatcher.editing(source, { properties in
+                    properties.children(named: "cantSplit").forEach(properties.removeChild)
+                    properties.insertChild(.word("cantSplit", ["val": keep ? "1" : "0"]), at: properties.children.count)
+                    properties.sortChildren(by: rowPropertyOrder)
+                }) else { continue }
+                table.rows[index].cannotSplit = keep
+                table.rows[index].preservedPropertiesXML = xml
+            }
+            return
+        case .rowAuto, .rowMinimum, .row24, .row36:
+            for index in table.rows.indices where rows.contains(index) {
+                var row = table.rows[index]
+                row.height = format == .rowAuto ? nil : format == .row36 ? 720 : 480
+                row.isHeightExact = format == .row24 || format == .row36
+                guard let xml = DOCXPatcher.editing(row.preservedPropertiesXML ?? "<w:trPr/>", { properties in
+                    properties.children(named: "trHeight").forEach(properties.removeChild)
+                    if let height = row.height {
+                        let attributes = ["val": String(height), "hRule": row.isHeightExact ? "exact" : "atLeast"]
+                        properties.insertChild(.word("trHeight", attributes), at: properties.children.count)
+                    }
+                    properties.sortChildren(by: rowPropertyOrder)
+                }) else { continue }
+                row.preservedPropertiesXML = xml == "<w:trPr/>" ? nil : xml
+                table.rows[index] = row
+            }
+            return
+        default: break
+        }
+        for row in table.rows.indices where rows.contains(row) {
+            let starts = gridStarts(of: table.rows[row])
+            for i in starts.indices {
+                let cell = table.rows[row].cells[i]
+                guard columns.overlaps(starts[i]..<(starts[i] + max(1, cell.gridSpan))) else { continue }
+                apply(format, to: &table.rows[row].cells[i])
+                guard cell.verticalMerge != nil else { continue }
+                for step in [-1, 1] where !rows.contains(row + step) {
+                    var next = row + step
+                    var merge = cell.verticalMerge
+                    while table.rows.indices.contains(next),
+                          let j = cellIndex(in: table.rows[next], coveringColumn: starts[i]),
+                          let other = table.rows[next].cells[j].verticalMerge,
+                          table.rows[next].cells[j].gridSpan == cell.gridSpan,
+                          step < 0 ? merge == .continue : other == .continue {
+                        apply(format, to: &table.rows[next].cells[j])
+                        merge = other
+                        next += step
+                    }
+                }
+            }
+        }
+    }
+
+    private static func apply(_ format: CellFormat, to cell: inout TableCell) {
+        var updated = cell
+        let xml = patchCell(cell.preservedPropertiesXML ?? "<w:tcPr/>") { properties in
+            func replace(_ name: String, _ child: XMLElement) {
+                properties.children(named: name).forEach(properties.removeChild)
+                properties.insertChild(child, at: properties.children.count)
+            }
+            switch format {
+            case .mergeCells, .splitCell, .tableLeft, .tableCenter, .tableRight, .rowAuto, .rowMinimum, .row24, .row36, .rowKeep, .rowSplit: return
+            case .alignTop, .alignCenter, .alignBottom:
+                let alignment: TableCell.VerticalAlignment = format == .alignTop ? .top : format == .alignCenter ? .center : .bottom
+                replace("vAlign", .word("vAlign", ["val": alignment.rawValue]))
+                updated.verticalAlignment = alignment
+            case .margin0, .margin3, .margin6, .margin12:
+                let points = format == .margin0 ? 0 : format == .margin3 ? 3 : format == .margin6 ? 6 : 12
+                let margins = XMLElement.word("tcMar")
+                for side in ["top", "left", "bottom", "right"] {
+                    margins.insertChild(.word(side, ["w": String(points * 20), "type": "dxa"]), at: margins.children.count)
+                }
+                replace("tcMar", margins)
+                updated.margins = PropertyReader.cellMargins(margins)
+            case .borderSingle, .borderDouble, .borderDotted, .borderDashed, .borderNone:
+                let borders = properties.firstChild(named: "tcBorders") ?? .word("tcBorders")
+                let styles: [CellFormat: String] = [.borderSingle: "single", .borderDouble: "double", .borderDotted: "dotted", .borderDashed: "dashed"]
+                for side in ["start", "end", "top", "left", "bottom", "right"] { borders.children(named: side).forEach(borders.removeChild) }
+                for (index, side) in ["top", "left", "bottom", "right"].enumerated() {
+                    let attributes = styles[format].map { ["val": $0, "sz": format == .borderDouble ? "18" : "8", "color": "auto"] } ?? ["val": "nil"]
+                    borders.insertChild(.word(side, attributes), at: index)
+                }
+                replace("tcBorders", borders)
+                updated.borders = PropertyReader.tableBorders(borders)
+            case .wrap, .fitText, .noWrap:
+                updated.noWrap = format == .noWrap
+                updated.fitText = format == .fitText
+                replace("noWrap", .word("noWrap", ["val": updated.noWrap ? "1" : "0"]))
+                replace("tcFitText", .word("tcFitText", ["val": updated.fitText ? "1" : "0"]))
+            }
+        }
+        guard let xml else { return }
+        updated.preservedPropertiesXML = xml
+        cell = updated
+    }
+
     public static func setShading(in table: inout Table, cells: [CellPosition], hex: String?) {
         for position in cells {
             guard table.rows.indices.contains(position.row),
                   let index = cellIndex(in: table.rows[position.row], coveringColumn: position.column) else { continue }
             var cell = table.rows[position.row].cells[index]
             cell.shadingHex = hex
+            cell.shadingPattern = nil
             cell.preservedPropertiesXML = patchCell(cell.preservedPropertiesXML ?? "<w:tcPr/>") { tcPr in
                 tcPr.children(named: "shd").forEach(tcPr.removeChild)
                 if let hex { tcPr.insertChild(.word("shd", ["val": "clear", "color": "auto", "fill": hex]), at: tcPr.children.count) }
@@ -268,6 +472,7 @@ extension TableEditing {
     /// Puts the table in a table style, or none.
     public static func setStyle(in table: inout Table, styleID: String?, styles: StyleSheet) {
         table.styleID = styleID
+        table.styleRightToLeft = styles.tableRightToLeft(styleID: styleID)
         table.preservedPropertiesXML = patchTable(table.preservedPropertiesXML) { tblPr in
             tblPr.children(named: "tblStyle").forEach(tblPr.removeChild)
             if let styleID { tblPr.insertChild(.word("tblStyle", ["val": styleID]), at: 0) }
@@ -365,6 +570,8 @@ extension TableEditing {
     private static func clearWidths(_ table: inout Table) {
         for row in table.rows.indices {
             for cell in table.rows[row].cells.indices {
+                table.rows[row].cells[cell].preferredWidth = nil
+                table.rows[row].cells[cell].preferredFraction = nil
                 table.rows[row].cells[cell].preservedPropertiesXML = table.rows[row].cells[cell].preservedPropertiesXML
                     .flatMap { patchCell($0) { tcPr in tcPr.children(named: "tcW").forEach(tcPr.removeChild) } }
             }
