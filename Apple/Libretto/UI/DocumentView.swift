@@ -124,13 +124,21 @@ struct DocumentView: View {
                 .presentationBackground(.regularMaterial)
             }
             .sheet(isPresented: $state.isShowingUnsupportedFeatureNotice) {
-                UnsupportedFeatureNotice(
-                    report: document.unsupportedFeatures, fontSubstitutions: document.fontSubstitutions,
-                    isImported: document.document.importedFormat != nil, keepsWhatIsLeftOut: savesPages
-                )
-                    .presentationDetents([.medium])
-                    .presentationContentInteraction(.scrolls)
-                    .presentationDragIndicator(.visible)
+                NavigationStack {
+                    UnsupportedFeatureNotice(
+                        report: document.unsupportedFeatures, fontSubstitutions: document.fontSubstitutions,
+                        isImported: document.document.importedFormat != nil, keepsWhatIsLeftOut: savesPages
+                    )
+                        .navigationBarBackButtonHidden()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(role: .confirm) { state.isShowingUnsupportedFeatureNotice = false }
+                            }
+                        }
+                }
+                .presentationDetents([.medium])
+                .presentationContentInteraction(.scrolls)
+                .presentationDragIndicator(.hidden)
             }
             .fileExporter(
                 isPresented: $isSavingCopy, document: document, contentType: copyType,
@@ -687,16 +695,10 @@ private struct UnsupportedFeatureNotice: View {
     var keepsWhatIsLeftOut = false
 
     var body: some View {
+        let readOnly = report.readOnlyFeatures
+        let drawnDifferently = report.drawnDifferentlyFeatures
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                let readOnly = report.readOnlyFeatures
-                let drawnDifferently = report.drawnDifferentlyFeatures
-                Label(
-                    readOnly.isEmpty ? "Notice.DrawnDifferently.Title" : "Notice.UnsupportedFeatures.Title",
-                    systemImage: "exclamationmark.triangle"
-                )
-                    .font(.headline)
-                    .labelStyle(.titleAndIcon)
                 if !readOnly.isEmpty {
                     section(
                         keepsWhatIsLeftOut ? "Notice.UnsupportedFeatures.PagesMessage"
@@ -716,9 +718,12 @@ private struct UnsupportedFeatureNotice: View {
                 }
             }
             .multilineTextAlignment(.leading)
-            .padding(24)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .navigationTitle(readOnly.isEmpty ? "Notice.DrawnDifferently.Title" : "Notice.UnsupportedFeatures.Title")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func section(_ message: LocalizedStringKey, features: [UnsupportedFeatureReport.Feature]) -> some View {
