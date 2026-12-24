@@ -102,10 +102,18 @@ final class Document: NSDocument {
         isChangeUnmarked = false
     }
 
-    /// Whether there is a change AppKit doesn't know of yet, so would close the document without saving.
-    var hasUnmarkedChange: Bool {
+    /// Marks a change AppKit doesn't know of yet, text still being composed included, so it doesn't close the
+    /// document without saving. Whether there was one.
+    @discardableResult
+    func markLastChange() -> Bool {
+        for case let textView as NSTextView in windowControllers.map(\.window?.firstResponder) where textView.hasMarkedText() {
+            textView.inputContext?.discardMarkedText()
+            textView.unmarkText()
+        }
         flushEditor?()
-        return isChangeUnmarked
+        guard isChangeUnmarked else { return false }
+        updateChangeCount(.changeDone)
+        return true
     }
 
     /// The document with what the editor still holds, for AppKit to save or print. An undo step made meanwhile
@@ -206,6 +214,18 @@ final class Document: NSDocument {
         }
     }
 
+    /// Lets AppKit finish with the document, unless that takes an answer to a sheet.
+    func waitUntilIdle() {
+        var isIdle = false
+        performActivity(withSynchronousWaiting: false) { done in
+            done()
+            MainActor.assumeIsolated { isIdle = true }
+        }
+        while !isIdle, windowForSheet?.attachedSheet == nil {
+            RunLoop.main.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.02))
+        }
+    }
+
     override func save(_ sender: Any?) {
         whenIdle { super.save(sender) }
     }
@@ -213,7 +233,7 @@ final class Document: NSDocument {
     override func canClose(
         withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?
     ) {
-        if hasUnmarkedChange { updateChangeCount(.changeDone) }
+        markLastChange()
         nonisolated(unsafe) let (delegate, contextInfo) = (delegate, contextInfo)
         whenIdle { super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
     }

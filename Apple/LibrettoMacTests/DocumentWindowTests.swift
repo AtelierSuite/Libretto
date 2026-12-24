@@ -111,4 +111,26 @@ struct DocumentWindowTests {
         #expect(closer.answer == true)
         #expect(try text(in: url) == "New Words")
     }
+
+    @Test("Typing is marked for AppKit to save when quitting, text being composed included", arguments: ["docx", "md"], [true, false])
+    func markingTyping(fileExtension: String, isComposing: Bool) async throws {
+        #expect(NSDocumentController.shared is DocumentController)
+        let (document, url) = try await typed("New ", inNew: fileExtension)
+        defer {
+            document.updateChangeCount(.changeCleared)
+            document.close()
+            try? FileManager.default.removeItem(at: url)
+        }
+        if isComposing {
+            let editor = try #require(document.windowControllers.first?.window?.firstResponder as? NSTextView)
+            editor.setMarkedText(
+                "にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: 0, length: 0)
+            )
+        }
+        #expect(!document.isDocumentEdited)
+        #expect(document.markLastChange())
+        #expect(!document.markLastChange())
+        #expect(DocumentAutomation.text(of: document.content) == (isComposing ? "にほんNew Words" : "New Words"))
+        try await settle { document.isDocumentEdited }
+    }
 }

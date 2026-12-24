@@ -4,12 +4,11 @@ import AppKit
 @main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var documentsToSave: [Document] = []
-
     static let sourceCode = URL(string: "https://github.com/AtelierSuite/Libretto")!
 
     static func main() {
         let app = NSApplication.shared
+        _ = DocumentController()
         let delegate = AppDelegate()
         app.delegate = delegate
         app.mainMenu = MainMenu.make()
@@ -32,25 +31,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// AppKit asks about documents already marked as edited, which ones typed in a moment ago are not yet.
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        documentsToSave = NSDocumentController.shared.documents.compactMap { $0 as? Document }.filter { $0.hasUnmarkedChange }
-        guard !documentsToSave.isEmpty else { return .terminateNow }
-        RunLoop.main.perform(inModes: [.common, .modalPanel]) { MainActor.assumeIsolated { self.saveNext() } }
-        return .terminateLater
-    }
-
-    private func saveNext() {
-        guard let document = documentsToSave.popLast() else { return NSApp.reply(toApplicationShouldTerminate: true) }
-        document.canClose(
-            withDelegate: self, shouldClose: #selector(document(_:shouldClose:contextInfo:)), contextInfo: nil
-        )
-    }
-
-    @objc private func document(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) {
-        if shouldClose { saveNext() } else { NSApp.reply(toApplicationShouldTerminate: false) }
-    }
-
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     @objc func showSettings(_ sender: Any?) {
@@ -59,5 +39,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func openSourceCode(_ sender: Any?) {
         NSWorkspace.shared.open(Self.sourceCode)
+    }
+}
+
+/// The app's document controller, made first so it is the shared one.
+final class DocumentController: NSDocumentController {
+    /// Asked by AppKit however the app is quit, before it saves the documents marked as edited. One typed in a moment
+    /// ago is not marked yet, and one AppKit isn't done with would hang.
+    override var hasEditedDocuments: Bool {
+        let documents = documents.compactMap { $0 as? Document }
+        documents.forEach { $0.markLastChange() }
+        repeat { documents.forEach { $0.waitUntilIdle() } } while documents.contains { $0.markLastChange() }
+        return super.hasEditedDocuments
     }
 }
