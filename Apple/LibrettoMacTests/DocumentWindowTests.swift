@@ -25,4 +25,65 @@ struct DocumentWindowTests {
         #expect(editor.textView.string.contains("Window test"))
         #expect(window.title.contains(url.deletingPathExtension().lastPathComponent))
     }
+
+    /// Opens a file and types in it, leaving the typing not yet handed over.
+    private func typed(_ text: String, inNew fileExtension: String) async throws -> (Document, URL) {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + "." + fileExtension)
+        let format = try #require(DocumentFile.Format(filename: url.lastPathComponent))
+        try DocumentFile.data(for: MarkdownReader.document(from: "Words"), format: format).write(to: url)
+        let (opened, _) = try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
+        let document = try #require(opened as? Document)
+        let editor = try #require(document.windowControllers.first?.window?.firstResponder as? NSTextView)
+        editor.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+        #expect(!DocumentAutomation.text(of: document.content).contains(text))
+        return (document, url)
+    }
+
+    private func settle(until isDone: () throws -> Bool) async throws {
+        for _ in 0..<200 where try !isDone() { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(try isDone())
+    }
+
+    private func text(in url: URL) throws -> String {
+        let type = try #require(DocumentFile.Format(filename: url.lastPathComponent))
+        return DocumentAutomation.text(of: try DocumentFile.read(Data(contentsOf: url), format: type))
+    }
+
+    @Test("Saving straight after the first typing saves it, and leaves it to undo", arguments: ["docx", "md"], [true, false])
+    func savingTyping(fileExtension: String, isCommand: Bool) async throws {
+        let (document, url) = try await typed("New ", inNew: fileExtension)
+        defer {
+            document.close()
+            try? FileManager.default.removeItem(at: url)
+        }
+        // The second way is AppKit's own, which asks for the document with the save already under way.
+        if isCommand { document.save(nil) } else { document.save(withDelegate: nil, didSave: nil, contextInfo: nil) }
+        try await settle { try text(in: url) == "New Words" }
+        try await settle { !document.isBeingSaved && document.undoManager?.canUndo == true }
+        if isCommand { #expect(!document.isDocumentEdited) }
+        document.undoManager?.undo()
+        #expect(DocumentAutomation.text(of: document.content) == "Words")
+        document.undoManager?.redo()
+        #expect(DocumentAutomation.text(of: document.content) == "New Words")
+        document.save(nil)
+        try await settle { !document.isBeingSaved && !document.isDocumentEdited }
+    }
+
+    @Test("Printing straight after the first typing includes it")
+    func printingTyping() async throws {
+        let (document, url) = try await typed("New ", inNew: "docx")
+        defer {
+            document.updateChangeCount(.changeCleared)
+            document.close()
+            try? FileManager.default.removeItem(at: url)
+        }
+        var isDone = false
+        document.performActivity(withSynchronousWaiting: false) { done in
+            #expect((try? document.printOperation(withSettings: [:])) != nil)
+            done()
+            isDone = true
+        }
+        try await settle { isDone && document.undoManager?.canUndo == true }
+        #expect(DocumentAutomation.text(of: document.content) == "New Words")
+    }
 }

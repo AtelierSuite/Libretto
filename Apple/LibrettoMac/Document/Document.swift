@@ -29,6 +29,9 @@ final class Document: NSDocument {
     var onReplace: ((WordDocument) -> Void)?
     /// Hands over what the editor holds that it has not yet, before the document is read for saving.
     var flushEditor: (() -> Void)?
+    private var isHandingOver = false
+    /// Puts a change handed over to AppKit's own work on the undo stack.
+    private var recordHandedOver: (() -> Void)?
     /// What a Markdown file being edited as rich text was made from, so it saves as that source until changed.
     var markdownKept: MarkdownEditing.Kept?
 
@@ -71,11 +74,33 @@ final class Document: NSDocument {
 
     /// Takes a change the editor made, for undo to put back.
     func apply(_ new: WordDocument, scope: EditScope) {
+        recordHandedOver?()
         let old = content
         content = new
+        guard !isHandingOver else {
+            recordHandedOver = { [unowned self] in
+                recordHandedOver = nil
+                record(from: old, to: new, scope: scope)
+            }
+            DispatchQueue.main.async { [weak self] in self?.recordHandedOver?() }
+            return
+        }
+        record(from: old, to: new, scope: scope)
+    }
+
+    private func record(from old: WordDocument, to new: WordDocument, scope: EditScope) {
         let isStep = history.record(from: old, to: new, scope: scope, canCoalesce: isDocumentEdited)
         // A keystroke that joins the step before it registers nothing of its own to mark the document edited.
         if !isStep, old != new, !isDocumentEdited { updateChangeCount(.changeDone) }
+    }
+
+    /// The document with what the editor still holds, for AppKit to save or print. An undo step made meanwhile
+    /// would have AppKit wait for the work it is part of, and hang.
+    private func handOver() -> WordDocument {
+        isHandingOver = true
+        defer { isHandingOver = false }
+        flushEditor?()
+        return content
     }
 
     /// Makes an assistant's change, all of it or none, as one step to undo.
@@ -127,6 +152,7 @@ final class Document: NSDocument {
         let type = UTType(typeName) ?? .openXMLDocument
         let read = try DocumentFile.read(fileWrapper, contentType: type)
         MainActor.assumeIsolated {
+            recordHandedOver = nil
             content = read
             markdownKept = nil
             fontSubstitutions = Typography.fontSubstitutions(in: read)
@@ -155,6 +181,21 @@ final class Document: NSDocument {
         access = nil
     }
 
+    /// Does what makes AppKit wait on the main thread once AppKit is done with the document. After the first change
+    /// it checks the file for a moment, and waiting for that on the main thread, which it needs, would hang.
+    private func whenIdle(_ work: @escaping @MainActor () -> Void) {
+        flushEditor?()
+        performActivity(withSynchronousWaiting: false) { done in
+            done()
+            // Not through the main queue, which is stopped while the app waits to quit.
+            MainActor.assumeIsolated(work)
+        }
+    }
+
+    override func save(_ sender: Any?) {
+        whenIdle { super.save(sender) }
+    }
+
     override func save(
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
         completionHandler: @escaping ((any Error)?) -> Void
@@ -169,12 +210,12 @@ final class Document: NSDocument {
     override func fileWrapper(ofType typeName: String) throws -> FileWrapper {
         let type = UTType(typeName) ?? .openXMLDocument
         let content = MainActor.assumeIsolated {
-            flushEditor?()
+            let content = handOver()
             // Markdown being edited as rich text is saved as its source.
-            if self.content.sourceLanguage == nil, type.conforms(to: .markdownDocument) {
-                return MarkdownEditing.source(from: self.content, kept: markdownKept)
+            if content.sourceLanguage == nil, type.conforms(to: .markdownDocument) {
+                return MarkdownEditing.source(from: content, kept: markdownKept)
             }
-            return self.content
+            return content
         }
         return try DocumentFile.fileWrapper(for: content, contentType: type)
     }
@@ -227,8 +268,7 @@ final class Document: NSDocument {
     }
 
     override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
-        flushEditor?()
-        guard let pdf = PDFDocument(data: PDFExporter.data(from: content.readingMarkdown)),
+        guard let pdf = PDFDocument(data: PDFExporter.data(from: handOver().readingMarkdown)),
               let operation = pdf.printOperation(for: printInfo, scalingMode: .pageScaleDownToFit, autoRotate: true)
         else { throw CocoaError(.fileWriteUnknown) }
         operation.jobTitle = displayName
