@@ -111,6 +111,8 @@ final class CodeTextView: NSTextView {
         return super.resignFirstResponder()
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? { super.menu(for: event)?.inAppAppearance() }
+
     override func mouseDown(with event: NSEvent) {
         hideCompletions()
         super.mouseDown(with: event)

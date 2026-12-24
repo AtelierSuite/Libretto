@@ -194,6 +194,8 @@ final class DocumentTextView: NSTextView {
 
     // MARK: - Menus
 
+    override func menu(for event: NSEvent) -> NSMenu? { super.menu(for: event)?.inAppAppearance() }
+
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let editor else { return super.validateMenuItem(item) }
         let format = editor.state.selectionFormat
