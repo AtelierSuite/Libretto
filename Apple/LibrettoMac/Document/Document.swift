@@ -29,6 +29,8 @@ final class Document: NSDocument {
     var onReplace: ((WordDocument) -> Void)?
     /// Hands over what the editor holds that it has not yet, before the document is read for saving.
     var flushEditor: (() -> Void)?
+    /// Whether AppKit has yet to mark the document as edited for its latest change, as it does a moment after.
+    private var isChangeUnmarked = false
     private var isHandingOver = false
     /// Puts a change handed over to AppKit's own work on the undo stack.
     private var recordHandedOver: (() -> Void)?
@@ -92,6 +94,18 @@ final class Document: NSDocument {
         let isStep = history.record(from: old, to: new, scope: scope, canCoalesce: isDocumentEdited)
         // A keystroke that joins the step before it registers nothing of its own to mark the document edited.
         if !isStep, old != new, !isDocumentEdited { updateChangeCount(.changeDone) }
+        isChangeUnmarked = old != new && !isDocumentEdited
+    }
+
+    override func updateChangeCount(_ change: NSDocument.ChangeType) {
+        super.updateChangeCount(change)
+        isChangeUnmarked = false
+    }
+
+    /// Whether there is a change AppKit doesn't know of yet, so would close the document without saving.
+    var hasUnmarkedChange: Bool {
+        flushEditor?()
+        return isChangeUnmarked
     }
 
     /// The document with what the editor still holds, for AppKit to save or print. An undo step made meanwhile
@@ -194,6 +208,14 @@ final class Document: NSDocument {
 
     override func save(_ sender: Any?) {
         whenIdle { super.save(sender) }
+    }
+
+    override func canClose(
+        withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?
+    ) {
+        if hasUnmarkedChange { updateChangeCount(.changeDone) }
+        nonisolated(unsafe) let (delegate, contextInfo) = (delegate, contextInfo)
+        whenIdle { super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
     }
 
     override func save(

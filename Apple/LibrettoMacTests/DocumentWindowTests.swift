@@ -86,4 +86,29 @@ struct DocumentWindowTests {
         try await settle { isDone && document.undoManager?.canUndo == true }
         #expect(DocumentAutomation.text(of: document.content) == "New Words")
     }
+
+    private final class Closer: NSObject {
+        var answer: Bool?
+        @objc func document(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) { answer = shouldClose }
+    }
+
+    @Test("Closing straight after the first typing saves it, even while the app waits to quit", arguments: ["docx", "md"])
+    func closingTyping(fileExtension: String) async throws {
+        let (document, url) = try await typed("New ", inNew: fileExtension)
+        defer {
+            document.close()
+            try? FileManager.default.removeItem(at: url)
+        }
+        let closer = Closer()
+        document.canClose(
+            withDelegate: closer, shouldClose: #selector(Closer.document(_:shouldClose:contextInfo:)), contextInfo: nil
+        )
+        // As quitting does: nothing here lets the main queue run.
+        let end = Date.now.addingTimeInterval(5)
+        while closer.answer == nil, Date.now < end {
+            _ = NSApp.nextEvent(matching: [], until: Date.now.addingTimeInterval(0.02), inMode: .modalPanel, dequeue: false)
+        }
+        #expect(closer.answer == true)
+        #expect(try text(in: url) == "New Words")
+    }
 }
