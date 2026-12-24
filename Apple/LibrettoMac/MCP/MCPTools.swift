@@ -104,6 +104,7 @@ enum MCPTools {
     }
 
     private static func list(on server: MCPServerManager) throws -> CallTool.Result {
+        server.renewFolders()
         let open = documents
         return try json([
             "open": .array(open.map { document in
@@ -152,6 +153,7 @@ enum MCPTools {
     private static func withItem<T>(
         at path: String, on server: MCPServerManager, _ use: (_ item: URL, _ folder: URL) throws -> T
     ) throws -> T {
+        server.renewFolders()
         for folder in server.folders {
             guard let location = MCPPath.location(path), let scope = folder.url else { continue }
             let access = ScopedAccess(scope)

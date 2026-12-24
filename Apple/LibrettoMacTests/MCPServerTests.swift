@@ -650,6 +650,22 @@ struct MCPServerTests {
         }
     }
 
+    @Test("A folder renamed while the server runs is given by its new name")
+    func renamedFolder() async throws {
+        try await withServer { server, base async throws in
+            let folder = base.appending(path: "Work"), renamed = base.appending(path: "Renamed")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(report.utf8).write(to: folder.appending(path: "In.md"))
+            server.addFolder(folder)
+            try FileManager.default.moveItem(at: folder, to: renamed)
+            let listed = try #require(try await call(server, "list_documents").object["folders"] as? [String])
+            #expect(listed.map { ($0 as NSString).lastPathComponent } == ["Renamed"])
+            let inside = try await call(server, "list_folder", ["folder": try #require(listed.first)])
+            #expect(inside.object["document_count"] as? Int == 1)
+            #expect(try await call(server, "list_folder", ["folder": folder.path]).isError)
+        }
+    }
+
     @Test("Access to a document's folder ends when it closes, once any save is done")
     func access() async throws {
         try await withServer { server, folder async throws in

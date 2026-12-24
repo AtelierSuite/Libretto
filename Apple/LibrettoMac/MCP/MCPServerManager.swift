@@ -49,9 +49,7 @@ final class MCPServerManager {
         isReadOnly = defaults.bool(forKey: Self.readOnlyKey)
         folders = defaults.data(forKey: Self.foldersKey)
             .flatMap { try? JSONDecoder().decode([MCPFolder].self, from: $0) } ?? []
-        // Of two entries for one folder, the one that can be reached is kept.
-        let renewed = folders.map(\.renewed)
-        if !renewed.isEmpty { setFolders(renewed.filter { $0.url != nil } + renewed.filter { $0.url == nil }) }
+        renewFolders()
     }
 
     var endpoint: String { "http://127.0.0.1:\(port)\(MCPService.path)" }
@@ -184,6 +182,13 @@ final class MCPServerManager {
 
     func removeFolder(_ folder: MCPFolder) {
         setFolders(folders.filter { $0.id != folder.id })
+    }
+
+    /// Catches up with folders renamed or moved since they were added.
+    func renewFolders() {
+        let renewed = folders.map(\.renewed)
+        // Of two entries for one folder, the one that can be reached is kept.
+        if renewed != folders { setFolders(renewed.filter { $0.url != nil } + renewed.filter { $0.url == nil }) }
     }
 
     private func setFolders(_ new: [MCPFolder]) {
