@@ -26,10 +26,15 @@ enum MCPPath {
             == second.standardizedFileURL.resolvingSymlinksInPath().path
     }
 
-    /// What a path leads to in a folder, or nil when nothing is there or it lies outside.
+    /// What a path leads to in a folder, or nil when nothing is there, it lies outside or it is hidden.
     static func item(at url: URL, in folder: URL) -> URL? {
         guard let root = resolve(folder), let item = resolve(url),
               item.pathComponents.starts(with: root.pathComponents) else { return nil }
+        var place = item
+        while place.pathComponents.count > root.pathComponents.count {
+            guard (try? place.resourceValues(forKeys: [.isHiddenKey]))?.isHidden != true else { return nil }
+            place.deleteLastPathComponent()
+        }
         return item
     }
 }

@@ -160,7 +160,7 @@ enum MCPTools {
             defer { withExtendedLifetime(access) {} }
             if let item = MCPPath.item(at: location, in: scope) { return try use(item, scope) }
         }
-        throw Failure("\(path) isn’t in a folder Libretto allows. "
+        throw Failure("\(path) is hidden, or isn’t in a folder Libretto allows. "
             + "The person can add its folder in Libretto > Settings > MCP.")
     }
 

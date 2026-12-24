@@ -380,7 +380,11 @@ struct MCPServerTests {
             for path in [sibling.path, folder.path + "/../Work 2", folder.path + "/LeakFolder", "/", "Work"] {
                 #expect(try await call(server, "list_folder", ["folder": path]).isError, "\(path)")
             }
-            for path in ["/../Work 2/Out.md", "/Leak.md", "/LeakFolder/Out.md", "/Missing.md"] {
+            try Data("Hidden".utf8).write(to: folder.appending(path: ".Hidden.md"))
+            try files.createDirectory(at: folder.appending(path: ".git"), withIntermediateDirectories: true)
+            try Data("Hidden".utf8).write(to: folder.appending(path: ".git/In.md"))
+            #expect(try await call(server, "list_folder", ["folder": folder.path + "/.git"]).isError)
+            for path in ["/.Hidden.md", "/.git/In.md", "/../Work 2/Out.md", "/Leak.md", "/LeakFolder/Out.md", "/Missing.md"] {
                 #expect(try await call(server, "open_document", ["document": folder.path + path]).isError, "\(path)")
             }
 
