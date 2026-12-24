@@ -114,4 +114,29 @@ struct SettingsTests {
         try await check(isDark: true)
         if fileExtension == "swift" { #expect(keywords.count == 3 && keywords[0] != keywords[1] && keywords[0] == keywords[2]) }
     }
+
+    @Test("Every package listed has its licence")
+    func attributions() {
+        for package in AttributionsSettingsPane.packages {
+            #expect(AttributionsSettingsPane.license(of: package).count > 500, "\(package)")
+        }
+    }
+
+    @Test("The window has General, MCP, then Attributions, each sized to fit")
+    func window() throws {
+        let window = try #require(SettingsWindowController.shared.window)
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        #expect(tabs.tabViewItems.map(\.label) == [
+            String(localized: "Settings.General"), String(localized: "Settings.MCP"), String(localized: "Settings.Attributions"),
+        ])
+        #expect(tabs.tabViewItems.allSatisfy { !$0.label.hasPrefix("Settings.") })
+        let general = window.frame.height
+        tabs.selectedTabViewItemIndex = 1
+        #expect(window.frame.height > general)
+        tabs.selectedTabViewItemIndex = 2
+        #expect(window.contentLayoutRect.size == NSSize(width: 680, height: 440))
+        tabs.selectedTabViewItemIndex = 0
+        let item = NSApp.mainMenu?.items.first?.submenu?.items.first { $0.action == #selector(AppDelegate.showSettings(_:)) }
+        #expect(item?.keyEquivalent == ",")
+    }
 }

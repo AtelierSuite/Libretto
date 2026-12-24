@@ -4,6 +4,8 @@ import AppKit
 @main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    static let sourceCode = URL(string: "https://github.com/AtelierSuite/Libretto")!
+
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -35,6 +37,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openSourceCode(_ sender: Any?) {
-        NSWorkspace.shared.open(URL(string: "https://github.com/AtelierSuite/Libretto")!)
+        NSWorkspace.shared.open(Self.sourceCode)
     }
 }
