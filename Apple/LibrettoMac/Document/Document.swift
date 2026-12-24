@@ -226,9 +226,13 @@ final class Document: NSDocument {
         }
     }
 
-    override func save(_ sender: Any?) {
-        whenIdle { super.save(sender) }
-    }
+    override func save(_ sender: Any?) { whenIdle { super.save(sender) } }
+    override func saveAs(_ sender: Any?) { whenIdle { super.saveAs(sender) } }
+    override func duplicate(_ sender: Any?) { whenIdle { super.duplicate(sender) } }
+    override func rename(_ sender: Any?) { whenIdle { super.rename(sender) } }
+    override func move(_ sender: Any?) { whenIdle { super.move(sender) } }
+    override func revertToSaved(_ sender: Any?) { whenIdle { super.revertToSaved(sender) } }
+    override func printDocument(_ sender: Any?) { whenIdle { super.printDocument(sender) } }
 
     override func canClose(
         withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?
