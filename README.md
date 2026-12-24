@@ -12,4 +12,6 @@ In modern Pages documents, use **Text boxes and shapes** in the inspector to edi
 
 The engine is a Swift package (`Engine/Package.swift`) that the Xcode project, `Apple/Libretto.xcodeproj`, compiles in place, and the web and Windows builds depend on. `Engine/LibrettoBridge` is the interface those two drive it through.
 
+Libretto for Mac includes an MCP server, so AI agents on the same Mac can read and edit documents. It is off by default: turn it on in **Libretto > Settings > MCP**, which also copies the configuration for clients such as Claude Code. Agents can use open and recent documents, and those in folders added there. Read-Only Mode stops them changing anything. It is in `Apple/LibrettoMac/MCP` and uses the [MCP Swift SDK](https://github.com/modelcontextprotocol/swift-sdk).
+
 The Apple apps use [SwiftDraw](https://github.com/swhitty/SwiftDraw) to render SVG pictures embedded in Word documents. Xcode resolves the pinned package when building LibrettoEngine.

@@ -18,6 +18,13 @@ final class Document: NSDocument {
     private let history = DocumentHistory()
     /// The name of the file a converted document came from.
     private var convertedName: String?
+    /// What gave access to the file, when an assistant opened it.
+    var access: ScopedAccess?
+    private var savesUnderWay = 0
+    /// Whether a save, or an autosave, has yet to finish.
+    var isBeingSaved: Bool { savesUnderWay > 0 }
+    /// Names the document to an assistant while it has no file to be known by.
+    let unsavedID = "unsaved:" + UUID().uuidString
     /// Told when the document changes other than through the editor: an undo, a redo, a revert.
     var onReplace: ((WordDocument) -> Void)?
     /// Hands over what the editor holds that it has not yet, before the document is read for saving.
@@ -71,6 +78,47 @@ final class Document: NSDocument {
         if !isStep, old != new, !isDocumentEdited { updateChangeCount(.changeDone) }
     }
 
+    /// Makes an assistant's change, all of it or none, as one step to undo.
+    func automate<T>(_ change: (inout WordDocument) throws -> T) throws -> T {
+        try checkIsFree()
+        flushEditor?()
+        let old = content
+        var new = old
+        let value = try change(&new)
+        guard new != old else { return value }
+        guard old.permits(new, edit: .typing) else {
+            throw MCPTools.Failure("The document is protected against this change.")
+        }
+        if savesPages, PagesWriter.hasUnsavableChanges(new), !PagesWriter.hasUnsavableChanges(old) {
+            throw MCPTools.Failure("A Pages file can't keep this change. The person can save the document as Word first.")
+        }
+        apply(new, scope: .other)
+        onReplace?(new)
+        return value
+    }
+
+    /// Refuses an assistant's change to a locked document, or while the person is in the middle of something in it.
+    func checkIsFree() throws {
+        // `isLocked` is as it was when the file was opened.
+        let isFileLocked = fileAttributes?[.immutable] as? Bool ?? false
+        guard !isInViewingMode, !isBrowsingVersions, !isLocked, !isFileLocked else {
+            throw MCPTools.Failure("The document is locked, or an earlier version is being looked at, so it can’t be changed.")
+        }
+        try MCPTools.checkIsFree(windowControllers.compactMap(\.window))
+    }
+
+    /// Whether the file isn't as the document last read or saved it.
+    var isFileChangedElsewhere: Bool {
+        guard let known = fileModificationDate, let date = fileAttributes?[.modificationDate] as? Date else { return false }
+        return abs(date.timeIntervalSince(known)) > 0.001
+    }
+
+    /// Those of the file itself, when it was opened through a link.
+    private var fileAttributes: [FileAttributeKey: Any]? {
+        guard let fileURL else { return nil }
+        return try? FileManager.default.attributesOfItem(atPath: (MCPPath.resolve(fileURL) ?? fileURL).path)
+    }
+
     // MARK: - Reading
 
     // Documents are read and written on the main thread: neither is done concurrently.
@@ -100,6 +148,23 @@ final class Document: NSDocument {
     }
 
     // MARK: - Writing
+
+    /// Closing gives up access to the file, but a save under way keeps it until it is done.
+    override func close() {
+        super.close()
+        access = nil
+    }
+
+    override func save(
+        to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        savesUnderWay += 1
+        super.save(to: url, ofType: typeName, for: saveOperation) { [access] error in
+            self.savesUnderWay -= 1
+            withExtendedLifetime(access) { completionHandler(error) }
+        }
+    }
 
     override func fileWrapper(ofType typeName: String) throws -> FileWrapper {
         let type = UTType(typeName) ?? .openXMLDocument

@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         ScreenshotMode.start()
         #endif
+        MCPServerManager.shared.startIfEnabled()
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
