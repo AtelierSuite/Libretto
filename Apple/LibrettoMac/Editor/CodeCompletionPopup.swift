@@ -69,6 +69,7 @@ final class CodeCompletionPopup: NSObject, NSTableViewDataSource, NSTableViewDel
         self.font = font
         self.language = language
         self.scheme = scheme
+        panel.appearance = DocumentAppearance.canvas
         table.reloadData()
         let rowHeight = ceil(font.ascender - font.descender + font.leading) + 8
         table.rowHeight = rowHeight

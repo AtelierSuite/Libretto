@@ -4,8 +4,11 @@ import AppKit
 @main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    static let sourceCode = URL(string: "https://github.com/AtelierSuite/Libretto")!
+
     static func main() {
         let app = NSApplication.shared
+        _ = DocumentController()
         let delegate = AppDelegate()
         app.delegate = delegate
         app.mainMenu = MainMenu.make()
@@ -16,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         ScreenshotMode.start()
         #endif
+        MCPServerManager.shared.startIfEnabled()
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
@@ -29,7 +33,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
+    @objc func showSettings(_ sender: Any?) {
+        SettingsWindowController.shared.showWindow(sender)
+    }
+
     @objc func openSourceCode(_ sender: Any?) {
-        NSWorkspace.shared.open(URL(string: "https://github.com/AtelierSuite/Libretto")!)
+        NSWorkspace.shared.open(Self.sourceCode)
+    }
+}
+
+/// The app's document controller, made first so it is the shared one.
+final class DocumentController: NSDocumentController {
+    /// Asked by AppKit however the app is quit, before it saves the documents marked as edited. One typed in a moment
+    /// ago is not marked yet, and one AppKit isn't done with would hang.
+    override var hasEditedDocuments: Bool {
+        let documents = documents.compactMap { $0 as? Document }
+        documents.forEach { $0.markLastChange() }
+        repeat { documents.forEach { $0.waitUntilIdle() } } while documents.contains { $0.markLastChange() }
+        return super.hasEditedDocuments
     }
 }

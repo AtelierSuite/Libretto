@@ -54,6 +54,8 @@ enum MainMenu {
                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""),
             item("Mac.Menu.SourceCode", #selector(AppDelegate.openSourceCode(_:))),
             .separator(),
+            item("Mac.Menu.Settings", #selector(AppDelegate.showSettings(_:)), ","),
+            .separator(),
             servicesItem,
             .separator(),
             NSMenuItem(title: String(format: String(localized: "Mac.Menu.Hide"), name),

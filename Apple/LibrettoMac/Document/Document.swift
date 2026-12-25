@@ -18,10 +18,22 @@ final class Document: NSDocument {
     private let history = DocumentHistory()
     /// The name of the file a converted document came from.
     private var convertedName: String?
+    /// What gave access to the file, when an assistant opened it.
+    var access: ScopedAccess?
+    private var savesUnderWay = 0
+    /// Whether a save, or an autosave, has yet to finish.
+    var isBeingSaved: Bool { savesUnderWay > 0 }
+    /// Names the document to an assistant while it has no file to be known by.
+    let unsavedID = "unsaved:" + UUID().uuidString
     /// Told when the document changes other than through the editor: an undo, a redo, a revert.
     var onReplace: ((WordDocument) -> Void)?
     /// Hands over what the editor holds that it has not yet, before the document is read for saving.
     var flushEditor: (() -> Void)?
+    /// Whether AppKit has yet to mark the document as edited for its latest change, as it does a moment after.
+    private var isChangeUnmarked = false
+    private var isHandingOver = false
+    /// Puts a change handed over to AppKit's own work on the undo stack.
+    private var recordHandedOver: (() -> Void)?
     /// What a Markdown file being edited as rich text was made from, so it saves as that source until changed.
     var markdownKept: MarkdownEditing.Kept?
 
@@ -64,11 +76,94 @@ final class Document: NSDocument {
 
     /// Takes a change the editor made, for undo to put back.
     func apply(_ new: WordDocument, scope: EditScope) {
+        recordHandedOver?()
         let old = content
         content = new
+        guard !isHandingOver else {
+            recordHandedOver = { [unowned self] in
+                recordHandedOver = nil
+                record(from: old, to: new, scope: scope)
+            }
+            DispatchQueue.main.async { [weak self] in self?.recordHandedOver?() }
+            return
+        }
+        record(from: old, to: new, scope: scope)
+    }
+
+    private func record(from old: WordDocument, to new: WordDocument, scope: EditScope) {
         let isStep = history.record(from: old, to: new, scope: scope, canCoalesce: isDocumentEdited)
         // A keystroke that joins the step before it registers nothing of its own to mark the document edited.
         if !isStep, old != new, !isDocumentEdited { updateChangeCount(.changeDone) }
+        isChangeUnmarked = old != new && !isDocumentEdited
+    }
+
+    override func updateChangeCount(_ change: NSDocument.ChangeType) {
+        super.updateChangeCount(change)
+        isChangeUnmarked = false
+    }
+
+    /// Marks a change AppKit doesn't know of yet, text still being composed included, so it doesn't close the
+    /// document without saving. Whether there was one.
+    @discardableResult
+    func markLastChange() -> Bool {
+        for case let textView as NSTextView in windowControllers.map(\.window?.firstResponder) where textView.hasMarkedText() {
+            textView.inputContext?.discardMarkedText()
+            textView.unmarkText()
+        }
+        flushEditor?()
+        guard isChangeUnmarked else { return false }
+        updateChangeCount(.changeDone)
+        return true
+    }
+
+    /// The document with what the editor still holds, for AppKit to save or print. An undo step made meanwhile
+    /// would have AppKit wait for the work it is part of, and hang.
+    private func handOver() -> WordDocument {
+        isHandingOver = true
+        defer { isHandingOver = false }
+        flushEditor?()
+        return content
+    }
+
+    /// Makes an assistant's change, all of it or none, as one step to undo.
+    func automate<T>(_ change: (inout WordDocument) throws -> T) throws -> T {
+        try checkIsFree()
+        flushEditor?()
+        let old = content
+        var new = old
+        let value = try change(&new)
+        guard new != old else { return value }
+        guard old.permits(new, edit: .typing) else {
+            throw MCPTools.Failure("The document is protected against this change.")
+        }
+        if savesPages, PagesWriter.hasUnsavableChanges(new), !PagesWriter.hasUnsavableChanges(old) {
+            throw MCPTools.Failure("A Pages file can't keep this change. The person can save the document as Word first.")
+        }
+        apply(new, scope: .other)
+        onReplace?(new)
+        return value
+    }
+
+    /// Refuses an assistant's change to a locked document, or while the person is in the middle of something in it.
+    func checkIsFree() throws {
+        // `isLocked` is as it was when the file was opened.
+        let isFileLocked = fileAttributes?[.immutable] as? Bool ?? false
+        guard !isInViewingMode, !isBrowsingVersions, !isLocked, !isFileLocked else {
+            throw MCPTools.Failure("The document is locked, or an earlier version is being looked at, so it can’t be changed.")
+        }
+        try MCPTools.checkIsFree(windowControllers.compactMap(\.window))
+    }
+
+    /// Whether the file isn't as the document last read or saved it.
+    var isFileChangedElsewhere: Bool {
+        guard let known = fileModificationDate, let date = fileAttributes?[.modificationDate] as? Date else { return false }
+        return abs(date.timeIntervalSince(known)) > 0.001
+    }
+
+    /// Those of the file itself, when it was opened through a link.
+    private var fileAttributes: [FileAttributeKey: Any]? {
+        guard let fileURL else { return nil }
+        return try? FileManager.default.attributesOfItem(atPath: (MCPPath.resolve(fileURL) ?? fileURL).path)
     }
 
     // MARK: - Reading
@@ -79,6 +174,7 @@ final class Document: NSDocument {
         let type = UTType(typeName) ?? .openXMLDocument
         let read = try DocumentFile.read(fileWrapper, contentType: type)
         MainActor.assumeIsolated {
+            recordHandedOver = nil
             content = read
             markdownKept = nil
             fontSubstitutions = Typography.fontSubstitutions(in: read)
@@ -101,15 +197,71 @@ final class Document: NSDocument {
 
     // MARK: - Writing
 
+    /// Closing gives up access to the file, but a save under way keeps it until it is done.
+    override func close() {
+        super.close()
+        access = nil
+    }
+
+    /// Does what makes AppKit wait on the main thread once AppKit is done with the document. After the first change
+    /// it checks the file for a moment, and waiting for that on the main thread, which it needs, would hang.
+    private func whenIdle(_ work: @escaping @MainActor () -> Void) {
+        flushEditor?()
+        performActivity(withSynchronousWaiting: false) { done in
+            done()
+            // Not through the main queue, which is stopped while the app waits to quit.
+            MainActor.assumeIsolated(work)
+        }
+    }
+
+    /// Lets AppKit finish with the document, unless that takes an answer to a sheet.
+    func waitUntilIdle() {
+        var isIdle = false
+        performActivity(withSynchronousWaiting: false) { done in
+            done()
+            MainActor.assumeIsolated { isIdle = true }
+        }
+        while !isIdle, windowForSheet?.attachedSheet == nil {
+            RunLoop.main.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.02))
+        }
+    }
+
+    override func save(_ sender: Any?) { whenIdle { super.save(sender) } }
+    override func saveAs(_ sender: Any?) { whenIdle { super.saveAs(sender) } }
+    override func duplicate(_ sender: Any?) { whenIdle { super.duplicate(sender) } }
+    override func rename(_ sender: Any?) { whenIdle { super.rename(sender) } }
+    override func move(_ sender: Any?) { whenIdle { super.move(sender) } }
+    override func revertToSaved(_ sender: Any?) { whenIdle { super.revertToSaved(sender) } }
+    override func printDocument(_ sender: Any?) { whenIdle { super.printDocument(sender) } }
+
+    override func canClose(
+        withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?
+    ) {
+        markLastChange()
+        nonisolated(unsafe) let (delegate, contextInfo) = (delegate, contextInfo)
+        whenIdle { super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
+    }
+
+    override func save(
+        to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        savesUnderWay += 1
+        super.save(to: url, ofType: typeName, for: saveOperation) { [access] error in
+            self.savesUnderWay -= 1
+            withExtendedLifetime(access) { completionHandler(error) }
+        }
+    }
+
     override func fileWrapper(ofType typeName: String) throws -> FileWrapper {
         let type = UTType(typeName) ?? .openXMLDocument
         let content = MainActor.assumeIsolated {
-            flushEditor?()
+            let content = handOver()
             // Markdown being edited as rich text is saved as its source.
-            if self.content.sourceLanguage == nil, type.conforms(to: .markdownDocument) {
-                return MarkdownEditing.source(from: self.content, kept: markdownKept)
+            if content.sourceLanguage == nil, type.conforms(to: .markdownDocument) {
+                return MarkdownEditing.source(from: content, kept: markdownKept)
             }
-            return self.content
+            return content
         }
         return try DocumentFile.fileWrapper(for: content, contentType: type)
     }
@@ -162,8 +314,7 @@ final class Document: NSDocument {
     }
 
     override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
-        flushEditor?()
-        guard let pdf = PDFDocument(data: PDFExporter.data(from: content.readingMarkdown)),
+        guard let pdf = PDFDocument(data: PDFExporter.data(from: handOver().readingMarkdown)),
               let operation = pdf.printOperation(for: printInfo, scalingMode: .pageScaleDownToFit, autoRotate: true)
         else { throw CocoaError(.fileWriteUnknown) }
         operation.jobTitle = displayName

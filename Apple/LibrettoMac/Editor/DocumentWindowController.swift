@@ -68,6 +68,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.stateChanged() }
         }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appearanceChanged), name: DocumentAppearance.didChange, object: nil
+        )
         connect(document)
     }
 
@@ -113,7 +116,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     // MARK: - Editors
 
     private var scheme: ColorScheme {
-        editorHost.view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        guard DocumentAppearance.showsDarkMode else { return .light }
+        return editorHost.view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
     }
 
     private func connect(_ document: Document) {
@@ -152,7 +156,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
             editor.onChange = { [weak self] new, scope in self?.editorChanged(new, scope: scope) }
             pageEditor = editor
             let scrollView = PageScrollView(canvas: editor.canvas)
-            editorHost.show(scrollView)
+            editorHost.show(scrollView, canvas: scrollView)
             inspector.editor = editor
             refreshNotice()
         }
@@ -175,9 +179,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
             let preview = markdownPreview ?? MarkdownPreview()
             markdownPreview = preview
             preview.show(PlainText.text(of: codeEditor.document), title: libretto?.displayName ?? "")
-            editorHost.show(preview.view)
+            editorHost.show(preview.view, canvas: preview.view)
         } else {
-            editorHost.show(codeEditor.view)
+            editorHost.show(codeEditor.view, canvas: codeEditor.scrollView)
         }
         updateToolbarState()
     }
@@ -202,7 +206,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
                 documentReplaced(source)
             } else {
                 showSourceOrPreview()
-                window?.makeFirstResponder(isPreviewingMarkdown ? markdownPreview?.view : codeEditor?.textView)
+                window?.makeFirstResponder(isPreviewingMarkdown ? markdownPreview?.webView : codeEditor?.textView)
             }
         }
     }
@@ -247,7 +251,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         window?.toolbar?.validateVisibleItems()
     }
 
-    private func appearanceChanged() {
+    @objc private func appearanceChanged() {
+        editorHost.adoptDocumentAppearance()
+        // Drawing afresh would drop typing not yet handed over.
+        pageEditor?.flush()
         guard let content = libretto?.content else { return }
         pageEditor?.update(document: pageEditor?.document ?? content, scheme: scheme)
         codeEditor?.update(document: codeEditor?.document ?? content, scheme: scheme)
@@ -443,19 +450,19 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     private var pageScrollView: NSScrollView? { pageEditor?.canvas.enclosingScrollView }
 
     @objc func zoomIn(_ sender: Any?) {
-        if isPreviewingMarkdown, let view = markdownPreview?.view { return view.pageZoom = min(view.pageZoom * 1.1, 3) }
+        if isPreviewingMarkdown, let view = markdownPreview?.webView { return view.pageZoom = min(view.pageZoom * 1.1, 3) }
         if let codeEditor { return codeEditor.adjustPointSize(by: 1) }
         pageScrollView?.animator().magnification *= 1.25
     }
 
     @objc func zoomOut(_ sender: Any?) {
-        if isPreviewingMarkdown, let view = markdownPreview?.view { return view.pageZoom = max(view.pageZoom / 1.1, 0.5) }
+        if isPreviewingMarkdown, let view = markdownPreview?.webView { return view.pageZoom = max(view.pageZoom / 1.1, 0.5) }
         if let codeEditor { return codeEditor.adjustPointSize(by: -1) }
         pageScrollView?.animator().magnification /= 1.25
     }
 
     @objc func actualSize(_ sender: Any?) {
-        if isPreviewingMarkdown, let view = markdownPreview?.view { return view.pageZoom = 1 }
+        if isPreviewingMarkdown, let view = markdownPreview?.webView { return view.pageZoom = 1 }
         if let codeEditor { return codeEditor.resetPointSize() }
         pageScrollView?.animator().magnification = 1
     }
@@ -781,6 +788,7 @@ final class PageScrollView: NSScrollView {
 final class EditorHostViewController: NSViewController {
     var onAppearanceChange: (() -> Void)?
     private var editorView: NSView?
+    private var canvas: NSView?
 
     override func loadView() {
         let view = AppearanceView()
@@ -788,7 +796,10 @@ final class EditorHostViewController: NSViewController {
         self.view = view
     }
 
-    func show(_ editor: NSView) {
+    /// The canvas is the part of the editor that shows the document, rather than controls.
+    func show(_ editor: NSView, canvas: NSView) {
+        self.canvas = canvas
+        defer { adoptDocumentAppearance() }
         guard editor !== editorView else { return }
         editorView?.removeFromSuperview()
         editorView = editor
@@ -800,6 +811,10 @@ final class EditorHostViewController: NSViewController {
             editor.topAnchor.constraint(equalTo: view.topAnchor),
             editor.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+    }
+
+    func adoptDocumentAppearance() {
+        canvas?.appearance = DocumentAppearance.canvas
     }
 
     private final class AppearanceView: NSView {

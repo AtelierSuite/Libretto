@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1F20000000000000000000A /* MCP in Frameworks */ = {isa = PBXBuildFile; productRef = A1F200000000000000000002 /* MCP */; };
 		B57500000000000000000001 /* SwiftDraw in Frameworks */ = {isa = PBXBuildFile; productRef = B57500000000000000000002 /* SwiftDraw */; };
 		A1E0000000000000000000EA /* LibrettoEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1E0000000000000000000E2 /* LibrettoEngine.framework */; };
 		A1E0000000000000000000EB /* LibrettoEngine.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A1E0000000000000000000E2 /* LibrettoEngine.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -188,6 +189,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1F00000000000000000000A /* LibrettoEngine.framework in Frameworks */,
+				A1F20000000000000000000A /* MCP in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -331,6 +333,7 @@
 			);
 			name = "Libretto for Mac";
 			packageProductDependencies = (
+				A1F200000000000000000002 /* MCP */,
 			);
 			productName = Libretto;
 			productReference = A1F000000000000000000002 /* Libretto.app */;
@@ -404,6 +407,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				B57500000000000000000003 /* XCRemoteSwiftPackageReference "SwiftDraw" */,
+				A1F200000000000000000003 /* XCRemoteSwiftPackageReference "swift-sdk" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = D5AF72DFEB19D26E22C9FD3E /* Products */;
@@ -426,6 +430,11 @@
 			repositoryURL = "https://github.com/swhitty/SwiftDraw.git";
 			requirement = {kind = exactVersion; version = 0.31.0; };
 		};
+		A1F200000000000000000003 /* XCRemoteSwiftPackageReference "swift-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/modelcontextprotocol/swift-sdk.git";
+			requirement = {kind = exactVersion; version = 1.0.0; };
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -433,6 +442,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = B57500000000000000000003 /* XCRemoteSwiftPackageReference "SwiftDraw" */;
 			productName = SwiftDraw;
+		};
+		A1F200000000000000000002 /* MCP */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1F200000000000000000003 /* XCRemoteSwiftPackageReference "swift-sdk" */;
+			productName = MCP;
 		};
 /* End XCSwiftPackageProductDependency section */
 

@@ -33,6 +33,10 @@ final class DocumentHistory {
 
     /// Notes a change the user made. Returns whether it was a step of its
     /// own, rather than part of the run before it.
+    ///
+    /// Each step ends as it is made. Left to end with the event, as AppKit
+    /// would, it could swallow the next change, such as an assistant's, and
+    /// ending it by hand later makes the document's next save fail.
     @discardableResult
     func record(from old: WordDocument, to new: WordDocument, scope: EditScope, canCoalesce: Bool) -> Bool {
         guard let undoManager, old != new else { return false }
@@ -47,7 +51,11 @@ final class DocumentHistory {
            now.timeIntervalSince(lastChange) < Self.coalescingInterval {
             return false
         }
+        undoManager.groupsByEvent = false
+        undoManager.beginUndoGrouping()
         register(restoring: old, named: scope.actionName, with: undoManager)
+        undoManager.endUndoGrouping()
+        undoManager.groupsByEvent = true
         return true
     }
 
