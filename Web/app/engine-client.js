@@ -72,8 +72,14 @@ export class EngineClient extends EventTarget {
    */
   async call(cmd, args = {}, payload) {
     const { response, payload: output } = await this.send({ cmd, ...args }, payload);
+    if (!response.ok) {
+      if (response.state) {
+        this.state = response.state;
+        this.dispatchEvent(new CustomEvent("state", { detail: response.state }));
+      }
+      throw new Error(response.error);
+    }
     await this.apply(response.state, cmd);
-    if (!response.ok) throw new Error(response.error);
     if (output) return { result: response.result, payload: output };
     return response.result;
   }

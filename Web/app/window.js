@@ -399,7 +399,7 @@ export class DocumentWindow {
   }
 
   run(id) {
-    if (this.engine.failure) return;
+    if (this.engine.failure || this.switching > 0) return;
     const command = this.commands[id];
     if (!command || command.enabled === false) return;
     return Promise.resolve(command.run()).catch((error) => this.showMessage(error.message, "error"));
@@ -1104,6 +1104,10 @@ export class DocumentWindow {
     });
     this.engine.addEventListener("content", (event) => {
       if (!this.document && !event.detail.isNew) return;
+      if (event.detail.isNew) {
+        this.pages.dispose();
+        this.code.dispose();
+      }
       this.drawing = (async () => {
         if (this.isText) {
           await this.code.load();
@@ -1156,6 +1160,11 @@ export class DocumentWindow {
       this.zoomSelect.value = custom.value;
     });
     this.pages.flow.addEventListener("paste", (event) => {
+      if (this.switching > 0) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       const file = [...(event.clipboardData?.files ?? [])].find((candidate) => candidate.type.startsWith("image/"));
       if (!file) return;
       event.stopImmediatePropagation();
@@ -1623,7 +1632,14 @@ export class DocumentWindow {
     this.renderInspector();
     storage.saveRecord({ ...record, openedAt: Date.now() });
     storage.persist();
+    if (this.switching > 0) this.pendingFocus = true;
+    else this.focusNewDocument();
+  }
+
+  focusNewDocument() {
+    if (!this.document) return;
     requestAnimationFrame(() => {
+      if (!this.document || this.switching > 0) return;
       this.focusEditor();
       if (!this.isText) {
         const first = this.pages.flow.querySelector("p[data-id]");
@@ -1631,6 +1647,30 @@ export class DocumentWindow {
       }
       this.updateStatus();
     });
+  }
+
+  async withEditorsLocked(body) {
+    const outer = !this.switching;
+    const active = outer ? document.activeElement : null;
+    const hadFocus = Boolean(active && (this.pages?.flow?.contains?.(active) || this.code?.input === active));
+    this.switching = (this.switching ?? 0) + 1;
+    this.pages?.lock?.();
+    this.code?.lock?.();
+    try {
+      return await body();
+    } finally {
+      this.switching -= 1;
+      this.pages?.unlock?.();
+      this.code?.unlock?.();
+      if (this.switching === 0) {
+        if (this.pendingFocus) {
+          this.pendingFocus = false;
+          this.focusNewDocument();
+        } else if (hadFocus && this.document) {
+          this.focusEditor?.();
+        }
+      }
+    }
   }
 
   /** Shows the pages, the code editor or the Markdown preview, whichever the document is in. */
@@ -1653,31 +1693,27 @@ export class DocumentWindow {
   /** Shows a Markdown file as source, as a read-only preview, or as rich text on pages. */
   async setMarkdownView(view) {
     if (!this.document || !this.engine.info?.isMarkdown || view === this.markdownView) return;
-    await this.flushEdits();
-    if (view === "preview") {
-      const { page } = await this.engine.call("markdownHTML");
-      // A new frame each time: a sandboxed frame that has been navigated may not draw a new srcdoc.
-      const frame = this.preview.cloneNode(false);
-      // Links open in a new tab: the sandbox lets nothing in the page run or navigate the app.
-      frame.srcdoc = page.replace("<head>", '<head><base target="_blank">');
-      this.preview.replaceWith(frame);
-      this.preview = frame;
-      this.findForm.hidden = true;
-    } else if ((view === "source") !== this.isText) {
-      this.markdownView = view;
-      await this.engine.call("markdownMode", { mode: view === "rich" ? "rich" : "source" });
-      await this.drawing;
-    }
-    this.markdownView = view;
-    this.layoutEditor();
-    this.updateStatus();
-    this.renderInspector();
-    requestAnimationFrame(() => {
-      this.focusEditor();
-      if (view === "rich") {
-        const first = this.pages.flow.querySelector("p[data-id]");
-        if (first) this.pages.select({ p: first.dataset.id, o: 0 });
+    await this.withEditorsLocked(async () => {
+      await this.flushEdits();
+      if (view === "preview") {
+        const { page } = await this.engine.call("markdownHTML");
+        // A new frame each time: a sandboxed frame that has been navigated may not draw a new srcdoc.
+        const frame = this.preview.cloneNode(false);
+        // Links open in a new tab: the sandbox lets nothing in the page run or navigate the app.
+        frame.srcdoc = page.replace("<head>", '<head><base target="_blank">');
+        this.preview.replaceWith(frame);
+        this.preview = frame;
+        this.findForm.hidden = true;
+      } else if ((view === "source") !== this.isText) {
+        this.markdownView = view;
+        await this.engine.call("markdownMode", { mode: view === "rich" ? "rich" : "source" });
+        await this.drawing;
       }
+      this.markdownView = view;
+      this.layoutEditor();
+      this.updateStatus();
+      this.renderInspector();
+      this.pendingFocus = true;
     });
   }
 
@@ -1697,12 +1733,14 @@ export class DocumentWindow {
   }
 
   async newDocument({ text = false } = {}) {
-    await this.flushEdits();
-    if (!(await this.flushAutosave())) return;
-    const name = text ? t("Web.Document.UntitledText") : t("Web.Document.Untitled");
-    this.pages.dispose();
-    await this.engine.call("new", { name });
-    this.showDocument({ id: crypto.randomUUID(), name, openedAt: Date.now() });
+    await this.withEditorsLocked(async () => {
+      await this.flushEdits();
+      if (!(await this.flushAutosave())) return;
+      const name = text ? t("Web.Document.UntitledText") : t("Web.Document.Untitled");
+      await this.engine.call("new", { name });
+      this.showDocument({ id: crypto.randomUUID(), name, openedAt: Date.now() });
+      await this.drawing;
+    });
   }
 
   async openPicked() {
@@ -1716,69 +1754,75 @@ export class DocumentWindow {
 
   /** @param {{ name: string, bytes: Uint8Array, handle?: FileSystemFileHandle }} file */
   async openFile(file, { id = null, draftOf = null, draft = false } = {}) {
-    await this.flushEdits();
-    if (!(await this.flushAutosave())) return;
-    this.pages.dispose();
-    try {
-      await this.engine.call("open", { name: file.name, draft }, file.bytes);
-    } catch (error) {
-      this.showMessage(t("Web.Error.Open", file.name, error.message), "error");
-      return;
-    }
-    const recents = await storage.recentDocuments();
-    const existing = file.handle
-      ? await (async () => {
-        for (const record of recents) if (record.handle && (await record.handle.isSameEntry?.(file.handle))) return record;
-        return null;
-      })()
-      : null;
-    const latest = draftOf ? recents.find((entry) => entry.id === draftOf.id) ?? draftOf : null;
-    const reusable = draft ? latest : (latest?.draftAt ? null : latest);
-    // A draft of the file stays in Recents, rather than being written over by this copy's.
-    const record = reusable ?? (existing?.draftAt ? null : existing) ?? { id: id ?? crypto.randomUUID() };
-    this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
-    this.showNotices();
-    const current = this.document;
-    await this.drawing;
-    if (this.document !== current || this.isText || !this.pages.doc) return;
-    const changes = fonts.substitutions(this.pages.doc.runStyles);
-    if (changes.length) {
-      const items = changes.map(([name, replacement]) =>
-        t("Notice.MissingFonts.Item", name, replacement ?? t("Notice.MissingFonts.SystemFont")));
-      this.showMessage([t("Notice.FontChanges"), ...items].join(" · "), "info");
-    }
+    await this.withEditorsLocked(async () => {
+      await this.flushEdits();
+      if (!(await this.flushAutosave())) return;
+      try {
+        await this.engine.call("open", { name: file.name, draft }, file.bytes);
+      } catch (error) {
+        this.showMessage(t("Web.Error.Open", file.name, error.message), "error");
+        return;
+      }
+      const recents = await storage.recentDocuments();
+      const existing = file.handle
+        ? await (async () => {
+          for (const record of recents) if (record.handle && (await record.handle.isSameEntry?.(file.handle))) return record;
+          return null;
+        })()
+        : null;
+      const latest = draftOf ? recents.find((entry) => entry.id === draftOf.id) ?? draftOf : null;
+      const reusable = draft ? latest : (latest?.draftAt ? null : latest);
+      // A draft of the file stays in Recents, rather than being written over by this copy's.
+      const record = reusable ?? (existing?.draftAt ? null : existing) ?? { id: id ?? crypto.randomUUID() };
+      this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
+      this.showNotices();
+      const current = this.document;
+      await this.drawing;
+      if (this.document !== current || this.isText || !this.pages.doc) return;
+      const changes = fonts.substitutions(this.pages.doc.runStyles);
+      if (changes.length) {
+        const items = changes.map(([name, replacement]) =>
+          t("Notice.MissingFonts.Item", name, replacement ?? t("Notice.MissingFonts.SystemFont")));
+        this.showMessage([t("Notice.FontChanges"), ...items].join(" · "), "info");
+      }
+    });
   }
 
   async openRecord(record) {
-    if (this.document?.id === record.id) {
-      await this.flushEdits();
-      if (!(await this.flushAutosave())) return;
-    }
-    const latest = (await storage.readRecord(record.id)) ?? record;
-    if (latest.draftAt) {
-      const bytes = await storage.readDraft(latest.id, latest.draftStore);
-      if (bytes) {
-        await this.openFile({ name: latest.draftName ?? latest.name, bytes, handle: latest.handle }, { draftOf: latest, draft: true });
+    await this.withEditorsLocked(async () => {
+      if (this.document?.id === record.id) {
+        await this.flushEdits();
+        if (!(await this.flushAutosave())) return;
+      }
+      const latest = (await storage.readRecord(record.id)) ?? record;
+      if (latest.draftAt) {
+        const bytes = await storage.readDraft(latest.id, latest.draftStore);
+        if (bytes) {
+          await this.openFile({ name: latest.draftName ?? latest.name, bytes, handle: latest.handle }, { draftOf: latest, draft: true });
+          return;
+        }
+      }
+      if (!latest.handle) {
+        this.showMessage(t("Web.Error.Missing", latest.name), "error");
         return;
       }
-    }
-    if (!latest.handle) {
-      this.showMessage(t("Web.Error.Missing", latest.name), "error");
-      return;
-    }
-    try {
-      const file = await files.readHandle(latest.handle);
-      if (file) await this.openFile(file, { draftOf: latest.draftAt ? null : latest });
-    } catch (error) {
-      this.showMessage(t("Web.Error.Open", latest.name, error.message), "error");
-    }
+      try {
+        const file = await files.readHandle(latest.handle);
+        if (file) await this.openFile(file, { draftOf: latest.draftAt ? null : latest });
+      } catch (error) {
+        this.showMessage(t("Web.Error.Open", latest.name, error.message), "error");
+      }
+    });
   }
 
   async closeDocument() {
-    await this.flushEdits();
-    if (!(await this.flushAutosave())) return;
-    this.pages.dispose();
-    this.showStart();
+    await this.withEditorsLocked(async () => {
+      await this.flushEdits();
+      if (!(await this.flushAutosave())) return;
+      this.pages.dispose();
+      this.code?.dispose?.();
+      this.showStart();
+    });
   }
 
   /** Changes neither saved nor autosaved yet. */

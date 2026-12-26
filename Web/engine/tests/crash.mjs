@@ -20,3 +20,18 @@ assert.equal(alerts, 1);
 assert.equal(client.worker.posts, 2);
 assert.equal(client.pending.size, 0);
 assert.ok(client.worker.stopped);
+
+// A failed open must not dispatch content or document events for the old session.
+{
+  const client = new EngineClient();
+  let contentEvents = 0;
+  let documentEvents = 0;
+  client.addEventListener("content", () => contentEvents++);
+  client.addEventListener("document", () => documentEvents++);
+  const request = client.call("open", { name: "Bad.docx" });
+  client.receive({ id: 1, response: { ok: false, error: "Bad file", state: { version: 3, edited: true } } });
+  await assert.rejects(request, { message: "Bad file" });
+  assert.equal(contentEvents, 0);
+  assert.equal(documentEvents, 0);
+  assert.equal(client.state.version, 3);
+}

@@ -21,6 +21,7 @@ final class WebSession {
 
     /// The inlines each drawing the page may be showing gave, by reference, which its edits name.
     private var references: [Int: [Inline]] = [:]
+    private nonisolated(unsafe) static var nextDrawing = 0
     private var lastDrawing = 0
     private(set) var marginMedia: [String: (path: String, id: String)] = [:]
     /// Each list paragraph's label at the last render, to tell the page which have changed.
@@ -34,7 +35,7 @@ final class WebSession {
     private let revisionDate = Reviewer.now
 
     /// Counts edits, so the page knows to draw again and to autosave.
-    private let sessionID = UUID()
+    let sessionID = UUID()
     var revision: String { "\(sessionID.uuidString)/\(contentVersion)" }
     private(set) var contentVersion = 0
     private(set) var savedVersion = 0
@@ -60,12 +61,17 @@ final class WebSession {
         var renderer = WebRenderer(document: document)
         var output = renderer.render()
         references = references.filter { $0.key == shown }
-        lastDrawing += 1
+        Self.nextDrawing += 1
+        lastDrawing = Self.nextDrawing
         references[lastDrawing] = renderer.references
         output["drawing"] = lastDrawing
         marginMedia = renderer.marginMedia
         labels = currentLabels()
         return output
+    }
+
+    func hasDrawing(_ drawing: Int) -> Bool {
+        references[drawing] != nil
     }
 
     /// The labels of list paragraphs that changed since they were drawn, which
@@ -134,6 +140,7 @@ final class WebSession {
     /// says this edit starts one: the page says so after a Return, a paste or
     /// a move of the caret elsewhere.
     func edit(_ blocks: [[String: Any]], newStep: Bool = false, author: String? = nil, trackText: Bool = false, drawing: Int? = nil) -> Bool {
+        if let drawing, references[drawing] == nil { return false }
         var originals: [UUID: Block] = [:]
         var rows: [UUID: TableRow] = [:]
         var cells: [UUID: TableCell] = [:]

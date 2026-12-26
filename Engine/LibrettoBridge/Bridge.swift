@@ -107,6 +107,9 @@ final class Bridge {
 
         // Editing the text
         case "edit":
+            if let drawing = r["drawing"] as? Int, !session.hasDrawing(drawing) {
+                throw Failure(message: "Stale drawing.")
+            }
             guard session.edit(r["blocks"] as? [[String: Any]] ?? [], newStep: r["step"] as? Bool ?? false,
                                author: r["author"] as? String, trackText: r["trackText"] as? Bool ?? false, drawing: r["drawing"] as? Int) else {
                 throw Failure(message: session.document.protection?.label ?? WordFormField.invalid)
@@ -242,10 +245,13 @@ final class Bridge {
 
         // Plain text and source code
         case "text":
-            var result: [String: Any] = ["text": session.text]
+            var result: [String: Any] = ["text": session.text, "session": session.sessionID.uuidString]
             if let language = session.document.sourceLanguage { result["language"] = language.rawValue }
             return result
         case "setText":
+            if let id = r["session"] as? String, id != session.sessionID.uuidString {
+                throw Failure(message: "Stale document.")
+            }
             session.setText(r["text"] as? String ?? "")
         case "highlight":
             let text = r["text"] as? String ?? session.text

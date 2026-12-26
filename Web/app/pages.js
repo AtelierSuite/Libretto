@@ -53,6 +53,7 @@ export class PageEditor extends EventTarget {
     this.redrawPending = false; // a redraw put off while text was being typed
     this.pendingEdits = 0;
     this.renderToken = 0;
+    this.locked = 0;
     this.pendingStyle = null; // run formatting for what is typed next, with nothing selected
     this.newStep = false;
 
@@ -92,6 +93,24 @@ export class PageEditor extends EventTarget {
   }
 
   // MARK: - Drawing
+
+  get isLocked() {
+    return (this.locked ?? 0) > 0;
+  }
+
+  applyEditable() {
+    this.flow.contentEditable = String(!this.isLocked && this.engine.info?.allowsTyping !== false);
+  }
+
+  lock() {
+    this.locked = (this.locked ?? 0) + 1;
+    this.applyEditable();
+  }
+
+  unlock() {
+    this.locked = Math.max(0, (this.locked ?? 0) - 1);
+    this.applyEditable();
+  }
 
   isBusy() {
     return Boolean(this.composing || this.dirty.size > 0 || this.structureChanged || this.pendingEdits > 0);
@@ -139,7 +158,7 @@ export class PageEditor extends EventTarget {
 
   render(doc) {
     this.redrawPending = false;
-    this.flow.contentEditable = String(this.engine.info?.allowsTyping !== false);
+    this.applyEditable();
     this.doc = doc;
     this.observer.disconnect();
     this.dirty.clear();
@@ -2345,11 +2364,18 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   sync() {
     clearTimeout(this.syncTimer);
     this.syncTimer = null;
+    if (this.observer?.takeRecords) this.noteMutations(this.observer.takeRecords());
     if (!this.dirty.size && !this.structureChanged) {
       if (this.redrawPending && !this.composing) {
         this.syncing = this.syncing.then(() => this.redrawPending && this.redrawWhenIdle())
           .catch((error) => this.dispatchEvent(new CustomEvent("message", { detail: error.message })));
       }
+      return this.syncing;
+    }
+    if (!this.doc) {
+      this.dirty.clear();
+      this.structureChanged = false;
+      this.newStep = false;
       return this.syncing;
     }
     const ids = new Map();
@@ -2491,6 +2517,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     flow.addEventListener("keydown", (event) => this.keyDown(event));
     flow.addEventListener("paste", (event) => {
       event.preventDefault();
+      if (this.isLocked) return;
       const text = event.clipboardData?.getData("text/plain") ?? "";
       if (!text) return;
       this.newStep = true;
@@ -2530,6 +2557,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   }
 
   beforeInput(event) {
+    if (this.isLocked) {
+      event.preventDefault();
+      return;
+    }
     switch (event.inputType) {
       case "historyUndo":
       case "historyRedo":
@@ -2562,6 +2593,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   }
 
   keyDown(event) {
+    if (this.isLocked) {
+      if (event.key === "Tab" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) event.preventDefault();
+      return;
+    }
     if (event.isComposing || event.keyCode === 229) return;
     if ((event.key === "Home" || event.key === "End") && !event.metaKey && !event.ctrlKey && !event.altKey) {
       const selection = document.getSelection();
@@ -2609,6 +2644,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
 
   /** Puts an element in at the caret, in the look of the run there. */
   insertElement(make) {
+    if (this.isLocked) return;
     const selection = document.getSelection();
     if (!selection?.rangeCount) return;
     const range = selection.getRangeAt(0);
@@ -2659,6 +2695,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
 
   /** Types text at the caret: plain, or in a look turned on with nothing selected. */
   insertText(text, style = null) {
+    if (this.isLocked) return;
     const lines = text.replace(/\r\n?/g, "\n").split("\n");
     if (lines.length > 1 && !style) {
       // Pasted lines become paragraphs, as typing them would make them.
@@ -2709,6 +2746,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   }
 
   insertPageBreak() {
+    if (this.isLocked) return;
     this.newStep = true;
     this.insertElement(() => {
       const element = document.createElement("span");
@@ -2795,6 +2833,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
 
   /** Replaces the selected match with text, as typing it would. */
   replaceSelection(text) {
+    if (this.isLocked) return;
     this.newStep = true;
     this.focus();
     document.execCommand("insertText", false, text);
@@ -2807,6 +2846,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.structureChanged = false;
     this.redrawPending = false;
     this.composing = false;
+    this.doc = null;
     this.renderToken += 1;
     for (const url of this.pictures.values()) URL.revokeObjectURL(url);
     this.pictures.clear();

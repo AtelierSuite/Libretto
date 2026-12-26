@@ -2971,6 +2971,44 @@ test("opens a ZIP64 Word file and rejects high-bit sizes without crashing", () =
   assert.equal(engine.call({ cmd: "open", name: "Damaged.docx" }, damagedEocd).response.ok, false);
 });
 
+test("rejects edits from another document's drawing or text session", () => {
+  call("open", { name: "Target.md" }, new TextEncoder().encode("target one\n\ntarget two\n"));
+  call("markdownMode", { mode: "rich" });
+  const targetBytes = call("save", { keep: true, format: "docx" }).payload;
+
+  call("new", { name: "Old.docx" });
+  const oldDoc = render();
+  const [oldFirst] = oldDoc.blocks;
+  call("edit", { drawing: oldDoc.drawing, blocks: [typed(oldFirst, "old text")] });
+
+  call("open", { name: "Target.docx" }, targetBytes);
+  const beforeRender = engine.call({
+    cmd: "edit",
+    drawing: oldDoc.drawing,
+    blocks: [typed(oldFirst, "old text!")],
+  }).response;
+  assert.equal(beforeRender.ok, false);
+
+  const newDoc = render();
+  assert.notEqual(newDoc.drawing, oldDoc.drawing);
+  assert.deepEqual(texts(newDoc), ["target one", "target two"]);
+
+  const afterRender = engine.call({
+    cmd: "edit",
+    drawing: oldDoc.drawing,
+    blocks: [typed(oldFirst, "old text!")],
+  }).response;
+  assert.equal(afterRender.ok, false);
+  assert.deepEqual(texts(), ["target one", "target two"]);
+
+  call("open", { name: "Old.txt" }, new TextEncoder().encode("old plain"));
+  const oldText = call("text").result;
+  call("open", { name: "New.txt" }, new TextEncoder().encode("new plain"));
+  const staleText = engine.call({ cmd: "setText", text: "clobbered", session: oldText.session }).response;
+  assert.equal(staleText.ok, false);
+  assert.equal(call("text").result.text, "new plain");
+});
+
 for (const path of process.argv.slice(2)) {
   test(`opens ${basename(path)}`, () => {
     const bytes = new Uint8Array(readFileSync(path));

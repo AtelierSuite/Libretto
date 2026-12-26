@@ -23,6 +23,8 @@ export class CodeEditor extends EventTarget {
     this.highlightTimer = null;
     this.syncing = Promise.resolve();
     this.changed = false;
+    this.locked = 0;
+    this.session = null;
     this.lastText = "";
     this.lastTokens = [];
 
@@ -74,6 +76,7 @@ export class CodeEditor extends EventTarget {
     this.touch.addEventListener("change", () => this.showSymbols());
 
     this.input.addEventListener("input", (event) => {
+      if (this.locked > 0) return;
       this.scheduleSuggestions(event);
       this.changed = true;
       this.showText(this.input.value);
@@ -94,7 +97,8 @@ export class CodeEditor extends EventTarget {
 
   /** Shows the document's text, from the engine. */
   async load() {
-    const { text } = await this.engine.call("text");
+    const { text, session } = await this.engine.call("text");
+    this.session = session ?? null;
     this.input.value = text;
     this.changed = false;
     this.lastText = text;
@@ -291,18 +295,45 @@ export class CodeEditor extends EventTarget {
     this.syncTimer = setTimeout(() => this.sync(), SYNC_DELAY);
   }
 
+  lock() {
+    this.locked = (this.locked ?? 0) + 1;
+    this.input.readOnly = true;
+    this.hideCompletions();
+  }
+
+  unlock() {
+    this.locked = Math.max(0, (this.locked ?? 0) - 1);
+    this.input.readOnly = this.locked > 0;
+  }
+
+  dispose() {
+    clearTimeout(this.syncTimer);
+    this.syncTimer = null;
+    clearTimeout(this.highlightTimer);
+    this.highlightTimer = null;
+    this.changed = false;
+    this.session = null;
+    this.hideCompletions();
+  }
+
   /** Gives the engine the text as typed. Resolves once it has it. */
   sync() {
     clearTimeout(this.syncTimer);
+    this.syncTimer = null;
     if (!this.changed) return this.syncing;
     this.changed = false;
     const text = this.input.value;
-    this.syncing = this.syncing.then(() => this.engine.call("setText", { text }))
+    const session = this.session;
+    this.syncing = this.syncing.then(() => this.engine.call("setText", session ? { text, session } : { text }))
       .catch((error) => this.dispatchEvent(new CustomEvent("message", { detail: error.message })));
     return this.syncing;
   }
 
   keyDown(event) {
+    if (this.locked > 0) {
+      event.preventDefault();
+      return;
+    }
     if (event.isComposing || event.keyCode === 229) return;
     if (!this.completions.hidden && !event.metaKey && !event.ctrlKey && !event.altKey) {
       const count = this.offered.length;
@@ -373,6 +404,7 @@ export class CodeEditor extends EventTarget {
 
   /** Types text at the caret, as if typed, so the browser can undo it. */
   insert(text) {
+    if (this.locked > 0) return;
     this.input.focus();
     if (!document.execCommand("insertText", false, text)) {
       const { selectionStart: start, selectionEnd: end } = this.input;

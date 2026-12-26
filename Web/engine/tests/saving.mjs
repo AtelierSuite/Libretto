@@ -154,3 +154,69 @@ function makeWindow() {
   assert.deepEqual(win.opened[0].payload, draftBytes);
   assert.equal(documents.get("doc-3").draftAt, 40);
 }
+
+// Opening, creating, or opening a recent document locks editors from before flushEdits() until drawing finishes,
+// and unlocks without disposing if opening fails.
+{
+  for (const mode of ["openFile", "openRecord", "newDocument", "openFails"]) {
+    const events = [];
+    let locked = 0;
+    let disposed = 0;
+    let messages = [];
+    let finishDraw;
+    const handle = makeHandle("Next.docx", new Uint8Array([1, 2]));
+    await saveRecord({ id: "rec-lock", name: "Next.docx", openedAt: 1, handle });
+    const win = Object.create(DocumentWindow.prototype);
+    Object.assign(win, {
+      document: { id: "old", name: "Old.docx", openedAt: 1 },
+      drawing: Promise.resolve(),
+      pages: {
+        lock() { locked++; events.push("lock"); },
+        unlock() { locked--; events.push("unlock"); },
+        dispose() { disposed++; },
+      },
+      code: {
+        lock() {},
+        unlock() {},
+        dispose() {},
+      },
+      flushEdits: async () => { events.push(`flushEdits:${locked}`); },
+      flushAutosave: async () => { events.push(`flushAutosave:${locked}`); return true; },
+      engine: {
+        info: { isText: true },
+        call: async (cmd) => {
+          events.push(`${cmd}:${locked}`);
+          if (mode === "openFails" && cmd === "open") throw new Error("Corrupt file");
+          win.drawing = new Promise((resolve) => { finishDraw = resolve; });
+        },
+      },
+      showDocument(record) { this.document = record; },
+      showNotices() {},
+      showMessage(message) { messages.push(message); },
+    });
+    const run = mode === "openFile" ? win.openFile({ name: "Next.docx", bytes: new Uint8Array([1]) })
+      : mode === "openRecord" ? win.openRecord({ id: "rec-lock", name: "Next.docx", openedAt: 1, handle })
+      : mode === "newDocument" ? win.newDocument()
+      : win.openFile({ name: "Bad.docx", bytes: new Uint8Array([0]) });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    if (mode === "openFails") {
+      await run;
+      assert.equal(locked, 0);
+      assert.equal(disposed, 0);
+      assert.equal(win.document.id, "old");
+      assert.equal(messages.length, 1);
+      assert.equal(events[0], "lock");
+      assert.equal(events[1], "flushEdits:1");
+      assert.equal(events[2], "flushAutosave:1");
+      assert.equal(events[3], "open:1");
+      assert.equal(events[4], "unlock");
+    } else {
+      assert.ok(locked > 0, `${mode} must stay locked until drawing finishes`);
+      finishDraw();
+      await run;
+      assert.equal(locked, 0, `${mode} must unlock after drawing finishes`);
+      assert.equal(events[0], "lock");
+      assert.ok(events.includes("flushEdits:1") || events.includes("flushEdits:2"));
+    }
+  }
+}
