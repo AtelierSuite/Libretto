@@ -78,10 +78,42 @@ public enum Markdown: Sendable {
     }
 
     /// `---`, `***` and the like, which read as their text rather than as list items.
-    private static func isThematicBreak(_ characters: [Character]) -> Bool {
+    static func isThematicBreak(_ characters: [Character]) -> Bool {
         guard let first = characters.first, "-*_".contains(first) else { return false }
         let marks = characters.filter { $0 != " " && $0 != "\t" }
         return marks.count >= 3 && marks.allSatisfy { $0 == first }
+    }
+
+    /// A table row's cells, or `nil` for a line with no `|` to part them.
+    static func tableCells(_ line: String) -> [String]? {
+        var text = line.trimmingCharacters(in: .whitespaces)
+        guard text.contains("|") else { return nil }
+        if text.hasPrefix("|") { text.removeFirst() }
+        if text.hasSuffix("|"), !text.hasSuffix("\\|") { text.removeLast() }
+        var cells: [String] = []
+        var cell = ""
+        var escaped = false
+        var inCode = false
+        for character in text {
+            if escaped {
+                if character != "|" { cell.append("\\") }
+                cell.append(character)
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else if character == "`" {
+                inCode.toggle()
+                cell.append(character)
+            } else if character == "|", !inCode {
+                cells.append(cell.trimmingCharacters(in: .whitespaces))
+                cell = ""
+            } else {
+                cell.append(character)
+            }
+        }
+        if escaped { cell.append("\\") }
+        cells.append(cell.trimmingCharacters(in: .whitespaces))
+        return cells
     }
 }
 
@@ -290,11 +322,11 @@ public enum MarkdownInlineReader: Sendable {
         }
     }
 
-    private static func runLength(of characters: [Character], at index: Int) -> Int {
+    static func runLength(of characters: [Character], at index: Int) -> Int {
         characters[index...].prefix { $0 == characters[index] }.count
     }
 
-    private static func closingBackticks(in characters: [Character], from start: Int, length: Int) -> Int? {
+    static func closingBackticks(in characters: [Character], from start: Int, length: Int) -> Int? {
         var index = start
         while index < characters.count {
             guard characters[index] == "`" else {
@@ -548,13 +580,13 @@ public enum MarkdownReader: Sendable {
                     open = .item
                 case nil:
                     if items.isEmpty ? open == .none || wasAfterBlank : wasAfterBlank && indent < items.last!,
-                       index < lines.count, let header = Self.tableCells(text),
+                       index < lines.count, let header = Markdown.tableCells(text),
                        let columns = Self.delimiterColumns(lines[index]), columns == header.count {
                         endList()
                         var rows = [header]
                         index += 1
                         while index < lines.count, !lines[index].allSatisfy(\.isWhitespace), lines[index].contains("|"),
-                              let row = Self.tableCells(lines[index]) {
+                              let row = Markdown.tableCells(lines[index]) {
                             rows.append(Array((row + Array(repeating: "", count: columns)).prefix(columns)))
                             index += 1
                         }
@@ -580,41 +612,9 @@ public enum MarkdownReader: Sendable {
             }
         }
 
-        /// A table row's cells, or `nil` for a line with no `|` to part them.
-        static func tableCells(_ line: String) -> [String]? {
-            var text = line.trimmingCharacters(in: .whitespaces)
-            guard text.contains("|") else { return nil }
-            if text.hasPrefix("|") { text.removeFirst() }
-            if text.hasSuffix("|"), !text.hasSuffix("\\|") { text.removeLast() }
-            var cells: [String] = []
-            var cell = ""
-            var escaped = false
-            var inCode = false
-            for character in text {
-                if escaped {
-                    if character != "|" { cell.append("\\") }
-                    cell.append(character)
-                    escaped = false
-                } else if character == "\\" {
-                    escaped = true
-                } else if character == "`" {
-                    inCode.toggle()
-                    cell.append(character)
-                } else if character == "|", !inCode {
-                    cells.append(cell.trimmingCharacters(in: .whitespaces))
-                    cell = ""
-                } else {
-                    cell.append(character)
-                }
-            }
-            if escaped { cell.append("\\") }
-            cells.append(cell.trimmingCharacters(in: .whitespaces))
-            return cells
-        }
-
         /// How many columns a table's delimiter row, such as `|---|:--:|`, has, if the line is one.
         static func delimiterColumns(_ line: String) -> Int? {
-            guard line.contains("-"), let cells = tableCells(line), cells.allSatisfy({ cell in
+            guard line.contains("-"), let cells = Markdown.tableCells(line), cells.allSatisfy({ cell in
                 cell.contains("-") && cell.allSatisfy { ":-".contains($0) }
             }) else { return nil }
             return cells.count

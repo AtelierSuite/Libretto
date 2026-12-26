@@ -200,7 +200,7 @@ private struct Renderer {
                 index += 1
                 continue
             }
-            if isThematicBreak(rest) {
+            if Markdown.isThematicBreak(Array(rest)) {
                 html += "<hr>\n"
                 index += 1
                 continue
@@ -324,12 +324,6 @@ private struct Renderer {
         return (level, text)
     }
 
-    private func isThematicBreak(_ rest: String) -> Bool {
-        guard let first = rest.first, "-*_".contains(first) else { return false }
-        let marks = rest.filter { $0 != " " && $0 != "\t" }
-        return marks.count >= 3 && marks.allSatisfy { $0 == first }
-    }
-
     private static let blockTags: Set<String> = [
         "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption", "center", "col",
         "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer",
@@ -361,7 +355,7 @@ private struct Renderer {
     private func startsBlock(_ line: String, interruptingParagraph: Bool = false) -> Bool {
         guard Markdown.indentation(of: line) <= 3 else { return false }
         let rest = String(line.drop { $0 == " " || $0 == "\t" })
-        if Self.fence(rest) != nil || atxHeading(rest) != nil || isThematicBreak(rest) || rest.hasPrefix(">") { return true }
+        if Self.fence(rest) != nil || atxHeading(rest) != nil || Markdown.isThematicBreak(Array(rest)) || rest.hasPrefix(">") { return true }
         if isHTMLBlock(rest, interruptingParagraph: interruptingParagraph) { return true }
         if let item = itemStart(line) {
             // An ordered list must start at one to break into a paragraph.
@@ -377,7 +371,7 @@ private struct Renderer {
     private func itemStart(_ line: String) -> ItemStart? {
         let indent = Markdown.indentation(of: line)
         let rest = Array(line.drop { $0 == " " || $0 == "\t" })
-        guard let first = rest.first, !isThematicBreak(String(rest)) else { return nil }
+        guard let first = rest.first, !Markdown.isThematicBreak(Array(rest)) else { return nil }
         let markerLength: Int
         let marker: ListMarker
         var number = 1
@@ -491,42 +485,12 @@ private struct Renderer {
 
     // MARK: Tables
 
-    private func cells(_ line: String) -> [String] {
-        var text = line.trimmingCharacters(in: .whitespaces)
-        if text.hasPrefix("|") { text.removeFirst() }
-        if text.hasSuffix("|"), !text.hasSuffix("\\|") { text.removeLast() }
-        var cells: [String] = []
-        var cell = ""
-        var escaped = false
-        var inCode = false
-        for character in text {
-            if escaped {
-                if character != "|" { cell.append("\\") }
-                cell.append(character)
-                escaped = false
-            } else if character == "\\" {
-                escaped = true
-            } else if character == "`" {
-                inCode.toggle()
-                cell.append(character)
-            } else if character == "|", !inCode {
-                cells.append(cell.trimmingCharacters(in: .whitespaces))
-                cell = ""
-            } else {
-                cell.append(character)
-            }
-        }
-        if escaped { cell.append("\\") }
-        cells.append(cell.trimmingCharacters(in: .whitespaces))
-        return cells
-    }
-
     private mutating func table(_ lines: [String], at index: Int) -> (html: String, end: Int)? {
         let header = lines[index]
         guard header.contains("|"), Markdown.indentation(of: header) <= 3 else { return nil }
         let delimiter = lines[index + 1].trimmingCharacters(in: .whitespaces)
         guard delimiter.contains("-"), delimiter.allSatisfy({ "|:- \t".contains($0) }) else { return nil }
-        let alignments: [String?] = cells(delimiter).map { cell in
+        let alignments: [String?] = (Markdown.tableCells(delimiter) ?? [delimiter.trimmingCharacters(in: .whitespaces)]).map { cell in
             guard !cell.isEmpty, cell.allSatisfy({ ":-".contains($0) }), cell.contains("-") else { return "invalid" }
             switch (cell.hasPrefix(":"), cell.hasSuffix(":")) {
             case (true, true): return "center"
@@ -535,7 +499,7 @@ private struct Renderer {
             default: return nil
             }
         }
-        let headings = cells(header)
+        let headings = Markdown.tableCells(header) ?? [header.trimmingCharacters(in: .whitespaces)]
         guard !alignments.contains("invalid"), headings.count == alignments.count else { return nil }
 
         func row(_ values: [String], cell: String) -> String {
@@ -551,7 +515,7 @@ private struct Renderer {
         var end = index + 2
         var body = ""
         while end < lines.count, !isBlank(lines[end]), !startsBlock(lines[end]) {
-            body += row(cells(lines[end]), cell: "td")
+            body += row(Markdown.tableCells(lines[end]) ?? [lines[end].trimmingCharacters(in: .whitespaces)], cell: "td")
             end += 1
         }
         if !body.isEmpty { html += "<tbody>\n" + body + "</tbody>\n" }
@@ -608,8 +572,8 @@ private struct Renderer {
                 }
                 index += 1
             } else if character == "`" {
-                let run = runLength(characters, index)
-                if let close = closingBackticks(characters, from: index + run, length: run) {
+                let run = MarkdownInlineReader.runLength(of: characters, at: index)
+                if let close = MarkdownInlineReader.closingBackticks(in: characters, from: index + run, length: run) {
                     var code = String(characters[(index + run)..<close]).replacingOccurrences(of: "\n", with: " ")
                     if code.count >= 2, code.first == " ", code.last == " ", !code.allSatisfy({ $0 == " " }) {
                         code = String(code.dropFirst().dropLast())
@@ -638,7 +602,7 @@ private struct Renderer {
                 raw(html)
                 index = end
             } else if "*_~".contains(character) {
-                let run = runLength(characters, index)
+                let run = MarkdownInlineReader.runLength(of: characters, at: index)
                 guard character != "~" || run <= 2 else {
                     literal += String(repeating: character, count: run)
                     index += run
@@ -704,24 +668,6 @@ private struct Renderer {
         }
     }
 
-    private func runLength(_ characters: [Character], _ index: Int) -> Int {
-        characters[index...].prefix { $0 == characters[index] }.count
-    }
-
-    private func closingBackticks(_ characters: [Character], from start: Int, length: Int) -> Int? {
-        var index = start
-        while index < characters.count {
-            guard characters[index] == "`" else {
-                index += 1
-                continue
-            }
-            let run = runLength(characters, index)
-            if run == length { return index }
-            index += run
-        }
-        return nil
-    }
-
     /// The text of a picture's description, without its formatting.
     private func plain(_ characters: ArraySlice<Character>) -> String {
         String(characters.filter { !"*_`~[]".contains($0) })
@@ -736,8 +682,8 @@ private struct Renderer {
             switch characters[index] {
             case "\\": index += 1
             case "`":
-                let run = runLength(characters, index)
-                if let end = closingBackticks(characters, from: index + run, length: run) { index = end + run - 1 }
+                let run = MarkdownInlineReader.runLength(of: characters, at: index)
+                if let end = MarkdownInlineReader.closingBackticks(in: characters, from: index + run, length: run) { index = end + run - 1 }
             case "[": depth += 1
             case "]":
                 depth -= 1
