@@ -108,7 +108,11 @@ capture() {
   done
 }
 
+captures=()
 for device in ${=DEVICES:-iPhone iPad}; do
   capture $device &
+  captures+=($!)
 done
-wait
+result=0
+for capture in $captures; do wait $capture || result=1; done
+exit $result
