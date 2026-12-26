@@ -101,11 +101,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     /// roughly where it was.
     func render() {
         textView.isEditable = document.allowsTyping
-        // The cell being edited is drawn afresh with the rest; what was typed in it is left to its session.
-        if let session = cellSession {
-            cellSession = nil
-            session.editor.removeFromSuperview()
-        }
+        let schemeChanged = context.scheme != scheme
         refreshContext()
         let selection = textView.selectedRange
         let rendered = DocumentRenderer.render(document.body, context: context, finalSection: document.pageSetup)
@@ -116,6 +112,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
         relayout()
         let location = min(selection.location, storage.length)
         textView.selectedRange = NSRange(location: location, length: min(selection.length, storage.length - location))
+        refreshCellEditor(restyling: schemeChanged)
         selectionDidChange()
     }
 
@@ -173,6 +170,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
 
     /// Hands over typing that is still waiting.
     func flush() {
+        endCellEditing()
         guard syncTask != nil else { return }
         sync(scope: .typing)
     }
@@ -312,9 +310,16 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     /// UIKit puts typed text in with attributes of its own choosing; while
     /// changes are tracked, what it put in is an insertion.
     private func markPendingInsertion() {
-        guard let pending = pendingInsertion, let revision = insertionRevision else { return }
+        guard let pending = pendingInsertion else { return }
         pendingInsertion = nil
-        let range = NSIntersectionRange(pending, NSRange(location: 0, length: storage.length))
+        markInserted(pending, in: storage, finalParagraph: finalParagraph, context: context)
+    }
+
+    func markInserted(
+        _ inserted: NSRange, in storage: NSTextStorage, finalParagraph: Paragraph, context: RenderContext
+    ) {
+        guard let revision = insertionRevision else { return }
+        let range = NSIntersectionRange(inserted, NSRange(location: 0, length: storage.length))
         guard range.length > 0 else { return }
         storage.beginEditing()
         storage.enumerateAttribute(.librettoRun, in: range) { value, run, _ in
