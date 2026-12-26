@@ -116,7 +116,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (openPath != null && File.Exists(openPath)) await Open(openPath);
-        else await NewDocument(false);
+        if (!view.HasDocument) await NewDocument(false);
         view.FocusEditor();
     }
 
