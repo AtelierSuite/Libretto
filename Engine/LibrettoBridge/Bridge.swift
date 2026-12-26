@@ -93,7 +93,7 @@ final class Bridge {
         case "info":
             return info()
         case "render":
-            return session.render()
+            return session.render(shown: r["shown"] as? Int)
         case "media":
             guard let requested = r["id"] as? String else { throw Failure(message: "No such picture.") }
             let part = session.marginMedia[requested]
@@ -108,7 +108,7 @@ final class Bridge {
         // Editing the text
         case "edit":
             guard session.edit(r["blocks"] as? [[String: Any]] ?? [], newStep: r["step"] as? Bool ?? false,
-                               author: r["author"] as? String, trackText: r["trackText"] as? Bool ?? false) else {
+                               author: r["author"] as? String, trackText: r["trackText"] as? Bool ?? false, drawing: r["drawing"] as? Int) else {
                 throw Failure(message: session.document.protection?.label ?? WordFormField.invalid)
             }
             return ["labels": session.changedLabels()]

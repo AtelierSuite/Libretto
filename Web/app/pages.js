@@ -94,7 +94,7 @@ export class PageEditor extends EventTarget {
   /** Draws the document again from the engine, keeping the selection where it was. */
   async refresh({ keepSelection = true } = {}) {
     const selection = keepSelection ? this.selection() : null;
-    const doc = await this.engine.call("render");
+    const doc = await this.engine.call("render", { shown: this.doc?.drawing });
     this.render(doc);
     if (selection) this.select(selection.anchor, selection.focus);
     const fonts = loadDocumentFonts(doc.runStyles);
@@ -109,7 +109,7 @@ export class PageEditor extends EventTarget {
     const busy = () => this.composing || this.dirty.size > 0 || this.structureChanged;
     this.redrawPending = true;
     if (busy()) return;
-    const doc = await this.engine.call("render");
+    const doc = await this.engine.call("render", { shown: this.doc?.drawing });
     if (busy() || !this.redrawPending) return;
     const selection = this.selection();
     this.render(doc);
@@ -2345,17 +2345,18 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       else blocks.push(...this.read(element));
     }
     const step = this.newStep || this.structureChanged;
+    const drawing = this.doc?.drawing;
     this.dirty.clear();
     this.structureChanged = false;
     this.newStep = false;
     this.syncing = this.syncing.then(async () => {
       const trackText = this.engine.info?.trackRevisions === true;
-      const result = await this.engine.call("edit", { blocks, step, trackText });
+      const result = await this.engine.call("edit", { blocks, step, trackText, drawing });
       if (this.relabel(result?.labels ?? {}) || trackText) await this.redrawWhenIdle();
       this.dispatchEvent(new CustomEvent("edited"));
     }).catch(async (error) => {
       this.dispatchEvent(new CustomEvent("message", { detail: error.message }));
-      if (this.engine.info?.protection) this.render(await this.engine.call("render"));
+      if (this.engine.info?.protection) this.render(await this.engine.call("render", { shown: this.doc?.drawing }));
     });
     return this.syncing;
   }

@@ -198,6 +198,39 @@ test("opens Markdown as its source and edits it as rich text with its headings a
   assert.equal(doc.blocks[2].l, "•");
 });
 
+test("keeps Markdown as text when its language is set to plain text", () => {
+  const source = "# Title\n\nSome *text*.\n";
+  call("open", { name: "Notes.md" }, new TextEncoder().encode(source));
+  assert.equal(call("setLanguage", { language: "plainText" }).result.isText, true);
+  assert.equal(call("text").result.text, source.trimEnd());
+  assert.equal(new TextDecoder().decode(call("save", { keep: true }).payload), source);
+});
+
+test("reads text typed while a new drawing was on its way from the drawing it was typed on", () => {
+  call("open", { name: "Notes.md" }, new TextEncoder().encode("one **two** three\n"));
+  call("markdownMode", { mode: "rich" });
+  const shown = render();
+  const [block] = shown.blocks;
+  const edit = (first) => call("edit", { drawing: shown.drawing, blocks: [
+    { k: "p", id: block.id, r: block.r.map((run, index) => ({ r: run.r, t: index ? run.t : first })) },
+  ] });
+  call("format", { a: { p: block.id, o: 0 }, f: { p: block.id, o: 1 }, set: { i: true } });
+  call("render", { shown: shown.drawing });
+  edit("One ");
+  const doc = render();
+  assert.equal(doc.runStyles[doc.blocks[0].r.find((run) => run.t.includes("two")).s].b, true);
+  assert.ok(doc.blocks[0].r.every((run) => run.t.includes("two") || !doc.runStyles[run.s]?.b));
+});
+
+test("keeps non-breaking spaces through an edit and a save", () => {
+  call("new");
+  const [block] = render().blocks;
+  call("edit", { blocks: [typed(block, "10\u00a0km away")] });
+  const { result, payload } = call("save", { keep: true });
+  call("open", { name: result.fileName }, payload);
+  assert.deepEqual(texts(), ["10\u00a0km away"]);
+});
+
 test("saving a cleared text file returns zero bytes", () => {
   call("open", { name: "Clear.txt" }, new TextEncoder().encode("Erase me"));
   call("setText", { text: "" });

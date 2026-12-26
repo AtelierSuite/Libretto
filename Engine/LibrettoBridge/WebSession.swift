@@ -19,9 +19,9 @@ final class WebSession {
         set { file.document = newValue }
     }
 
-    /// The inlines the last render showed, by reference, which the page's
-    /// edits name.
-    private var references: [Inline] = []
+    /// The inlines each drawing the page may be showing gave, by reference, which its edits name.
+    private var references: [Int: [Inline]] = [:]
+    private var lastDrawing = 0
     private(set) var marginMedia: [String: (path: String, id: String)] = [:]
     /// Each list paragraph's label at the last render, to tell the page which have changed.
     private var labels: [UUID: String] = [:]
@@ -55,10 +55,14 @@ final class WebSession {
 
     // MARK: - Rendering
 
-    func render() -> [String: Any] {
+    /// Text typed while this is on its way is still read from the drawing the page has, `shown`.
+    func render(shown: Int? = nil) -> [String: Any] {
         var renderer = WebRenderer(document: document)
-        let output = renderer.render()
-        references = renderer.references
+        var output = renderer.render()
+        references = references.filter { $0.key == shown }
+        lastDrawing += 1
+        references[lastDrawing] = renderer.references
+        output["drawing"] = lastDrawing
         marginMedia = renderer.marginMedia
         labels = currentLabels()
         return output
@@ -129,13 +133,13 @@ final class WebSession {
     /// Typing joins the undo step of the typing before it, unless `newStep`
     /// says this edit starts one: the page says so after a Return, a paste or
     /// a move of the caret elsewhere.
-    func edit(_ blocks: [[String: Any]], newStep: Bool = false, author: String? = nil, trackText: Bool = false) -> Bool {
+    func edit(_ blocks: [[String: Any]], newStep: Bool = false, author: String? = nil, trackText: Bool = false, drawing: Int? = nil) -> Bool {
         var originals: [UUID: Block] = [:]
         var rows: [UUID: TableRow] = [:]
         var cells: [UUID: TableCell] = [:]
         Self.index(document.body, blocks: &originals, rows: &rows, cells: &cells)
         var reader = Reader(
-            references: references, originals: originals, rows: rows, cells: cells, package: document.package,
+            references: references[drawing ?? lastDrawing] ?? [], originals: originals, rows: rows, cells: cells, package: document.package,
             linkStyleID: linkStyleID, author: author ?? Reviewer.name, date: revisionDate
         )
         var body = reader.blocks(blocks)
