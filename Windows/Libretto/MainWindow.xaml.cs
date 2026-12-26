@@ -240,7 +240,7 @@ public sealed partial class MainWindow : Window
         viewMenu.Items.Add(inspectorItem);
         viewMenu.Items.Add(new MenuFlyoutSeparator());
         viewMenu.Items.Add(Command("Mac.Menu.ActualSize", "actualSize", "Ctrl+0"));
-        viewMenu.Items.Add(Command("Mac.Menu.ZoomIn", "zoomIn", "Ctrl++"));
+        viewMenu.Items.Add(Command("Mac.Menu.ZoomIn", "zoomIn", "Ctrl+Num +"));
         viewMenu.Items.Add(Command("Mac.Menu.ZoomOut", "zoomOut", "Ctrl+-"));
         viewMenu.Items.Add(new MenuFlyoutSeparator());
         var appearance = new MenuFlyoutSubItem { Text = Loc.T("Web.Menu.Appearance") };
@@ -421,7 +421,7 @@ public sealed partial class MainWindow : Window
                 VirtualKey.J => "alignJustified",
                 VirtualKey.M => shift ? "outdent" : "indent",
                 VirtualKey.Number0 or VirtualKey.NumberPad0 => "actualSize",
-                (VirtualKey)187 => shift && view.IsCode ? "zoomIn" : shift ? "superscript" : "zoomIn",
+                (VirtualKey)187 => view.IsCode ? "zoomIn" : shift ? "superscript" : "subscript",
                 (VirtualKey)189 or VirtualKey.Subtract => "zoomOut",
                 VirtualKey.Add => "zoomIn",
                 (VirtualKey)190 when shift => "bigger",
