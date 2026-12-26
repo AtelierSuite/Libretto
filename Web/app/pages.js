@@ -319,7 +319,6 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       p.classList.add("pages__p--listed", `rl${block.ls ?? 0}`);
       p.listLook = s;
       style.setProperty("--pages-label-x", `${Math.max(0, ((s.rtl ? s.ir : s.il) ?? 0) + (s.fi ?? 0))}pt`);
-      p.dataset.ls = String(block.ls ?? 0);
     }
     if (block.rev) p.classList.add(block.rev.k === "ins" ? "pages__mark-ins" : "pages__mark-del");
     let group, previous, tallest, fitted, fitKey;
@@ -817,7 +816,6 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
 
   // MARK: - Pages
 
-  /** The section each top-level block is in, and the pages they fall on, as page backgrounds and pushes. */
   paginate() {
     if (!this.doc) return;
     cancelAnimationFrame(this.paginateFrame);
@@ -2195,14 +2193,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     return { p: paragraph.dataset.id, o: total };
   }
 
-  /** The selection as engine positions: { anchor, focus, collapsed }, or null when it isn't in the pages. */
+  /** The selection as engine positions: { anchor, focus }, or null when it isn't in the pages. */
   selection() {
     const selection = document.getSelection();
     if (!selection?.rangeCount || !this.flow.contains(selection.anchorNode)) return this.lastSelection ?? null;
     const anchor = this.position(selection.anchorNode, selection.anchorOffset);
     const focus = this.position(selection.focusNode, selection.focusOffset);
     if (!anchor || !focus) return null;
-    this.lastSelection = { anchor, focus, collapsed: selection.isCollapsed };
+    this.lastSelection = { anchor, focus };
     return this.lastSelection;
   }
 
@@ -2522,10 +2520,6 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         this.newStep = true;
         this.pendingStyle = null;
         return;
-      case "insertFromDrop":
-      case "insertFromPaste":
-        this.newStep = true;
-        return;
       case "insertText":
       case "insertReplacementText":
         if (this.pendingStyle && event.data) {
@@ -2716,7 +2710,6 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     look.paragraphStyle = paragraph?.dataset.st ?? "";
     look.align = paragraph?.style.textAlign || "left";
     look.listed = paragraph?.dataset.l !== undefined;
-    look.inTable = Boolean(paragraph?.closest("td"));
     look.cell = paragraph?.closest("td")?.dataset.id ?? null;
     look.endCell = this.paragraphOf(range.endContainer)?.closest("td")?.dataset.id;
     return look;
@@ -2729,11 +2722,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.dispatchEvent(new CustomEvent("selection"));
   }
 
-  /** Every top-level paragraph's text, for find. */
-  find(query, { caseSensitive = false } = {}) {
+  find(query) {
     const matches = [];
     if (!query) return matches;
-    const needle = caseSensitive ? query : query.toLocaleLowerCase(this.language);
+    const needle = query.toLocaleLowerCase(this.language);
     for (const paragraph of this.flow.querySelectorAll("p")) {
       const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
       const nodes = [];
@@ -2743,7 +2735,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         nodes.push({ node, start: text.length });
         text += node.data;
       }
-      const haystack = caseSensitive ? text : text.toLocaleLowerCase(this.language);
+      const haystack = text.toLocaleLowerCase(this.language);
       for (let index = haystack.indexOf(needle); index >= 0; index = haystack.indexOf(needle, index + needle.length)) {
         const locate = (offset, atEnd) => {
           const entry = nodes.findLast((candidate) => candidate.start < offset || (!atEnd && candidate.start === offset)) ?? nodes[0];
@@ -2781,7 +2773,6 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     document.execCommand("insertText", false, text);
   }
 
-  /** Every place a picture is cleared away, when the document closes. */
   dispose() {
     for (const url of this.pictures.values()) URL.revokeObjectURL(url);
     this.pictures.clear();

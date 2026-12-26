@@ -7,7 +7,6 @@
 
 const ERRNO_SUCCESS = 0;
 const ERRNO_BADF = 8;
-const ERRNO_INVAL = 28;
 const ERRNO_NOENT = 44;
 const ERRNO_NOSYS = 52;
 const ERRNO_NOTCAPABLE = 76;
@@ -188,20 +187,6 @@ export class WASIHost {
     };
   }
 
-  /** Runs a command module's _start, returning its exit code. */
-  start(instance) {
-    this.bind(instance);
-    try {
-      instance.exports._start();
-      return 0;
-    } catch (error) {
-      if (error instanceof WASIExit) return error.code;
-      throw error;
-    } finally {
-      this.flush();
-    }
-  }
-
   /** Initialises a reactor module (one built with -mexec-model=reactor). */
   initialize(instance) {
     this.bind(instance);
@@ -209,5 +194,3 @@ export class WASIHost {
     this.flush();
   }
 }
-
-export { ERRNO_INVAL };

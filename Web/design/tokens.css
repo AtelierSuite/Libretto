@@ -46,7 +46,6 @@
   /* Control heights. Desktop-dense: 24 for toolbars and inspectors, 32 default. */
   --ds-control-xs: 24px;
   --ds-control-sm: 32px;
-  --ds-control-md: 40px;
   --ds-toolbar-height: 48px;
 
   /* Carbon is square. Only checkboxes, radios and switches round off. */
@@ -81,7 +80,6 @@
   --ds-background-active: rgba(141, 141, 141, 0.5);
   --ds-background-selected: rgba(141, 141, 141, 0.2);
   --ds-background-inverse: #393939;
-  --ds-background-inverse-hover: #474747;
   --ds-layer-01: #f4f4f4;
   --ds-layer-hover-01: #e8e8e8;
   --ds-layer-active-01: #c6c6c6;
@@ -96,7 +94,6 @@
   --ds-border-subtle-01: #c6c6c6;
   --ds-border-strong-01: #8d8d8d;
   --ds-border-interactive: var(--ds-accent);
-  --ds-border-disabled: #c6c6c6;
   --ds-text-primary: #161616;
   --ds-text-secondary: #525252;
   --ds-text-helper: #6f6f6f;
@@ -134,7 +131,6 @@
   --ds-notification-warning: #fcf4d6;
   --ds-notification-info: #edf5ff;
   --ds-overlay: rgba(22, 22, 22, 0.5);
-  --ds-skeleton: #e8e8e8;
 
   /* Pages: paper on a canvas, as the Apple apps lay them out, and the code editor's gutter. */
   --ds-page: #ffffff;
@@ -150,7 +146,6 @@
     --ds-background-active: rgba(141, 141, 141, 0.4);
     --ds-background-selected: rgba(141, 141, 141, 0.24);
     --ds-background-inverse: #f4f4f4;
-    --ds-background-inverse-hover: #e8e8e8;
     --ds-layer-01: #262626;
     --ds-layer-hover-01: #333333;
     --ds-layer-active-01: #525252;
@@ -165,7 +160,6 @@
     --ds-border-subtle-01: #525252;
     --ds-border-strong-01: #8d8d8d;
     --ds-border-interactive: var(--ds-accent);
-    --ds-border-disabled: rgba(141, 141, 141, 0.5);
     --ds-text-primary: #f4f4f4;
     --ds-text-secondary: #c6c6c6;
     --ds-text-helper: #a8a8a8;
@@ -203,7 +197,6 @@
     --ds-notification-warning: #33290b;
     --ds-notification-info: #0d1d3d;
     --ds-overlay: rgba(0, 0, 0, 0.65);
-    --ds-skeleton: #333333;
     --ds-page: #161616;
     --ds-page-canvas: #262626;
     --ds-page-border: #525252;
@@ -218,7 +211,6 @@
   --ds-background-active: rgba(141, 141, 141, 0.4);
   --ds-background-selected: rgba(141, 141, 141, 0.24);
   --ds-background-inverse: #f4f4f4;
-  --ds-background-inverse-hover: #e8e8e8;
   --ds-layer-01: #262626;
   --ds-layer-hover-01: #333333;
   --ds-layer-active-01: #525252;
@@ -233,7 +225,6 @@
   --ds-border-subtle-01: #525252;
   --ds-border-strong-01: #8d8d8d;
   --ds-border-interactive: var(--ds-accent);
-  --ds-border-disabled: rgba(141, 141, 141, 0.5);
   --ds-text-primary: #f4f4f4;
   --ds-text-secondary: #c6c6c6;
   --ds-text-helper: #a8a8a8;
@@ -271,7 +262,6 @@
   --ds-notification-warning: #33290b;
   --ds-notification-info: #0d1d3d;
   --ds-overlay: rgba(0, 0, 0, 0.65);
-  --ds-skeleton: #333333;
   --ds-page: #161616;
   --ds-page-canvas: #262626;
   --ds-page-border: #525252;

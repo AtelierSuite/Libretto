@@ -7,13 +7,6 @@
 //   engine.addEventListener("document", ...) // file, format, styles or capabilities changed
 //   engine.addEventListener("progress", ...) // while starting: { loaded, total } bytes of the engine downloaded
 
-export class EngineError extends Error {
-  constructor(message, { fatal = false } = {}) {
-    super(message);
-    this.fatal = fatal;
-  }
-}
-
 /** Commands whose changes the page has already drawn itself. */
 const PAGE_EDITS = new Set(["edit", "setText"]);
 /** Commands after which the document's details may have changed. */
@@ -39,7 +32,7 @@ export class EngineClient extends EventTarget {
 
   stop(message) {
     if (this.failure) return;
-    this.failure = new EngineError(message || "The engine could not start.", { fatal: true });
+    this.failure = new Error(message || "The engine could not start.");
     this.worker.terminate();
     for (const { reject } of this.pending.values()) reject(this.failure);
     this.pending.clear();
@@ -56,7 +49,7 @@ export class EngineClient extends EventTarget {
     if (!entry) return;
     this.pending.delete(id);
     if (error) {
-      entry.reject(new EngineError(error, { fatal }));
+      entry.reject(new Error(error));
       return;
     }
     entry.resolve({ response, payload });
@@ -80,7 +73,7 @@ export class EngineClient extends EventTarget {
   async call(cmd, args = {}, payload) {
     const { response, payload: output } = await this.send({ cmd, ...args }, payload);
     await this.apply(response.state, cmd);
-    if (!response.ok) throw new EngineError(response.error);
+    if (!response.ok) throw new Error(response.error);
     if (output) return { result: response.result, payload: output };
     return response.result;
   }

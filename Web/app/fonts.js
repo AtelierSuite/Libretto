@@ -1,9 +1,7 @@
 // Which fonts this device has, for the font pop-up.
 //
-// Browsers can't open the system font panel. Where the Local Font Access API
-// exists (Chrome and Edge on desktop), every installed family can be listed once
-// the user allows it. Everywhere else, a list of common families is checked by
-// measuring text, which needs no permission.
+// Browsers can't open the system font panel, so a list of common families is
+// checked by measuring text, which needs no permission.
 
 const COMMON_FAMILIES = [
   // Across platforms
@@ -24,7 +22,6 @@ const COMMON_FAMILIES = [
 ];
 
 let detected = null;
-let localFamilies = null;
 
 const probe = (() => {
   let canvas = null;
@@ -83,27 +80,8 @@ export function substitutions(looks, installed = isInstalled) {
 
 const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" });
 
-/** Installed families: every one, if the user allowed listing them, otherwise the common ones found here. */
+/** The common families installed here. */
 export function installedFamilies() {
-  if (localFamilies) return localFamilies;
   detected ??= COMMON_FAMILIES.filter((family) => isInstalled(family)).sort(byName);
   return detected;
-}
-
-/** Whether the browser can list every installed font (asking the user first). */
-export const canListAllFonts = typeof globalThis.queryLocalFonts === "function";
-
-export const hasListedAllFonts = () => localFamilies !== null;
-
-/** Asks to list every installed family. Must run during a user action. Resolves false if refused. */
-export async function listAllFonts() {
-  if (!canListAllFonts) return false;
-  try {
-    const fonts = await globalThis.queryLocalFonts();
-    const families = new Set(fonts.map((font) => font.family).filter((family) => family && !family.startsWith(".")));
-    localFamilies = [...families].sort(byName);
-    return localFamilies.length > 0;
-  } catch {
-    return false;
-  }
 }

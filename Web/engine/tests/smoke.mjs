@@ -164,13 +164,11 @@ test("inserts a table and edits it", () => {
   assert.equal(table.rows[0].c[1].b[0].r[0].t, "Cell");
 });
 
-let saved;
 test("saves as a Word document and opens it again", () => {
   const { result, payload, state } = call("save", { format: "docx" });
   assert.equal(result.fileName, "Smoke.docx");
   assert.equal(state.edited, false);
   assert.equal(payload[0], 0x50);
-  saved = payload;
   call("open", { name: "Smoke.docx" }, payload);
   const doc = render();
   assert.equal(doc.blocks[0].h, 1);
@@ -2878,6 +2876,5 @@ for (const path of process.argv.slice(2)) {
   });
 }
 
-if (saved === undefined) failures++;
 console.log(failures ? `\n${failures} failed.` : "\nAll passed.");
 process.exit(failures ? 1 : 0);

@@ -328,7 +328,7 @@ export class DocumentWindow {
       save: { label: t("Web.Menu.Save"), shortcut: shortcut("S"), enabled: hasDocument, run: () => this.save() },
       saveAs: { label: t("Web.Menu.SaveAs"), shortcut: shortcut("S", { shift: true }), enabled: hasDocument, run: () => this.saveAs() },
       rename: { label: t("Mac.Menu.Rename"), enabled: hasDocument, run: () => this.renameDocument() },
-      print: { label: t("Mac.Menu.Print"), shortcut: shortcut("P"), enabled: rich, run: () => this.print() },
+      print: { label: t("Mac.Menu.Print"), shortcut: shortcut("P"), enabled: rich, run: () => window.print() },
       undo: { label: t("Toolbar.Undo"), shortcut: shortcut("Z"), enabled: hasDocument && (this.isText || state?.canUndo || this.pages.dirty.size > 0), run: () => this.undo() },
       redo: { label: t("Toolbar.Redo"), shortcut: shortcut("Z", { shift: true }), enabled: hasDocument && (this.isText || state?.canRedo), run: () => this.redo() },
       cut: { label: t("Toolbar.Cut"), shortcut: shortcut("X"), enabled: hasDocument, run: () => this.clipboard("cut") },
@@ -684,10 +684,6 @@ export class DocumentWindow {
     }
     await this.withSelection((selection) => this.engine.call("insertImage", { at: selection.focus, ...size }, bytes))
       .catch(() => this.showMessage(t("Alert.Picture.Failed"), "error"));
-  }
-
-  print() {
-    window.print();
   }
 
   // MARK: - Find
@@ -1266,8 +1262,6 @@ export class DocumentWindow {
     const edited = this.engine.state?.edited;
     this.subtitleElement.textContent = this.document ? (edited ? t("Web.Document.Edited") : this.document.handle ? t("Web.Document.Saved") : "") : "";
     document.title = this.document ? `${name}${edited ? " — " + t("Web.Document.Edited") : ""}` : "Libretto";
-    this.root.classList.toggle("is-text", this.isText);
-    this.root.classList.toggle("is-markdown", Boolean(this.document && this.engine.info?.isMarkdown));
   }
 
   // MARK: - Messages
@@ -1275,7 +1269,7 @@ export class DocumentWindow {
   showMessage(text, kind = "info", { action = null, sticky = false } = {}) {
     if (!text || this.engine.failure) return;
     const banner = document.createElement("div");
-    banner.className = `ds-notification ds-notification--${kind === "info" ? "info" : kind} app__banner`;
+    banner.className = `ds-notification ds-notification--${kind} app__banner`;
     banner.setAttribute("role", kind === "error" ? "alert" : "status");
     banner.innerHTML = `${icon(kind === "error" ? "error" : kind === "warning" ? "warning" : "info", "ds-icon--20")}<div></div>
       <span class="app__banner-actions"></span>`;

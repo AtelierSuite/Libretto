@@ -14,7 +14,7 @@ const pending = [client.call("open"), client.call("info")];
 client.receive({ id: 1, fatal: true, error: "trap" });
 client.worker.dispatchEvent(new Event("error"));
 for (const request of [...pending, client.call("save")]) {
-  await assert.rejects(request, { fatal: true, message: "trap" });
+  await assert.rejects(request, { message: "trap" });
 }
 assert.equal(alerts, 1);
 assert.equal(client.worker.posts, 2);
