@@ -66,7 +66,7 @@ public enum LinearMath: Sendable {
     /// The equation as an `m:oMath` element.
     public static func omml(_ input: String) -> String {
         var parser = Parser(tokens: tokens(input))
-        return "<m:oMath>\(parser.expression())</m:oMath>"
+        return "<m:oMath>\(parser.equation())</m:oMath>"
     }
 
     private struct Parser {
@@ -82,6 +82,16 @@ public enum LinearMath: Sendable {
             return "<m:r>\(style)<m:t>\(XMLLite.escape(text))</m:t></m:r>"
         }
 
+        /// All of it: a closing bracket that nothing opened is shown as typed.
+        mutating func equation() -> String {
+            var output = expression()
+            while current != nil {
+                position += 1
+                output += Self.run(")") + expression()
+            }
+            return output
+        }
+
         /// Terms until a closing bracket or the end.
         mutating func expression() -> String {
             var output = ""
@@ -95,6 +105,16 @@ public enum LinearMath: Sendable {
         mutating func term() -> String {
             var base = atom()
             if base.isOperator { return bigOperator(base.xml) }
+            base.xml = scripted(base.xml)
+            if current == .symbol("/") {
+                position += 1
+                let denominator = term()
+                return "<m:f><m:num>\(base.unwrapped)</m:num><m:den>\(Self.unwrap(denominator))</m:den></m:f>"
+            }
+            return base.xml
+        }
+
+        private mutating func scripted(_ base: String, limits: Bool = false) -> String {
             var lower: String?
             var upper: String?
             while let token = current, token == .symbol("_") || token == .symbol("^") {
@@ -102,18 +122,16 @@ public enum LinearMath: Sendable {
                 let script = atom(unwrapping: true).xml
                 if token == .symbol("_") { lower = script } else { upper = script }
             }
-            switch (lower, upper) {
-            case let (low?, high?): base.xml = "<m:sSubSup><m:e>\(base.xml)</m:e><m:sub>\(low)</m:sub><m:sup>\(high)</m:sup></m:sSubSup>"
-            case let (low?, nil): base.xml = "<m:sSub><m:e>\(base.xml)</m:e><m:sub>\(low)</m:sub></m:sSub>"
-            case let (nil, high?): base.xml = "<m:sSup><m:e>\(base.xml)</m:e><m:sup>\(high)</m:sup></m:sSup>"
-            default: break
+            if limits, let low = lower {
+                let limit = "<m:limLow><m:e>\(base)</m:e><m:lim>\(low)</m:lim></m:limLow>"
+                return upper.map { "<m:sSup><m:e>\(limit)</m:e><m:sup>\($0)</m:sup></m:sSup>" } ?? limit
             }
-            if current == .symbol("/") {
-                position += 1
-                let denominator = term()
-                return "<m:f><m:num>\(base.unwrapped)</m:num><m:den>\(Self.unwrap(denominator))</m:den></m:f>"
+            return switch (lower, upper) {
+            case let (low?, high?): "<m:sSubSup><m:e>\(base)</m:e><m:sub>\(low)</m:sub><m:sup>\(high)</m:sup></m:sSubSup>"
+            case let (low?, nil): "<m:sSub><m:e>\(base)</m:e><m:sub>\(low)</m:sub></m:sSub>"
+            case let (nil, high?): "<m:sSup><m:e>\(base)</m:e><m:sup>\(high)</m:sup></m:sSup>"
+            default: base
             }
-            return base.xml
         }
 
         struct Atom {
@@ -129,7 +147,7 @@ public enum LinearMath: Sendable {
         }
 
         mutating func atom(unwrapping: Bool = false) -> Atom {
-            guard let token = current else { return Atom(xml: "", unwrapped: "") }
+            guard let token = current, token != .symbol(")") else { return Atom(xml: "", unwrapped: "") }
             position += 1
             switch token {
             case .symbol("("):
@@ -145,8 +163,9 @@ public enum LinearMath: Sendable {
                 }
                 if let symbol = operators[word] { return Atom(xml: symbol, unwrapped: symbol, isOperator: true) }
                 if functions.contains(word) {
-                    let argument = current == nil ? "" : atom().xml
-                    let xml = "<m:func><m:fName>\(Self.run(word, plain: true))</m:fName><m:e>\(argument)</m:e></m:func>"
+                    let name = scripted(Self.run(word, plain: true), limits: ["lim", "max", "min"].contains(word))
+                    let argument = atom().xml
+                    let xml = "<m:func><m:fName>\(name)</m:fName><m:e>\(argument)</m:e></m:func>"
                     return Atom(xml: xml, unwrapped: xml)
                 }
                 // Letters in a row are a product of variables, each its own letter.
@@ -196,7 +215,13 @@ public enum LinearMath: Sendable {
 
     private static func linear(_ element: XMLElement) -> String {
         func child(_ name: String) -> String { element.firstChild(named: name).map(linear) ?? "" }
-        func children() -> String { element.children.filter { !$0.name.hasSuffix("Pr") }.map(linear).joined() }
+        func children() -> String {
+            element.children.filter { !$0.name.hasSuffix("Pr") }.map(linear).reduce(into: "") { output, next in
+                // Words side by side would read back as one.
+                if output.last?.isLetter == true, next.first?.isLetter == true { output += " " }
+                output += next
+            }
+        }
         let reverse = Dictionary(names.map { ($1, "\\" + $0) }, uniquingKeysWith: { first, _ in first })
         switch element.name {
         case "r":
@@ -207,6 +232,7 @@ public enum LinearMath: Sendable {
                 return symbol
             }.joined()
         case "f": return "\(grouped(child("num")))/\(grouped(child("den")))"
+        case "limLow": return "\(child("e"))_\(grouped(child("lim")))"
         case "sSup": return "\(child("e"))^\(grouped(child("sup")))"
         case "sSub": return "\(child("e"))_\(grouped(child("sub")))"
         case "sSubSup": return "\(child("e"))_\(grouped(child("sub")))^\(grouped(child("sup")))"
