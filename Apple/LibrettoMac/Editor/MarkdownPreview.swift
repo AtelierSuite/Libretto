@@ -30,6 +30,7 @@ final class MarkdownPreview: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard action.navigationType == .linkActivated, let url = action.request.url else { return .allow }
+        if url.fragment != nil, url.scheme == "about" { return .allow }
         NSWorkspace.shared.open(url)
         return .cancel
     }
