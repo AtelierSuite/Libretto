@@ -591,6 +591,10 @@ for key in reuse:
         sys.exit(f"{key} lacks {missing}")
 
 def write(path, entries):
+    # Words added or corrected in the catalog itself stay.
+    if os.path.exists(path):
+        with open(path) as f:
+            entries = {**entries, **json.load(f)["strings"]}
     catalog = {"sourceLanguage": "en", "strings": dict(sorted(entries.items())), "version": "1.0"}
     with open(path, "w") as f:
         json.dump(catalog, f, ensure_ascii=False, indent=2)
