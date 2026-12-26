@@ -37,7 +37,7 @@ public enum AttributedReader: Sendable {
             guard hasMark else { break }
             start = end + 1
         }
-        return Result(blocks: uniquingParagraphs(blocks), needsRender: needsRender)
+        return Result(blocks: Block.uniquing(blocks), needsRender: needsRender)
     }
 
     // MARK: - Segments
@@ -198,27 +198,5 @@ public enum AttributedReader: Sendable {
         return result
     }
 
-    /// Splitting a paragraph leaves two with the same box. The last keeps
-    /// what belongs to the paragraph mark, as in Word; the others get copies.
-    private static func uniquingParagraphs(_ blocks: [Block]) -> [Block] {
-        var remaining: [UUID: Int] = [:]
-        for block in blocks { remaining[block.id, default: 0] += 1 }
-        guard remaining.values.contains(where: { $0 > 1 }) else { return blocks }
-        return blocks.map { block in
-            let id = block.id
-            remaining[id, default: 1] -= 1
-            guard remaining[id, default: 0] > 0 else { return block }
-            switch block {
-            case .paragraph(let paragraph): return .paragraph(paragraph.splitCopy())
-            case .table(var table):
-                table.id = UUID()
-                table.originalXML = nil
-                return .table(table)
-            case .preserved(var preserved):
-                preserved.id = UUID()
-                return .preserved(preserved)
-            }
-        }
-    }
 }
 #endif

@@ -2974,3 +2974,28 @@ extension WordDocument {
         return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 }
+
+extension Block {
+    /// Splitting a paragraph leaves two with the same ID. The last keeps
+    /// what belongs to the paragraph mark, as in Word; the others get copies.
+    public static func uniquing(_ blocks: [Block]) -> [Block] {
+        var remaining: [UUID: Int] = [:]
+        for block in blocks { remaining[block.id, default: 0] += 1 }
+        guard remaining.values.contains(where: { $0 > 1 }) else { return blocks }
+        return blocks.map { block in
+            let id = block.id
+            remaining[id, default: 1] -= 1
+            guard remaining[id, default: 0] > 0 else { return block }
+            switch block {
+            case .paragraph(let paragraph): return .paragraph(paragraph.splitCopy())
+            case .table(var table):
+                table.id = UUID()
+                table.originalXML = nil
+                return .table(table)
+            case .preserved(var preserved):
+                preserved.id = UUID()
+                return .preserved(preserved)
+            }
+        }
+    }
+}
