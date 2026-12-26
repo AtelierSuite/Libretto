@@ -40,3 +40,15 @@ assert.equal(await writeDraft("draft", bytes), "database");
 assert.deepEqual(await readDraft("draft", "database"), bytes);
 blobs.set("old", new Blob([bytes]));
 assert.deepEqual(await readDraft("old"), bytes);
+
+// A write that failed partway leaves an empty file, with the draft in IndexedDB.
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: { storage: { getDirectory: async () => ({
+  getDirectoryHandle: async () => ({
+    getFileHandle: async () => ({
+      getFile: async () => new Blob([]),
+      createWritable: async () => { throw new Error("Not supported"); },
+    }),
+  }),
+}) } } });
+assert.equal(await writeDraft("fallback", bytes), "database");
+assert.deepEqual(await readDraft("fallback"), bytes);
