@@ -11,7 +11,7 @@ final class CodeEditor: NSObject, NSTextViewDelegate, @MainActor NSTextStorageDe
     private(set) var document: WordDocument
     private var scheme: ColorScheme
     let scrollView: NSScrollView
-    let textView: NSTextView
+    let textView: CodeTextView
     /// The text, and the bar under it.
     let view: NSView
     private let lineEndingButton = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -54,10 +54,10 @@ final class CodeEditor: NSObject, NSTextViewDelegate, @MainActor NSTextStorageDe
         textView.textContainerInset = CGSize(width: 4, height: 4)
         textView.textContainer?.lineFragmentPadding = 0
         textView.setAccessibilityIdentifier("codeText")
-        (textView as? CodeTextView)?.language = language
+        textView.language = language
         applyFont()
         let text = PlainText.text(of: document)
-        (textView as? CodeTextView)?.indentUnit = IndentUnit.detect(in: text) ?? .standard
+        textView.indentUnit = IndentUnit.detect(in: text) ?? .standard
         setText(text)
         updateStatusBar()
     }
@@ -149,7 +149,7 @@ final class CodeEditor: NSObject, NSTextViewDelegate, @MainActor NSTextStorageDe
 
     /// A text view wrapping its lines to the width of the window, with the line numbers beside it.
     /// It lays out with TextKit 1, which the line numbers and the current line read from.
-    private static func makeTextView() -> (NSScrollView, NSTextView) {
+    private static func makeTextView() -> (NSScrollView, CodeTextView) {
         // Any size to start with, so the text view can follow the scroll view's width as it changes.
         let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         scrollView.hasVerticalScroller = true
@@ -179,7 +179,7 @@ final class CodeEditor: NSObject, NSTextViewDelegate, @MainActor NSTextStorageDe
         guard new != language else { return }
         language = new
         typing.language = new
-        (textView as? CodeTextView)?.language = new
+        textView.language = new
         refreshWords()
         highlight()
         matchBrackets()
@@ -247,9 +247,8 @@ final class CodeEditor: NSObject, NSTextViewDelegate, @MainActor NSTextStorageDe
     }
 
     private func refreshWords() {
-        guard let codeView = textView as? CodeTextView else { return }
-        let typed = codeView.rangeForUserCompletion
-        codeView.words = CodeWordIndex(
+        let typed = textView.rangeForUserCompletion
+        textView.words = CodeWordIndex(
             text: textView.string, language: language, skipping: typed.location == NSNotFound ? nil : typed
         )
     }
@@ -322,7 +321,7 @@ final class CodeEditor: NSObject, NSTextViewDelegate, @MainActor NSTextStorageDe
     func textDidChange(_ notification: Notification) {
         highlight()
         matchBrackets()
-        if !isEditing { (textView as? CodeTextView)?.suggestAfterTyping() }
+        if !isEditing { textView.suggestAfterTyping() }
         syncTask?.cancel()
         syncTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))

@@ -21,8 +21,6 @@ struct WebRenderer {
     /// Run looks, by index, and the index of each.
     private var runStyles: [[String: Any]] = []
     private var runStyleIndex: [String: Int] = [:]
-    /// The pictures the document shows, by relationship ID.
-    private(set) var pictures: Set<String> = []
     private(set) var marginMedia: [String: (path: String, id: String)] = [:]
     private var marginPath: String?
     private var pictureSetup = PageSetup()
@@ -346,7 +344,6 @@ struct WebRenderer {
 
     private mutating func mediaID(_ id: String) -> String {
         guard let path = marginPath else {
-            pictures.insert(id)
             return id
         }
         let key = "@margin/\(path.utf8.count)/\(path)/\(id)"
@@ -836,7 +833,6 @@ struct WebRenderer {
         if let stops = resolved.tabStops?.filter({ $0.alignment != .clear && $0.alignment != .bar }), !stops.isEmpty {
             look["tabs"] = stops.map { ["p": Double($0.position) / 20, "a": $0.alignment.rawValue] }
         }
-        if let dropCap = resolved.dropCap { look["dc"] = dropCap.lines }
         return look
     }
 
@@ -915,7 +911,6 @@ struct WebRenderer {
         if let glow = style.textGlow, glow.radius > 0 {
             look["glow"] = ["x": 0, "y": 0, "b": glow.radius, "c": glow.colorHex, "a": glow.alpha] as [String: Any]
         }
-        if style.emboss == true || style.imprint == true { look["em"] = style.emboss == true ? "emboss" : "imprint" }
 
         let key = Self.key(look)
         if let index = runStyleIndex[key] { return index }

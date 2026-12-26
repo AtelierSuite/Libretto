@@ -328,9 +328,9 @@ export class DocumentWindow {
       save: { label: t("Web.Menu.Save"), shortcut: shortcut("S"), enabled: hasDocument, run: () => this.save() },
       saveAs: { label: t("Web.Menu.SaveAs"), shortcut: shortcut("S", { shift: true }), enabled: hasDocument, run: () => this.saveAs() },
       rename: { label: t("Mac.Menu.Rename"), enabled: hasDocument, run: () => this.renameDocument() },
-      print: { label: t("Mac.Menu.Print"), shortcut: shortcut("P"), enabled: rich, run: () => this.print() },
-      undo: { label: t("Toolbar.Undo"), shortcut: shortcut("Z"), enabled: hasDocument && (this.isText || state?.canUndo || this.pages.dirty.size > 0), run: () => this.undo() },
-      redo: { label: t("Toolbar.Redo"), shortcut: shortcut("Z", { shift: true }), enabled: hasDocument && (this.isText || state?.canRedo), run: () => this.redo() },
+      print: { label: t("Mac.Menu.Print"), shortcut: shortcut("P"), enabled: rich, run: () => window.print() },
+      undo: { label: t("Toolbar.Undo"), shortcut: shortcut("Z"), enabled: hasDocument && (this.isText || state?.canUndo || this.pages.hasPendingWork), run: () => this.undo() },
+      redo: { label: t("Toolbar.Redo"), shortcut: shortcut("Z", { shift: true }), enabled: hasDocument && (this.isText || state?.canRedo || this.pages.hasPendingWork), run: () => this.redo() },
       cut: { label: t("Toolbar.Cut"), shortcut: shortcut("X"), enabled: hasDocument, run: () => this.clipboard("cut") },
       copy: { label: t("Toolbar.Copy"), shortcut: shortcut("C"), enabled: hasDocument, run: () => this.clipboard("copy") },
       paste: { label: t("Toolbar.Paste"), shortcut: shortcut("V"), enabled: hasDocument, run: () => this.clipboard("paste") },
@@ -399,7 +399,7 @@ export class DocumentWindow {
   }
 
   run(id) {
-    if (this.engine.failure) return;
+    if (this.engine.failure || this.switching > 0) return;
     const command = this.commands[id];
     if (!command || command.enabled === false) return;
     return Promise.resolve(command.run()).catch((error) => this.showMessage(error.message, "error"));
@@ -554,15 +554,17 @@ export class DocumentWindow {
   /** Runs `body` with the selection, after the engine has every edit typed so far, then draws the result. */
   async withSelection(body) {
     if (!this.document || this.isText) return;
-    await this.pages.sync();
-    const selection = this.pages.selection();
-    if (!selection) return;
-    await body({ a: selection.anchor, f: selection.focus });
-    this.pages.focus();
+    return this.pages.enqueueCommand(async () => {
+      if (!this.document || this.isText) return;
+      await this.pages.sync();
+      const selection = this.pages.selection();
+      if (!selection) return;
+      await body({ a: selection.anchor, f: selection.focus });
+      this.pages.focus();
+    });
   }
 
-  /** Sets run formatting on the selection, or, with nothing selected, on what is typed next. */
-  async format(set) {
+  async applyFormat(set) {
     if (!this.document || this.isText) return;
     const selection = this.pages.selection();
     if (!selection) return;
@@ -579,12 +581,25 @@ export class DocumentWindow {
         return;
       }
     }
-    await this.withSelection((positions) => this.engine.call("format", { ...positions, set }));
+    await this.pages.sync();
+    const current = this.pages.selection();
+    if (!current) return;
+    await this.engine.call("format", { a: current.anchor, f: current.focus, set });
+    this.pages.focus();
+  }
+
+  /** Sets run formatting on the selection, or, with nothing selected, on what is typed next. */
+  format(set) {
+    if (!this.document || this.isText) return;
+    return this.pages.enqueueCommand(() => this.applyFormat(set));
   }
 
   toggle(key) {
-    const look = this.pages.lookAtSelection() ?? {};
-    return this.format({ [key]: !look[key] });
+    if (!this.document || this.isText) return;
+    return this.pages.enqueueCommand(() => {
+      const look = this.pages.lookAtSelection() ?? {};
+      return this.applyFormat({ [key]: !look[key] });
+    });
   }
 
   align(alignment) {
@@ -597,15 +612,19 @@ export class DocumentWindow {
   }
 
   async tableOperation(op) {
-    const look = this.pages.lookAtSelection() ?? this.look;
-    if (!look?.cell) return;
-    await this.pages.sync();
-    await this.engine.call("table", { cell: look.cell, endCell: look.endCell, op });
+    return this.pages.enqueueCommand(async () => {
+      const look = this.pages.lookAtSelection() ?? this.look;
+      if (!look?.cell) return;
+      await this.pages.sync();
+      await this.engine.call("table", { cell: look.cell, endCell: look.endCell, op });
+    });
   }
 
   async resolveRevisions(accept) {
-    await this.pages.sync();
-    await this.engine.call("revisions", { accept });
+    return this.pages.enqueueCommand(async () => {
+      await this.pages.sync();
+      await this.engine.call("revisions", { accept });
+    });
   }
 
   async undo() {
@@ -613,8 +632,10 @@ export class DocumentWindow {
       document.execCommand("undo");
       return;
     }
-    await this.pages.sync();
-    await this.engine.call("undo");
+    return this.pages.enqueueCommand(async () => {
+      await this.pages.sync();
+      await this.engine.call("undo");
+    });
   }
 
   async redo() {
@@ -622,8 +643,10 @@ export class DocumentWindow {
       document.execCommand("redo");
       return;
     }
-    await this.pages.sync();
-    await this.engine.call("redo");
+    return this.pages.enqueueCommand(async () => {
+      await this.pages.sync();
+      await this.engine.call("redo");
+    });
   }
 
   clipboard(action) {
@@ -641,6 +664,10 @@ export class DocumentWindow {
   selectAll() {
     if (this.isText) {
       this.code.selectAll();
+      return;
+    }
+    if (this.pages.shouldQueueInput()) {
+      this.pages.queueInput({ type: "selectAll" });
       return;
     }
     this.pages.focus();
@@ -684,10 +711,6 @@ export class DocumentWindow {
     }
     await this.withSelection((selection) => this.engine.call("insertImage", { at: selection.focus, ...size }, bytes))
       .catch(() => this.showMessage(t("Alert.Picture.Failed"), "error"));
-  }
-
-  print() {
-    window.print();
   }
 
   // MARK: - Find
@@ -739,9 +762,11 @@ export class DocumentWindow {
       this.updateFindCount();
       return;
     }
-    if (action === "replace" && this.findIndex >= 0 && matches[this.findIndex]) {
-      if (this.isText) this.code.replaceSelection(this.replaceInput.value);
-      else this.pages.replaceSelection(this.replaceInput.value);
+    const editor = this.isText ? this.code : this.pages;
+    const replacing = action === "replace" && matches[this.findIndex];
+    if (replacing) {
+      editor.showMatch(replacing);
+      editor.replaceSelection(this.replaceInput.value);
     }
     const fresh = this.matches();
     if (!fresh.length) {
@@ -749,9 +774,10 @@ export class DocumentWindow {
       return;
     }
     const step = action === "previous" ? -1 : action === "replace" ? 0 : 1;
-    this.findIndex = ((this.findIndex < 0 && step <= 0 ? 0 : this.findIndex + step) + fresh.length) % fresh.length;
-    if (this.isText) this.code.showMatch(fresh[this.findIndex]);
-    else this.pages.showMatch(fresh[this.findIndex]);
+    this.findIndex = replacing
+      ? editor.matchAfterCaret(fresh)
+      : ((this.findIndex < 0 && step <= 0 ? 0 : this.findIndex + step) + fresh.length) % fresh.length;
+    editor.showMatch(fresh[this.findIndex]);
     this.updateFindCount(this.findIndex);
   }
 
@@ -1105,13 +1131,21 @@ export class DocumentWindow {
     });
     this.engine.addEventListener("content", (event) => {
       if (!this.document && !event.detail.isNew) return;
+      if (event.detail.isNew) {
+        this.pages.dispose();
+        this.code.dispose();
+      }
       this.drawing = (async () => {
-        if (this.isText) {
-          await this.code.load();
-        } else {
-          await this.pages.refresh({ keepSelection: !event.detail.isNew });
+        try {
+          if (this.isText) {
+            await this.code.load();
+          } else {
+            await this.pages.refresh({ keepSelection: !event.detail.isNew });
+          }
+          this.updateLook();
+        } catch (error) {
+          this.showMessage(error.message, "error");
         }
-        this.updateLook();
       })();
     });
     this.engine.addEventListener("fatal", () => {
@@ -1157,6 +1191,11 @@ export class DocumentWindow {
       this.zoomSelect.value = custom.value;
     });
     this.pages.flow.addEventListener("paste", (event) => {
+      if (this.switching > 0) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       const file = [...(event.clipboardData?.files ?? [])].find((candidate) => candidate.type.startsWith("image/"));
       if (!file) return;
       event.stopImmediatePropagation();
@@ -1263,8 +1302,6 @@ export class DocumentWindow {
     const edited = this.engine.state?.edited;
     this.subtitleElement.textContent = this.document ? (edited ? t("Web.Document.Edited") : this.document.handle ? t("Web.Document.Saved") : "") : "";
     document.title = this.document ? `${name}${edited ? " — " + t("Web.Document.Edited") : ""}` : "Libretto";
-    this.root.classList.toggle("is-text", this.isText);
-    this.root.classList.toggle("is-markdown", Boolean(this.document && this.engine.info?.isMarkdown));
   }
 
   // MARK: - Messages
@@ -1272,7 +1309,7 @@ export class DocumentWindow {
   showMessage(text, kind = "info", { action = null, sticky = false } = {}) {
     if (!text || this.engine.failure) return;
     const banner = document.createElement("div");
-    banner.className = `ds-notification ds-notification--${kind === "info" ? "info" : kind} app__banner`;
+    banner.className = `ds-notification ds-notification--${kind} app__banner`;
     banner.setAttribute("role", kind === "error" ? "alert" : "status");
     banner.innerHTML = `${icon(kind === "error" ? "error" : kind === "warning" ? "warning" : "info", "ds-icon--20")}<div></div>
       <span class="app__banner-actions"></span>`;
@@ -1510,7 +1547,9 @@ export class DocumentWindow {
     window.addEventListener("keydown", (event) => {
       const mod = isApple ? event.metaKey : event.ctrlKey;
       if (!mod) return;
-      const key = event.key.toLowerCase();
+      let key = event.key.toLowerCase();
+      // Option types symbols on a Mac, so go by the key pressed.
+      if (isApple && event.altKey && !/^[a-z-]$/.test(key)) key = { KeyF: "f", KeyI: "i", KeyL: "l", Minus: "-" }[event.code] ?? key;
       const inField = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement
         || (event.target instanceof HTMLTextAreaElement && !event.target.closest(".app__code"));
       const map = {
@@ -1624,7 +1663,14 @@ export class DocumentWindow {
     this.renderInspector();
     storage.saveRecord({ ...record, openedAt: Date.now() });
     storage.persist();
+    if (this.switching > 0) this.pendingFocus = true;
+    else this.focusNewDocument();
+  }
+
+  focusNewDocument() {
+    if (!this.document) return;
     requestAnimationFrame(() => {
+      if (!this.document || this.switching > 0) return;
       this.focusEditor();
       if (!this.isText) {
         const first = this.pages.flow.querySelector("p[data-id]");
@@ -1632,6 +1678,30 @@ export class DocumentWindow {
       }
       this.updateStatus();
     });
+  }
+
+  async withEditorsLocked(body) {
+    const outer = !this.switching;
+    const active = outer ? document.activeElement : null;
+    const hadFocus = Boolean(active && (this.pages?.flow?.contains?.(active) || this.code?.input === active));
+    this.switching = (this.switching ?? 0) + 1;
+    this.pages?.lock?.();
+    this.code?.lock?.();
+    try {
+      return await body();
+    } finally {
+      this.switching -= 1;
+      this.pages?.unlock?.();
+      this.code?.unlock?.();
+      if (this.switching === 0) {
+        if (this.pendingFocus) {
+          this.pendingFocus = false;
+          this.focusNewDocument();
+        } else if (hadFocus && this.document) {
+          this.focusEditor?.();
+        }
+      }
+    }
   }
 
   /** Shows the pages, the code editor or the Markdown preview, whichever the document is in. */
@@ -1654,31 +1724,27 @@ export class DocumentWindow {
   /** Shows a Markdown file as source, as a read-only preview, or as rich text on pages. */
   async setMarkdownView(view) {
     if (!this.document || !this.engine.info?.isMarkdown || view === this.markdownView) return;
-    await this.flushEdits();
-    if (view === "preview") {
-      const { page } = await this.engine.call("markdownHTML");
-      // A new frame each time: a sandboxed frame that has been navigated may not draw a new srcdoc.
-      const frame = this.preview.cloneNode(false);
-      // Links open in a new tab: the sandbox lets nothing in the page run or navigate the app.
-      frame.srcdoc = page.replace("<head>", '<head><base target="_blank">');
-      this.preview.replaceWith(frame);
-      this.preview = frame;
-      this.findForm.hidden = true;
-    } else if ((view === "source") !== this.isText) {
-      this.markdownView = view;
-      await this.engine.call("markdownMode", { mode: view === "rich" ? "rich" : "source" });
-      await this.drawing;
-    }
-    this.markdownView = view;
-    this.layoutEditor();
-    this.updateStatus();
-    this.renderInspector();
-    requestAnimationFrame(() => {
-      this.focusEditor();
-      if (view === "rich") {
-        const first = this.pages.flow.querySelector("p[data-id]");
-        if (first) this.pages.select({ p: first.dataset.id, o: 0 });
+    await this.withEditorsLocked(async () => {
+      await this.flushEdits();
+      if (view === "preview") {
+        const { page } = await this.engine.call("markdownHTML");
+        // A new frame each time: a sandboxed frame that has been navigated may not draw a new srcdoc.
+        const frame = this.preview.cloneNode(false);
+        // Links open in a new tab: the sandbox lets nothing in the page run or navigate the app.
+        frame.srcdoc = page.replace("<head>", '<head><base target="_blank">');
+        this.preview.replaceWith(frame);
+        this.preview = frame;
+        this.findForm.hidden = true;
+      } else if ((view === "source") !== this.isText) {
+        this.markdownView = view;
+        await this.engine.call("markdownMode", { mode: view === "rich" ? "rich" : "source" });
+        await this.drawing;
       }
+      this.markdownView = view;
+      this.layoutEditor();
+      this.updateStatus();
+      this.renderInspector();
+      this.pendingFocus = true;
     });
   }
 
@@ -1693,17 +1759,20 @@ export class DocumentWindow {
   /** Every edit typed so far, with the engine. */
   async flushEdits() {
     if (!this.document || this.isPreview) return;
+    if (this.engine.failure) throw this.engine.failure;
     if (this.isText) await this.code.sync();
-    else await this.pages.sync();
+    else await this.pages.flush();
   }
 
   async newDocument({ text = false } = {}) {
-    await this.flushEdits();
-    if (!(await this.flushAutosave())) return;
-    const name = text ? t("Web.Document.UntitledText") : t("Web.Document.Untitled");
-    this.pages.dispose();
-    await this.engine.call("new", { name });
-    this.showDocument({ id: crypto.randomUUID(), name, openedAt: Date.now() });
+    await this.withEditorsLocked(async () => {
+      await this.flushEdits();
+      if (!(await this.flushAutosave())) return;
+      const name = text ? t("Web.Document.UntitledText") : t("Web.Document.Untitled");
+      await this.engine.call("new", { name });
+      this.showDocument({ id: crypto.randomUUID(), name, openedAt: Date.now() });
+      await this.drawing;
+    });
   }
 
   async openPicked() {
@@ -1717,61 +1786,76 @@ export class DocumentWindow {
 
   /** @param {{ name: string, bytes: Uint8Array, handle?: FileSystemFileHandle }} file */
   async openFile(file, { id = null, draftOf = null, draft = false } = {}) {
-    await this.flushEdits();
-    if (!(await this.flushAutosave())) return;
-    this.pages.dispose();
-    try {
-      await this.engine.call("open", { name: file.name, draft }, file.bytes);
-    } catch (error) {
-      this.showMessage(t("Web.Error.Open", file.name, error.message), "error");
-      return;
-    }
-    const recents = await storage.recentDocuments();
-    const existing = file.handle
-      ? await (async () => {
-        for (const record of recents) if (record.handle && (await record.handle.isSameEntry?.(file.handle))) return record;
-        return null;
-      })()
-      : null;
-    const record = draftOf ?? existing ?? { id: id ?? crypto.randomUUID() };
-    this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
-    this.showNotices();
-    const current = this.document;
-    await this.drawing;
-    if (this.document !== current || this.isText || !this.pages.doc) return;
-    const changes = fonts.substitutions(this.pages.doc.runStyles);
-    if (changes.length) {
-      const items = changes.map(([name, replacement]) =>
-        t("Notice.MissingFonts.Item", name, replacement ?? t("Notice.MissingFonts.SystemFont")));
-      this.showMessage([t("Notice.FontChanges"), ...items].join(" · "), "info");
-    }
+    await this.withEditorsLocked(async () => {
+      await this.flushEdits();
+      if (!(await this.flushAutosave())) return;
+      try {
+        await this.engine.call("open", { name: file.name, draft }, file.bytes);
+      } catch (error) {
+        this.showMessage(t("Web.Error.Open", file.name, error.message), "error");
+        return;
+      }
+      const recents = await storage.recentDocuments();
+      const latest = draftOf ? recents.find((entry) => entry.id === draftOf.id) ?? draftOf : null;
+      const reusable = draft ? latest : (latest?.draftAt ? null : latest);
+      const existing = !reusable && file.handle
+        ? await (async () => {
+          for (const record of recents) {
+            if (!record.draftAt && record.handle && (await record.handle.isSameEntry?.(file.handle))) return record;
+          }
+          return null;
+        })()
+        : null;
+      const record = reusable ?? existing ?? { id: id ?? crypto.randomUUID() };
+      this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
+      this.showNotices();
+      const current = this.document;
+      await this.drawing;
+      if (this.document !== current || this.isText || !this.pages.doc) return;
+      const changes = fonts.substitutions(this.pages.doc.runStyles);
+      if (changes.length) {
+        const items = changes.map(([name, replacement]) =>
+          t("Notice.MissingFonts.Item", name, replacement ?? t("Notice.MissingFonts.SystemFont")));
+        this.showMessage([t("Notice.FontChanges"), ...items].join(" · "), "info");
+      }
+    });
   }
 
   async openRecord(record) {
-    if (record.draftAt) {
-      const bytes = await storage.readDraft(record.id, record.draftStore);
-      if (bytes) {
-        await this.openFile({ name: record.draftName ?? record.name, bytes, handle: record.handle }, { draftOf: record, draft: true });
+    await this.withEditorsLocked(async () => {
+      if (this.document?.id === record.id) {
+        await this.flushEdits();
+        if (!(await this.flushAutosave())) return;
+      }
+      const latest = (await storage.readRecord(record.id)) ?? record;
+      if (latest.draftAt) {
+        const bytes = await storage.readDraft(latest.id, latest.draftStore);
+        if (bytes) {
+          await this.openFile({ name: latest.draftName ?? latest.name, bytes, handle: latest.handle }, { draftOf: latest, draft: true });
+          return;
+        }
+      }
+      if (!latest.handle) {
+        this.showMessage(t("Web.Error.Missing", latest.name), "error");
         return;
       }
-    }
-    if (!record.handle) {
-      this.showMessage(t("Web.Error.Missing", record.name), "error");
-      return;
-    }
-    try {
-      const file = await files.readHandle(record.handle);
-      if (file) await this.openFile(file, { draftOf: record });
-    } catch (error) {
-      this.showMessage(t("Web.Error.Open", record.name, error.message), "error");
-    }
+      try {
+        const file = await files.readHandle(latest.handle);
+        if (file) await this.openFile(file, { draftOf: latest.draftAt ? null : latest });
+      } catch (error) {
+        this.showMessage(t("Web.Error.Open", latest.name, error.message), "error");
+      }
+    });
   }
 
   async closeDocument() {
-    await this.flushEdits();
-    if (!(await this.flushAutosave())) return;
-    this.pages.dispose();
-    this.showStart();
+    await this.withEditorsLocked(async () => {
+      await this.flushEdits();
+      if (!(await this.flushAutosave())) return;
+      this.pages.dispose();
+      this.code?.dispose?.();
+      this.showStart();
+    });
   }
 
   /** Changes neither saved nor autosaved yet. */
@@ -1820,7 +1904,12 @@ export class DocumentWindow {
   async save() {
     const record = this.document;
     if (!record) return;
-    await this.flushEdits();
+    try {
+      await this.flushEdits();
+    } catch (error) {
+      this.showMessage(error.message, "error");
+      return;
+    }
     if (this.engine.info?.format === "pages") await this.engine.refreshInfo();
     const format = this.defaultFormat();
     const sameKind = record.handle && record.handle.name === format.fileName;
@@ -1841,7 +1930,12 @@ export class DocumentWindow {
   async saveAs(format) {
     const record = this.document;
     if (!record) return;
-    await this.flushEdits();
+    try {
+      await this.flushEdits();
+    } catch (error) {
+      this.showMessage(error.message, "error");
+      return;
+    }
     if (!format && this.engine.info?.format === "pages") await this.engine.refreshInfo();
     format ??= this.defaultFormat();
     if (record !== this.document || this.saving) return;
@@ -1860,8 +1954,8 @@ export class DocumentWindow {
   /** Saves a copy in another format, leaving the open document as it is. */
   async exportAs(format) {
     if (!this.document) return;
-    await this.flushEdits();
     try {
+      await this.flushEdits();
       const { result, payload } = await this.engine.call("save", { format: format.key, keep: true });
       await files.saveFileAs(payload, result.fileName, { ...format, description: this.formatLabel(format.key).replace("…", "") });
     } catch (error) {

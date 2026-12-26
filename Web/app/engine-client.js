@@ -7,15 +7,14 @@
 //   engine.addEventListener("document", ...) // file, format, styles or capabilities changed
 //   engine.addEventListener("progress", ...) // while starting: { loaded, total } bytes of the engine downloaded
 
-export class EngineError extends Error {
-  constructor(message, { fatal = false } = {}) {
-    super(message);
-    this.fatal = fatal;
-  }
-}
-
-/** Commands whose changes the page has already drawn itself. */
-const PAGE_EDITS = new Set(["edit", "setText"]);
+/** Commands whose changes the page has already drawn itself, or that change nothing it draws. */
+const PAGE_EDITS = new Set(["edit", "setText", "trackChanges"]);
+/** Commands that mutate the document and trigger a page redraw. */
+const REDRAW_COMMANDS = new Set([
+  "undo", "redo", "format", "paragraph", "style", "list", "indent", "insertTable", "insertImage",
+  "table", "link", "unlink", "bookmark", "comment", "stopProtection", "fillForm", "updateFields",
+  "structure", "revisions", "revision", "pageSetup", "markdownMode",
+]);
 /** Commands after which the document's details may have changed. */
 const DOCUMENT_COMMANDS = new Set([
   "new", "open", "rename", "save", "undo", "redo", "style", "revisions", "updateFields", "structure", "bookmark", "fillForm", "stopProtection", "trackChanges", "setLanguage", "pageSetup", "markdownMode",
@@ -39,7 +38,7 @@ export class EngineClient extends EventTarget {
 
   stop(message) {
     if (this.failure) return;
-    this.failure = new EngineError(message || "The engine could not start.", { fatal: true });
+    this.failure = new Error(message || "The engine could not start.");
     this.worker.terminate();
     for (const { reject } of this.pending.values()) reject(this.failure);
     this.pending.clear();
@@ -56,7 +55,7 @@ export class EngineClient extends EventTarget {
     if (!entry) return;
     this.pending.delete(id);
     if (error) {
-      entry.reject(new EngineError(error, { fatal }));
+      entry.reject(new Error(error));
       return;
     }
     entry.resolve({ response, payload });
@@ -78,11 +77,23 @@ export class EngineClient extends EventTarget {
    * engine's message when it fails.
    */
   async call(cmd, args = {}, payload) {
-    const { response, payload: output } = await this.send({ cmd, ...args }, payload);
-    await this.apply(response.state, cmd);
-    if (!response.ok) throw new EngineError(response.error);
-    if (output) return { result: response.result, payload: output };
-    return response.result;
+    const redraws = REDRAW_COMMANDS.has(cmd);
+    if (redraws) this.dispatchEvent(new CustomEvent("commandstart", { detail: { cmd } }));
+    try {
+      const { response, payload: output } = await this.send({ cmd, ...args }, payload);
+      if (!response.ok) {
+        if (response.state) {
+          this.state = response.state;
+          this.dispatchEvent(new CustomEvent("state", { detail: response.state }));
+        }
+        throw new Error(response.error);
+      }
+      await this.apply(response.state, cmd);
+      if (output) return { result: response.result, payload: output };
+      return response.result;
+    } finally {
+      if (redraws) this.dispatchEvent(new CustomEvent("commandend", { detail: { cmd } }));
+    }
   }
 
   async apply(state, cmd) {

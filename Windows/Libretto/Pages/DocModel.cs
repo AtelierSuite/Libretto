@@ -796,7 +796,6 @@ public sealed class ParagraphLook
     public string Align = "left";
     public double Left, Right, First, Before, After;
     public double? LineMultiple, LineExact, LineAtLeast;
-    public bool ListItem;
     public string? LabelAlign, Suffix;
     public double TabInterval = 36;
 
@@ -866,7 +865,6 @@ public sealed class ParagraphLook
         if (e.TryGetProperty("lm", out var lm)) look.LineMultiple = lm.GetDouble();
         if (e.TryGetProperty("le", out var le)) look.LineExact = le.GetDouble();
         if (e.TryGetProperty("ll", out var ll)) look.LineAtLeast = ll.GetDouble();
-        look.ListItem = e.TryGetProperty("li", out var li) && li.ValueKind == JsonValueKind.True;
         look.Background = Tone.Parse(e, "bg");
         look.Pattern = Shading.Parse(e);
         if (e.TryGetProperty("bd", out var borders))

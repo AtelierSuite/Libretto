@@ -14,7 +14,7 @@ struct FormatPanel: View {
                 NavigationLink {
                     FontList(state: state)
                 } label: {
-                    LabeledContent("Format.Font", value: fontLabel)
+                    LabeledContent("Format.Font", value: Self.fontLabel(format.fontName, in: controller?.document.styles))
                 }
                 .accessibilityIdentifier("font")
                 HStack(spacing: 12) {
@@ -116,7 +116,7 @@ struct FormatPanel: View {
     }
 
     private func effect(_ label: LocalizedStringKey, _ key: WritableKeyPath<RunStyle, Bool?>, isOn: Bool) -> some View {
-        Toggle(label, isOn: Binding(get: { isOn }, set: { controller?.setEffect(key, $0) }))
+        Toggle(label, isOn: Binding(get: { isOn }, set: { controller?.setFlag(key, to: $0) }))
     }
 
     private static func pointsLabel(_ points: Double) -> String {
@@ -135,10 +135,9 @@ struct FormatPanel: View {
         return String(format: String(localized: halfPoints > 0 ? "Format.Position.Raised" : "Format.Position.Lowered"), points)
     }
 
-    /// The selection's font by name, the theme's by its role.
-    private var fontLabel: String {
-        let styles = controller?.document.styles
-        switch format.fontName {
+    /// A font by name, the theme's by its role.
+    static func fontLabel(_ name: String?, in styles: StyleSheet?) -> String {
+        switch name {
         case RunStyle.minorThemeFont?:
             return String(format: String(localized: "Font.Theme.Body"), styles?.minorFont ?? "")
         case RunStyle.majorThemeFont?:
@@ -211,7 +210,7 @@ private struct HighlightSwatches: View {
                 ForEach(Self.names, id: \.self) { name in
                     swatch(name) {
                         Circle()
-                            .fill(Color(argbHex: Typography.highlightColors[name]) ?? .yellow)
+                            .fill(Color(argbHex: RunStyle.highlightColors[name]) ?? .yellow)
                             .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
                     }
                     .accessibilityLabel(Text(localizedKey("Highlight.\(name)")))

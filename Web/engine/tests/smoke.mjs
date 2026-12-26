@@ -164,13 +164,11 @@ test("inserts a table and edits it", () => {
   assert.equal(table.rows[0].c[1].b[0].r[0].t, "Cell");
 });
 
-let saved;
 test("saves as a Word document and opens it again", () => {
   const { result, payload, state } = call("save", { format: "docx" });
   assert.equal(result.fileName, "Smoke.docx");
   assert.equal(state.edited, false);
   assert.equal(payload[0], 0x50);
-  saved = payload;
   call("open", { name: "Smoke.docx" }, payload);
   const doc = render();
   assert.equal(doc.blocks[0].h, 1);
@@ -198,6 +196,39 @@ test("opens Markdown as its source and edits it as rich text with its headings a
   const runs = doc.blocks[1].r;
   assert.equal(doc.runStyles[runs.find((run) => run.t === "emphasis").s].i, true);
   assert.equal(doc.blocks[2].l, "•");
+});
+
+test("keeps Markdown as text when its language is set to plain text", () => {
+  const source = "# Title\n\nSome *text*.\n";
+  call("open", { name: "Notes.md" }, new TextEncoder().encode(source));
+  assert.equal(call("setLanguage", { language: "plainText" }).result.isText, true);
+  assert.equal(call("text").result.text, source.trimEnd());
+  assert.equal(new TextDecoder().decode(call("save", { keep: true }).payload), source);
+});
+
+test("reads text typed while a new drawing was on its way from the drawing it was typed on", () => {
+  call("open", { name: "Notes.md" }, new TextEncoder().encode("one **two** three\n"));
+  call("markdownMode", { mode: "rich" });
+  const shown = render();
+  const [block] = shown.blocks;
+  const edit = (first) => call("edit", { drawing: shown.drawing, blocks: [
+    { k: "p", id: block.id, r: block.r.map((run, index) => ({ r: run.r, t: index ? run.t : first })) },
+  ] });
+  call("format", { a: { p: block.id, o: 0 }, f: { p: block.id, o: 1 }, set: { i: true } });
+  call("render", { shown: shown.drawing });
+  edit("One ");
+  const doc = render();
+  assert.equal(doc.runStyles[doc.blocks[0].r.find((run) => run.t.includes("two")).s].b, true);
+  assert.ok(doc.blocks[0].r.every((run) => run.t.includes("two") || !doc.runStyles[run.s]?.b));
+});
+
+test("keeps non-breaking spaces through an edit and a save", () => {
+  call("new");
+  const [block] = render().blocks;
+  call("edit", { blocks: [typed(block, "10\u00a0km away")] });
+  const { result, payload } = call("save", { keep: true });
+  call("open", { name: result.fileName }, payload);
+  assert.deepEqual(texts(), ["10\u00a0km away"]);
 });
 
 test("saving a cleared text file returns zero bytes", () => {
@@ -2857,6 +2888,127 @@ test("saves inserted Pages rows and columns and uses a Word copy for unsupported
   assert.equal(render().blocks.find(b => b.rows).rows.length, table.rows.length + 1);
 });
 
+test("opens a ZIP64 Word file and rejects high-bit sizes without crashing", () => {
+  call("new", { name: "Zip64.docx" });
+  const first = render().blocks[0];
+  call("edit", { blocks: [typed(first, "Zip64 text")] });
+  const plain = call("save", { keep: true }).payload;
+  const view = new DataView(plain.buffer, plain.byteOffset, plain.byteLength);
+  let eocd = plain.length - 22;
+  while (eocd >= 0 && view.getUint32(eocd, true) !== 0x06054b50) eocd--;
+  assert.ok(eocd >= 0);
+  const cdStart = view.getUint32(eocd + 16, true);
+  const entryCount = view.getUint16(eocd + 10, true);
+  const cdParts = [];
+  for (let offset = cdStart; offset + 46 <= eocd && view.getUint32(offset, true) === 0x02014b50; ) {
+    const comp = view.getUint32(offset + 20, true);
+    const uncomp = view.getUint32(offset + 24, true);
+    const nameLen = view.getUint16(offset + 28, true);
+    const extraLen = view.getUint16(offset + 30, true);
+    const commentLen = view.getUint16(offset + 32, true);
+    const localOff = view.getUint32(offset + 42, true);
+    const recordLen = 46 + nameLen + extraLen + commentLen;
+    const extra = new Uint8Array(28);
+    const extraView = new DataView(extra.buffer);
+    extraView.setUint16(0, 0x0001, true);
+    extraView.setUint16(2, 24, true);
+    extraView.setBigUint64(4, BigInt(uncomp), true);
+    extraView.setBigUint64(12, BigInt(comp), true);
+    extraView.setBigUint64(20, BigInt(localOff), true);
+    const out = new Uint8Array(recordLen + extra.length);
+    const outView = new DataView(out.buffer);
+    out.set(plain.subarray(offset, offset + 46 + nameLen + extraLen), 0);
+    out.set(extra, 46 + nameLen + extraLen);
+    out.set(plain.subarray(offset + 46 + nameLen + extraLen, offset + recordLen), 46 + nameLen + extraLen + extra.length);
+    outView.setUint32(20, 0xffffffff, true);
+    outView.setUint32(24, 0xffffffff, true);
+    outView.setUint16(30, extraLen + extra.length, true);
+    outView.setUint32(42, 0xffffffff, true);
+    cdParts.push(out);
+    offset += recordLen;
+  }
+  const cdBytes = new Uint8Array(cdParts.reduce((sum, part) => sum + part.length, 0));
+  let pos = 0;
+  for (const part of cdParts) { cdBytes.set(part, pos); pos += part.length; }
+  const zip64EocdOffset = cdStart + cdBytes.length;
+  const zip64Eocd = new Uint8Array(56);
+  const z64View = new DataView(zip64Eocd.buffer);
+  z64View.setUint32(0, 0x06064b50, true);
+  z64View.setBigUint64(4, 44n, true);
+  z64View.setUint16(12, 45, true);
+  z64View.setUint16(14, 45, true);
+  z64View.setBigUint64(24, BigInt(entryCount), true);
+  z64View.setBigUint64(32, BigInt(entryCount), true);
+  z64View.setBigUint64(40, BigInt(cdBytes.length), true);
+  z64View.setBigUint64(48, BigInt(cdStart), true);
+  const locator = new Uint8Array(20);
+  const locView = new DataView(locator.buffer);
+  locView.setUint32(0, 0x07064b50, true);
+  locView.setBigUint64(8, BigInt(zip64EocdOffset), true);
+  locView.setUint32(16, 1, true);
+  const classicEocd = new Uint8Array(plain.subarray(eocd));
+  new DataView(classicEocd.buffer).setUint32(16, 0xffffffff, true);
+  const zip64 = new Uint8Array(cdStart + cdBytes.length + zip64Eocd.length + locator.length + classicEocd.length);
+  zip64.set(plain.subarray(0, cdStart), 0);
+  zip64.set(cdBytes, cdStart);
+  zip64.set(zip64Eocd, zip64EocdOffset);
+  zip64.set(locator, zip64EocdOffset + zip64Eocd.length);
+  zip64.set(classicEocd, zip64EocdOffset + zip64Eocd.length + locator.length);
+
+  call("open", { name: "Zip64.docx" }, zip64);
+  assert.deepEqual(texts(), ["Zip64 text"]);
+  const saved = call("save", { keep: true });
+  call("open", { name: "Zip64.docx" }, saved.payload);
+  assert.deepEqual(texts(), ["Zip64 text"]);
+
+  for (const field of [20, 24, 42]) {
+    const damaged = new Uint8Array(plain);
+    new DataView(damaged.buffer).setUint32(cdStart + field, 0x80000000, true);
+    assert.equal(engine.call({ cmd: "open", name: "Damaged.docx" }, damaged).response.ok, false);
+  }
+  const damagedEocd = new Uint8Array(plain);
+  new DataView(damagedEocd.buffer).setUint32(eocd + 16, 0x80000000, true);
+  assert.equal(engine.call({ cmd: "open", name: "Damaged.docx" }, damagedEocd).response.ok, false);
+});
+
+test("rejects edits from another document's drawing or text session", () => {
+  call("open", { name: "Target.md" }, new TextEncoder().encode("target one\n\ntarget two\n"));
+  call("markdownMode", { mode: "rich" });
+  const targetBytes = call("save", { keep: true, format: "docx" }).payload;
+
+  call("new", { name: "Old.docx" });
+  const oldDoc = render();
+  const [oldFirst] = oldDoc.blocks;
+  call("edit", { drawing: oldDoc.drawing, blocks: [typed(oldFirst, "old text")] });
+
+  call("open", { name: "Target.docx" }, targetBytes);
+  const beforeRender = engine.call({
+    cmd: "edit",
+    drawing: oldDoc.drawing,
+    blocks: [typed(oldFirst, "old text!")],
+  }).response;
+  assert.equal(beforeRender.ok, false);
+
+  const newDoc = render();
+  assert.notEqual(newDoc.drawing, oldDoc.drawing);
+  assert.deepEqual(texts(newDoc), ["target one", "target two"]);
+
+  const afterRender = engine.call({
+    cmd: "edit",
+    drawing: oldDoc.drawing,
+    blocks: [typed(oldFirst, "old text!")],
+  }).response;
+  assert.equal(afterRender.ok, false);
+  assert.deepEqual(texts(), ["target one", "target two"]);
+
+  call("open", { name: "Old.txt" }, new TextEncoder().encode("old plain"));
+  const oldText = call("text").result;
+  call("open", { name: "New.txt" }, new TextEncoder().encode("new plain"));
+  const staleText = engine.call({ cmd: "setText", text: "clobbered", session: oldText.session }).response;
+  assert.equal(staleText.ok, false);
+  assert.equal(call("text").result.text, "new plain");
+});
+
 for (const path of process.argv.slice(2)) {
   test(`opens ${basename(path)}`, () => {
     const bytes = new Uint8Array(readFileSync(path));
@@ -2878,6 +3030,5 @@ for (const path of process.argv.slice(2)) {
   });
 }
 
-if (saved === undefined) failures++;
 console.log(failures ? `\n${failures} failed.` : "\nAll passed.");
 process.exit(failures ? 1 : 0);

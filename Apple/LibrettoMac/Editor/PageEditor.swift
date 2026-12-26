@@ -1,7 +1,6 @@
 import AppKit
 import LibrettoEngine
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The page view's editor: one text view holding the whole document, laid
 /// out in pages, kept in step with the model.
@@ -476,7 +475,6 @@ final class PageEditor: NSObject, NSTextViewDelegate {
         }
         state.selectedTableID = table
         state.isOnLink = selectedLink != nil
-        state.isOnImage = selectedImage != nil
         state.isOnChange = revisionRange(around: current.location) != nil
         state.isTracking = document.trackRevisions
         publishSelectedComments()
@@ -538,7 +536,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
         let styles = document.styles
         editRuns { style, paragraphStyleID in
             let current = styles.resolvedRunStyle(style, paragraphStyleID: paragraphStyleID).fontSize ?? 22
-            style.fontSize = min(192, max(2, current + points * 2))
+            style.fontSize = min(3276, max(2, current + points * 2))
         }
     }
 
@@ -836,18 +834,6 @@ final class PageEditor: NSObject, NSTextViewDelegate {
         )
     }
 
-    /// The picture at the selection: the one selected, or the one just before the caret.
-    var selectedImage: (attachment: ImageAttachment, range: NSRange)? {
-        let current = selection
-        for index in [current.location, current.location - 1] where index >= 0 && index < storage.length {
-            if let attachment = storage.attribute(.attachment, at: index, effectiveRange: nil) as? ImageAttachment,
-               current.length <= 1 {
-                return (attachment, NSRange(location: index, length: 1))
-            }
-        }
-        return nil
-    }
-
     // MARK: - Links
 
     /// The link at the selection, and the whole of the text it covers.
@@ -879,35 +865,10 @@ final class PageEditor: NSObject, NSTextViewDelegate {
         return (nil, text)
     }
 
-    /// An address as typed, as the link Word reads: a bookmark for `#name`,
-    /// mail for an address with `@`, the web for the rest.
-    static func linkTarget(_ address: String) -> (url: String?, anchor: String?) {
-        let trimmed = address.trimmed
-        if trimmed.hasPrefix("#") { return (nil, String(trimmed.dropFirst())) }
-        if trimmed.range(of: #"^[A-Za-z][A-Za-z0-9+.\-]*:"#, options: .regularExpression) != nil { return (trimmed, nil) }
-        if trimmed.contains("@"), !trimmed.contains("/") { return ("mailto:" + trimmed, nil) }
-        return ("https://" + trimmed, nil)
-    }
-
     /// Links the selection, or the link it is in, to `address`, showing
     /// `text`; with nothing selected, inserts `text` as a link.
     func makeLink(address: String, text: String) {
-        let target = Self.linkTarget(address)
-        var hyperlink: Hyperlink
-        if let anchor = target.anchor {
-            hyperlink = Hyperlink(
-                relationshipID: nil, anchor: anchor, url: nil,
-                attributesXML: " w:anchor=\"\(XMLLite.escape(anchor))\" w:history=\"1\""
-            )
-        } else {
-            let address = target.url ?? ""
-            let id = document.package.unusedRelationshipID()
-            document.package.addedLinks[id] = address
-            hyperlink = Hyperlink(
-                relationshipID: id, anchor: nil, url: URL(string: address),
-                attributesXML: " r:id=\"\(id)\" w:history=\"1\""
-            )
-        }
+        let hyperlink = document.package.hyperlink(to: address)
         refreshContext()
         let linkStyle = document.styles.styles.values.first { $0.kind == .character && $0.name == "Hyperlink" }?.id
         func linked(_ format: RunFormat) -> RunFormat {
@@ -1001,12 +962,12 @@ final class PageEditor: NSObject, NSTextViewDelegate {
     // MARK: - Sections
 
     /// The section the selection is in: where it is among the document's,
-    /// its page setup, and whether it is the last, whose setup is the document's own.
-    var currentSection: (index: Int, setup: PageSetup, isLast: Bool) {
+    /// and its page setup.
+    var currentSection: (index: Int, setup: PageSetup) {
         let spans = SectionLayout.spans(in: storage, final: document.pageSetup)
         let location = selection.location
         let index = spans.firstIndex { location <= $0.end } ?? spans.count - 1
-        return (index, spans[index].setup, index == spans.count - 1)
+        return (index, spans[index].setup)
     }
 
     /// Changes the page setup of the section the selection is in.
@@ -1028,16 +989,5 @@ final class PageEditor: NSObject, NSTextViewDelegate {
         paragraph.section = section
         storage.addAttribute(.librettoParagraph, value: ParagraphBox(paragraph), range: range)
         commit(restyling: range, scope: .pageSetup)
-    }
-}
-
-extension ParagraphAlignment {
-    var textAlignment: NSTextAlignment {
-        switch self {
-        case .leading: return .left
-        case .center: return .center
-        case .trailing: return .right
-        case .justified: return .justified
-        }
     }
 }

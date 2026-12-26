@@ -124,8 +124,6 @@ public sealed partial class PageView
         return false;
     }
 
-    public int ChangeCount => doc == null || IsCode ? 0 : Changes().Count;
-
     /// Accepts or rejects the changes in the selection, or the change the caret is in.
     public Task ResolveChange(bool accept) => Command("revision", new JsonObject { ["accept"] = accept });
 

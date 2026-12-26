@@ -10,13 +10,8 @@ struct PictureTests {
     private func makeController() -> (DocumentTextController, () -> WordDocument?) {
         var document = WordDocument()
         document.body = [.paragraph(Paragraph(text: String(repeating: "Words flow around the picture beside them. ", count: 12)))]
-        let controller = DocumentTextController(document: document, scheme: .light)
-        let state = EditorState()
-        controller.state = state
-        state.controller = controller
-        var latest: WordDocument?
-        controller.onChange = { latest = $0 }
-        return (controller, { latest })
+        let (controller, _, latest) = Fixtures.makeController(document)
+        return (controller, latest)
     }
 
     private func png(width: Int, height: Int) -> Data {

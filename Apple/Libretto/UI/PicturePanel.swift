@@ -47,10 +47,10 @@ struct PicturePanel: View {
                             role: .fill, selectedHex: shape.fillHex.map { "FF" + $0 },
                             customColor: Binding(
                                 get: { Color(argbHex: shape.fillHex) ?? .clear },
-                                set: { color in controller?.updateSelectedShape { $0.fillHex = color.argbHex.map { String($0.suffix(6)) } } }
+                                set: { color in controller?.updateSelectedShape { $0.setFill(color.argbHex.map { String($0.suffix(6)) }) } }
                             ),
-                            onSelect: { swatch in controller?.updateSelectedShape { $0.fillHex = String(swatch.argbHex.suffix(6)) } },
-                            onClear: { controller?.updateSelectedShape { $0.fillHex = nil } }
+                            onSelect: { swatch in controller?.updateSelectedShape { $0.setFill(String(swatch.argbHex.suffix(6))) } },
+                            onClear: { controller?.updateSelectedShape { $0.setFill(nil) } }
                         )
                         LabeledContent("Shape.Line") { EmptyView() }
                         SystemColorSwatches(

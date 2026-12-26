@@ -99,11 +99,11 @@ struct StyleEditor: View {
                 NavigationLink {
                     FontList(state: state, current: .some(run.fontName)) { name in change { $0.runStyle.setFont(name) } }
                 } label: {
-                    LabeledContent("Format.Font", value: run.fontName.map(fontLabel) ?? String(localized: "Font.Default"))
+                    LabeledContent("Format.Font", value: FormatPanel.fontLabel(run.fontName, in: document.styles))
                 }
                 Stepper(
                     String(format: String(localized: "Styles.Size"), FormatPanel.points(run.fontSize ?? 22)),
-                    onIncrement: { change { $0.runStyle.fontSize = min(192, (run.fontSize ?? 22) + 2) } },
+                    onIncrement: { change { $0.runStyle.fontSize = min(3276, (run.fontSize ?? 22) + 2) } },
                     onDecrement: { change { $0.runStyle.fontSize = max(2, (run.fontSize ?? 22) - 2) } }
                 )
                 Toggle("Toolbar.Bold", isOn: Binding(get: { run.isBold ?? false }, set: { value in change { $0.runStyle.isBold = value } }))
@@ -159,17 +159,6 @@ struct StyleEditor: View {
         .formStyle(.grouped)
         .navigationTitle(style?.name ?? styleID)
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func fontLabel(_ name: String) -> String {
-        switch name {
-        case RunStyle.minorThemeFont:
-            return String(format: String(localized: "Font.Theme.Body"), document.styles.minorFont ?? "")
-        case RunStyle.majorThemeFont:
-            return String(format: String(localized: "Font.Theme.Headings"), document.styles.majorFont ?? "")
-        default:
-            return name
-        }
     }
 
     private func change(_ edit: (inout StyleSheet.Style) -> Void) {

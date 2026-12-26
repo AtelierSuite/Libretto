@@ -354,6 +354,10 @@ public enum DOCXPatcher: Sendable {
             let columns = child("cols", of: sectPr)
             columns.setWordAttribute("num", setup.columns > 1 ? String(setup.columns) : nil)
             columns.setWordAttribute("space", String(setup.columnSpacing))
+            if setup.columnSizes.isEmpty, setup.original?.columnSizes.isEmpty == false {
+                columns.setWordAttribute("equalWidth", nil)
+                columns.children(named: "col").forEach(columns.removeChild)
+            }
             let numbers = setup.pageNumberFormat != nil || setup.pageNumberStart != nil
             if let numbering = sectPr.firstChild(named: "pgNumType") ?? (numbers ? child("pgNumType", of: sectPr) : nil) {
                 numbering.setWordAttribute("fmt", setup.pageNumberFormat)

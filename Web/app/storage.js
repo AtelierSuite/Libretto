@@ -58,6 +58,14 @@ export async function recentDocuments() {
   }
 }
 
+export async function readRecord(id) {
+  try {
+    return (await transaction("documents", "readonly", (store) => store.get(id))) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveRecord(record) {
   try {
     await transaction("documents", "readwrite", (store) => store.put(record));
@@ -115,7 +123,8 @@ export async function readDraft(id, store) {
     const folder = store === "database" ? null : await draftsFolder();
     if (folder) {
       const file = await (await folder.getFileHandle(id)).getFile();
-      return new Uint8Array(await file.arrayBuffer());
+      // A write that failed partway leaves an empty file, with the draft in IndexedDB.
+      if (file.size || store === "file") return new Uint8Array(await file.arrayBuffer());
     }
   } catch {
     // Try IndexedDB.

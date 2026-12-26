@@ -150,7 +150,6 @@ enum RawDeflate {
 
             var lengths = [Int](repeating: 0, count: 320)
             for i in 0..<codeCount { lengths[RawDeflate.codeLengthOrder[i]] = try bits(3) }
-            for i in codeCount..<19 { lengths[RawDeflate.codeLengthOrder[i]] = 0 }
             guard let lengthCode = Huffman(lengths: lengths[0..<19]) else { throw Failure() }
 
             var index = 0

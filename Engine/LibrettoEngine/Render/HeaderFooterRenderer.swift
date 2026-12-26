@@ -42,15 +42,6 @@ public final class HeaderFooterRenderer {
         }
     }
 
-    /// How tall page `page`'s header is, from the page's top edge to the foot of its last line.
-    public func headerBottom(_ texts: WordDocumentHeaderFooter, page: Int, of count: Int, shape: PageGeometry.Shape) -> CGFloat {
-        guard let header = texts.header(forPage: page) else { return 0 }
-        let section = texts.section(forPage: page)
-        let number = ListCounter.format(texts.pageNumber(forPage: page), as: section.pageNumberFormat ?? "decimal")
-        guard let layout = layout(header, texts: texts, page: page, number: number, count: count, shape: shape, top: section.headerDistance) else { return 0 }
-        return section.headerDistance + layout.height
-    }
-
     private func layout(
         _ text: HeaderFooterText, texts: WordDocumentHeaderFooter, page: Int, number: String, count: Int, shape: PageGeometry.Shape, top: CGFloat
     ) -> Layout? {

@@ -109,7 +109,10 @@ struct HeaderFooterContentTests {
         document.headerFooters[id]?.isEdited = true
         let blocks = HeaderFooterReader.blocks(of: try #require(document.headerFooters[id]), styles: document.styles)
         #expect(blocks.count == 1)
-        guard case .paragraph(let paragraph)? = blocks.first else { return }
+        guard case .paragraph(let paragraph)? = blocks.first else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.plainText.hasPrefix("Changed "))
     }
 

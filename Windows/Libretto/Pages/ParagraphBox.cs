@@ -195,7 +195,7 @@ public sealed class ParagraphBox
             {
                 case RunKind.Text:
                 case RunKind.Token:
-                    if (runLook.Caps) foreach (var character in run.Text) builder.Append(char.ToUpperInvariant(character));
+                    if (runLook.Caps || runLook.SmallCaps) foreach (var character in run.Text) builder.Append(char.ToUpperInvariant(character));
                     else builder.Append(run.Text);
                     break;
                 case RunKind.Tab: builder.Append('\t'); break;
@@ -365,6 +365,9 @@ public sealed class ParagraphBox
             var runLook = span.Look;
             layout.SetFontFamily(start, length, runLook.Family ?? DefaultFamily(doc));
             layout.SetFontSize(start, length, span.Size);
+            if (runLook is { SmallCaps: true, Caps: false } && span.Run.Kind is RunKind.Text or RunKind.Token)
+                for (var at = start; at < start + length; at++)
+                    if (char.IsLower(span.Run.Text[at + from - span.Start])) layout.SetFontSize(at, 1, span.Size * 0.8f);
             ApplyFeatures(layout, start, length, runLook);
             if (runLook.Bold) layout.SetFontWeight(start, length, new FontWeight { Weight = 700 });
             if (runLook.Italic) layout.SetFontStyle(start, length, FontStyle.Italic);
@@ -398,6 +401,12 @@ public sealed class ParagraphBox
                 var space = Math.Max(0, (position - (float)look.Left) * PX - offset - x - 0.01f);
                 layout.SetInlineObject(start, 1, new InlineBox(space, 0));
             }
+        }
+        if (look.LineAtLeast is { } least && layout.LineMetrics is { Length: > 0 } lines && lines.Max(line => line.Height) < least * PX)
+        {
+            layout.LineSpacingMode = CanvasLineSpacingMode.Uniform;
+            layout.LineSpacing = (float)least * PX;
+            layout.LineSpacingBaseline = (float)least * PX - lines.Max(line => line.Height - line.Baseline);
         }
         return layout;
     }
@@ -439,13 +448,12 @@ public sealed class ParagraphBox
         }
     }
 
-    /// Lays the lines out again clear of `next`; false if they are as they were.
-    public bool Wrap(Band[] next)
+    /// Lays the lines out again clear of `next`, if that changes them.
+    public void Wrap(Band[] next)
     {
-        if (bands.AsSpan().SequenceEqual(next)) return false;
+        if (bands.AsSpan().SequenceEqual(next)) return;
         bands = next;
         Lay();
-        return true;
     }
 
     /// The room across a line at `y`, `height` tall, clear of the bands: each stretch wide enough for words, leading edge first.

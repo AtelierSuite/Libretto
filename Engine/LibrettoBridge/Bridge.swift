@@ -39,8 +39,8 @@ final class Bridge {
     private func perform(_ command: String, _ r: [String: Any], payload: Data?, output: inout Data?) throws -> Any? {
         if let restriction = session.document.protection {
             switch command {
-            case "init", "new", "open", "save", "saved", "rename", "info", "environment", "render", "media",
-                 "undo", "redo", "look", "text", "highlight", "symbols", "suggest", "markdownHTML",
+            case "init", "new", "open", "save", "saved", "rename", "info", "render", "media",
+                 "undo", "redo", "text", "highlight", "symbols", "suggest", "markdownHTML",
                  "edit", "fillForm", "stopProtection": break
             case "comment" where session.document.allowsComments: break
             default: throw Failure(message: restriction.label)
@@ -92,14 +92,8 @@ final class Bridge {
             return info()
         case "info":
             return info()
-        case "environment":
-            #if canImport(Darwin)
-            return ["locale": Locale.current.identifier, "timeZone": TimeZone.current.identifier]
-            #else
-            return ["locale": PortableStrings.localeIdentifier, "timeZone": TimeZone.current.identifier]
-            #endif
         case "render":
-            return session.render()
+            return session.render(shown: r["shown"] as? Int)
         case "media":
             guard let requested = r["id"] as? String else { throw Failure(message: "No such picture.") }
             let part = session.marginMedia[requested]
@@ -113,8 +107,11 @@ final class Bridge {
 
         // Editing the text
         case "edit":
+            if let drawing = r["drawing"] as? Int, !session.hasDrawing(drawing) {
+                throw Failure(message: "Stale drawing.")
+            }
             guard session.edit(r["blocks"] as? [[String: Any]] ?? [], newStep: r["step"] as? Bool ?? false,
-                               author: r["author"] as? String, trackText: r["trackText"] as? Bool ?? false) else {
+                               author: r["author"] as? String, trackText: r["trackText"] as? Bool ?? false, drawing: r["drawing"] as? Int) else {
                 throw Failure(message: session.document.protection?.label ?? WordFormField.invalid)
             }
             return ["labels": session.changedLabels()]
@@ -127,14 +124,6 @@ final class Bridge {
         case "format":
             let (start, end) = try selection(r)
             try format(r["set"] as? [String: Any] ?? [:], from: start, to: end)
-        case "look":
-            // The resolved look of the text at a place, for the inspector.
-            let style = session.resolvedStyle(at: try position(r["at"]))
-            var look: [String: Any] = ["size": Double(style.fontSize ?? 22) / 2]
-            if let font = style.fontName { look["font"] = font }
-            if let color = style.colorHex { look["color"] = color }
-            if let highlight = style.highlight { look["highlight"] = highlight }
-            return look
 
         // Paragraph formatting
         case "paragraph":
@@ -256,10 +245,13 @@ final class Bridge {
 
         // Plain text and source code
         case "text":
-            var result: [String: Any] = ["text": session.text]
+            var result: [String: Any] = ["text": session.text, "session": session.sessionID.uuidString]
             if let language = session.document.sourceLanguage { result["language"] = language.rawValue }
             return result
         case "setText":
+            if let id = r["session"] as? String, id != session.sessionID.uuidString {
+                throw Failure(message: "Stale document.")
+            }
             session.setText(r["text"] as? String ?? "")
         case "highlight":
             let text = r["text"] as? String ?? session.text
@@ -279,7 +271,7 @@ final class Bridge {
             let indent = (r["indent"] as? String).map { $0 == "\t" ? IndentUnit.tab : .spaces($0.count) } ?? .standard
             let words = CodeWordIndex(text: text as String, language: language, skipping: range)
             return CodeSuggestions.completions(for: text.substring(with: range), language: language, words: words).map { completion in
-                let edit = CodeSuggestions.edit(accepting: completion, replacing: range, in: text, indent: indent)
+                let edit = CodeSuggestions.edit(accepting: completion, replacing: range, in: text, language: language, indent: indent)
                 return [
                     "label": completion.label, "kind": completion.kind.rawValue, "preview": completion.preview,
                     "start": edit.range.location, "end": NSMaxRange(edit.range), "text": edit.replacement,
@@ -295,7 +287,8 @@ final class Bridge {
             return info()
         case "setLanguage":
             let language = (r["language"] as? String).flatMap(SourceLanguage.init(rawValue:))
-            session.document.sourceLanguage = language == .plainText ? nil : language
+            // Markdown with no language is being edited as rich text.
+            session.document.sourceLanguage = language == .plainText && session.file.format != .markdown ? nil : language
             return info()
 
         default:
@@ -379,8 +372,6 @@ final class Bridge {
                     properties.indentFirstLine = (value as? Double).map { Int($0 * 20) }
                 case "keepNext":
                     properties.keepNext = value as? Bool
-                case "keepLines":
-                    properties.keepLines = value as? Bool
                 case "pageBreakBefore":
                     properties.pageBreakBefore = value as? Bool
                 case "borders":
@@ -467,7 +458,6 @@ final class Bridge {
             },
             "isText": file.isText,
             "isMarkdown": file.format == .markdown,
-            "hasMacros": document.hasMacros,
             "properties": document.fieldProperties,
             "bookmarks": session.bookmarks(),
             "cellFormats": TableEditing.CellFormat.allCases.map { ["op": $0.rawValue, "label": $0.label] },
@@ -500,7 +490,6 @@ final class Bridge {
                 }
                 return output
             },
-            "notes": document.notes.map { ["kind": $0.kind.rawValue, "id": $0.id, "text": $0.text] },
             "unsupported": document.unsupportedFeatures.readOnlyFeatures.map(\.label).sorted(),
             "drawnDifferently": document.unsupportedFeatures.drawnDifferentlyFeatures.map(\.label),
             "pageSetup": [

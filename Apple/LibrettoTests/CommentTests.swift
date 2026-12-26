@@ -10,17 +10,8 @@ struct CommentTests {
     private func makeController(text: String) -> (DocumentTextController, () -> WordDocument?) {
         var document = WordDocument()
         document.body = [.paragraph(Paragraph(text: text))]
-        let controller = DocumentTextController(document: document, scheme: .light)
-        let state = EditorState()
-        controller.state = state
-        state.controller = controller
-        var latest: WordDocument?
-        controller.onChange = { latest = $0 }
-        return (controller, { latest })
-    }
-
-    private func written(_ document: WordDocument) throws -> [String: Data] {
-        try ZipArchive.entries(in: DOCXWriter.data(from: document))
+        let (controller, _, latest) = Fixtures.makeController(document)
+        return (controller, latest)
     }
 
     @Test("A comment on a selection is bounded by markers and written to a comments part")
@@ -33,12 +24,15 @@ struct CommentTests {
 
         let document = try #require(latest())
         #expect(document.comments.map(\.text) == ["Which year?"])
-        guard case .paragraph(let paragraph) = document.body[0] else { return }
+        guard case .paragraph(let paragraph) = document.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.plainText == "The budget is final.")
         let markers = paragraph.inlines.compactMap { CommentAnchors.marker($0)?.kind }
         #expect(markers == ["commentRangeStart", "commentRangeEnd", "commentReference"])
 
-        let parts = try written(document)
+        let parts = try Fixtures.written(document)
         let comments = String(decoding: try #require(parts["word/comments.xml"]), as: UTF8.self)
         #expect(comments.contains("<w:t xml:space=\"preserve\">Which year?</w:t>"))
         #expect(comments.contains("<w:annotationRef/>"))
@@ -67,7 +61,7 @@ struct CommentTests {
         #expect(document.comments[1].parentParaID == document.comments[0].paraID)
         #expect(controller.commentRanges["1"] == controller.commentRanges["0"])
 
-        let parts = try written(document)
+        let parts = try Fixtures.written(document)
         let extended = String(decoding: try #require(parts["word/commentsExtended.xml"]), as: UTF8.self)
         #expect(extended.contains("w15:done=\"1\""))
         #expect(extended.contains("w15:paraIdParent=\"\(document.comments[0].paraID!)\""))
@@ -86,7 +80,10 @@ struct CommentTests {
 
         let document = try #require(latest())
         #expect(document.comments.isEmpty)
-        guard case .paragraph(let paragraph) = document.body[0] else { return }
+        guard case .paragraph(let paragraph) = document.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.inlines.allSatisfy { CommentAnchors.marker($0) == nil })
         #expect(paragraph.plainText == "Keep this text.")
         #expect(controller.commentRanges.isEmpty)
@@ -118,7 +115,7 @@ struct CommentTests {
         let controller = DocumentTextController(document: document, scheme: .light)
         #expect(controller.commentRanges["7"] == NSRange(location: 4, length: 4))
         // Untouched, the comments part is written back as it was.
-        let saved = try written(document)
+        let saved = try Fixtures.written(document)
         #expect(saved["word/comments.xml"] == parts["word/comments.xml"])
     }
 }

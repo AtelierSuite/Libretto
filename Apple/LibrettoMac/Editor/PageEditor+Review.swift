@@ -323,16 +323,4 @@ extension PageEditor {
         selectionDidChange()
         textView.scrollRangeToVisible(found)
     }
-
-    /// How many tracked changes the document has, counting each run of one as one.
-    var changeCount: Int {
-        var count = 0
-        var last: Revision?
-        storage.enumerateAttribute(.librettoRun, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
-            let revision = (value as? RunBox)?.revision
-            if let revision, revision != last { count += 1 }
-            last = revision
-        }
-        return count
-    }
 }

@@ -476,7 +476,8 @@ private final class ReadContext {
              "moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd",
              "commentRangeStart", "commentRangeEnd":
             return marker(child, hyperlink: hyperlink, revision: revision)
-        case "ins", "moveTo", "del", "moveFrom" where revision == nil:
+        case "ins" where revision == nil, "moveTo" where revision == nil,
+             "del" where revision == nil, "moveFrom" where revision == nil:
             // A tracked change's runs are content like any other, marked as the change.
             let change = self.revision(from: child)
             return inlineChildren(of: child, hyperlink: hyperlink, revision: change)
@@ -597,6 +598,69 @@ private final class ReadContext {
         return runChildren(of: element, format: format, hyperlink: hyperlink, revision: revision)
     }
 
+    private func ruby(from element: XMLElement, format: RunFormat) -> Inline.Ruby? {
+        let guide = element.firstChild(named: "rt")
+        let reading = guide?.children.map(HeaderFooterReader.plainText).joined() ?? ""
+        guard !reading.isEmpty else { return nil }
+        let properties = element.firstChild(named: "rubyPr")
+        func size(_ name: String) -> Int? {
+            guard let raw = properties?.firstChild(named: name)?.attribute("val"),
+                  let value = Int(raw), (1...1638).contains(value) else { return nil }
+            return value
+        }
+        let base = element.firstDescendant(atPath: "rubyBase/r/rPr").map(runFormat)?.style
+        var style = format.style.merged(with: base ?? RunStyle())
+        style.fontSize = size("hpsBaseText") ?? style.fontSize
+        var annotation = guide?.firstDescendant(atPath: "r/rPr").map(runFormat)?.style ?? RunStyle()
+        annotation.fontSize = size("hps") ?? annotation.fontSize ?? max(1, (style.fontSize ?? 22) / 2)
+        return Inline.Ruby(
+            reading: reading, baseStyle: style, readingStyle: annotation,
+            alignment: properties?.firstChild(named: "rubyAlign")?.attribute("val") ?? "center",
+            raise: size("hpsRaise")
+        )
+    }
+
+    /// The picture or shape an element draws. Apart from `runChildren`, whose
+    /// room on the stack is taken again for the text inside each shape.
+    private func drawn(_ element: XMLElement) -> InlineImage? {
+        switch element.name {
+        case "drawing":
+            if let image = image(from: element) ?? object(from: element, keeping: element) { return image }
+            report.insert(.shapes)
+            return nil
+        case "AlternateContent":
+            return alternative(in: element)
+        default:
+            // An old-style shape or an embedded object, drawn as the picture it keeps of itself, if any.
+            report.insert(element.name == "object" ? .embeddedObjects : .shapes)
+            let ole = element.firstChild(named: "OLEObject")
+            if let id = ole?.attribute("id"), ole?.attribute("Type") == "Embed" { embeddedIDs.append(id) }
+            guard var picture = vmlPicture(in: element, sizedLike: nil) ?? embeddedPreview(element, ole: ole) else { return nil }
+            picture.altText = picture.altText ?? ole?.attribute("ProgID")
+            picture.xml = serialize(element)
+            return picture
+        }
+    }
+
+    /// Usually a shape, with an old-style drawing of itself as the fallback. The shape is read,
+    /// unless Libretto can't draw it as Word does and the fallback is a picture of it, which
+    /// is drawn instead. Either way the whole is kept to write back.
+    private func alternative(in element: XMLElement) -> InlineImage? {
+        let choice = element.children(named: "Choice").first { $0.firstChild(named: "drawing") != nil }
+        let drawing = choice?.firstChild(named: "drawing")
+        let container = drawing?.children.first { $0.name == "inline" || $0.name == "anchor" }
+        if let drawing, var image = image(from: drawing) {
+            image.xml = serialize(element)
+            return image
+        }
+        if let container, DrawingObjectReader.isDrawnSimplified(container, package: drawings),
+           let picture = fallbackPicture(in: element, choice: container) { return picture }
+        if let drawing, let object = object(from: drawing, keeping: element) { return object }
+        if let picture = fallbackPicture(in: element, choice: container) { return picture }
+        report.insert(.shapes)
+        return nil
+    }
+
     private func runChildren(of element: XMLElement, format: RunFormat, hyperlink: Hyperlink?, revision: Revision?) -> [Inline] {
         var result: [Inline] = []
         func add(_ content: InlineContent) {
@@ -634,70 +698,16 @@ private final class ReadContext {
                 add(.text("\u{00AD}"))
             case "ruby":
                 guard let xml = serialize(child) else { continue }
-                let base = child.firstChild(named: "rubyBase")
-                let guide = child.firstChild(named: "rt")
-                let text = base.map(HeaderFooterReader.plainText) ?? ""
-                let reading = guide?.children.map(HeaderFooterReader.plainText).joined() ?? ""
+                let text = child.firstChild(named: "rubyBase").map(HeaderFooterReader.plainText) ?? ""
                 add(.runChild(xml: xml, display: text.isEmpty ? nil : text))
-                if !text.isEmpty && !reading.isEmpty {
-                    let properties = child.firstChild(named: "rubyPr")
-                    func size(_ name: String) -> Int? {
-                        guard let raw = properties?.firstChild(named: name)?.attribute("val"),
-                              let value = Int(raw), (1...1638).contains(value) else { return nil }
-                        return value
-                    }
-                    var style = format.style.merged(with: base?.firstDescendant(atPath: "r/rPr").map(runFormat)?.style ?? RunStyle())
-                    style.fontSize = size("hpsBaseText") ?? style.fontSize
-                    var annotation = guide?.firstDescendant(atPath: "r/rPr").map(runFormat)?.style ?? RunStyle()
-                    annotation.fontSize = size("hps") ?? annotation.fontSize ?? max(1, (style.fontSize ?? 22) / 2)
-                    result[result.count - 1].ruby = Inline.Ruby(
-                        reading: reading, baseStyle: style, readingStyle: annotation,
-                        alignment: properties?.firstChild(named: "rubyAlign")?.attribute("val") ?? "center",
-                        raise: size("hpsRaise")
-                    )
-                }
+                if !text.isEmpty { result[result.count - 1].ruby = ruby(from: child, format: format) }
             case "sym":
                 let code = child.attribute("char").flatMap { UInt32($0, radix: 16) } ?? 0x25A1
                 let scalar = UnicodeScalar(code >= 0xF000 ? code - 0xF000 : code) ?? "\u{25A1}"
                 keep(child, display: String(Character(scalar)))
-            case "drawing":
-                if let image = image(from: child) ?? object(from: child, keeping: child) {
+            case "drawing", "AlternateContent", "pict", "object":
+                if let image = drawn(child) {
                     add(.image(image))
-                } else {
-                    report.insert(.shapes)
-                    keep(child, display: "\u{25A2}")
-                }
-            case "AlternateContent":
-                // Usually a shape, with an old-style drawing of itself as the fallback. The shape is read,
-                // unless Libretto can't draw it as Word does and the fallback is a picture of it, which
-                // is drawn instead. Either way the whole is kept to write back.
-                let choice = child.children(named: "Choice").first { $0.firstChild(named: "drawing") != nil }
-                let drawing = choice?.firstChild(named: "drawing")
-                let container = drawing?.children.first { $0.name == "inline" || $0.name == "anchor" }
-                if let drawing, let image = image(from: drawing) {
-                    var image = image
-                    image.xml = serialize(child)
-                    add(.image(image))
-                } else if let container, DrawingObjectReader.isDrawnSimplified(container, package: drawings),
-                          let picture = fallbackPicture(in: child, choice: container) {
-                    add(.image(picture))
-                } else if let drawing, let object = object(from: drawing, keeping: child) {
-                    add(.image(object))
-                } else if let picture = fallbackPicture(in: child, choice: container) {
-                    add(.image(picture))
-                } else {
-                    report.insert(.shapes)
-                    keep(child, display: "\u{25A2}")
-                }
-            case "pict", "object":
-                // An old-style shape or an embedded object, drawn as the picture it keeps of itself, if any.
-                report.insert(child.name == "object" ? .embeddedObjects : .shapes)
-                let ole = child.firstChild(named: "OLEObject")
-                if let id = ole?.attribute("id"), ole?.attribute("Type") == "Embed" { embeddedIDs.append(id) }
-                if var picture = vmlPicture(in: child, sizedLike: nil) ?? embeddedPreview(child, ole: ole) {
-                    picture.altText = picture.altText ?? ole?.attribute("ProgID")
-                    picture.xml = serialize(child)
-                    add(.image(picture))
                 } else {
                     keep(child, display: "\u{25A2}")
                 }
@@ -819,7 +829,7 @@ private final class ReadContext {
         )
         image.object = object
         readDrawingProperties(container, into: &image)
-        if container.name == "anchor" { placeFloating(&image, from: container) }
+        if container.name == "anchor" { DrawingReader.readPlacement(of: container, into: &image) }
         if DrawingObjectReader.isDrawnSimplified(container, package: drawings) { report.insert(.simplifiedObjects) }
         return image
     }
@@ -874,7 +884,7 @@ private final class ReadContext {
             }
             picture.isFloating = container.name == "anchor"
             picture.wrap = .inline
-            if container.name == "anchor" { placeFloating(&picture, from: container) }
+            if container.name == "anchor" { DrawingReader.readPlacement(of: container, into: &picture) }
         }
         picture.xml = serialize(alternate)
         picture.isStandIn = true
@@ -943,11 +953,6 @@ private final class ReadContext {
     /// Whether a relationship's part is a picture every platform draws (not EMF or WMF).
     private func isRasterPicture(_ id: String) -> Bool {
         drawings.part(data: id).map(DrawingObjectReader.isRasterPicture) ?? false
-    }
-
-    /// Where a floating drawing sits.
-    private func placeFloating(_ image: inout InlineImage, from anchor: XMLElement) {
-        DrawingReader.readPlacement(of: anchor, into: &image)
     }
 
     private func firstDescendant(named name: String, in element: XMLElement) -> XMLElement? {
@@ -1299,13 +1304,16 @@ public enum PropertyReader: Sendable {
             result.eastAsianFontName = font(["eastAsiaTheme"], ["eastAsia"])
             result.complexScriptFontName = font(["cstheme", "csTheme"], ["cs"])
         }
-        result.fontSize = rPr.firstChild(named: "sz")?.attribute("val").flatMap { Int(Double($0) ?? 0) }
+        func halfPoints(_ value: String) -> Int? {
+            Double(value).flatMap { Int(exactly: $0.rounded(.towardZero)) }
+        }
+        result.fontSize = rPr.firstChild(named: "sz")?.attribute("val").flatMap(halfPoints)
             .flatMap { $0 > 0 ? $0 : nil }
         result.isBold = isOn(rPr.firstChild(named: "b"))
         result.isItalic = isOn(rPr.firstChild(named: "i"))
         result.complexScriptBold = isOn(rPr.firstChild(named: "bCs"))
         result.complexScriptItalic = isOn(rPr.firstChild(named: "iCs"))
-        result.complexScriptSize = rPr.firstChild(named: "szCs")?.attribute("val").flatMap { Int(Double($0) ?? 0) }
+        result.complexScriptSize = rPr.firstChild(named: "szCs")?.attribute("val").flatMap(halfPoints)
             .flatMap { $0 > 0 ? $0 : nil }
         if isOn(rPr.firstChild(named: "rtl")) == true || isOn(rPr.firstChild(named: "cs")) == true {
             result.isBold = result.complexScriptBold ?? result.isBold

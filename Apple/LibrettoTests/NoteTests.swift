@@ -11,13 +11,8 @@ struct NoteTests {
     private func makeController(text: String) -> (DocumentTextController, () -> WordDocument?) {
         var document = WordDocument()
         document.body = [.paragraph(Paragraph(text: text))]
-        let controller = DocumentTextController(document: document, scheme: .light)
-        let state = EditorState()
-        controller.state = state
-        state.controller = controller
-        var latest: WordDocument?
-        controller.onChange = { latest = $0 }
-        return (controller, { latest })
+        let (controller, _, latest) = Fixtures.makeController(document)
+        return (controller, latest)
     }
 
     @Test("A new note's ID follows the highest of its kind, however the notes changed")

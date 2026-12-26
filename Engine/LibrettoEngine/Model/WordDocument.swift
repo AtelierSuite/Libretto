@@ -10,8 +10,7 @@ import Foundation
 public struct WordDocument: Equatable, Sendable {
     public var body: [Block]
     public var pageSetup: PageSetup
-    /// Style definitions, read once from `word/styles.xml`. Libretto applies
-    /// styles but does not edit their definitions.
+    /// Style definitions, from `word/styles.xml`.
     public var styles: StyleSheet
     public var numbering: NumberingDefinitions
     /// The header and footer parts, by the relationship ID sections refer to
@@ -179,29 +178,12 @@ public struct WordDocument: Equatable, Sendable {
         return references[kind].flatMap { headerFooters[$0] }
     }
 
-    /// Which header or footer a page shows: the first page's, if the section
-    /// has one of its own, an even page's, if the document does, or the default.
-    public func headerFooterKind(forPage index: Int, in setup: PageSetup) -> HeaderFooterKind {
-        if index == 0, setup.headerFooters.titlePage { return .first }
-        if evenAndOddHeaders, index % 2 == 1 { return .even }
-        return .default
-    }
-
     /// A relationship ID for a new header or footer part.
     public func unusedHeaderFooterID(isFooter: Bool) -> String {
         let stem = isFooter ? "rIdLibrettoFooter" : "rIdLibrettoHeader"
         var index = 1
         while headerFooters["\(stem)\(index)"] != nil || package.relationships["\(stem)\(index)"] != nil { index += 1 }
         return "\(stem)\(index)"
-    }
-
-    public func block(withID id: Block.ID) -> Block? {
-        body.first { $0.id == id }
-    }
-
-    public mutating func replaceBlock(_ block: Block) {
-        guard let index = body.firstIndex(where: { $0.id == block.id }) else { return }
-        body[index] = block
     }
 }
 
@@ -904,15 +886,11 @@ public struct InlineImage: Equatable, Sendable {
         xml: String? = nil,
         isFloating: Bool = false,
         wrap: ImageWrap = .inline,
-        alignment: ParagraphAlignment? = nil,
         horizontalOffset: Double = 0,
         isHorizontalFromPage: Bool = false,
         verticalOffset: Double = 0,
         verticalAnchor: VerticalAnchor = .paragraph,
         wrapDistances: WrapDistances = WrapDistances(),
-        wrapPolygon: WrapPolygon? = nil,
-        crop: ImageCrop = ImageCrop(),
-        isEdited: Bool = false,
         object: DrawingObject? = nil,
         page: Int? = nil
     ) {
@@ -922,15 +900,11 @@ public struct InlineImage: Equatable, Sendable {
         self.xml = xml
         self.isFloating = isFloating
         self.wrap = wrap
-        self.alignment = alignment
         self.horizontalOffset = horizontalOffset
         self.isHorizontalFromPage = isHorizontalFromPage
         self.verticalOffset = verticalOffset
         self.verticalAnchor = verticalAnchor
         self.wrapDistances = wrapDistances
-        self.wrapPolygon = wrapPolygon
-        self.crop = crop
-        self.isEdited = isEdited
         self.object = object
         self.page = page
     }
@@ -1027,6 +1001,9 @@ public struct ShapeSpec: Equatable, Hashable, Sendable {
     public var frame: ShapeFrame?
     /// The text as read, to tell whether it has been edited.
     public var originalText: String?
+    /// The fill and line colours as read, to tell whether they have been changed.
+    public var originalFillHex: String?
+    public var originalLineHex: String?
     /// The text's paragraphs in their own formatting, as read, drawn while
     /// the text is as it was.
     public var paragraphs: [ShapeParagraph]?
@@ -1071,6 +1048,13 @@ public struct ShapeSpec: Equatable, Hashable, Sendable {
     public var shadow: ShapeShadow?
     /// The soft colour it glows with around its outline: `a:glow`.
     public var glow: ShapeGlow?
+
+    /// Fills it with one colour, or none, in place of any gradient or pattern.
+    public mutating func setFill(_ hex: String?) {
+        fillHex = hex
+        gradient = nil
+        pattern = nil
+    }
 
     public enum TextDirection: String, Sendable {
         /// Across, as usual.
@@ -1552,9 +1536,6 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
 
 public enum ImageWrap: String, CaseIterable, Sendable {
     case inline, square, tight, through, topAndBottom, behindText, inFrontOfText
-
-    /// Whether text keeps clear of it beside it, or above and below it.
-    public var excludesText: Bool { self == .square || followsOutline || self == .topAndBottom }
 
     /// Whether text keeps to the picture's wrap polygon rather than its frame:
     /// tight wrapping goes around its outline, through wrapping into its open parts too.
@@ -2092,33 +2073,17 @@ public struct Table: Equatable, Sendable, Identifiable {
     }
 
     public init(
-        id: UUID = UUID(),
         rows: [TableRow],
         gridColumns: [Int],
         preservedPropertiesXML: String? = nil,
         styleID: String? = nil,
-        hasBorders: Bool,
-        borderColorHex: String? = nil,
-        look: TableLook = TableLook(),
-        leadingXML: [String] = [],
-        originalXML: String? = nil,
-        originalRows: [TableRow]? = nil,
-        originalGrid: [Int]? = nil,
-        originalPropertiesXML: String? = nil
+        hasBorders: Bool
     ) {
-        self.id = id
         self.rows = rows
         self.gridColumns = gridColumns
         self.preservedPropertiesXML = preservedPropertiesXML
         self.styleID = styleID
         self.hasBorders = hasBorders
-        self.borderColorHex = borderColorHex
-        self.look = look
-        self.leadingXML = leadingXML
-        self.originalXML = originalXML
-        self.originalRows = originalRows
-        self.originalGrid = originalGrid
-        self.originalPropertiesXML = originalPropertiesXML
     }
 }
 
@@ -2227,8 +2192,6 @@ public struct TableBorders: Equatable, Hashable, Sendable {
     public func merged(with other: TableBorders?) -> TableBorders {
         TableBorders(sides: sides.merging(other?.sides ?? [:]) { _, new in new })
     }
-
-    public var hasVisibleLine: Bool { sides.values.contains { $0 != nil } }
 }
 
 /// The room between a cell's edges and its text, in twips; `nil` where nothing is said.
@@ -2307,8 +2270,7 @@ public struct PageBorders: Equatable, Sendable {
     }
 }
 
-/// The page size and margins of the document's last section, which is the one
-/// Libretto lays every page out with.
+/// The page size and margins of a section.
 public struct PageSetup: Equatable, Sendable {
     /// Twips.
     public var width = 11906
@@ -2361,11 +2323,13 @@ public struct PageSetup: Equatable, Sendable {
     /// How the section starts: on a new page, the same page, or the next even or odd page.
     public var start: SectionStart = .nextPage
     /// Text columns, and the space between them, in twips.
-    public var columns = 1
+    public var columns = 1 {
+        didSet { if columns != columnSizes.count { columnSizes = [] } }
+    }
     public var columnSpacing = 708
     /// Each column's own width and the space after it, in twips, when the
     /// columns differ (`w:cols w:equalWidth="0"`); empty when they are alike.
-    /// Kept in the section's XML, so not written back from here.
+    /// Kept in the section's XML, and dropped when the number of columns changes.
     public var columnSizes: [ColumnSize] = []
     /// `w:pgNumType`'s format for the page numbers its headers and footers
     /// show, such as `lowerRoman`; `nil` for 1, 2, 3.
@@ -2418,6 +2382,7 @@ public struct PageSetup: Equatable, Sendable {
         public var start: SectionStart = .nextPage
         public var columns = 1
         public var columnSpacing = 708
+        public var columnSizes: [ColumnSize] = []
         public var pageNumberFormat: String?
         public var pageNumberStart: Int?
 
@@ -2426,6 +2391,7 @@ public struct PageSetup: Equatable, Sendable {
             gutter: Int = 0, verticalAlignment: VerticalAlignment = .top, start: SectionStart = .nextPage,
             columns: Int = 1, rightToLeft: Bool = false, textDirection: TextDirection = .horizontal,
             columnSpacing: Int = 708,
+            columnSizes: [ColumnSize] = [],
             pageNumberFormat: String? = nil,
             pageNumberStart: Int? = nil
         ) {
@@ -2442,6 +2408,7 @@ public struct PageSetup: Equatable, Sendable {
             self.columns = columns
             self.rightToLeft = rightToLeft
             self.columnSpacing = columnSpacing
+            self.columnSizes = columnSizes
             self.pageNumberFormat = pageNumberFormat
             self.pageNumberStart = pageNumberStart
         }
@@ -2452,6 +2419,7 @@ public struct PageSetup: Equatable, Sendable {
             width: width, height: height, marginTop: marginTop, marginBottom: marginBottom,
             marginLeft: marginLeft, marginRight: marginRight, gutter: gutter, verticalAlignment: verticalAlignment,
             start: start, columns: columns, rightToLeft: rightToLeft, textDirection: textDirection, columnSpacing: columnSpacing,
+            columnSizes: columnSizes,
             pageNumberFormat: pageNumberFormat, pageNumberStart: pageNumberStart
         )
     }
@@ -2506,41 +2474,7 @@ public struct PageSetup: Equatable, Sendable {
     public var contentWidth: Double { (Double(width) - layoutMargins.left - layoutMargins.right) / 20 }
     public var contentHeight: Double { (Double(height) - layoutMargins.top - Double(marginBottom)) / 20 }
 
-    public init(
-        width: Int = 11906,
-        height: Int = 16838,
-        marginTop: Int = 1440,
-        marginBottom: Int = 1440,
-        marginLeft: Int = 1440,
-        marginRight: Int = 1440,
-        headerDistance: Int = 708,
-        footerDistance: Int = 708,
-        headerFooters: HeaderFooterReferences = HeaderFooterReferences(),
-        originalHeaderFooters: HeaderFooterReferences? = nil,
-        start: SectionStart = .nextPage,
-        columns: Int = 1,
-        columnSpacing: Int = 708,
-        pageNumberFormat: String? = nil,
-        preservedXML: String? = nil,
-        original: PageSetupValues? = nil
-    ) {
-        self.width = width
-        self.height = height
-        self.marginTop = marginTop
-        self.marginBottom = marginBottom
-        self.marginLeft = marginLeft
-        self.marginRight = marginRight
-        self.headerDistance = headerDistance
-        self.footerDistance = footerDistance
-        self.headerFooters = headerFooters
-        self.originalHeaderFooters = originalHeaderFooters
-        self.start = start
-        self.columns = columns
-        self.columnSpacing = columnSpacing
-        self.pageNumberFormat = pageNumberFormat
-        self.preservedXML = preservedXML
-        self.original = original
-    }
+    public init() {}
 }
 
 /// `w:sectPr/w:type`: where a section starts.
@@ -2559,15 +2493,7 @@ public struct HeaderFooterReferences: Equatable, Sendable {
     /// `w:titlePg`: the first page has a header and footer of its own.
     public var titlePage = false
 
-    public init(
-        headers: [HeaderFooterKind: String] = [:],
-        footers: [HeaderFooterKind: String] = [:],
-        titlePage: Bool = false
-    ) {
-        self.headers = headers
-        self.footers = footers
-        self.titlePage = titlePage
-    }
+    public init() {}
 }
 
 /// `w:headerReference`'s and `w:footerReference`'s types.
@@ -3006,6 +2932,28 @@ public struct DocumentPackage: Equatable, Sendable {
         return "rId\(index)"
     }
 
+    /// An address as typed, as the link Word reads: a bookmark for `#name`,
+    /// mail for an address with `@`, the web for the rest.
+    public mutating func hyperlink(to address: String) -> Hyperlink {
+        let trimmed = address.trimmed
+        if trimmed.hasPrefix("#") {
+            let anchor = String(trimmed.dropFirst())
+            return Hyperlink(
+                relationshipID: nil, anchor: anchor, url: nil,
+                attributesXML: " w:anchor=\"\(XMLLite.escape(anchor))\" w:history=\"1\""
+            )
+        }
+        var target = "https://" + trimmed
+        if trimmed.range(of: #"^[A-Za-z][A-Za-z0-9+.\-]*:"#, options: .regularExpression) != nil {
+            target = trimmed
+        } else if trimmed.contains("@"), !trimmed.contains("/") {
+            target = "mailto:" + trimmed
+        }
+        let id = unusedRelationshipID()
+        addedLinks[id] = target
+        return Hyperlink(relationshipID: id, anchor: nil, url: URL(string: target), attributesXML: " r:id=\"\(id)\" w:history=\"1\"")
+    }
+
     public init(
         parts: [String: Data],
         documentPath: String,
@@ -3046,5 +2994,30 @@ extension WordDocument {
         names.remove(RunStyle.minorThemeFont)
         names.remove(RunStyle.majorThemeFont)
         return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+}
+
+extension Block {
+    /// Splitting a paragraph leaves two with the same ID. The last keeps
+    /// what belongs to the paragraph mark, as in Word; the others get copies.
+    public static func uniquing(_ blocks: [Block]) -> [Block] {
+        var remaining: [UUID: Int] = [:]
+        for block in blocks { remaining[block.id, default: 0] += 1 }
+        guard remaining.values.contains(where: { $0 > 1 }) else { return blocks }
+        return blocks.map { block in
+            let id = block.id
+            remaining[id, default: 1] -= 1
+            guard remaining[id, default: 0] > 0 else { return block }
+            switch block {
+            case .paragraph(let paragraph): return .paragraph(paragraph.splitCopy())
+            case .table(var table):
+                table.id = UUID()
+                table.originalXML = nil
+                return .table(table)
+            case .preserved(var preserved):
+                preserved.id = UUID()
+                return .preserved(preserved)
+            }
+        }
     }
 }

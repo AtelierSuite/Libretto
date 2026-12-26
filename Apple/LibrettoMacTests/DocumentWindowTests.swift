@@ -133,4 +133,57 @@ struct DocumentWindowTests {
         #expect(DocumentAutomation.text(of: document.content) == (isComposing ? "にほんNew Words" : "New Words"))
         try await settle { document.isDocumentEdited }
     }
+
+    @Test("Mac table inspector restores cell text when an edit crosses a nested table boundary")
+    func tableInspectorNestedTableRejection() async throws {
+        let nested = Table(rows: [TableRow(cells: [TableCell(blocks: [.paragraph(Paragraph(text: "Inner"))])])], gridColumns: [2000], hasBorders: true)
+        let outer = Table(rows: [TableRow(cells: [TableCell(blocks: [
+            .paragraph(Paragraph(text: "Before")),
+            .table(nested),
+            .paragraph(Paragraph(text: "After")),
+        ])])], gridColumns: [6000], hasBorders: true)
+        var source = WordDocument()
+        source.body = [.table(outer), .paragraph(Paragraph())]
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathExtension("docx")
+        try DOCXWriter.data(from: source).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let (opened, _) = try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
+        let document = try #require(opened as? Document)
+        defer {
+            document.updateChangeCount(.changeCleared)
+            document.close()
+        }
+        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        let editor = try #require(controller.editor)
+        let split = try #require(controller.window?.contentViewController as? NSSplitViewController)
+        let inspector = try #require(split.splitViewItems.last?.viewController as? InspectorViewController)
+        guard case .table(let openedTable) = document.content.body.first else {
+            Issue.record("expected table")
+            return
+        }
+        editor.state.selectedTableID = openedTable.id
+        inspector.refresh()
+
+        func editableField(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable, field.stringValue == "Before\nInner\nAfter" { return field }
+            for subview in view.subviews {
+                if let found = editableField(in: subview) { return found }
+            }
+            return nil
+        }
+
+        let field = try #require(editableField(in: inspector.view))
+        field.stringValue = "Collapsed"
+        #expect(NSApp.sendAction(try #require(field.action), to: field.target, from: field))
+        #expect(field.stringValue == "Before\nInner\nAfter")
+        #expect(document.undoManager?.canUndo != true)
+        #expect(editor.selectedTable?.rows[0].cells[0].plainText == "Before\nInner\nAfter")
+
+        field.stringValue = "Start\nWithin\nEnd"
+        #expect(NSApp.sendAction(try #require(field.action), to: field.target, from: field))
+        #expect(editor.selectedTable?.rows[0].cells[0].plainText == "Start\nWithin\nEnd")
+        #expect(editor.selectedTable?.rows[0].cells[0].blocks.contains { if case .table = $0 { true } else { false } } == true)
+    }
 }

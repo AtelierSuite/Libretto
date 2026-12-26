@@ -80,14 +80,11 @@ final class EditorState {
     /// The table the selection is on, if any, which the table inspector edits.
     var selectedTableID: Table.ID? { didSet { changed(oldValue != selectedTableID) } }
     var isOnLink = false { didSet { changed(oldValue != isOnLink) } }
-    var isOnImage = false { didSet { changed(oldValue != isOnImage) } }
     /// Whether the selection is on a tracked change, and whether changes are being tracked.
     var isOnChange = false { didSet { changed(oldValue != isOnChange) } }
     var isTracking = false { didSet { changed(oldValue != isTracking) } }
     /// The comments on the text at the selection.
     var selectedCommentIDs: [String] = [] { didSet { changed(oldValue != selectedCommentIDs) } }
-    /// What the last change was, read by the history when it records it.
-    var pendingScope: EditScope = .other
 
     private var isPosting = false
 

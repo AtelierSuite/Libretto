@@ -41,7 +41,7 @@ public sealed partial class PageView : Grid
     readonly TextPainter painter = new();
     readonly DispatcherTimer blink = new() { Interval = TimeSpan.FromMilliseconds(530) };
     readonly DispatcherTimer syncTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
-    readonly Dictionary<(string Id, string? Svg), CanvasBitmap?> pictures = new();
+    Dictionary<(string Id, string? Svg), CanvasBitmap?> pictures = new();
 
     DocModel? doc;
     public IReadOnlyList<string> FontChanges { get; private set; } = Array.Empty<string>();
@@ -153,6 +153,7 @@ public sealed partial class PageView : Grid
         else anchor = focus = new Position(flat[0], 0);
         if (!keepScroll) scrollX = scrollY = 0;
         Relayout();
+        FindAgain();
         if (isText) await Highlight();
         SelectionChanged?.Invoke();
     }
@@ -596,6 +597,13 @@ public sealed partial class PageView : Grid
 
     static string Letters(int value) => new((char)('A' + (value - 1) % 26), (value - 1) / 26 + 1);
 
+    /// Lets go of the pictures of the document before, whose IDs another document can use for its own.
+    public void ForgetPictures()
+    {
+        pictures = new();
+        loading.Clear();
+    }
+
     CanvasBitmap? PictureFor(Picture picture)
     {
         if (picture.Id == null) return null;
@@ -644,6 +652,7 @@ public sealed partial class PageView : Grid
     async Task LoadPicture((string Id, string? Svg) key, Picture picture)
     {
         var device = CanvasDevice.GetSharedDevice();
+        var pictures = this.pictures;
         if (key.Svg is string vector && CanvasSvgDocument.IsSupported(device))
         {
             CanvasRenderTarget? target = null;

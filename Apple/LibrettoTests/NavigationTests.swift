@@ -8,13 +8,8 @@ import UIKit
 @Suite("Navigation and bookmarks")
 struct NavigationTests {
     private func makeController(_ document: WordDocument) -> (DocumentTextController, () -> WordDocument?) {
-        let controller = DocumentTextController(document: document, scheme: .light)
-        let state = EditorState()
-        controller.state = state
-        state.controller = controller
-        var latest: WordDocument?
-        controller.onChange = { latest = $0 }
-        return (controller, { latest })
+        let (controller, _, latest) = Fixtures.makeController(document)
+        return (controller, latest)
     }
 
     @Test("Headings are found by their style, and the reader is taken to them")

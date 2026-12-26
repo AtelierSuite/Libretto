@@ -17,11 +17,29 @@ extension DocumentTextController {
     /// going, it is marked deleted, apart from what this reviewer inserted in
     /// the first place, which simply goes. The replacement goes in after it.
     func trackedChange(in range: NSRange, replacement: String) {
-        let deletion = Revision(kind: .deletion, author: Reviewer.name, date: revisionDate)
         let selection = textView.selectedRange
         let isBackspace = replacement.isEmpty && selection.length == 0 && selection.location == NSMaxRange(range)
-        var removed = 0
         storage.beginEditing()
+        let end = NSMaxRange(range) - markDeleted(in: range, of: storage)
+        var caret = isBackspace ? range.location : end
+        if !replacement.isEmpty {
+            let attributes = typingAttributes(at: end)
+            storage.insert(NSAttributedString(string: replacement, attributes: attributes), at: end)
+            caret = end + (replacement as NSString).length
+        }
+        DocumentRenderer.restyle(
+            storage, paragraphsIn: NSRange(location: range.location, length: max(0, caret - range.location)),
+            finalParagraph: finalParagraph, context: context
+        )
+        storage.endEditing()
+        textView.selectedRange = NSRange(location: min(caret, storage.length), length: 0)
+        textDidChange(touchingParagraphs: true)
+    }
+
+    /// Returns how many characters went for good.
+    func markDeleted(in range: NSRange, of storage: NSTextStorage) -> Int {
+        let deletion = Revision(kind: .deletion, author: Reviewer.name, date: revisionDate)
+        var removed = 0
         // Back to front, so the characters still to come stay where they are.
         var index = NSMaxRange(range) - 1
         while index >= range.location {
@@ -46,20 +64,7 @@ extension DocumentTextController {
                 )
             }
         }
-        let end = NSMaxRange(range) - removed
-        var caret = isBackspace ? range.location : end
-        if !replacement.isEmpty {
-            let attributes = typingAttributes(at: end)
-            storage.insert(NSAttributedString(string: replacement, attributes: attributes), at: end)
-            caret = end + (replacement as NSString).length
-        }
-        DocumentRenderer.restyle(
-            storage, paragraphsIn: NSRange(location: range.location, length: max(0, caret - range.location)),
-            finalParagraph: finalParagraph, context: context
-        )
-        storage.endEditing()
-        textView.selectedRange = NSRange(location: min(caret, storage.length), length: 0)
-        textDidChange(touchingParagraphs: true)
+        return removed
     }
 
     // MARK: - Reviewing
@@ -135,11 +140,7 @@ extension DocumentTextController {
             stop.pointee = true
         }
         guard let found else { return }
-        textView.selectedRange = found
-        selectionDidChange()
-        if let start = textView.position(from: textView.beginningOfDocument, offset: found.location) {
-            view.scrollToVisible(textView.caretRect(for: start))
-        }
+        goTo(found.location, length: found.length)
     }
 
     /// How many tracked changes the document has, counting each run of one as one.

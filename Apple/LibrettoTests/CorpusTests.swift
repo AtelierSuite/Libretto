@@ -60,7 +60,7 @@ struct CorpusTests {
         let document: WordDocument
         do {
             document = try DOCXReader.document(from: Data(contentsOf: folder.appending(path: name)))
-        } catch {
+        } catch ZipError.protectedOrLegacyDocument, ZipError.encryptedEntry {
             return
         }
         let references = folder.appending(path: "References/iOS").appending(path: name)
@@ -75,9 +75,8 @@ struct CorpusTests {
         let document: WordDocument
         do {
             document = try DOCXReader.document(from: data)
-        } catch {
-            // Protected and legacy files are turned away; anything else reads.
-            print("CORPUS \(name): rejected: \(error.localizedDescription)")
+        } catch ZipError.protectedOrLegacyDocument, ZipError.encryptedEntry {
+            print("CORPUS \(name): rejected")
             return
         }
 

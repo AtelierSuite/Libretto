@@ -140,7 +140,7 @@ final class CodeEditorController: NSObject, UITextViewDelegate, @MainActor NSTex
     func accept(_ completion: CodeCompletion) {
         guard let range = typedWord else { return }
         let edit = CodeSuggestions.edit(
-            accepting: completion, replacing: range, in: textView.text as NSString, indent: indentUnit
+            accepting: completion, replacing: range, in: textView.text as NSString, language: language, indent: indentUnit
         )
         isEditing = true
         textView.selectedRange = edit.range

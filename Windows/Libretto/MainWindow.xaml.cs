@@ -116,7 +116,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (openPath != null && File.Exists(openPath)) await Open(openPath);
-        else await NewDocument(false);
+        if (!view.HasDocument) await NewDocument(false);
         view.FocusEditor();
     }
 
@@ -135,7 +135,6 @@ public sealed partial class MainWindow : Window
     static string Plain(string label) => label.TrimEnd('…', '.');
 
     readonly MenuFlyoutSubItem exportItem = new();
-    readonly List<MenuFlyoutItemBase> pageOnly = new();
     readonly List<MenuFlyoutItemBase> codeOnly = new();
     MenuBarItem? insertMenu, formatMenu, reviewMenu;
     ToggleMenuFlyoutItem? trackItem, inspectorItem;
@@ -154,7 +153,6 @@ public sealed partial class MainWindow : Window
         file.Items.Add(exportItem);
         var pdf = Command("Mac.Menu.ExportPDF", "exportPDF");
         var print = Command("Mac.Menu.Print", "print", "Ctrl+P");
-        pageOnly.Add(pdf);
         file.Items.Add(pdf);
         file.Items.Add(new MenuFlyoutSeparator());
         file.Items.Add(print);
@@ -240,7 +238,7 @@ public sealed partial class MainWindow : Window
         viewMenu.Items.Add(inspectorItem);
         viewMenu.Items.Add(new MenuFlyoutSeparator());
         viewMenu.Items.Add(Command("Mac.Menu.ActualSize", "actualSize", "Ctrl+0"));
-        viewMenu.Items.Add(Command("Mac.Menu.ZoomIn", "zoomIn", "Ctrl++"));
+        viewMenu.Items.Add(Command("Mac.Menu.ZoomIn", "zoomIn", "Ctrl+Num +"));
         viewMenu.Items.Add(Command("Mac.Menu.ZoomOut", "zoomOut", "Ctrl+-"));
         viewMenu.Items.Add(new MenuFlyoutSeparator());
         var appearance = new MenuFlyoutSubItem { Text = Loc.T("Web.Menu.Appearance") };
@@ -421,7 +419,7 @@ public sealed partial class MainWindow : Window
                 VirtualKey.J => "alignJustified",
                 VirtualKey.M => shift ? "outdent" : "indent",
                 VirtualKey.Number0 or VirtualKey.NumberPad0 => "actualSize",
-                (VirtualKey)187 => shift && view.IsCode ? "zoomIn" : shift ? "superscript" : "zoomIn",
+                (VirtualKey)187 => view.IsCode ? "zoomIn" : shift ? "superscript" : "subscript",
                 (VirtualKey)189 or VirtualKey.Subtract => "zoomOut",
                 VirtualKey.Add => "zoomIn",
                 (VirtualKey)190 when shift => "bigger",

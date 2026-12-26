@@ -12,16 +12,12 @@ extension DocumentTextController {
     }
 
     /// Changes the page setup of the section the selection is in.
-    func updateSection(_ change: (inout PageSetup) -> Void) {
+    func updateSection(adding parts: [String: HeaderFooterText] = [:], _ change: (inout PageSetup) -> Void) {
         flush()
+        document.headerFooters.merge(parts) { _, new in new }
         let spans = SectionLayout.spans(in: storage, final: document.pageSetup)
         let location = textView.selectedRange.location
         let index = spans.firstIndex { location <= $0.end } ?? spans.count - 1
-        updateSection(at: index, spans: spans, change)
-    }
-
-    private func updateSection(at index: Int, spans: [PageLayoutManager.SectionSpan], _ change: (inout PageSetup) -> Void) {
-        guard spans.indices.contains(index) else { return }
         if index == spans.count - 1 {
             change(&document.pageSetup)
             state?.pendingScope = .pageSetup
@@ -48,9 +44,7 @@ extension DocumentTextController {
         storage.replaceCharacters(in: selection, with: NSAttributedString(string: "\n", attributes: typingAttributes(at: selection.location)))
         let range = paragraphRange(at: selection.location)
         var ending = paragraphModel(for: range).splitCopy()
-        var setup = before.setup
-        setup.start = before.setup.start
-        ending.section = setup
+        ending.section = before.setup
         storage.addAttribute(.librettoParagraph, value: ParagraphBox(ending), range: range)
         storage.endEditing()
         textView.selectedRange = NSRange(location: selection.location + 1, length: 0)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -104,17 +105,22 @@ public sealed partial class PageView
         foreach (var (key, value) in pendingPatch)
         {
             template.Patch[key] = value?.DeepClone();
-            var on = value?.GetValueKind() == JsonValueKind.True;
-            switch (key)
-            {
-                case "b": look.Bold = on; break;
-                case "i": look.Italic = on; break;
-                case "u": look.Underline = on ? "single" : null; break;
-                case "x": look.Strike = on ? 1 : 0; break;
-            }
+            Toggle(look, key, value);
         }
         template.Style = doc.LookIndex(look);
         return template;
+    }
+
+    static void Toggle(RunLook look, string key, JsonNode? value)
+    {
+        var on = value?.GetValueKind() == JsonValueKind.True;
+        switch (key)
+        {
+            case "b": look.Bold = on; break;
+            case "i": look.Italic = on; break;
+            case "u": look.Underline = on ? "single" : null; break;
+            case "x": look.Strike = on ? 1 : 0; break;
+        }
     }
 
     void AfterEdit(bool sync = true)
@@ -122,6 +128,7 @@ public sealed partial class PageView
         goalX = null;
         caretOn = true;
         Relayout();
+        FindAgain();
         Reveal();
         if (sync)
         {
@@ -346,12 +353,11 @@ public sealed partial class PageView
         for (var cell = block.Cell; cell != null; cell = cell.Table.Cell) cell.Table.Dirty = true;
     }
 
-    /// Takes the selected text out. Returns whether paragraphs went with it.
-    bool DeleteSelection()
+    /// Takes the selected text out.
+    void DeleteSelection()
     {
-        if (IsCollapsed) return false;
+        if (IsCollapsed) return;
         var (start, end) = Ordered();
-        var structural = false;
         if (start.Paragraph == end.Paragraph)
         {
             var gone = Remove(start.Paragraph, start.Offset, end.Offset);
@@ -375,7 +381,6 @@ public sealed partial class PageView
         {
             var first = flatIndex[start.Paragraph];
             var last = flatIndex[end.Paragraph];
-            structural = true;
             if (start.Paragraph.Container == end.Paragraph.Container)
             {
                 // What is left of the last paragraph joins the first, and everything between goes.
@@ -399,7 +404,6 @@ public sealed partial class PageView
             Index();
         }
         anchor = focus = start;
-        return structural;
     }
 
     /// Appends `second`'s text to `first`. `second` is left for the caller to remove.
@@ -616,8 +620,7 @@ public sealed partial class PageView
         if (doc == null || composing) return;
         if (doc.IsCode)
         {
-            if (!doc.Blocks.Any(block => block.Dirty) && !codeChanged) return;
-            codeChanged = false;
+            if (!doc.Blocks.Any(block => block.Dirty)) return;
             foreach (var block in doc.Blocks) block.Dirty = false;
             var text = string.Join("\n", flat.Select(paragraph => paragraph.Text));
             await engine.Call("setText", new JsonObject { ["text"] = text });
@@ -641,7 +644,7 @@ public sealed partial class PageView
         Edited?.Invoke();
     }
 
-    bool structureChanged, codeChanged;
+    bool structureChanged;
 
     static bool AnyDirty(List<Block> blocks) => blocks.Any(block => block.Dirty);
 
@@ -886,19 +889,7 @@ public sealed partial class PageView
         var run = start.Paragraph.RunAt(probe);
         var look = doc.Looks[Math.Clamp(run?.Style ?? doc.DefaultRun, 0, doc.Looks.Count - 1)].Clone();
         if (pendingPatch != null)
-        {
-            foreach (var (key, value) in pendingPatch)
-            {
-                var on = value?.GetValueKind() == JsonValueKind.True;
-                switch (key)
-                {
-                    case "b": look.Bold = on; break;
-                    case "i": look.Italic = on; break;
-                    case "u": look.Underline = on ? "single" : null; break;
-                    case "x": look.Strike = on ? 1 : 0; break;
-                }
-            }
-        }
+            foreach (var (key, value) in pendingPatch) Toggle(look, key, value);
         return new Appearance
         {
             Run = look, Paragraph = start.Paragraph.Look, StyleId = start.Paragraph.StyleId, Label = start.Paragraph.Label,
@@ -911,28 +902,45 @@ public sealed partial class PageView
 
     readonly List<(Paragraph Paragraph, int Start, int Length)> matches = new();
     int currentMatch = -1;
+    string findQuery = "";
 
     public int MatchCount => matches.Count;
     public int CurrentMatch => currentMatch;
 
     public void Find(string query)
     {
+        findQuery = query;
         matches.Clear();
         currentMatch = -1;
         if (doc != null && query.Length > 0)
         {
+            var compare = CultureInfo.CurrentCulture.CompareInfo;
             foreach (var paragraph in flat)
             {
                 var text = paragraph.Text;
                 var at = 0;
-                while ((at = text.IndexOf(query, at, StringComparison.CurrentCultureIgnoreCase)) >= 0)
+                while (at < text.Length)
                 {
-                    matches.Add((paragraph, at, query.Length));
-                    at += query.Length;
+                    // What matches can be longer or shorter than the query, or take no room at all.
+                    var found = compare.IndexOf(text.AsSpan(at), query, CompareOptions.IgnoreCase, out var length);
+                    if (found < 0) break;
+                    at += found;
+                    if (length > 0) matches.Add((paragraph, at, length));
+                    at += Math.Max(1, length);
                 }
             }
         }
         canvas.Invalidate();
+    }
+
+    /// Finds the text again after the document changed, staying on the match shown if it is still there.
+    void FindAgain()
+    {
+        if (findQuery.Length == 0) return;
+        var shown = currentMatch >= 0 ? matches[currentMatch] : default;
+        var had = currentMatch >= 0;
+        Find(findQuery);
+        if (had) currentMatch = matches.IndexOf(shown);
     }
 
     public void SelectMatch(int direction)
@@ -950,10 +958,8 @@ public sealed partial class PageView
             currentMatch = (currentMatch + direction + matches.Count) % matches.Count;
         }
         var found = matches[currentMatch];
-        var kept = currentMatch;
         anchor = new Position(found.Paragraph, found.Start);
         MoveTo(new Position(found.Paragraph, found.Start + found.Length), true);
-        currentMatch = kept;
         if (CaretRect(focus) is { } caret)
         {
             scrollY = Math.Max(0, caret.Y * zoom - canvas.ActualHeight / 3);

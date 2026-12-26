@@ -268,10 +268,9 @@ private final class FormatInspector: InspectorPane {
             highlight.lastItem?.representedObject = name
         }
         alignmentControl.segmentCount = 4
-        for (index, item) in [("text.alignleft", ParagraphAlignment.leading), ("text.aligncenter", .center),
-                              ("text.alignright", .trailing), ("text.justify", .justified)].enumerated() {
-            alignmentControl.setImage(NSImage(systemSymbolName: item.0, accessibilityDescription: item.1.label), forSegment: index)
-            alignmentControl.setToolTip(item.1.label, forSegment: index)
+        for (index, alignment) in ParagraphAlignment.allCases.enumerated() {
+            alignmentControl.setImage(NSImage(systemSymbolName: alignment.symbolName, accessibilityDescription: alignment.label), forSegment: index)
+            alignmentControl.setToolTip(alignment.label, forSegment: index)
         }
         alignmentControl.trackingMode = .selectOne
         alignmentControl.target = self
@@ -363,7 +362,7 @@ private final class FormatInspector: InspectorPane {
         }
         color.color = format.colorHex.flatMap { NSColor(hex: $0) } ?? .textColor
         highlight.selectItem(at: format.highlight.flatMap { Self.highlights.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
-        alignmentControl.selectedSegment = [ParagraphAlignment.leading, .center, .trailing, .justified].firstIndex(of: format.alignment) ?? 0
+        alignmentControl.selectedSegment = ParagraphAlignment.allCases.firstIndex(of: format.alignment) ?? 0
         list.selectItem(at: format.listKind == .bulleted ? 1 : format.listKind == .numbered ? 2 : 0)
         before.value = Double(format.spacingBefore) / 20
         after.value = Double(format.spacingAfter) / 20
@@ -405,7 +404,7 @@ private final class FormatInspector: InspectorPane {
     }
 
     @objc private func alignmentChanged() {
-        let alignments: [ParagraphAlignment] = [.leading, .center, .trailing, .justified]
+        let alignments = ParagraphAlignment.allCases
         guard alignments.indices.contains(alignmentControl.selectedSegment) else { return }
         editor?.setAlignment(alignments[alignmentControl.selectedSegment])
     }
@@ -572,21 +571,35 @@ private final class TableSection: NSStackView {
     }
 
     @objc private func cellEdited(_ sender: NSTextField) {
-        guard let field = sender as? CellField else { return }
-        edit { TableEditing.setText(field.stringValue, row: field.row, cell: field.cellIndex, in: &$0) }
+        guard let field = sender as? CellField, let editor, var table = editor.selectedTable,
+              table.rows.indices.contains(field.row),
+              table.rows[field.row].cells.indices.contains(field.cellIndex) else { return }
+        let original = table.rows[field.row].cells[field.cellIndex].plainText
+        guard field.stringValue != original else { return }
+        if TableEditing.setText(field.stringValue, row: field.row, cell: field.cellIndex, in: &table) {
+            shown = table
+            editor.replaceTable(table)
+        } else {
+            field.stringValue = original
+            NSSound.beep()
+        }
     }
 
     private var lastRow: Int { max(0, (editor?.selectedTable?.rows.count ?? 1) - 1) }
     private var lastColumn: Int { max(0, (editor?.selectedTable?.columnCount ?? 1) - 1) }
 
-    @objc private func addRow() { edit { TableEditing.insertRow(in: &$0, at: lastRow, below: true) }; shown = nil; refreshSelf() }
-    @objc private func deleteRow() { edit { TableEditing.deleteRow(in: &$0, at: lastRow) }; shown = nil; refreshSelf() }
-    @objc private func addColumn() { edit { TableEditing.insertColumn(in: &$0, at: lastColumn, after: true) }; shown = nil; refreshSelf() }
-    @objc private func deleteColumn() { edit { TableEditing.deleteColumn(in: &$0, at: lastColumn) }; shown = nil; refreshSelf() }
+    @objc private func addRow() { restructure { TableEditing.insertRow(in: &$0, at: lastRow, below: true) } }
+    @objc private func deleteRow() { restructure { TableEditing.deleteRow(in: &$0, at: lastRow) } }
+    @objc private func addColumn() { restructure { TableEditing.insertColumn(in: &$0, at: lastColumn, after: true) } }
+    @objc private func deleteColumn() { restructure { TableEditing.deleteColumn(in: &$0, at: lastColumn) } }
     @objc private func headerToggled() { edit { TableEditing.setHeader(in: &$0, row: 0, header.state == .on) } }
     @objc private func deleteTable() { editor?.deleteSelectedTable() }
 
-    private func refreshSelf() {
+    /// A cell being typed in is finished first, as its field is about to be replaced.
+    private func restructure(_ change: (inout Table) -> Void) {
+        window?.makeFirstResponder(nil)
+        edit(change)
+        shown = nil
         if let editor { refresh(editor: editor) }
     }
 }
@@ -893,7 +906,6 @@ private final class ReviewInspector: InspectorPane {
             comments.addArrangedSubview(card)
             card.widthAnchor.constraint(equalTo: comments.widthAnchor).isActive = true
         }
-        comments.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
     }
 
     @objc private func updateFields() { editor?.updateFields() }

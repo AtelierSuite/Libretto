@@ -19,9 +19,10 @@ final class WebSession {
         set { file.document = newValue }
     }
 
-    /// The inlines the last render showed, by reference, which the page's
-    /// edits name.
-    private var references: [Inline] = []
+    /// The inlines each drawing the page may be showing gave, by reference, which its edits name.
+    private var references: [Int: [Inline]] = [:]
+    private nonisolated(unsafe) static var nextDrawing = 0
+    private var lastDrawing = 0
     private(set) var marginMedia: [String: (path: String, id: String)] = [:]
     /// Each list paragraph's label at the last render, to tell the page which have changed.
     private var labels: [UUID: String] = [:]
@@ -34,7 +35,7 @@ final class WebSession {
     private let revisionDate = Reviewer.now
 
     /// Counts edits, so the page knows to draw again and to autosave.
-    private let sessionID = UUID()
+    let sessionID = UUID()
     var revision: String { "\(sessionID.uuidString)/\(contentVersion)" }
     private(set) var contentVersion = 0
     private(set) var savedVersion = 0
@@ -55,13 +56,22 @@ final class WebSession {
 
     // MARK: - Rendering
 
-    func render() -> [String: Any] {
+    /// Text typed while this is on its way is still read from the drawing the page has, `shown`.
+    func render(shown: Int? = nil) -> [String: Any] {
         var renderer = WebRenderer(document: document)
-        let output = renderer.render()
-        references = renderer.references
+        var output = renderer.render()
+        references = references.filter { $0.key == shown }
+        Self.nextDrawing += 1
+        lastDrawing = Self.nextDrawing
+        references[lastDrawing] = renderer.references
+        output["drawing"] = lastDrawing
         marginMedia = renderer.marginMedia
         labels = currentLabels()
         return output
+    }
+
+    func hasDrawing(_ drawing: Int) -> Bool {
+        references[drawing] != nil
     }
 
     /// The labels of list paragraphs that changed since they were drawn, which
@@ -129,13 +139,14 @@ final class WebSession {
     /// Typing joins the undo step of the typing before it, unless `newStep`
     /// says this edit starts one: the page says so after a Return, a paste or
     /// a move of the caret elsewhere.
-    func edit(_ blocks: [[String: Any]], newStep: Bool = false, author: String? = nil, trackText: Bool = false) -> Bool {
+    func edit(_ blocks: [[String: Any]], newStep: Bool = false, author: String? = nil, trackText: Bool = false, drawing: Int? = nil) -> Bool {
+        if let drawing, references[drawing] == nil { return false }
         var originals: [UUID: Block] = [:]
         var rows: [UUID: TableRow] = [:]
         var cells: [UUID: TableCell] = [:]
         Self.index(document.body, blocks: &originals, rows: &rows, cells: &cells)
         var reader = Reader(
-            references: references, originals: originals, rows: rows, cells: cells, package: document.package,
+            references: references[drawing ?? lastDrawing] ?? [], originals: originals, rows: rows, cells: cells, package: document.package,
             linkStyleID: linkStyleID, author: author ?? Reviewer.name, date: revisionDate
         )
         var body = reader.blocks(blocks)
@@ -263,13 +274,13 @@ final class WebSession {
 
         private mutating func hyperlink(to address: String) -> Hyperlink {
             if let known = links[address] { return known }
-            let link = WebSession.hyperlink(to: address, in: &package)
+            let link = package.hyperlink(to: address)
             links[address] = link
             return link
         }
 
         mutating func blocks(_ list: [[String: Any]]) -> [Block] {
-            Self.uniquing(list.compactMap { block($0) })
+            Block.uniquing(list.compactMap { block($0) })
         }
 
         private mutating func block(_ json: [String: Any]) -> Block? {
@@ -393,29 +404,6 @@ final class WebSession {
                 }
             }
             return result
-        }
-
-        /// Splitting a paragraph leaves two with the same ID. The last keeps
-        /// what belongs to the paragraph mark, as in Word; the others get copies.
-        static func uniquing(_ blocks: [Block]) -> [Block] {
-            var remaining: [UUID: Int] = [:]
-            for block in blocks { remaining[block.id, default: 0] += 1 }
-            guard remaining.values.contains(where: { $0 > 1 }) else { return blocks }
-            return blocks.map { block in
-                let id = block.id
-                remaining[id, default: 1] -= 1
-                guard remaining[id, default: 0] > 0 else { return block }
-                switch block {
-                case .paragraph(let paragraph): return .paragraph(paragraph.splitCopy())
-                case .table(var table):
-                    table.id = UUID()
-                    table.originalXML = nil
-                    return .table(table)
-                case .preserved(var preserved):
-                    preserved.id = UUID()
-                    return .preserved(preserved)
-                }
-            }
         }
 
         /// Run formatting the page set on text as it was typed, such as bold
@@ -560,25 +548,6 @@ final class WebSession {
             paragraph.inlines = InlineNormalizer.normalized(inlines)
         }
         changed()
-    }
-
-    /// The selection's look, resolved, at its start: what the toolbar shows.
-    func resolvedStyle(at position: TextPosition) -> RunStyle {
-        var found: RunStyle?
-        Self.forEachParagraph(in: document.body) { paragraph in
-            guard found == nil, paragraph.id == position.paragraph else { return }
-            var location = 0
-            var style = paragraph.inlines.first?.format.style ?? RunStyle()
-            for inline in paragraph.inlines where !inline.content.isMarker {
-                if location >= position.offset, location > 0 { break }
-                style = inline.format.style
-                location += length(of: inline)
-            }
-            found = document.styles.resolvedRunStyle(
-                style, paragraphStyleID: paragraph.properties.styleID ?? document.styles.defaultParagraphStyleID
-            )
-        }
-        return found ?? RunStyle()
     }
 
     /// Sets an on/off property, leaving it to the style where the style already says the same.
@@ -837,34 +806,12 @@ final class WebSession {
         document.styles.styles.values.first { $0.kind == .character && $0.name == "Hyperlink" }?.id
     }
 
-    /// An address as typed, as the link Word reads: a bookmark for `#name`,
-    /// mail for an address with `@`, the web for the rest.
-    static func hyperlink(to address: String, in package: inout DocumentPackage) -> Hyperlink {
-        let trimmed = address.trimmed
-        if trimmed.hasPrefix("#") {
-            let anchor = String(trimmed.dropFirst())
-            return Hyperlink(
-                relationshipID: nil, anchor: anchor, url: nil,
-                attributesXML: " w:anchor=\"\(XMLLite.escape(anchor))\" w:history=\"1\""
-            )
-        }
-        var target = "https://" + trimmed
-        if trimmed.range(of: #"^[A-Za-z][A-Za-z0-9+.\-]*:"#, options: .regularExpression) != nil {
-            target = trimmed
-        } else if trimmed.contains("@"), !trimmed.contains("/") {
-            target = "mailto:" + trimmed
-        }
-        let id = package.unusedRelationshipID()
-        package.addedLinks[id] = target
-        return Hyperlink(relationshipID: id, anchor: nil, url: URL(string: target), attributesXML: " r:id=\"\(id)\" w:history=\"1\"")
-    }
-
     /// Links the selected text to `address`. Given `text`, the selection is
     /// replaced by it; with nothing selected, it goes in as the link.
     func makeLink(address: String, text: String?, from first: TextPosition, to second: TextPosition) {
         let (start, end) = ordered(first, second)
         let before = document
-        let link = Self.hyperlink(to: address, in: &document.package)
+        let link = document.package.hyperlink(to: address)
         let style = linkStyleID
         func linked(_ format: RunFormat) -> RunFormat {
             var format = format

@@ -165,37 +165,13 @@ public struct StyleSheet: Equatable, Sendable {
             name: String,
             kind: Kind,
             basedOn: String? = nil,
-            next: String? = nil,
-            paragraphProperties: ParagraphProperties = ParagraphProperties(),
-            runStyle: RunStyle = RunStyle(),
-            hasTableBorders: Bool = false,
-            tableBorderColorHex: String? = nil,
-            tableConditions: [TableCondition.Kind: TableCondition] = [:],
-            isQuick: Bool = false,
-            isHidden: Bool = false,
-            originalParagraphProperties: ParagraphProperties? = nil,
-            originalRunStyle: RunStyle? = nil,
-            paragraphPropertiesXML: String? = nil,
-            runPropertiesXML: String? = nil,
-            isCreated: Bool = false
+            next: String? = nil
         ) {
             self.id = id
             self.name = name
             self.kind = kind
             self.basedOn = basedOn
             self.next = next
-            self.paragraphProperties = paragraphProperties
-            self.runStyle = runStyle
-            self.hasTableBorders = hasTableBorders
-            self.tableBorderColorHex = tableBorderColorHex
-            self.tableConditions = tableConditions
-            self.isQuick = isQuick
-            self.isHidden = isHidden
-            self.originalParagraphProperties = originalParagraphProperties
-            self.originalRunStyle = originalRunStyle
-            self.paragraphPropertiesXML = paragraphPropertiesXML
-            self.runPropertiesXML = runPropertiesXML
-            self.isCreated = isCreated
         }
     }
 
@@ -427,27 +403,7 @@ public struct StyleSheet: Equatable, Sendable {
         return ParagraphStyleChoice.allCases.first { styleID(for: $0) == resolvedID }
     }
 
-    public init(
-        styles: [String: Style] = [:],
-        defaultParagraphProperties: ParagraphProperties = ParagraphProperties(),
-        defaultRunStyle: RunStyle = RunStyle(),
-        defaultParagraphStyleID: String? = nil,
-        defaultCharacterStyleID: String? = nil,
-        minorFont: String? = nil,
-        majorFont: String? = nil,
-        added: [ParagraphStyleChoice] = [],
-        addedTableStyles: [BuiltInTableStyle] = []
-    ) {
-        self.styles = styles
-        self.defaultParagraphProperties = defaultParagraphProperties
-        self.defaultRunStyle = defaultRunStyle
-        self.defaultParagraphStyleID = defaultParagraphStyleID
-        self.defaultCharacterStyleID = defaultCharacterStyleID
-        self.minorFont = minorFont
-        self.majorFont = majorFont
-        self.added = added
-        self.addedTableStyles = addedTableStyles
-    }
+    public init() {}
 }
 
 /// The paragraph styles the style menu offers. Every document Word makes can
@@ -623,21 +579,13 @@ public struct NumberingDefinitions: Equatable, Sendable {
         public var markerStyle: RunStyle?
 
         public init(
-            format: String, text: String, start: Int = 1, indentLeft: Int? = nil, hanging: Int? = nil,
-            firstLine: Int? = nil, alignment: Alignment = .left, suffix: Suffix = .tab, restartLevel: Int? = nil,
-            isLegal: Bool = false, markerStyle: RunStyle? = nil
+            format: String, text: String, start: Int = 1, indentLeft: Int? = nil, hanging: Int? = nil
         ) {
             self.format = format
             self.text = text
             self.start = start
             self.indentLeft = indentLeft
             self.hanging = hanging
-            self.firstLine = firstLine
-            self.alignment = alignment
-            self.suffix = suffix
-            self.restartLevel = restartLevel
-            self.isLegal = isLegal
-            self.markerStyle = markerStyle
         }
     }
 
@@ -700,36 +648,10 @@ public struct NumberingDefinitions: Equatable, Sendable {
     }
 
     public static func levels(for kind: ListKind) -> [Int: ListLevel] {
-        let bullets = ["\u{2022}", "\u{25E6}", "\u{25AA}"]
-        let formats = ["decimal", "lowerLetter", "lowerRoman"]
-        return Dictionary(uniqueKeysWithValues: (0..<9).map { level in
-            let left = 720 * (level + 1)
-            switch kind {
-            case .bulleted:
-                return (level, ListLevel(
-                    format: "bullet", text: bullets[level % bullets.count], indentLeft: left, hanging: 360
-                ))
-            case .numbered:
-                return (level, ListLevel(
-                    format: formats[level % formats.count], text: "%\(level + 1).", indentLeft: left, hanging: 360
-                ))
-            }
-        })
+        (kind == .bulleted ? ListPreset.bullet : .decimal).levels
     }
 
-    public init(
-        instances: [Int: Int] = [:],
-        abstracts: [Int: [Int: ListLevel]] = [:],
-        overrides: [Int: [Int: Int]] = [:],
-        levelOverrides: [Int: [Int: ListLevel]] = [:],
-        added: [AddedList] = []
-    ) {
-        self.instances = instances
-        self.abstracts = abstracts
-        self.overrides = overrides
-        self.levelOverrides = levelOverrides
-        self.added = added
-    }
+    public init() {}
 }
 
 public enum ListKind: String, Sendable {

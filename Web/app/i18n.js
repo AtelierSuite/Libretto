@@ -62,7 +62,3 @@ export function t(key, ...values) {
   });
   return text;
 }
-
-export function strings() {
-  return table;
-}

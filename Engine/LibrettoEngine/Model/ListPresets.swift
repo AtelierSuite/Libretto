@@ -46,30 +46,25 @@ public enum ListPreset: String, CaseIterable, Identifiable, Sendable {
                     : level(index, format: formats[index % 3], text: "%\(index + 1).")
             }
             switch self {
-            case .bullet: return (index, bullet("\u{2022}"))
+            case .bullet, .bulletLevels: return (index, bullet("\u{2022}"))
             case .circle: return (index, bullet("\u{25E6}"))
             case .square: return (index, bullet("\u{25AA}"))
             case .dash: return (index, bullet("\u{2013}"))
             case .arrow: return (index, bullet("\u{27A2}"))
             case .check: return (index, bullet("\u{2713}"))
             case .diamond: return (index, bullet("\u{2756}"))
-            case .decimal: return (index, numbered("decimal", "%1."))
+            case .decimal, .outline: return (index, numbered("decimal", "%1."))
             case .decimalParenthesis: return (index, numbered("decimal", "%1)"))
             case .lowerLetter: return (index, numbered("lowerLetter", "%1."))
             case .upperLetter: return (index, numbered("upperLetter", "%1."))
             case .lowerRoman: return (index, numbered("lowerRoman", "%1."))
             case .upperRoman: return (index, numbered("upperRoman", "%1."))
-            case .outline:
-                let formats = ["decimal", "lowerLetter", "lowerRoman"]
-                return (index, level(index, format: formats[index % 3], text: "%\(index + 1)."))
             case .legal:
                 let text = (1...(index + 1)).map { "%\($0)." }.joined()
                 return (index, level(index, format: "decimal", text: text))
             case .outlineRoman:
                 let formats = ["upperRoman", "upperLetter", "decimal", "lowerLetter", "lowerRoman"]
                 return (index, level(index, format: formats[index % formats.count], text: "%\(index + 1)."))
-            case .bulletLevels:
-                return (index, level(index, format: "bullet", text: standardBullets[index % 3]))
             }
         })
     }

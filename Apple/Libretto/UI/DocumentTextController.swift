@@ -101,11 +101,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     /// roughly where it was.
     func render() {
         textView.isEditable = document.allowsTyping
-        // The cell being edited is drawn afresh with the rest; what was typed in it is left to its session.
-        if let session = cellSession {
-            cellSession = nil
-            session.editor.removeFromSuperview()
-        }
+        let schemeChanged = context.scheme != scheme
         refreshContext()
         let selection = textView.selectedRange
         let rendered = DocumentRenderer.render(document.body, context: context, finalSection: document.pageSetup)
@@ -116,6 +112,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
         relayout()
         let location = min(selection.location, storage.length)
         textView.selectedRange = NSRange(location: location, length: min(selection.length, storage.length - location))
+        refreshCellEditor(restyling: schemeChanged)
         selectionDidChange()
     }
 
@@ -173,6 +170,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
 
     /// Hands over typing that is still waiting.
     func flush() {
+        endCellEditing()
         guard syncTask != nil else { return }
         sync(scope: .typing)
     }
@@ -312,9 +310,16 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
     /// UIKit puts typed text in with attributes of its own choosing; while
     /// changes are tracked, what it put in is an insertion.
     private func markPendingInsertion() {
-        guard let pending = pendingInsertion, let revision = insertionRevision else { return }
+        guard let pending = pendingInsertion else { return }
         pendingInsertion = nil
-        let range = NSIntersectionRange(pending, NSRange(location: 0, length: storage.length))
+        markInserted(pending, in: storage, finalParagraph: finalParagraph, context: context)
+    }
+
+    func markInserted(
+        _ inserted: NSRange, in storage: NSTextStorage, finalParagraph: Paragraph, context: RenderContext
+    ) {
+        guard let revision = insertionRevision else { return }
+        let range = NSIntersectionRange(inserted, NSRange(location: 0, length: storage.length))
         guard range.length > 0 else { return }
         storage.beginEditing()
         storage.enumerateAttribute(.librettoRun, in: range) { value, run, _ in
@@ -547,7 +552,8 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
 
     /// Sets an on/off property, leaving it to the style where the style
     /// already says the same.
-    private func setFlag(_ key: WritableKeyPath<RunStyle, Bool?>, to value: Bool) {
+    /// Turns an on/off effect, such as small capitals or an outline, on or off.
+    func setFlag(_ key: WritableKeyPath<RunStyle, Bool?>, to value: Bool) {
         let styles = document.styles
         editRuns { style, paragraphStyleID in
             var probe = style
@@ -572,7 +578,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
         let styles = document.styles
         editRuns { style, paragraphStyleID in
             let current = styles.resolvedRunStyle(style, paragraphStyleID: paragraphStyleID).fontSize ?? 22
-            style.fontSize = min(192, max(2, current + points * 2))
+            style.fontSize = min(3276, max(2, current + points * 2))
         }
     }
 
@@ -591,11 +597,6 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
                 style.underlineStyle = kind == "single" ? nil : kind
             }
         }
-    }
-
-    /// Turns an on/off effect, such as small capitals or an outline, on or off.
-    func setEffect(_ key: WritableKeyPath<RunStyle, Bool?>, _ isOn: Bool) {
-        setFlag(key, to: isOn)
     }
 
     func setCharacterSpacing(_ twips: Int) {
@@ -803,7 +804,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
             var probe = properties
             probe.tabStops = nil
             let inherited = styles.resolvedParagraphProperties(probe).tabStops ?? []
-            let cleared = inherited.filter { !stops.contains($0) }.map { TabStop(position: $0.position, alignment: .clear) }
+            let cleared = inherited.filter { stop in !stops.contains { $0.position == stop.position } }.map { TabStop(position: $0.position, alignment: .clear) }
             let own = stops.filter { !inherited.contains($0) }
             let result = (own + cleared).sorted { $0.position < $1.position }
             properties.tabStops = result.isEmpty ? nil : result
@@ -1050,35 +1051,10 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
         return (nil, text)
     }
 
-    /// An address as typed, as the link Word reads: a bookmark for `#name`,
-    /// mail for an address with `@`, the web for the rest.
-    static func linkTarget(_ address: String) -> (url: String?, anchor: String?) {
-        let trimmed = address.trimmed
-        if trimmed.hasPrefix("#") { return (nil, String(trimmed.dropFirst())) }
-        if trimmed.range(of: #"^[A-Za-z][A-Za-z0-9+.\-]*:"#, options: .regularExpression) != nil { return (trimmed, nil) }
-        if trimmed.contains("@"), !trimmed.contains("/") { return ("mailto:" + trimmed, nil) }
-        return ("https://" + trimmed, nil)
-    }
-
     /// Links the selection, or the link it is in, to `address`, showing
     /// `text`; with nothing selected, inserts `text` as a link.
     func makeLink(address: String, text: String) {
-        let target = Self.linkTarget(address)
-        var hyperlink: Hyperlink
-        if let anchor = target.anchor {
-            hyperlink = Hyperlink(
-                relationshipID: nil, anchor: anchor, url: nil,
-                attributesXML: " w:anchor=\"\(XMLLite.escape(anchor))\" w:history=\"1\""
-            )
-        } else {
-            let address = target.url ?? ""
-            let id = document.package.unusedRelationshipID()
-            document.package.addedLinks[id] = address
-            hyperlink = Hyperlink(
-                relationshipID: id, anchor: nil, url: URL(string: address),
-                attributesXML: " r:id=\"\(id)\" w:history=\"1\""
-            )
-        }
+        let hyperlink = document.package.hyperlink(to: address)
         refreshContext()
         let linkStyle = document.styles.styles.values.first { $0.kind == .character && $0.name == "Hyperlink" }?.id
         func linked(_ format: RunFormat) -> RunFormat {

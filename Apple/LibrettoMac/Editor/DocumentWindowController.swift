@@ -467,10 +467,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         pageScrollView?.animator().magnification = 1
     }
 
-    @objc func showFormatInspector(_ sender: Any?) {
-        setInspectorShown(true)
-    }
-
     private func setInspectorShown(_ isShown: Bool) {
         guard let item = splitViewController.splitViewItems.last else { return }
         if window?.isVisible == true { item.animator().isCollapsed = !isShown } else { item.isCollapsed = !isShown }
@@ -490,7 +486,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     private func validate(_ action: Selector?) -> Bool {
         switch action {
         case #selector(insertTable(_:)), #selector(insertPicture(_:)), #selector(editLink(_:)),
-             #selector(addComment(_:)), #selector(showFormatInspector(_:)):
+             #selector(addComment(_:)):
             return pageEditor != nil && libretto?.isInViewingMode == false
         case #selector(goToLine(_:)):
             return codeEditor != nil && !isPreviewingMarkdown
@@ -570,12 +566,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
             return group(identifier, label: String(localized: "Format.Section.Text"), control: control)
         case Item.alignment:
             let control = NSSegmentedControl(
-                images: ["text.alignleft", "text.aligncenter", "text.alignright", "text.justify"].map {
-                    NSImage(systemSymbolName: $0, accessibilityDescription: nil)!
+                images: ParagraphAlignment.allCases.map {
+                    NSImage(systemSymbolName: $0.symbolName, accessibilityDescription: nil)!
                 },
                 trackingMode: .selectOne, target: self, action: #selector(alignmentSegment(_:))
             )
-            for (index, alignment) in [ParagraphAlignment.leading, .center, .trailing, .justified].enumerated() {
+            for (index, alignment) in ParagraphAlignment.allCases.enumerated() {
                 control.setToolTip(alignment.label, forSegment: index)
             }
             alignmentControl = control
@@ -689,7 +685,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     }
 
     @objc private func alignmentSegment(_ sender: NSSegmentedControl) {
-        let alignments: [ParagraphAlignment] = [.leading, .center, .trailing, .justified]
+        let alignments = ParagraphAlignment.allCases
         guard alignments.indices.contains(sender.selectedSegment) else { return }
         pageEditor?.setAlignment(alignments[sender.selectedSegment])
     }
@@ -716,8 +712,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         }
         if let alignmentControl {
             alignmentControl.isEnabled = isPages
-            let alignments: [ParagraphAlignment] = [.leading, .center, .trailing, .justified]
-            alignmentControl.selectedSegment = alignments.firstIndex(of: format.alignment) ?? 0
+            alignmentControl.selectedSegment = ParagraphAlignment.allCases.firstIndex(of: format.alignment) ?? 0
         }
         trackItem?.image = NSImage(
             systemSymbolName: state.isTracking ? "pencil.line" : "pencil", accessibilityDescription: trackItem?.label
@@ -771,7 +766,6 @@ final class PageScrollView: NSScrollView {
         maxMagnification = 4
         drawsBackground = true
         backgroundColor = .underPageBackgroundColor
-        contentView.postsBoundsChangedNotifications = true
     }
 
     required init?(coder: NSCoder) {
@@ -868,7 +862,10 @@ final class NSStepperField: NSStackView {
     private let field = NSTextField()
     private let stepper = NSStepper()
 
-    var value: Int { stepper.integerValue }
+    var value: Int {
+        typed()
+        return stepper.integerValue
+    }
 
     init(label: String, value: Int, range: ClosedRange<Int>) {
         super.init(frame: .zero)

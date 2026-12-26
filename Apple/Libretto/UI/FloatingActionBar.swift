@@ -185,13 +185,11 @@ struct FloatingActionBar: View {
         ("diamond", "diamond"), ("rightArrow", "arrow.right"), ("star5", "star"), ("line", "line.diagonal"),
     ]
 
-    /// Inserts a note and opens the notes panel to write it.
     private func insertNote(_ kind: NoteKind) {
         state.focusedNoteKey = controller?.insertNote(kind)
         state.presentedPanel = .notes
     }
 
-    /// What can be done to the table the selection is on.
     private var tableGroup: some View {
         group {
             panelAction("tablecells", label: "ActionBar.EditTable", panel: .table)
@@ -203,7 +201,6 @@ struct FloatingActionBar: View {
         .transition(.scale.combined(with: .opacity))
     }
 
-    /// What can be done to the picture the selection is on.
     private var pictureGroup: some View {
         group {
             panelAction("photo", label: "ActionBar.EditPicture", panel: .picture)
@@ -213,7 +210,6 @@ struct FloatingActionBar: View {
         .transition(.scale.combined(with: .opacity))
     }
 
-    /// Accepting or rejecting the tracked change the selection is on.
     private var changeGroup: some View {
         group {
             action("checkmark", isOn: false, label: "Review.Accept") { controller?.resolveChange(accept: true) }
@@ -224,7 +220,6 @@ struct FloatingActionBar: View {
         .transition(.scale.combined(with: .opacity))
     }
 
-    /// The comments on the text at the selection.
     private var commentGroup: some View {
         group {
             action("text.bubble", isOn: state.presentedPanel == .comments, label: "ActionBar.ShowComments") {
@@ -237,7 +232,6 @@ struct FloatingActionBar: View {
         .transition(.scale.combined(with: .opacity))
     }
 
-    /// What can be done to the link the selection is in.
     private var linkGroup: some View {
         group {
             if let link = controller?.selectedLink?.link, link.url == nil, let anchor = link.anchor {

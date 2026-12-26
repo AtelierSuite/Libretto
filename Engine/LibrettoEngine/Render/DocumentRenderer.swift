@@ -13,12 +13,6 @@ public struct RenderedText {
     public let finalParagraph: Paragraph
     /// Markers after the last character of the last paragraph.
     public let trailingMarkers: [Inline]
-
-    public init(string: NSMutableAttributedString, finalParagraph: Paragraph, trailingMarkers: [Inline]) {
-        self.string = string
-        self.finalParagraph = finalParagraph
-        self.trailingMarkers = trailingMarkers
-    }
 }
 
 /// Turns blocks into the attributed text the page view edits and the PDF
@@ -65,8 +59,6 @@ public enum DocumentRenderer: Sendable {
                 }
             case .table, .preserved:
                 output.append(renderBlock(block, context: context, onPage: finalSection != nil))
-                // A block is followed by a paragraph, which Word insists on.
-                if isLast { finalParagraph = Paragraph() }
             }
         }
         respace(output, around: NSRange(location: 0, length: output.length), finalParagraph: finalParagraph, styles: baseContext.styles)
@@ -729,10 +721,9 @@ public enum DocumentRenderer: Sendable {
         let string = storage.string as NSString
         var location = 0
         storage.beginEditing()
-        while location < string.length || (location == string.length && location == 0) {
+        while location < string.length {
             let range = string.paragraphRange(for: NSRange(location: location, length: 0))
             defer { location = NSMaxRange(range) }
-            guard range.length > 0 else { break }
             if storage.attribute(.librettoBlock, at: NSMaxRange(range) - 1, effectiveRange: nil) != nil { continue }
             let paragraph = paragraphBox(in: storage, paragraphRange: range)?.paragraph ?? finalParagraph
             let label = labeler.label(for: paragraph.properties)

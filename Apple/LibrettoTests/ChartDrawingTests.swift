@@ -10,22 +10,6 @@ struct ChartDrawingTests {
     private static let chartURI = "http://schemas.openxmlformats.org/drawingml/2006/chart"
     private static let chartType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart"
 
-    private func document(body: String, extra: [String: Data], relationships: String) throws -> WordDocument {
-        var parts = Fixtures.parts(body: body)
-        for (path, data) in extra { parts[path] = data }
-        var rels = String(decoding: parts["word/_rels/document.xml.rels"]!, as: UTF8.self)
-        rels = rels.replacingOccurrences(of: "</Relationships>", with: relationships + "</Relationships>")
-        parts["word/_rels/document.xml.rels"] = Data(rels.utf8)
-        var xml = String(decoding: parts["word/document.xml"]!, as: UTF8.self)
-        let declarations = [
-            "xmlns:wp=\"\(OOXML.drawingNamespace)\"", "xmlns:a=\"\(OOXML.drawingMainNamespace)\"",
-            "xmlns:c=\"\(Self.chartURI)\"",
-        ].joined(separator: " ")
-        xml = xml.replacingOccurrences(of: "<w:document ", with: "<w:document \(declarations) ")
-        parts["word/document.xml"] = Data(xml.utf8)
-        return try DOCXReader.document(fromParts: parts)
-    }
-
     private func images(_ document: WordDocument) -> [InlineImage] {
         document.allParagraphs.flatMap(\.inlines).compactMap {
             if case .image(let image) = $0.content { return image } else { return nil }
@@ -43,7 +27,7 @@ struct ChartDrawingTests {
             <a:graphic><a:graphicData uri="\(Self.chartURI)"><c:chart r:id="rIdChart"/></a:graphicData></a:graphic>\
             </wp:inline></w:drawing></w:r></w:p>
             """
-        return try document(
+        return try Fixtures.document(
             body: body, extra: ["word/charts/chart1.xml": Data(chart.utf8)],
             relationships: "<Relationship Id=\"rIdChart\" Type=\"\(Self.chartType)\" Target=\"charts/chart1.xml\"/>"
         )

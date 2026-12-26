@@ -411,8 +411,7 @@ struct DocumentView: View {
         history.attach(
             to: undoManager,
             read: { document.wrappedValue.document },
-            write: { document.wrappedValue.document = $0 },
-            restored: { _, _ in /* The page view renders whatever the document now is. */ }
+            write: { document.wrappedValue.document = $0 }
         )
     }
 
@@ -484,7 +483,7 @@ struct DocumentView: View {
             .disabled(!history.canUndo)
             .keyboardShortcut("z", modifiers: .command)
             .accessibilityIdentifier("undo")
-        Button("Toolbar.Redo", systemImage: "arrow.uturn.forward") { history.redo() }
+        Button("Toolbar.Redo", systemImage: "arrow.uturn.forward", action: redo)
             .disabled(!history.canRedo)
             .keyboardShortcut("z", modifiers: [.command, .shift])
             .accessibilityIdentifier("redo")
@@ -520,58 +519,49 @@ struct DocumentView: View {
     /// keep what is done to it. Once it has been changed, says those changes
     /// are not saved, as nothing else will.
     private var readOnlyNotice: some View {
-        HStack(spacing: 12) {
-            Group {
-                if hasUnsavedChanges {
-                    Label {
-                        Text(isImported ? "Notice.Imported.Unsaved" : "Notice.ReadOnly.Unsaved").foregroundStyle(.primary)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    }
-                } else {
-                    Label(isImported ? "Notice.Imported.Message" : "Notice.ReadOnly.Message", systemImage: "lock.doc")
-                        .foregroundStyle(.secondary)
-                }
+        saveCopyNotice("readOnlyNotice", save: isImported ? "Notice.Imported.Save" : "Notice.ReadOnly.Save") {
+            if hasUnsavedChanges {
+                unsavedLabel(isImported ? "Notice.Imported.Unsaved" : "Notice.ReadOnly.Unsaved")
+            } else {
+                Label(isImported ? "Notice.Imported.Message" : "Notice.ReadOnly.Message", systemImage: "lock.doc")
+                    .foregroundStyle(.secondary)
             }
-                .font(.footnote)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button(isImported ? "Notice.Imported.Save" : "Notice.ReadOnly.Save") { isSavingCopy = true }
-            .font(.footnote.weight(.semibold))
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .accessibilityIdentifier("saveCopy")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("readOnlyNotice")
     }
 
     /// Says some changes to a Pages document will not be saved in it, and
     /// offers to keep them in a Word document.
     private var pagesNotice: some View {
+        saveCopyNotice("pagesNotice", save: "Notice.Imported.Save") { unsavedLabel("Notice.Pages.Unsaved") }
+    }
+
+    private func unsavedLabel(_ message: LocalizedStringKey) -> some View {
+        Label {
+            Text(message).foregroundStyle(.primary)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        }
+    }
+
+    private func saveCopyNotice(
+        _ identifier: String, save: LocalizedStringKey, @ViewBuilder message: () -> some View
+    ) -> some View {
         HStack(spacing: 12) {
-            Label {
-                Text("Notice.Pages.Unsaved").foregroundStyle(.primary)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            }
+            Group(content: message)
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button("Notice.Imported.Save") { isSavingCopy = true }
-            .font(.footnote.weight(.semibold))
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .accessibilityIdentifier("saveCopy")
+            Button(save) { isSavingCopy = true }
+                .font(.footnote.weight(.semibold))
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .accessibilityIdentifier("saveCopy")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(.bar)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("pagesNotice")
+        .accessibilityIdentifier(identifier)
     }
 
     private var findButton: some View {
@@ -663,6 +653,12 @@ struct DocumentView: View {
         state.controller?.flush()
         state.codeEditor?.flush()
         history.undo()
+    }
+
+    private func redo() {
+        state.controller?.flush()
+        state.codeEditor?.flush()
+        history.redo()
     }
 
     /// Sends cut, copy or paste to whichever text view is being edited.

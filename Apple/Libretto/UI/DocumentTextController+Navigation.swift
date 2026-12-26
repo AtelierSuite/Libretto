@@ -106,7 +106,11 @@ extension DocumentTextController {
         }
         collect(trailingMarkers)
         guard !ids.isEmpty else { return }
-        func keeps(_ inline: Inline) -> Bool { BookmarkAnchors.marker(inline).map { !ids.contains($0.id) } ?? true }
+        removeMarkers { inline in BookmarkAnchors.marker(inline).map { !ids.contains($0.id) } ?? true }
+    }
+
+    /// Takes away the markers in the text that `keeps` turns down.
+    func removeMarkers(keeping keeps: (Inline) -> Bool) {
         var changes: [(NSRange, [Inline])] = []
         storage.enumerateAttribute(.librettoMarkers, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard let box = value as? MarkersBox else { return }

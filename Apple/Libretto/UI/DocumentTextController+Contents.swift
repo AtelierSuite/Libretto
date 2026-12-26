@@ -32,16 +32,10 @@ extension DocumentTextController {
     /// The headings to list, levels one to three, each with the hidden bookmark the contents link to.
     private func contentsEntries() -> [TableOfContents.Entry] {
         headings.filter { $0.level <= 3 }.map { heading in
-            let range = paragraphRange(at: heading.location)
-            let existing = bookmarkRanges.first { $0.key.hasPrefix("_Toc") && $0.value.location == range.location }?.key
-            let selection = textView.selectedRange
-            var name = existing
-            if name == nil {
-                textView.selectedRange = NSRange(location: range.location, length: range.length - (hasMark(range) ? 1 : 0))
-                name = addBookmark("_Toc" + String(Int.random(in: 100_000_000...999_999_999)))
-                textView.selectedRange = selection
-            }
-            return TableOfContents.Entry(level: heading.level, text: heading.text, bookmark: name ?? "")
+            TableOfContents.Entry(
+                level: heading.level, text: heading.text,
+                bookmark: bookmarkHeading(heading, prefix: "_Toc") { $0.hasPrefix("_Toc") }
+            )
         }
     }
 }

@@ -10,28 +10,84 @@ final class CellEditingSession: NSObject, UITextViewDelegate {
     let position: CellPosition
     let editor = CellEditorView()
     /// The cell's last paragraph, which carries its properties when its mark is not in the text.
-    private let finalParagraph: Paragraph
+    private var finalParagraph = Paragraph()
+    private var trailingMarkers: [Inline] = []
+    private var context: RenderContext
+    private var original: [Block] = []
+    private var pendingInsertion: NSRange?
     weak var controller: DocumentTextController?
     private var isEnding = false
 
-    init(tableID: Table.ID, position: CellPosition, text: NSAttributedString, finalParagraph: Paragraph) {
+    init(tableID: Table.ID, position: CellPosition, blocks: [Block], context: RenderContext) {
         self.tableID = tableID
         self.position = position
-        self.finalParagraph = finalParagraph
+        self.context = context
         super.init()
-        editor.attributedText = text
+        show(blocks, context: context)
+        original = self.blocks
         editor.delegate = self
         editor.session = self
     }
 
-    /// The cell's paragraphs as edited.
+    func show(_ blocks: [Block], context: RenderContext) {
+        self.context = context
+        let rendered = DocumentRenderer.render(blocks, context: context)
+        finalParagraph = rendered.finalParagraph
+        trailingMarkers = rendered.trailingMarkers
+        let selection = editor.selectedRange
+        editor.attributedText = rendered.string
+        let location = min(selection.location, rendered.string.length)
+        editor.selectedRange = NSRange(location: location, length: min(selection.length, rendered.string.length - location))
+    }
+
+    /// What the cell holds as edited, or `nil` if it is as it was.
+    var editedBlocks: [Block]? {
+        let blocks = blocks
+        return blocks == original ? nil : blocks
+    }
+
     var blocks: [Block] {
-        let read = AttributedReader.blocks(from: editor.attributedText, finalParagraph: finalParagraph, trailingMarkers: [])
-        let paragraphs = read.blocks.filter { if case .paragraph = $0 { return true } else { return false } }
-        return paragraphs.isEmpty ? [.paragraph(Paragraph())] : paragraphs
+        AttributedReader.blocks(
+            from: editor.attributedText, finalParagraph: finalParagraph, trailingMarkers: trailingMarkers
+        ).blocks
+    }
+
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        pendingInsertion = nil
+        guard let controller, let revision = controller.insertionRevision else { return true }
+        let storage = textView.textStorage
+        guard range.length > 0, textView.markedTextRange == nil else {
+            pendingInsertion = text.isEmpty ? nil : NSRange(location: range.location, length: (text as NSString).length)
+            return true
+        }
+        let isBackspace = text.isEmpty && textView.selectedRange.length == 0
+            && textView.selectedRange.location == NSMaxRange(range)
+        var attributes = storage.attributes(at: range.location, effectiveRange: nil)
+        attributes[.attachment] = nil
+        for key in librettoPositionalKeys { attributes[key] = nil }
+        let box = attributes[.librettoRun] as? RunBox
+        attributes[.librettoRun] = RunBox(box?.format ?? RunFormat(), hyperlink: box?.hyperlink, revision: revision)
+        storage.beginEditing()
+        let end = NSMaxRange(range) - controller.markDeleted(in: range, of: storage)
+        storage.insert(NSAttributedString(string: text, attributes: attributes), at: end)
+        let caret = isBackspace ? range.location : end + (text as NSString).length
+        DocumentRenderer.restyle(
+            storage, paragraphsIn: NSRange(location: range.location, length: max(0, caret - range.location)),
+            finalParagraph: finalParagraph, context: context
+        )
+        storage.endEditing()
+        textView.selectedRange = NSRange(location: caret, length: 0)
+        controller.fitCellEditor()
+        return false
     }
 
     func textViewDidChange(_ textView: UITextView) {
+        if let pendingInsertion {
+            self.pendingInsertion = nil
+            controller?.markInserted(
+                pendingInsertion, in: textView.textStorage, finalParagraph: finalParagraph, context: context
+            )
+        }
         controller?.fitCellEditor()
     }
 
@@ -158,22 +214,41 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
         if cellSession != nil { endCellEditing() }
         guard let table = currentTable(table.id) ?? Optional(table), table.rows.indices.contains(position.row),
               let index = TableEditing.cellIndex(in: table.rows[position.row], coveringColumn: position.column) else { return }
-        let cell = table.rows[position.row].cells[index]
         let appearance = TableStyling.appearances(of: table, styles: document.styles)[position.row][index]
-        let cellContext = TableStyling.context(context, for: appearance)
-        let rendered = DocumentRenderer.render(cell.blocks, context: cellContext)
         let session = CellEditingSession(
-            tableID: table.id, position: position, text: rendered.string, finalParagraph: rendered.finalParagraph
+            tableID: table.id, position: position, blocks: table.rows[position.row].cells[index].blocks,
+            context: TableStyling.context(context, for: appearance)
         )
         session.controller = self
-        if let fill = appearance.fillHex.flatMap({ AdaptiveColor.platformColor(hex: $0, for: scheme, isText: false) }) {
-            session.editor.backgroundColor = fill
-        }
+        fillCellEditor(session, appearance: appearance)
         cellSession = session
         textView.addSubview(session.editor)
         fitCellEditor()
         session.editor.becomeFirstResponder()
         session.editor.selectedRange = NSRange(location: session.editor.textStorage.length, length: 0)
+    }
+
+    private func fillCellEditor(_ session: CellEditingSession, appearance: CellAppearance) {
+        session.editor.backgroundColor = appearance.fillHex
+            .flatMap { AdaptiveColor.platformColor(hex: $0, for: scheme, isText: false) } ?? .systemBackground
+    }
+
+    /// Keeps the cell editor, and what was typed in it, over its cell when the pages are drawn afresh.
+    func refreshCellEditor(restyling: Bool) {
+        guard let session = cellSession else { return }
+        guard let table = currentTable(session.tableID), table.rows.indices.contains(session.position.row),
+              let index = TableEditing.cellIndex(in: table.rows[session.position.row], coveringColumn: session.position.column)
+        else {
+            cellSession = nil
+            session.editor.removeFromSuperview()
+            return
+        }
+        if restyling {
+            let appearance = TableStyling.appearances(of: table, styles: document.styles)[session.position.row][index]
+            session.show(session.blocks, context: TableStyling.context(context, for: appearance))
+            fillCellEditor(session, appearance: appearance)
+        }
+        fitCellEditor()
     }
 
     /// The table as the text has it now.
@@ -248,8 +323,7 @@ extension DocumentTextController: UIGestureRecognizerDelegate {
         guard var table = currentTable(session.tableID), table.rows.indices.contains(session.position.row),
               let index = TableEditing.cellIndex(in: table.rows[session.position.row], coveringColumn: session.position.column)
         else { return }
-        let blocks = session.blocks
-        if blocks.flatMap(\.paragraphs) != table.rows[session.position.row].cells[index].blocks.flatMap(\.paragraphs) {
+        if let blocks = session.editedBlocks {
             table.rows[session.position.row].cells[index].blocks = blocks
             replaceTable(table)
         }

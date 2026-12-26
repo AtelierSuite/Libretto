@@ -107,7 +107,8 @@ foreach ($architecture in $Architecture) {
             Get-ChildItem $engine -Exclude *.dll | Remove-Item -Force
             $redistributable = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\$architecture\Microsoft.VC*.CRT" -ErrorAction SilentlyContinue |
                 Sort-Object FullName | Select-Object -Last 1
-            if ($redistributable) { Copy-Item (Join-Path $redistributable.FullName "*.dll") $engine }
+            if (-not $redistributable) { throw "The Visual C++ runtime for $architecture is missing. Install the C++ build tools for that architecture." }
+            Copy-Item (Join-Path $redistributable.FullName "*.dll") $engine
         }
         Copy-Item (Join-Path $scratch "$triple\release\LibrettoCore.dll") $engine
 

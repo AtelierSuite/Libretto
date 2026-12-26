@@ -148,8 +148,7 @@ struct HeaderFooterPanel: View {
         change(&text)
         text.isEdited = true
         let id = document.unusedHeaderFooterID(isFooter: isFooter)
-        self.change { $0.headerFooters[id] = text }
-        changeSection { setup in
+        changeSection(adding: [id: text]) { setup in
             if isFooter {
                 setup.headerFooters.footers[kind] = id
             } else {
@@ -159,11 +158,14 @@ struct HeaderFooterPanel: View {
     }
 
     /// Changes the setup of the section the selection is in.
-    private func changeSection(_ edit: (inout PageSetup) -> Void) {
+    private func changeSection(
+        adding parts: [String: HeaderFooterText] = [:], _ edit: (inout PageSetup) -> Void
+    ) {
         state.pendingScope = .headerFooter
         if let controller = state.controller {
-            controller.updateSection(edit)
+            controller.updateSection(adding: parts, edit)
         } else {
+            document.headerFooters.merge(parts) { _, new in new }
             edit(&document.pageSetup)
         }
     }

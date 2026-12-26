@@ -693,7 +693,7 @@ public enum PagesTextAlignment: Sendable {
 // MARK: - Attribute tables
 
 /// A `TSWP.ObjectAttributeTable`'s entries: objects that apply from a character index on.
-private struct ObjectEntries {
+struct ObjectEntries {
     var entries: [(index: Int, object: UInt64?)]
 
     init(_ message: ProtoMessage?) {
@@ -1214,6 +1214,7 @@ private struct PagesBodyWriter {
     private func newText(_ blocks: [Block]) -> NewText {
         var text = NewText()
         var owed: UInt16?
+        var follows = false
         for block in blocks {
             switch block {
             case .preserved: continue
@@ -1222,7 +1223,10 @@ private struct PagesBodyWriter {
             default: break
             }
             let paragraph: Paragraph? = if case .paragraph(let paragraph) = block { paragraph } else { nil }
-            if body.continuations.contains(block.id), !text.paragraphs.isEmpty {
+            // Without the table that was between them, two halves of a paragraph are paragraphs of their own.
+            let isSplit = follows && paragraph != nil
+            follows = paragraph != nil
+            if body.continuations.contains(block.id), !text.paragraphs.isEmpty, !isSplit {
                 // The text after a table set in a paragraph is that paragraph's.
                 if text.paragraphs[text.paragraphs.count - 1] == nil { text.paragraphs[text.paragraphs.count - 1] = paragraph }
             } else {

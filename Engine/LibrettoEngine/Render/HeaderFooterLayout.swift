@@ -19,28 +19,6 @@ public struct WordDocumentHeaderFooter: Equatable, Sendable {
         public var pageNumberStart: Int?
         public var chapterNumbering: PageSetup.ChapterNumbering?
         public var pageBorders: PageBorders?
-
-        public init(
-            headers: [HeaderFooterKind: HeaderFooterText] = [:],
-            footers: [HeaderFooterKind: HeaderFooterText] = [:],
-            titlePage: Bool = false,
-            headerDistance: CGFloat = 35,
-            footerDistance: CGFloat = 35,
-            pageNumberFormat: String? = nil,
-            pageNumberStart: Int? = nil,
-            chapterNumbering: PageSetup.ChapterNumbering? = nil,
-            pageBorders: PageBorders? = nil
-        ) {
-            self.headers = headers
-            self.footers = footers
-            self.titlePage = titlePage
-            self.headerDistance = headerDistance
-            self.footerDistance = footerDistance
-            self.pageNumberFormat = pageNumberFormat
-            self.pageNumberStart = pageNumberStart
-            self.chapterNumbering = chapterNumbering
-            self.pageBorders = pageBorders
-        }
     }
 
     public var sections: [Section] = [Section()]

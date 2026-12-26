@@ -35,11 +35,6 @@ public struct CellAppearance: Equatable, Sendable {
         if last { base.spacingAfter = nil }
         return base.merged(with: condition.paragraphProperties)
     }
-
-    public init(fillHex: String? = nil, condition: TableCondition = TableCondition()) {
-        self.fillHex = fillHex
-        self.condition = condition
-    }
 }
 
 public enum TableStyling: Sendable {

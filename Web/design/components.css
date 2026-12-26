@@ -746,56 +746,6 @@ textarea.ds-text-input {
   outline-offset: 1px;
 }
 
-/* ---------------------------------------------------------------- Slider */
-
-.ds-slider {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-spacing-04);
-  font: var(--ds-type-body-compact);
-}
-
-.ds-slider input[type="range"] {
-  flex: 1;
-  height: 16px;
-  margin: 0;
-  background: transparent;
-  appearance: none;
-  -webkit-appearance: none;
-}
-
-.ds-slider input[type="range"]::-webkit-slider-runnable-track {
-  height: 2px;
-  background: var(--ds-border-subtle-01);
-}
-
-.ds-slider input[type="range"]::-moz-range-track {
-  height: 2px;
-  background: var(--ds-border-subtle-01);
-}
-
-.ds-slider input[type="range"]::-moz-range-progress {
-  height: 2px;
-  background: var(--ds-icon-primary);
-}
-
-.ds-slider input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -6px;
-  border-radius: var(--ds-radius-round);
-  background: var(--ds-icon-primary);
-}
-
-.ds-slider input[type="range"]::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border: 0;
-  border-radius: var(--ds-radius-round);
-  background: var(--ds-icon-primary);
-}
-
 /* ---------------------------------------------------------------- Colour well */
 
 /*
@@ -869,29 +819,6 @@ textarea.ds-text-input {
 /* 8px under the title row: with the row's own space below its text this matches the 16px at the bottom. */
 .ds-disclosure__body {
   padding: var(--ds-spacing-03) var(--ds-spacing-05) var(--ds-spacing-05);
-}
-
-/* ---------------------------------------------------------------- Group box */
-
-/* NSBox: a titled group of related controls on a raised layer. */
-.ds-group-box {
-  margin: 0;
-  padding: var(--ds-spacing-05);
-  border: 0;
-  background: var(--ds-layer-01);
-}
-
-.ds-group-box > legend,
-.ds-group-box__title {
-  float: left;
-  width: 100%;
-  margin: 0 0 var(--ds-spacing-04);
-  padding: 0;
-  font: var(--ds-type-heading-compact);
-}
-
-.ds-group-box > legend + * {
-  clear: both;
 }
 
 /* ---------------------------------------------------------------- Form rows */
@@ -987,16 +914,6 @@ textarea.ds-text-input {
 .ds-inspector__body {
   flex: 1;
   overflow: auto;
-}
-
-.ds-inspector__section {
-  padding: var(--ds-spacing-05);
-  border-bottom: 1px solid var(--ds-border-subtle-01);
-}
-
-.ds-inspector__section-title {
-  margin: 0 0 var(--ds-spacing-04);
-  font: var(--ds-type-heading-compact);
 }
 
 /* ---------------------------------------------------------------- Pages */

@@ -44,6 +44,9 @@ final class Document: NSDocument {
 
     override init() {
         super.init()
+        let undoManager = DocumentUndoManager()
+        undoManager.willStep = { [weak self] in self?.flushEditor?() }
+        self.undoManager = undoManager
         attachHistory()
     }
 
@@ -319,5 +322,20 @@ final class Document: NSDocument {
         else { throw CocoaError(.fileWriteUnknown) }
         operation.jobTitle = displayName
         return operation
+    }
+}
+
+/// Has the editor hand over typing it still holds before a step is undone or redone.
+private final class DocumentUndoManager: UndoManager {
+    var willStep: (() -> Void)?
+
+    override func undo() {
+        willStep?()
+        super.undo()
+    }
+
+    override func redo() {
+        willStep?()
+        super.redo()
     }
 }

@@ -222,7 +222,10 @@ struct EditorTextTests {
 
         let blocks = read(rendered, text).blocks
         #expect(blocks.count == document.body.count)
-        guard case .paragraph(let edited) = blocks[3] else { return }
+        guard case .paragraph(let edited) = blocks[3] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(edited.plainText == "Very Second item")
         #expect(edited.inlines != edited.originalInlines)
         for index in blocks.indices where index != 3 {
@@ -264,7 +267,10 @@ struct EditorTextTests {
         text.deleteCharacters(in: NSRange(location: rows[1].location - 1, length: 2))
 
         let read = read(rendered, text)
-        guard case .table(let table) = read.blocks[4] else { return }
+        guard case .table(let table) = read.blocks[4] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(table.rows.count == 1)
         #expect(read.needsRender)
     }
