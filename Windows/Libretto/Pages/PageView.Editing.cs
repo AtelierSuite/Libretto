@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -924,14 +925,19 @@ public sealed partial class PageView
         currentMatch = -1;
         if (doc != null && query.Length > 0)
         {
+            var compare = CultureInfo.CurrentCulture.CompareInfo;
             foreach (var paragraph in flat)
             {
                 var text = paragraph.Text;
                 var at = 0;
-                while ((at = text.IndexOf(query, at, StringComparison.CurrentCultureIgnoreCase)) >= 0)
+                while (at < text.Length)
                 {
-                    matches.Add((paragraph, at, query.Length));
-                    at += query.Length;
+                    // What matches can be longer or shorter than the query, or take no room at all.
+                    var found = compare.IndexOf(text.AsSpan(at), query, CompareOptions.IgnoreCase, out var length);
+                    if (found < 0) break;
+                    at += found;
+                    if (length > 0) matches.Add((paragraph, at, length));
+                    at += Math.Max(1, length);
                 }
             }
         }
