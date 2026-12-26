@@ -220,3 +220,32 @@ function makeWindow() {
     }
   }
 }
+
+// Reopening a file via Open while a newer draft record for the same file exists reuses the existing non-draft record
+// instead of piling up duplicates, and never overwrites the draft record.
+{
+  const diskBytes = new Uint8Array([1, 2, 3]);
+  const draftBytes = new Uint8Array([4, 5, 6]);
+  const handle = makeHandle("Switch.docx", diskBytes);
+  await saveRecord({ id: "switch-draft", name: "Switch.docx", openedAt: 100, draftAt: 100, draftStore: "database", draftName: "Switch.docx", handle });
+  blobs.set("switch-draft", draftBytes);
+  const win = makeWindow();
+  const sameFile = () => [...documents.values()].filter((r) => r.handle === handle);
+
+  await win.openFile({ name: "Switch.docx", bytes: diskBytes, handle });
+  const cleanId = win.document.id;
+  assert.notEqual(cleanId, "switch-draft");
+  assert.equal(sameFile().length, 2);
+
+  for (let i = 0; i < 4; i++) {
+    await win.openRecord({ id: "switch-draft", name: "Switch.docx", openedAt: 100, handle });
+    assert.equal(win.document.id, "switch-draft");
+    assert.equal(documents.get("switch-draft").draftAt, 100);
+
+    await win.openFile({ name: "Switch.docx", bytes: diskBytes, handle });
+    assert.equal(win.document.id, cleanId);
+    assert.equal(sameFile().length, 2);
+    assert.equal(documents.get("switch-draft").draftAt, 100);
+    assert.equal(documents.get(cleanId).draftAt, undefined);
+  }
+}

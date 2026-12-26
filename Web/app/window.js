@@ -1789,16 +1789,17 @@ export class DocumentWindow {
         return;
       }
       const recents = await storage.recentDocuments();
-      const existing = file.handle
+      const latest = draftOf ? recents.find((entry) => entry.id === draftOf.id) ?? draftOf : null;
+      const reusable = draft ? latest : (latest?.draftAt ? null : latest);
+      const existing = !reusable && file.handle
         ? await (async () => {
-          for (const record of recents) if (record.handle && (await record.handle.isSameEntry?.(file.handle))) return record;
+          for (const record of recents) {
+            if (!record.draftAt && record.handle && (await record.handle.isSameEntry?.(file.handle))) return record;
+          }
           return null;
         })()
         : null;
-      const latest = draftOf ? recents.find((entry) => entry.id === draftOf.id) ?? draftOf : null;
-      const reusable = draft ? latest : (latest?.draftAt ? null : latest);
-      // A draft of the file stays in Recents, rather than being written over by this copy's.
-      const record = reusable ?? (existing?.draftAt ? null : existing) ?? { id: id ?? crypto.randomUUID() };
+      const record = reusable ?? existing ?? { id: id ?? crypto.randomUUID() };
       this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
       this.showNotices();
       const current = this.document;
