@@ -476,7 +476,8 @@ private final class ReadContext {
              "moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd",
              "commentRangeStart", "commentRangeEnd":
             return marker(child, hyperlink: hyperlink, revision: revision)
-        case "ins", "moveTo", "del", "moveFrom" where revision == nil:
+        case "ins" where revision == nil, "moveTo" where revision == nil,
+             "del" where revision == nil, "moveFrom" where revision == nil:
             // A tracked change's runs are content like any other, marked as the change.
             let change = self.revision(from: child)
             return inlineChildren(of: child, hyperlink: hyperlink, revision: change)
