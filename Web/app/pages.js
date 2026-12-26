@@ -2408,7 +2408,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     let trailingBreak = null;
     const visit = (node, inherited) => {
       if (node.nodeType === Node.TEXT_NODE) {
-        if (node.data) runs.push({ ...inherited, t: node.data.replaceAll(" ", " ") });
+        if (node.data) runs.push({ ...inherited, t: node.data });
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.classList.contains("pages__placeholder")) return;
