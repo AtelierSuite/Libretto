@@ -868,7 +868,10 @@ final class NSStepperField: NSStackView {
     private let field = NSTextField()
     private let stepper = NSStepper()
 
-    var value: Int { stepper.integerValue }
+    var value: Int {
+        typed()
+        return stepper.integerValue
+    }
 
     init(label: String, value: Int, range: ClosedRange<Int>) {
         super.init(frame: .zero)
