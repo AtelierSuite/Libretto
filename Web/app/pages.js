@@ -51,6 +51,8 @@ export class PageEditor extends EventTarget {
     this.syncTimer = null;
     this.syncing = Promise.resolve();
     this.redrawPending = false; // a redraw put off while text was being typed
+    this.pendingEdits = 0;
+    this.renderToken = 0;
     this.pendingStyle = null; // run formatting for what is typed next, with nothing selected
     this.newStep = false;
 
@@ -91,12 +93,21 @@ export class PageEditor extends EventTarget {
 
   // MARK: - Drawing
 
+  isBusy() {
+    return Boolean(this.composing || this.dirty.size > 0 || this.structureChanged || this.pendingEdits > 0);
+  }
+
   /** Draws the document again from the engine, keeping the selection where it was. */
   async refresh({ keepSelection = true } = {}) {
-    const selection = keepSelection ? this.selection() : null;
+    if (keepSelection) {
+      await this.redrawWhenIdle({ waitForFonts: true });
+      return;
+    }
+    this.redrawPending = false;
+    const token = ++this.renderToken;
     const doc = await this.engine.call("render", { shown: this.doc?.drawing });
+    if (token !== this.renderToken) return;
     this.render(doc);
-    if (selection) this.select(selection.anchor, selection.focus);
     const fonts = loadDocumentFonts(doc.runStyles);
     if (fonts) {
       await fonts;
@@ -105,16 +116,25 @@ export class PageEditor extends EventTarget {
   }
 
   /** Draws again once nothing typed is waiting to be read, as drawing replaces what is on the page. */
-  async redrawWhenIdle() {
-    const busy = () => this.composing || this.dirty.size > 0 || this.structureChanged;
+  async redrawWhenIdle({ waitForFonts = false } = {}) {
     this.redrawPending = true;
-    if (busy()) return;
+    if (this.isBusy()) return;
+    const token = ++this.renderToken;
     const doc = await this.engine.call("render", { shown: this.doc?.drawing });
-    if (busy() || !this.redrawPending) return;
+    if (token !== this.renderToken || this.isBusy() || !this.redrawPending) return;
     const selection = this.selection();
     this.render(doc);
     if (selection) this.select(selection.anchor, selection.focus);
-    loadDocumentFonts(doc.runStyles)?.then(() => { if (this.doc === doc) this.paginate(); });
+    const fonts = loadDocumentFonts(doc.runStyles);
+    if (fonts) {
+      const finish = () => { if (this.doc === doc) this.paginate(); };
+      if (waitForFonts) {
+        await fonts;
+        finish();
+      } else {
+        fonts.then(finish);
+      }
+    }
   }
 
   render(doc) {
@@ -2349,14 +2369,20 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.dirty.clear();
     this.structureChanged = false;
     this.newStep = false;
+    this.pendingEdits += 1;
     this.syncing = this.syncing.then(async () => {
       const trackText = this.engine.info?.trackRevisions === true;
-      const result = await this.engine.call("edit", { blocks, step, trackText, drawing });
-      if (this.relabel(result?.labels ?? {}) || trackText) await this.redrawWhenIdle();
+      let result;
+      try {
+        result = await this.engine.call("edit", { blocks, step, trackText, drawing });
+      } finally {
+        this.pendingEdits -= 1;
+      }
+      if (this.relabel(result?.labels ?? {}) || trackText || this.redrawPending) await this.redrawWhenIdle();
       this.dispatchEvent(new CustomEvent("edited"));
     }).catch(async (error) => {
       this.dispatchEvent(new CustomEvent("message", { detail: error.message }));
-      if (this.engine.info?.protection) this.render(await this.engine.call("render", { shown: this.doc?.drawing }));
+      if (this.engine.info?.protection) await this.redrawWhenIdle();
     });
     return this.syncing;
   }
@@ -2775,6 +2801,13 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   }
 
   dispose() {
+    clearTimeout(this.syncTimer);
+    this.syncTimer = null;
+    this.dirty.clear();
+    this.structureChanged = false;
+    this.redrawPending = false;
+    this.composing = false;
+    this.renderToken += 1;
     for (const url of this.pictures.values()) URL.revokeObjectURL(url);
     this.pictures.clear();
   }
