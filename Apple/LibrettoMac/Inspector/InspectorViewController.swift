@@ -579,14 +579,18 @@ private final class TableSection: NSStackView {
     private var lastRow: Int { max(0, (editor?.selectedTable?.rows.count ?? 1) - 1) }
     private var lastColumn: Int { max(0, (editor?.selectedTable?.columnCount ?? 1) - 1) }
 
-    @objc private func addRow() { edit { TableEditing.insertRow(in: &$0, at: lastRow, below: true) }; shown = nil; refreshSelf() }
-    @objc private func deleteRow() { edit { TableEditing.deleteRow(in: &$0, at: lastRow) }; shown = nil; refreshSelf() }
-    @objc private func addColumn() { edit { TableEditing.insertColumn(in: &$0, at: lastColumn, after: true) }; shown = nil; refreshSelf() }
-    @objc private func deleteColumn() { edit { TableEditing.deleteColumn(in: &$0, at: lastColumn) }; shown = nil; refreshSelf() }
+    @objc private func addRow() { restructure { TableEditing.insertRow(in: &$0, at: lastRow, below: true) } }
+    @objc private func deleteRow() { restructure { TableEditing.deleteRow(in: &$0, at: lastRow) } }
+    @objc private func addColumn() { restructure { TableEditing.insertColumn(in: &$0, at: lastColumn, after: true) } }
+    @objc private func deleteColumn() { restructure { TableEditing.deleteColumn(in: &$0, at: lastColumn) } }
     @objc private func headerToggled() { edit { TableEditing.setHeader(in: &$0, row: 0, header.state == .on) } }
     @objc private func deleteTable() { editor?.deleteSelectedTable() }
 
-    private func refreshSelf() {
+    /// A cell being typed in is finished first, as its field is about to be replaced.
+    private func restructure(_ change: (inout Table) -> Void) {
+        window?.makeFirstResponder(nil)
+        edit(change)
+        shown = nil
         if let editor { refresh(editor: editor) }
     }
 }
