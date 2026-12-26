@@ -811,3 +811,23 @@ const raceTimeout = (promise, ms = 200) => Promise.race([
     assert.deepEqual(fast.eng, slow.eng, `seed ${seed}: fast diverged from slow`);
   }
 }
+
+// 15. An idle page stays idle: syncing with nothing changed schedules no further sync or layout.
+{
+  let scheduled = 0;
+  let paginated = 0;
+  const editor = makeEditor(async () => ({ labels: {} }));
+  const records = [];
+  editor.observer = { takeRecords: () => records.splice(0) };
+  editor.scheduleSync = () => { scheduled++; };
+  editor.paginate = () => { paginated++; };
+  await editor.sync();
+  assert.equal(scheduled, 0);
+  assert.equal(paginated, 0);
+
+  editor.flow.nodeType = Node.ELEMENT_NODE;
+  records.push({ target: editor.flow, type: "childList", addedNodes: [], removedNodes: [] });
+  editor.noteMutations(editor.observer.takeRecords());
+  assert.equal(scheduled, 1);
+  assert.equal(paginated, 1);
+}

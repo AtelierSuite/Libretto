@@ -2567,6 +2567,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   // MARK: - Reading edits back
 
   noteMutations(records) {
+    if (!records.length) return;
     for (const record of records) {
       if (record.target === this.flow) {
         this.structureChanged = true;
