@@ -65,6 +65,8 @@ struct DrawingTests {
         #expect(read.formattedParagraphs?.map(\.text) == ["Note", "well"])
         #expect(read.textAnchor == .top)
         #expect(read.textInsets == .word)
+        read.originalFillHex = nil
+        read.originalLineHex = nil
         read.paragraphs = nil
         read.textAnchor = nil
         read.textInsets = nil

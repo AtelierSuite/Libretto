@@ -436,8 +436,11 @@ public enum DrawingWriter: Sendable {
         }
         var graphic = image.xml.flatMap { xml in xml.firstMatch(of: graphicPattern).map { String($0.output.0) } } ?? made
         graphic = resized(graphic, cx: cx, cy: cy, image: image)
-        if case .shape(let shape) = image.object, image.xml != nil, shape.text != shape.originalText {
-            graphic = retexted(graphic, shape)
+        if case .shape(let shape) = image.object, image.xml != nil {
+            if shape.text != shape.originalText { graphic = retexted(graphic, shape) }
+            if shape.fillHex != shape.originalFillHex || shape.lineHex != shape.originalLineHex {
+                graphic = recolored(graphic, shape)
+            }
         }
         let common = """
             <wp:extent cx="\(cx)" cy="\(cy)"/><wp:effectExtent l="0" t="0" r="0" b="0"/>
@@ -592,6 +595,37 @@ public enum DrawingWriter: Sendable {
             let xml = "<w:txbxContent>\(textParagraphs(shape, pPr: pPr, rPr: rPr))</w:txbxContent>"
             guard let fresh = XMLLite.fragment(xml, namespaces: DOCXPatcher.namespaceBindings(for: xml)) else { return }
             for paragraph in fresh.children { content.insertChild(paragraph, at: content.children.count) }
+        } ?? graphic
+    }
+
+    private static func recolored(_ graphic: String, _ shape: ShapeSpec) -> String {
+        let fills: Set<String> = ["noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"]
+        func fill(_ hex: String?, alpha: Double) -> XMLElement? {
+            let solidity = alpha < 1 ? "<a:alpha val=\"\(Int((alpha * 100_000).rounded()))\"/>" : ""
+            return XMLLite.fragment(
+                hex.map { "<a:solidFill><a:srgbClr val=\"\($0)\">\(solidity)</a:srgbClr></a:solidFill>" } ?? "<a:noFill/>",
+                namespaces: OOXML.standardNamespaces
+            )
+        }
+        return DOCXPatcher.editing(graphic) { root in
+            guard let properties = root.firstDescendant(atPath: "graphicData/wsp/spPr") else { return }
+            func place(_ element: XMLElement, after names: Set<String>) {
+                let index = properties.children.lastIndex { names.contains($0.name) }.map { $0 + 1 } ?? 0
+                properties.insertChild(element, at: index)
+            }
+            if shape.fillHex != shape.originalFillHex, let element = fill(shape.fillHex, alpha: shape.fillAlpha) {
+                properties.children.filter { fills.contains($0.name) }.forEach(properties.removeChild)
+                place(element, after: ["xfrm", "custGeom", "prstGeom"])
+            }
+            if shape.lineHex != shape.originalLineHex, let element = fill(shape.lineHex, alpha: shape.lineAlpha) {
+                if let line = properties.firstChild(named: "ln") {
+                    line.children.filter { fills.contains($0.name) }.forEach(line.removeChild)
+                    line.insertChild(element, at: 0)
+                } else if let line = XMLLite.fragment("<a:ln/>", namespaces: OOXML.standardNamespaces) {
+                    line.insertChild(element, at: 0)
+                    place(line, after: fills.union(["xfrm", "custGeom", "prstGeom"]))
+                }
+            }
         } ?? graphic
     }
 

@@ -173,6 +173,8 @@ public enum DrawingObjectReader: Sendable {
         if let body = wsp.firstChild(named: "bodyPr") { readBody(body, into: &shape) }
         if shape.linkedText != nil || shape.textColumns > 1 { shape.textInsets = shape.textInsets ?? .word }
         shape.originalText = shape.text
+        shape.originalFillHex = shape.fillHex
+        shape.originalLineHex = shape.lineHex
         return shape
     }
 
@@ -338,6 +340,8 @@ public enum DrawingObjectReader: Sendable {
         }
         shape.textColorHex = shape.textColorHex ?? (shape.fillHex == nil ? "000000" : "FFFFFF")
         shape.originalText = shape.text
+        shape.originalFillHex = shape.fillHex
+        shape.originalLineHex = shape.lineHex
         return shape
     }
 

@@ -1027,6 +1027,9 @@ public struct ShapeSpec: Equatable, Hashable, Sendable {
     public var frame: ShapeFrame?
     /// The text as read, to tell whether it has been edited.
     public var originalText: String?
+    /// The fill and line colours as read, to tell whether they have been changed.
+    public var originalFillHex: String?
+    public var originalLineHex: String?
     /// The text's paragraphs in their own formatting, as read, drawn while
     /// the text is as it was.
     public var paragraphs: [ShapeParagraph]?
@@ -1071,6 +1074,13 @@ public struct ShapeSpec: Equatable, Hashable, Sendable {
     public var shadow: ShapeShadow?
     /// The soft colour it glows with around its outline: `a:glow`.
     public var glow: ShapeGlow?
+
+    /// Fills it with one colour, or none, in place of any gradient or pattern.
+    public mutating func setFill(_ hex: String?) {
+        fillHex = hex
+        gradient = nil
+        pattern = nil
+    }
 
     public enum TextDirection: String, Sendable {
         /// Across, as usual.
