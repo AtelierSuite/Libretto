@@ -13,8 +13,6 @@ import SwiftUI
 final class DocumentHistory {
     private(set) var canUndo = false
     private(set) var canRedo = false
-    private(set) var undoActionName = ""
-    private(set) var redoActionName = ""
 
     /// How long a pause ends a run of changes that would otherwise be one step.
     static let coalescingInterval: TimeInterval = 1
@@ -25,11 +23,6 @@ final class DocumentHistory {
     @ObservationIgnored private weak var undoManager: UndoManager?
     @ObservationIgnored private var read: () -> WordDocument = { WordDocument() }
     @ObservationIgnored private var write: (WordDocument) -> Void = { _ in /* Replaced on attach. */ }
-    /// Told after an undo or redo has put a document back, with the document
-    /// it replaced, so the editor can put the selection back near it.
-    @ObservationIgnored private var restored: (_ now: WordDocument, _ before: WordDocument) -> Void = { _, _ in
-        // Replaced on attach.
-    }
 
     /// The document an undo or redo has just written. SwiftUI reports the
     /// change a moment later, by which time the undo manager is no longer
@@ -42,12 +35,10 @@ final class DocumentHistory {
     func attach(
         to undoManager: UndoManager?,
         read: @escaping () -> WordDocument,
-        write: @escaping (WordDocument) -> Void,
-        restored: @escaping (_ now: WordDocument, _ before: WordDocument) -> Void
+        write: @escaping (WordDocument) -> Void
     ) {
         self.read = read
         self.write = write
-        self.restored = restored
         guard undoManager !== self.undoManager else { return }
         self.undoManager = undoManager
         observers.forEach(NotificationCenter.default.removeObserver)
@@ -123,7 +114,6 @@ final class DocumentHistory {
                 history.lastScope = nil
                 history.restoring = target
                 history.write(target)
-                history.restored(target, current)
             }
         }
         undoManager.setActionName(name)
@@ -132,7 +122,5 @@ final class DocumentHistory {
     private func refresh() {
         canUndo = undoManager?.canUndo ?? false
         canRedo = undoManager?.canRedo ?? false
-        undoActionName = undoManager?.undoActionName ?? ""
-        redoActionName = undoManager?.redoActionName ?? ""
     }
 }

@@ -12,7 +12,6 @@ import SwiftUI
 /// the file, and `AdaptiveColor` is what adjusts it for a dark viewer.
 enum SystemColorPalette {
     struct Swatch: Identifiable, Hashable {
-        /// Stable across releases — the UI tests and any saved preference key off it.
         let id: String
         /// String catalog key for the colour's name, spoken by VoiceOver.
         let labelKey: String
@@ -40,8 +39,6 @@ enum SystemColorPalette {
         Swatch(id: "brown", labelKey: "Color.Brown", argbHex: "FFA2845E"),
     ]
 
-    /// The greys, which is what most sheet furniture actually wants — header
-    /// bands, banding, rules — plus plain black and white.
     static let neutrals: [Swatch] = [
         Swatch(id: "black", labelKey: "Color.Black", argbHex: "FF000000"),
         Swatch(id: "gray", labelKey: "Color.Grey", argbHex: "FF8E8E93"),
@@ -54,15 +51,9 @@ enum SystemColorPalette {
     ]
 
     static let all: [Swatch] = accents + neutrals
-
-    static func swatch(id: String) -> Swatch? {
-        all.first { $0.id == id }
-    }
 }
 
-/// A horizontal carousel of system colour swatches, led by the system colour
-/// picker. `role` distinguishes the text and highlight rows so each swatch has
-/// its own identifier.
+/// A horizontal carousel of system colour swatches, led by the system colour picker.
 ///
 /// The carousel runs edge to edge — the row's own insets are removed so the
 /// swatches scroll out under the card's rounded corners rather than stopping

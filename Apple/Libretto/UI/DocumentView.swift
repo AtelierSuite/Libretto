@@ -411,8 +411,7 @@ struct DocumentView: View {
         history.attach(
             to: undoManager,
             read: { document.wrappedValue.document },
-            write: { document.wrappedValue.document = $0 },
-            restored: { _, _ in /* The page view renders whatever the document now is. */ }
+            write: { document.wrappedValue.document = $0 }
         )
     }
 

@@ -204,8 +204,6 @@ final class EditorState {
     var isFinding = false
     /// Whether the code editor is asking for a line to go to.
     var isGoingToLine = false
-    /// The page view zooms out to fit; this is how far, for the zoom readout.
-    var zoom: CGFloat = 1
 
     /// The page view's editor, while it is on screen.
     @ObservationIgnored weak var controller: DocumentTextController?
