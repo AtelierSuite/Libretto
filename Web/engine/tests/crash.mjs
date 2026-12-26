@@ -35,3 +35,19 @@ assert.ok(client.worker.stopped);
   assert.equal(documentEvents, 0);
   assert.equal(client.state.version, 3);
 }
+
+// Mutating commands emit commandstart before the request and commandend after content events.
+{
+  const client = new EngineClient();
+  const events = [];
+  client.state = { version: 1, edited: false };
+  client.info = {};
+  client.addEventListener("commandstart", (e) => events.push(`start:${e.detail.cmd}`));
+  client.addEventListener("content", (e) => events.push(`content:${e.detail.cmd}`));
+  client.addEventListener("commandend", (e) => events.push(`end:${e.detail.cmd}`));
+  const request = client.call("format", { set: { b: true } });
+  assert.deepEqual(events, ["start:format"]);
+  client.receive({ id: 1, response: { ok: true, state: { version: 2, edited: true } } });
+  await request;
+  assert.deepEqual(events, ["start:format", "content:format", "end:format"]);
+}

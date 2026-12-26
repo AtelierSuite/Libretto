@@ -554,11 +554,16 @@ export class DocumentWindow {
   /** Runs `body` with the selection, after the engine has every edit typed so far, then draws the result. */
   async withSelection(body) {
     if (!this.document || this.isText) return;
-    await this.pages.sync();
-    const selection = this.pages.selection();
-    if (!selection) return;
-    await body({ a: selection.anchor, f: selection.focus });
-    this.pages.focus();
+    this.pages.beginCommand();
+    try {
+      await this.pages.sync();
+      const selection = this.pages.selection();
+      if (!selection) return;
+      await body({ a: selection.anchor, f: selection.focus });
+      this.pages.focus();
+    } finally {
+      this.pages.endCommand();
+    }
   }
 
   /** Sets run formatting on the selection, or, with nothing selected, on what is typed next. */
@@ -599,13 +604,23 @@ export class DocumentWindow {
   async tableOperation(op) {
     const look = this.pages.lookAtSelection() ?? this.look;
     if (!look?.cell) return;
-    await this.pages.sync();
-    await this.engine.call("table", { cell: look.cell, endCell: look.endCell, op });
+    this.pages.beginCommand();
+    try {
+      await this.pages.sync();
+      await this.engine.call("table", { cell: look.cell, endCell: look.endCell, op });
+    } finally {
+      this.pages.endCommand();
+    }
   }
 
   async resolveRevisions(accept) {
-    await this.pages.sync();
-    await this.engine.call("revisions", { accept });
+    this.pages.beginCommand();
+    try {
+      await this.pages.sync();
+      await this.engine.call("revisions", { accept });
+    } finally {
+      this.pages.endCommand();
+    }
   }
 
   async undo() {
@@ -613,8 +628,13 @@ export class DocumentWindow {
       document.execCommand("undo");
       return;
     }
-    await this.pages.sync();
-    await this.engine.call("undo");
+    this.pages.beginCommand();
+    try {
+      await this.pages.sync();
+      await this.engine.call("undo");
+    } finally {
+      this.pages.endCommand();
+    }
   }
 
   async redo() {
@@ -622,8 +642,13 @@ export class DocumentWindow {
       document.execCommand("redo");
       return;
     }
-    await this.pages.sync();
-    await this.engine.call("redo");
+    this.pages.beginCommand();
+    try {
+      await this.pages.sync();
+      await this.engine.call("redo");
+    } finally {
+      this.pages.endCommand();
+    }
   }
 
   clipboard(action) {
