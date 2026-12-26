@@ -115,7 +115,8 @@ export async function readDraft(id, store) {
     const folder = store === "database" ? null : await draftsFolder();
     if (folder) {
       const file = await (await folder.getFileHandle(id)).getFile();
-      return new Uint8Array(await file.arrayBuffer());
+      // A write that failed partway leaves an empty file, with the draft in IndexedDB.
+      if (file.size || store === "file") return new Uint8Array(await file.arrayBuffer());
     }
   } catch {
     // Try IndexedDB.

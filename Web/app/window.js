@@ -1738,7 +1738,8 @@ export class DocumentWindow {
         return null;
       })()
       : null;
-    const record = draftOf ?? existing ?? { id: id ?? crypto.randomUUID() };
+    // A draft of the file stays in Recents, rather than being written over by this copy's.
+    const record = draftOf ?? (existing?.draftAt ? null : existing) ?? { id: id ?? crypto.randomUUID() };
     this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
     this.showNotices();
     const current = this.document;
