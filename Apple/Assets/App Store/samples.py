@@ -129,8 +129,8 @@ def heading(level, size, before, color):
                  extra='<w:next w:val="Normal"/>')
 
 
-def borders(color, inside=True):
-    sides = ["top", "left", "bottom", "right"] + (["insideH", "insideV"] if inside else [])
+def borders(color):
+    sides = ["top", "left", "bottom", "right", "insideH", "insideV"]
     return "<w:tblBorders>" + "".join(
         f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="{color}"/>' for side in sides) + "</w:tblBorders>"
 
@@ -195,19 +195,13 @@ NUMBERING = HEAD + (
 
 # MARK: - Content
 
-def r(text, b=False, i=False, color=None, highlight=None, style=None, size=None):
+def r(text, b=False, i=False, highlight=None):
     """A run of text with the formatting given."""
     props = ""
-    if style:
-        props += f'<w:rStyle w:val="{style}"/>'
     if b:
         props += "<w:b/>"
     if i:
         props += "<w:i/>"
-    if color:
-        props += f'<w:color w:val="{color}"/>'
-    if size:
-        props += f'<w:sz w:val="{size}"/>'
     if highlight:
         props += f'<w:highlight w:val="{highlight}"/>'
     rpr = f"<w:rPr>{props}</w:rPr>" if props else ""
@@ -245,7 +239,7 @@ def footnote(id, text):
             "</w:footnote>")
 
 
-def table(rows, widths, right_from=1, last_row=False):
+def table(rows, widths, last_row=False):
     """A table in the document's style, its first row a header, numbers to the right."""
     look = (f'<w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="{1 if last_row else 0}" w:firstColumn="1" '
             'w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>')
@@ -254,7 +248,7 @@ def table(rows, widths, right_from=1, last_row=False):
     for row in rows:
         cells = ""
         for c, (text, w) in enumerate(zip(row, widths)):
-            jc = '<w:jc w:val="right"/>' if c >= right_from else ""
+            jc = '<w:jc w:val="right"/>' if c >= 1 else ""
             cells += (f'<w:tc><w:tcPr><w:tcW w:w="{w}" w:type="dxa"/></w:tcPr>'
                       f"<w:p><w:pPr>{jc}</w:pPr>{r(text)}</w:p></w:tc>")
         body += f"<w:tr>{cells}</w:tr>"
