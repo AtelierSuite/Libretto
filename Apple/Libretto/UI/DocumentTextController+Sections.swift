@@ -12,8 +12,9 @@ extension DocumentTextController {
     }
 
     /// Changes the page setup of the section the selection is in.
-    func updateSection(_ change: (inout PageSetup) -> Void) {
+    func updateSection(adding parts: [String: HeaderFooterText] = [:], _ change: (inout PageSetup) -> Void) {
         flush()
+        document.headerFooters.merge(parts) { _, new in new }
         let spans = SectionLayout.spans(in: storage, final: document.pageSetup)
         let location = textView.selectedRange.location
         let index = spans.firstIndex { location <= $0.end } ?? spans.count - 1
