@@ -13,7 +13,18 @@ public enum MarkdownHTML: Sendable {
             lines.removeFirst(frontMatter + 1)
         }
         var references: [String: Reference] = [:]
+        var fence: (character: Character, length: Int)?
         lines = lines.filter { line in
+            if let open = fence {
+                if Markdown.closesFence(line, character: open.character, length: open.length) { fence = nil }
+                return true
+            }
+            // A fence in a quote or a list item counts too.
+            let content = line.drop { " \t>".contains($0) }.trimmingPrefix(#/(?:[-*+]|\d{1,9}[.)])[ \t]+/#)
+            if let open = Renderer.fence(String(content)) {
+                fence = (open.character, open.length)
+                return true
+            }
             guard let (label, reference) = referenceDefinition(line) else { return true }
             if references[label] == nil { references[label] = reference }
             return false
@@ -166,7 +177,7 @@ private struct Renderer {
                 html += "<pre><code>" + MarkdownHTML.escape(code.joined(separator: "\n")) + "</code></pre>\n"
                 continue
             }
-            if let fence = fence(rest) {
+            if let fence = Self.fence(rest) {
                 var code: [String] = []
                 index += 1
                 while index < lines.count {
@@ -299,7 +310,7 @@ private struct Renderer {
         return (column > columns ? String(repeating: " ", count: column - columns) : "") + String(line[index...])
     }
 
-    private func fence(_ rest: String) -> (character: Character, length: Int, info: String)? {
+    static func fence(_ rest: String) -> (character: Character, length: Int, info: String)? {
         guard let first = rest.first, first == "`" || first == "~" else { return nil }
         let length = rest.prefix { $0 == first }.count
         guard length >= 3 else { return nil }
@@ -350,7 +361,7 @@ private struct Renderer {
     private func startsBlock(_ line: String, interruptingParagraph: Bool = false) -> Bool {
         guard Markdown.indentation(of: line) <= 3 else { return false }
         let rest = String(line.drop { $0 == " " || $0 == "\t" })
-        if fence(rest) != nil || atxHeading(rest) != nil || isThematicBreak(rest) || rest.hasPrefix(">") { return true }
+        if Self.fence(rest) != nil || atxHeading(rest) != nil || isThematicBreak(rest) || rest.hasPrefix(">") { return true }
         if isHTMLBlock(rest, interruptingParagraph: interruptingParagraph) { return true }
         if let item = itemStart(line) {
             // An ordered list must start at one to break into a paragraph.
@@ -467,7 +478,7 @@ private struct Renderer {
     private func hasInnerBlank(_ item: [String]) -> Bool {
         var inFence = false
         for (offset, line) in item.enumerated() {
-            if fence(String(line.drop { $0 == " " })) != nil {
+            if Self.fence(String(line.drop { $0 == " " })) != nil {
                 inFence.toggle()
                 continue
             }
@@ -565,7 +576,7 @@ private struct Renderer {
         var canClose: Bool
     }
 
-    func inline(_ text: String) -> String {
+    func inline(_ text: String, insideLink: Bool = false) -> String {
         let characters = Array(text)
         var pieces: [Piece] = []
         var literal = ""
@@ -616,7 +627,7 @@ private struct Renderer {
                 index = link.end
             } else if character == "[", let link = link(characters, at: index) {
                 let title = link.title.map { " title=\"\(MarkdownHTML.escape($0))\"" } ?? ""
-                raw("<a href=\"\(MarkdownHTML.escape(link.url))\"\(title)>" + inline(String(link.text)) + "</a>")
+                raw("<a href=\"\(MarkdownHTML.escape(link.url))\"\(title)>" + inline(String(link.text), insideLink: true) + "</a>")
                 index = link.end
             } else if character == "<", let (html, end) = angle(characters, at: index) {
                 raw(html)
@@ -624,7 +635,7 @@ private struct Renderer {
             } else if character == "&", let end = entityEnd(characters, at: index) {
                 raw(String(characters[index..<end]))
                 index = end
-            } else if (character == "h" || character == "w"), let (html, end) = bareLink(characters, at: index) {
+            } else if !insideLink, (character == "h" || character == "w"), let (html, end) = bareLink(characters, at: index) {
                 raw(html)
                 index = end
             } else if "*_~".contains(character) {
