@@ -83,6 +83,7 @@ export class PageEditor extends EventTarget {
     new ResizeObserver(() => this.paginate()).observe(this.host);
     document.addEventListener("selectionchange", () => {
       if (this.flow.contains(document.getSelection()?.anchorNode ?? null)) {
+        if (this.pendingStyle && !this.composing && this.pendingAt !== JSON.stringify(this.selection())) this.pendingStyle = null;
         this.dispatchEvent(new CustomEvent("selection"));
       }
     });
@@ -2453,8 +2454,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   bindInput() {
     const flow = this.flow;
     flow.addEventListener("compositionstart", () => { this.composing = true; });
-    flow.addEventListener("compositionend", () => {
+    flow.addEventListener("compositionend", (event) => {
       this.composing = false;
+      const style = this.pendingStyle;
+      this.pendingStyle = null;
+      if (style && event.data) setTimeout(() => this.styleComposed(event.data, style));
       if (this.redrawPending) this.scheduleSync();
       if (flow.querySelector("[data-respace]")) this.paginate();
     });
@@ -2673,6 +2677,15 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.pendingStyle = null;
   }
 
+  /** Gives text an input method just put before the caret the look turned on for it. */
+  styleComposed(text, style) {
+    const selection = document.getSelection();
+    const { anchorNode: node, anchorOffset: end } = selection;
+    if (this.composing || node?.nodeType !== Node.TEXT_NODE || !node.data.slice(0, end).endsWith(text)) return;
+    selection.setBaseAndExtent(node, end - text.length, node, end);
+    this.insertText(text, style);
+  }
+
   insertPageBreak() {
     this.newStep = true;
     this.insertElement(() => {
@@ -2711,6 +2724,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   /** Turns run formatting on or off for what is typed next. */
   setPendingStyle(patch) {
     this.pendingStyle = { ...(this.pendingStyle ?? {}), ...patch };
+    this.pendingAt = JSON.stringify(this.selection());
     this.dispatchEvent(new CustomEvent("selection"));
   }
 
