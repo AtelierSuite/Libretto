@@ -52,7 +52,10 @@ struct DocumentGridTests {
         #expect(untouched.contains("w:firstLineChars=\"100\""))
         #expect(untouched.contains("w:docGrid"))
 
-        guard case .paragraph(var paragraph) = document.body[0] else { return }
+        guard case .paragraph(var paragraph) = document.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         paragraph.properties.indentFirstLine = 720
         document.body[0] = .paragraph(paragraph)
         let changed = Fixtures.text(try Fixtures.written(document), "word/document.xml")

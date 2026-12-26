@@ -28,7 +28,10 @@ struct DOCXReadingTests {
     @Test("Runs keep their formatting, and links their address")
     func runs() throws {
         let document = try Fixtures.document()
-        guard case .paragraph(let paragraph) = document.body[1] else { return }
+        guard case .paragraph(let paragraph) = document.body[1] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.plainText == "Revenue was strong this year; see the site on page 1.")
         let bold = paragraph.inlines.first { $0.plainText == "strong" }
         #expect(bold?.format.style.isBold == true)
@@ -56,9 +59,9 @@ struct DOCXReadingTests {
             return labeler.label(for: paragraph.properties)?.text
         }
         #expect(labels == ["1.", "2."])
-        #expect(ListLabeler.format(4, as: "lowerRoman") == "iv")
-        #expect(ListLabeler.format(28, as: "upperLetter") == "BB")
-        #expect(ListLabeler.bullet("\u{F0B7}") == "\u{2022}")
+        #expect(ListCounter.format(4, as: "lowerRoman") == "iv")
+        #expect(ListCounter.format(28, as: "upperLetter") == "BB")
+        #expect(ListCounter.bullet("\u{F0B7}") == "\u{2022}")
     }
 
     @Test("Macros are noticed, and never anything more")
@@ -99,7 +102,10 @@ struct DOCXWritingTests {
     @Test("Changing a run patches its properties, keeping the rest")
     func patchesRuns() throws {
         var document = try Fixtures.document()
-        guard case .paragraph(var paragraph) = document.body[1] else { return }
+        guard case .paragraph(var paragraph) = document.body[1] else {
+            Issue.record("not the block expected")
+            return
+        }
         let index = try #require(paragraph.inlines.firstIndex { $0.plainText == "Revenue was " })
         paragraph.inlines[index].format.style.isItalic = true
         paragraph.inlines[index].format.style.colorHex = "FF0000"
@@ -116,7 +122,10 @@ struct DOCXWritingTests {
     @Test("Changing a paragraph patches its properties in schema order")
     func patchesParagraphs() throws {
         var document = try Fixtures.document()
-        guard case .paragraph(var paragraph) = document.body[1] else { return }
+        guard case .paragraph(var paragraph) = document.body[1] else {
+            Issue.record("not the block expected")
+            return
+        }
         paragraph.properties.alignment = .center
         paragraph.properties.styleID = "Heading1"
         paragraph.properties.indentFirstLine = -360
@@ -143,7 +152,10 @@ struct DOCXWritingTests {
     func addsNumbering() throws {
         var document = try Fixtures.document(includeNumbering: false)
         let id = document.numbering.numberingID(for: .bulleted)
-        guard case .paragraph(var paragraph) = document.body[7] else { return }
+        guard case .paragraph(var paragraph) = document.body[7] else {
+            Issue.record("not the block expected")
+            return
+        }
         paragraph.properties.list = ListReference(numberingID: id, level: 0)
         document.body[7] = .paragraph(paragraph)
 
@@ -234,7 +246,10 @@ struct FieldTests {
             field("separate"), Inline(.text("2")), field("end"),
         ]))]
         let balanced = FieldBalancer.balanced(body)
-        guard case .paragraph(let paragraph) = balanced[0] else { return }
+        guard case .paragraph(let paragraph) = balanced[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.inlines.count == 6)
         #expect(paragraph.plainText == "12")
     }

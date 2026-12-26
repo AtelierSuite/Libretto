@@ -39,7 +39,10 @@ struct ControllerTests {
         controller.flush()
 
         let document = try #require(latest())
-        guard case .paragraph(let paragraph) = document.body[0] else { return }
+        guard case .paragraph(let paragraph) = document.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.plainText == "Plain bold")
         let bold = paragraph.inlines.first { $0.plainText == "bold" }
         #expect(bold?.format.style.isBold == true)
@@ -54,7 +57,10 @@ struct ControllerTests {
         #expect(state.selectionFormat.isBold)
 
         let document = try #require(latest())
-        guard case .paragraph(let paragraph) = document.body[0] else { return }
+        guard case .paragraph(let paragraph) = document.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.inlines.map(\.plainText) == ["One ", "two", " three"])
         #expect(paragraph.inlines[1].format.style.isBold == true)
     }
@@ -74,7 +80,10 @@ struct ControllerTests {
         controller.flush()
 
         let document = try #require(latest())
-        guard case .paragraph(let paragraph) = document.body[0] else { return }
+        guard case .paragraph(let paragraph) = document.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.plainText == "One 2 three")
         #expect(paragraph.inlines.first { $0.plainText == "2" }?.format.style.isBold == true)
     }
@@ -88,7 +97,10 @@ struct ControllerTests {
         #expect(state.selectionFormat.fontName == "Georgia")
 
         let document = try #require(latest())
-        guard case .paragraph(let paragraph) = document.body[0] else { return }
+        guard case .paragraph(let paragraph) = document.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.inlines[1].format.style.fontName == "Georgia")
         let xml = String(decoding: try ZipArchive.entries(in: DOCXWriter.data(from: document))["word/document.xml"]!,
                          as: UTF8.self)
@@ -105,7 +117,10 @@ struct ControllerTests {
         #expect(state.isOnLink)
 
         let document = try #require(latest())
-        guard case .paragraph(let paragraph) = document.body[0] else { return }
+        guard case .paragraph(let paragraph) = document.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         let link = try #require(paragraph.inlines.first { $0.hyperlink != nil })
         #expect(link.plainText == "the site")
         #expect(link.hyperlink?.url == URL(string: "https://example.com"))
@@ -113,11 +128,17 @@ struct ControllerTests {
         let rels = String(decoding: try #require(parts["word/_rels/document.xml.rels"]), as: UTF8.self)
         #expect(rels.contains("Target=\"https://example.com\" TargetMode=\"External\""))
         let reread = try DOCXReader.document(fromParts: parts)
-        guard case .paragraph(let readBack) = reread.body[0] else { return }
+        guard case .paragraph(let readBack) = reread.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(readBack.inlines.first { $0.hyperlink != nil }?.hyperlink?.url == URL(string: "https://example.com"))
 
         controller.removeLink()
-        guard case .paragraph(let unlinked)? = latest()?.body[0] else { return }
+        guard case .paragraph(let unlinked)? = latest()?.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(unlinked.inlines.allSatisfy { $0.hyperlink == nil })
         #expect(unlinked.plainText == "Visit the site today")
     }
@@ -128,7 +149,10 @@ struct ControllerTests {
         type("See ", into: controller)
         controller.makeLink(address: "#summary", text: "the summary")
         let document = try #require(latest())
-        guard case .paragraph(let paragraph) = document.body[0] else { return }
+        guard case .paragraph(let paragraph) = document.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.plainText == "See the summary")
         #expect(paragraph.inlines.last?.hyperlink?.anchor == "summary")
         #expect(DocumentTextController.linkTarget("me@example.com").url == "mailto:me@example.com")
@@ -218,7 +242,10 @@ struct ControllerTests {
         controller.insertSymbol("\u{2014}")
         controller.flush()
         let document = try #require(latest())
-        guard case .paragraph(let paragraph) = document.body[0] else { return }
+        guard case .paragraph(let paragraph) = document.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.plainText == "well\u{2011}known\u{2014}")
         let xml = String(decoding: try ZipArchive.entries(in: DOCXWriter.data(from: document))["word/document.xml"]!, as: UTF8.self)
         #expect(xml.contains("<w:t xml:space=\"preserve\">well</w:t><w:noBreakHyphen/><w:t xml:space=\"preserve\">known\u{2014}</w:t>"))

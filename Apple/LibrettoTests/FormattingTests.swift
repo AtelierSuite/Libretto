@@ -499,7 +499,10 @@ struct FormattingTests {
     func contextualSpacingRoundTrip() throws {
         var document = WordDocument()
         document.body = [.paragraph(Paragraph(text: "Item"))]
-        guard case .paragraph(var paragraph) = document.body[0] else { return }
+        guard case .paragraph(var paragraph) = document.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         paragraph.properties.contextualSpacing = true
         document.body[0] = .paragraph(paragraph)
         let reread = try DOCXReader.document(from: DOCXWriter.data(from: document))
@@ -606,7 +609,10 @@ struct FormattingTests {
         controller.setDropCap(nil)
         let restored = try #require(latest())
         #expect(restored.body.count == 1)
-        guard case .paragraph(let whole) = restored.body[0] else { return }
+        guard case .paragraph(let whole) = restored.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(whole.plainText == long)
     }
 

@@ -132,7 +132,10 @@ struct FieldUpdateTests {
         controller.updateFields()
         #expect(latest == nil)
         let updated = Fields.update(document.body, environment: FieldEnvironment(pageOfParagraph: { _ in 7 }))
-        guard case .paragraph(let paragraph) = updated[1] else { return }
+        guard case .paragraph(let paragraph) = updated[1] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.plainText.hasSuffix("on page 7."))
     }
 }

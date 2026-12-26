@@ -33,7 +33,10 @@ struct CommentTests {
 
         let document = try #require(latest())
         #expect(document.comments.map(\.text) == ["Which year?"])
-        guard case .paragraph(let paragraph) = document.body[0] else { return }
+        guard case .paragraph(let paragraph) = document.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.plainText == "The budget is final.")
         let markers = paragraph.inlines.compactMap { CommentAnchors.marker($0)?.kind }
         #expect(markers == ["commentRangeStart", "commentRangeEnd", "commentReference"])
@@ -86,7 +89,10 @@ struct CommentTests {
 
         let document = try #require(latest())
         #expect(document.comments.isEmpty)
-        guard case .paragraph(let paragraph) = document.body[0] else { return }
+        guard case .paragraph(let paragraph) = document.body[0] else {
+            Issue.record("not the block expected")
+            return
+        }
         #expect(paragraph.inlines.allSatisfy { CommentAnchors.marker($0) == nil })
         #expect(paragraph.plainText == "Keep this text.")
         #expect(controller.commentRanges.isEmpty)

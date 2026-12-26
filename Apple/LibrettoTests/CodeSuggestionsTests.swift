@@ -11,7 +11,7 @@ struct CodeSuggestionsTests {
         let range = try #require(CodeSuggestions.wordRange(before: location, in: text, language: language))
         let prefix = text.substring(with: range)
         let completion = try #require(CodeSuggestions.completions(for: prefix, language: language).first { $0.label == label })
-        let edit = CodeSuggestions.edit(accepting: completion, replacing: range, in: text, indent: indent)
+        let edit = CodeSuggestions.edit(accepting: completion, replacing: range, in: text, language: language, indent: indent)
         let result = text.replacingCharacters(in: edit.range, with: edit.replacement) as NSString
         return result.replacingCharacters(in: edit.selection, with: "|")
     }
@@ -32,6 +32,14 @@ struct CodeSuggestionsTests {
         #expect(try accept("if", in: "    i|", language: .swift) == "    if | {\n        \n    }")
         #expect(try accept("def", in: "\tde|", language: .python, indent: .tab) == "\tdef |():\n\t\t")
         #expect(try accept("print", in: "pr|", language: .swift) == "print(|)")
+    }
+
+    @Test("A Makefile snippet's recipe starts with a tab, however the file is indented")
+    func makefileIndent() throws {
+        for completion in CodeSuggestions.completions(for: "", language: .makefile) + ["i", "t", "."].flatMap({ CodeSuggestions.completions(for: $0, language: .makefile) }) {
+            let edit = CodeSuggestions.edit(accepting: completion, replacing: NSRange(location: 0, length: 0), in: "", language: .makefile, indent: .spaces(4))
+            #expect(!edit.replacement.contains("\n    "), "\(completion.label)")
+        }
     }
 
     @Test("A symbol leading a snippet's label is not typed twice")

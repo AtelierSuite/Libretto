@@ -100,7 +100,10 @@ struct DrawingTests {
         #expect(Fixtures.text(try Fixtures.written(document), "word/document.xml").contains("<mc2:Fallback><w:pict/></mc2:Fallback>"))
 
         var edited = document
-        guard case .paragraph(var paragraph) = edited.body[0], case .image(var picture) = paragraph.inlines[0].content else { return }
+        guard case .paragraph(var paragraph) = edited.body[0], case .image(var picture) = paragraph.inlines[0].content else {
+            Issue.record("not the block expected")
+            return
+        }
         var changed = shape
         changed.text = "Hello"
         picture.object = .shape(changed)
