@@ -195,7 +195,7 @@ public sealed class ParagraphBox
             {
                 case RunKind.Text:
                 case RunKind.Token:
-                    if (runLook.Caps) foreach (var character in run.Text) builder.Append(char.ToUpperInvariant(character));
+                    if (runLook.Caps || runLook.SmallCaps) foreach (var character in run.Text) builder.Append(char.ToUpperInvariant(character));
                     else builder.Append(run.Text);
                     break;
                 case RunKind.Tab: builder.Append('\t'); break;
@@ -365,6 +365,9 @@ public sealed class ParagraphBox
             var runLook = span.Look;
             layout.SetFontFamily(start, length, runLook.Family ?? DefaultFamily(doc));
             layout.SetFontSize(start, length, span.Size);
+            if (runLook is { SmallCaps: true, Caps: false } && span.Run.Kind is RunKind.Text or RunKind.Token)
+                for (var at = start; at < start + length; at++)
+                    if (char.IsLower(span.Run.Text[at + from - span.Start])) layout.SetFontSize(at, 1, span.Size * 0.8f);
             ApplyFeatures(layout, start, length, runLook);
             if (runLook.Bold) layout.SetFontWeight(start, length, new FontWeight { Weight = 700 });
             if (runLook.Italic) layout.SetFontStyle(start, length, FontStyle.Italic);
