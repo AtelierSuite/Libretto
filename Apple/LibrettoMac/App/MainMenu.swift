@@ -132,7 +132,7 @@ enum MainMenu {
             item("CodeEditor.ToggleComment", #selector(CodeTextView.toggleComment(_:)), "/"),
             item("CodeEditor.ShowCompletions", #selector(NSTextView.complete(_:)), "\u{1b}", []),
             .separator(),
-            with(find), with(spelling), with(substitutions),
+            submenu(find), submenu(spelling), submenu(substitutions),
         ])
     }
 
@@ -143,10 +143,6 @@ enum MainMenu {
         let item = item(key, #selector(NSTextView.performFindPanelAction(_:)), shortcut, modifiers)
         item.tag = action.rawValue
         return item
-    }
-
-    private static func with(_ menu: NSMenu) -> NSMenuItem {
-        submenu(menu)
     }
 
     static func insertMenu() -> NSMenu {
@@ -177,7 +173,7 @@ enum MainMenu {
             item("Format.Text.Size.Increase", #selector(DocumentTextView.makeTextBigger(_:)), "+"),
             item("Format.Text.Size.Decrease", #selector(DocumentTextView.makeTextSmaller(_:)), "-"),
             .separator(),
-            with(baseline),
+            submenu(baseline),
             .separator(),
             item("Mac.Menu.ShowColours", #selector(NSApplication.orderFrontColorPanel(_:)), "C", [.command, .shift]),
         ])
@@ -200,7 +196,7 @@ enum MainMenu {
         let style = StyleMenu.make { (NSApp.keyWindow?.windowController as? DocumentWindowController)?.editor }
         style.title = String(localized: "ActionBar.Style")
         return menu("ActionBar.Format", [
-            with(font), with(text), with(lists), with(indentation), with(style),
+            submenu(font), submenu(text), submenu(lists), submenu(indentation), submenu(style),
             .separator(),
             item("Format.ClearAll", #selector(DocumentTextView.clearFormatting(_:))),
         ])

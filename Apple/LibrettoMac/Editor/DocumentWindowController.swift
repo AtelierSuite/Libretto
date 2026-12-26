@@ -467,10 +467,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         pageScrollView?.animator().magnification = 1
     }
 
-    @objc func showFormatInspector(_ sender: Any?) {
-        setInspectorShown(true)
-    }
-
     private func setInspectorShown(_ isShown: Bool) {
         guard let item = splitViewController.splitViewItems.last else { return }
         if window?.isVisible == true { item.animator().isCollapsed = !isShown } else { item.isCollapsed = !isShown }
@@ -490,7 +486,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     private func validate(_ action: Selector?) -> Bool {
         switch action {
         case #selector(insertTable(_:)), #selector(insertPicture(_:)), #selector(editLink(_:)),
-             #selector(addComment(_:)), #selector(showFormatInspector(_:)):
+             #selector(addComment(_:)):
             return pageEditor != nil && libretto?.isInViewingMode == false
         case #selector(goToLine(_:)):
             return codeEditor != nil && !isPreviewingMarkdown
@@ -771,7 +767,6 @@ final class PageScrollView: NSScrollView {
         maxMagnification = 4
         drawsBackground = true
         backgroundColor = .underPageBackgroundColor
-        contentView.postsBoundsChangedNotifications = true
     }
 
     required init?(coder: NSCoder) {

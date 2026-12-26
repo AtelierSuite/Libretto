@@ -1,7 +1,6 @@
 import AppKit
 import LibrettoEngine
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The page view's editor: one text view holding the whole document, laid
 /// out in pages, kept in step with the model.
@@ -476,7 +475,6 @@ final class PageEditor: NSObject, NSTextViewDelegate {
         }
         state.selectedTableID = table
         state.isOnLink = selectedLink != nil
-        state.isOnImage = selectedImage != nil
         state.isOnChange = revisionRange(around: current.location) != nil
         state.isTracking = document.trackRevisions
         publishSelectedComments()
@@ -836,18 +834,6 @@ final class PageEditor: NSObject, NSTextViewDelegate {
         )
     }
 
-    /// The picture at the selection: the one selected, or the one just before the caret.
-    var selectedImage: (attachment: ImageAttachment, range: NSRange)? {
-        let current = selection
-        for index in [current.location, current.location - 1] where index >= 0 && index < storage.length {
-            if let attachment = storage.attribute(.attachment, at: index, effectiveRange: nil) as? ImageAttachment,
-               current.length <= 1 {
-                return (attachment, NSRange(location: index, length: 1))
-            }
-        }
-        return nil
-    }
-
     // MARK: - Links
 
     /// The link at the selection, and the whole of the text it covers.
@@ -1001,12 +987,12 @@ final class PageEditor: NSObject, NSTextViewDelegate {
     // MARK: - Sections
 
     /// The section the selection is in: where it is among the document's,
-    /// its page setup, and whether it is the last, whose setup is the document's own.
-    var currentSection: (index: Int, setup: PageSetup, isLast: Bool) {
+    /// and its page setup.
+    var currentSection: (index: Int, setup: PageSetup) {
         let spans = SectionLayout.spans(in: storage, final: document.pageSetup)
         let location = selection.location
         let index = spans.firstIndex { location <= $0.end } ?? spans.count - 1
-        return (index, spans[index].setup, index == spans.count - 1)
+        return (index, spans[index].setup)
     }
 
     /// Changes the page setup of the section the selection is in.
@@ -1028,16 +1014,5 @@ final class PageEditor: NSObject, NSTextViewDelegate {
         paragraph.section = section
         storage.addAttribute(.librettoParagraph, value: ParagraphBox(paragraph), range: range)
         commit(restyling: range, scope: .pageSetup)
-    }
-}
-
-extension ParagraphAlignment {
-    var textAlignment: NSTextAlignment {
-        switch self {
-        case .leading: return .left
-        case .center: return .center
-        case .trailing: return .right
-        case .justified: return .justified
-        }
     }
 }
