@@ -199,6 +199,7 @@ public sealed partial class PageView
         }
         catch
         {
+            Failed?.Invoke(Loc.T("Windows.Paste.Failed"));
         }
     }
 
