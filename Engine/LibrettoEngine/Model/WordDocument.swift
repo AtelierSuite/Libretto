@@ -2371,11 +2371,13 @@ public struct PageSetup: Equatable, Sendable {
     /// How the section starts: on a new page, the same page, or the next even or odd page.
     public var start: SectionStart = .nextPage
     /// Text columns, and the space between them, in twips.
-    public var columns = 1
+    public var columns = 1 {
+        didSet { if columns != columnSizes.count { columnSizes = [] } }
+    }
     public var columnSpacing = 708
     /// Each column's own width and the space after it, in twips, when the
     /// columns differ (`w:cols w:equalWidth="0"`); empty when they are alike.
-    /// Kept in the section's XML, so not written back from here.
+    /// Kept in the section's XML, and dropped when the number of columns changes.
     public var columnSizes: [ColumnSize] = []
     /// `w:pgNumType`'s format for the page numbers its headers and footers
     /// show, such as `lowerRoman`; `nil` for 1, 2, 3.
@@ -2428,6 +2430,7 @@ public struct PageSetup: Equatable, Sendable {
         public var start: SectionStart = .nextPage
         public var columns = 1
         public var columnSpacing = 708
+        public var columnSizes: [ColumnSize] = []
         public var pageNumberFormat: String?
         public var pageNumberStart: Int?
 
@@ -2436,6 +2439,7 @@ public struct PageSetup: Equatable, Sendable {
             gutter: Int = 0, verticalAlignment: VerticalAlignment = .top, start: SectionStart = .nextPage,
             columns: Int = 1, rightToLeft: Bool = false, textDirection: TextDirection = .horizontal,
             columnSpacing: Int = 708,
+            columnSizes: [ColumnSize] = [],
             pageNumberFormat: String? = nil,
             pageNumberStart: Int? = nil
         ) {
@@ -2452,6 +2456,7 @@ public struct PageSetup: Equatable, Sendable {
             self.columns = columns
             self.rightToLeft = rightToLeft
             self.columnSpacing = columnSpacing
+            self.columnSizes = columnSizes
             self.pageNumberFormat = pageNumberFormat
             self.pageNumberStart = pageNumberStart
         }
@@ -2462,6 +2467,7 @@ public struct PageSetup: Equatable, Sendable {
             width: width, height: height, marginTop: marginTop, marginBottom: marginBottom,
             marginLeft: marginLeft, marginRight: marginRight, gutter: gutter, verticalAlignment: verticalAlignment,
             start: start, columns: columns, rightToLeft: rightToLeft, textDirection: textDirection, columnSpacing: columnSpacing,
+            columnSizes: columnSizes,
             pageNumberFormat: pageNumberFormat, pageNumberStart: pageNumberStart
         )
     }
