@@ -484,7 +484,7 @@ struct DocumentView: View {
             .disabled(!history.canUndo)
             .keyboardShortcut("z", modifiers: .command)
             .accessibilityIdentifier("undo")
-        Button("Toolbar.Redo", systemImage: "arrow.uturn.forward") { history.redo() }
+        Button("Toolbar.Redo", systemImage: "arrow.uturn.forward", action: redo)
             .disabled(!history.canRedo)
             .keyboardShortcut("z", modifiers: [.command, .shift])
             .accessibilityIdentifier("redo")
@@ -663,6 +663,12 @@ struct DocumentView: View {
         state.controller?.flush()
         state.codeEditor?.flush()
         history.undo()
+    }
+
+    private func redo() {
+        state.controller?.flush()
+        state.codeEditor?.flush()
+        history.redo()
     }
 
     /// Sends cut, copy or paste to whichever text view is being edited.
