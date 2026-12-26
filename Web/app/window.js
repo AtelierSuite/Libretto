@@ -739,9 +739,11 @@ export class DocumentWindow {
       this.updateFindCount();
       return;
     }
-    if (action === "replace" && this.findIndex >= 0 && matches[this.findIndex]) {
-      if (this.isText) this.code.replaceSelection(this.replaceInput.value);
-      else this.pages.replaceSelection(this.replaceInput.value);
+    const editor = this.isText ? this.code : this.pages;
+    const replacing = action === "replace" && matches[this.findIndex];
+    if (replacing) {
+      editor.showMatch(replacing);
+      editor.replaceSelection(this.replaceInput.value);
     }
     const fresh = this.matches();
     if (!fresh.length) {
@@ -749,9 +751,10 @@ export class DocumentWindow {
       return;
     }
     const step = action === "previous" ? -1 : action === "replace" ? 0 : 1;
-    this.findIndex = ((this.findIndex < 0 && step <= 0 ? 0 : this.findIndex + step) + fresh.length) % fresh.length;
-    if (this.isText) this.code.showMatch(fresh[this.findIndex]);
-    else this.pages.showMatch(fresh[this.findIndex]);
+    this.findIndex = replacing
+      ? editor.matchAfterCaret(fresh)
+      : ((this.findIndex < 0 && step <= 0 ? 0 : this.findIndex + step) + fresh.length) % fresh.length;
+    editor.showMatch(fresh[this.findIndex]);
     this.updateFindCount(this.findIndex);
   }
 

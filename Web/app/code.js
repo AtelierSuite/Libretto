@@ -439,6 +439,11 @@ export class CodeEditor extends EventTarget {
     this.reveal(match.start);
   }
 
+  /** The first match at or after the caret, going round to the start. */
+  matchAfterCaret(matches) {
+    return Math.max(0, matches.findIndex((match) => match.start >= this.input.selectionEnd));
+  }
+
   replaceSelection(text) {
     this.insert(text);
   }

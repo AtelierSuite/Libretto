@@ -2765,9 +2765,18 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     }
   }
 
+  /** The first match at or after the caret, going round to the start. */
+  matchAfterCaret(matches) {
+    const selection = document.getSelection();
+    if (!selection.rangeCount) return 0;
+    const caret = selection.getRangeAt(0);
+    return Math.max(0, matches.findIndex(({ start }) => caret.comparePoint(start.node, start.offset) >= 0));
+  }
+
   /** Replaces the selected match with text, as typing it would. */
   replaceSelection(text) {
     this.newStep = true;
+    this.focus();
     document.execCommand("insertText", false, text);
   }
 
