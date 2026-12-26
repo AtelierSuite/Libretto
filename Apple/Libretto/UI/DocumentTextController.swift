@@ -803,7 +803,7 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
             var probe = properties
             probe.tabStops = nil
             let inherited = styles.resolvedParagraphProperties(probe).tabStops ?? []
-            let cleared = inherited.filter { !stops.contains($0) }.map { TabStop(position: $0.position, alignment: .clear) }
+            let cleared = inherited.filter { stop in !stops.contains { $0.position == stop.position } }.map { TabStop(position: $0.position, alignment: .clear) }
             let own = stops.filter { !inherited.contains($0) }
             let result = (own + cleared).sorted { $0.position < $1.position }
             properties.tabStops = result.isEmpty ? nil : result
