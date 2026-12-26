@@ -50,6 +50,7 @@ export class PageEditor extends EventTarget {
     this.structureChanged = false;
     this.syncTimer = null;
     this.syncing = Promise.resolve();
+    this.redrawPending = false; // a redraw put off while text was being typed
     this.pendingStyle = null; // run formatting for what is typed next, with nothing selected
     this.newStep = false;
 
@@ -102,7 +103,21 @@ export class PageEditor extends EventTarget {
     }
   }
 
+  /** Draws again once nothing typed is waiting to be read, as drawing replaces what is on the page. */
+  async redrawWhenIdle() {
+    const busy = () => this.composing || this.dirty.size > 0 || this.structureChanged;
+    this.redrawPending = true;
+    if (busy()) return;
+    const doc = await this.engine.call("render");
+    if (busy() || !this.redrawPending) return;
+    const selection = this.selection();
+    this.render(doc);
+    if (selection) this.select(selection.anchor, selection.focus);
+    loadDocumentFonts(doc.runStyles)?.then(() => { if (this.doc === doc) this.paginate(); });
+  }
+
   render(doc) {
+    this.redrawPending = false;
     this.flow.contentEditable = String(this.engine.info?.allowsTyping !== false);
     this.doc = doc;
     this.observer.disconnect();
@@ -2311,7 +2326,13 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   sync() {
     clearTimeout(this.syncTimer);
     this.syncTimer = null;
-    if (!this.dirty.size && !this.structureChanged) return this.syncing;
+    if (!this.dirty.size && !this.structureChanged) {
+      if (this.redrawPending && !this.composing) {
+        this.syncing = this.syncing.then(() => this.redrawPending && this.redrawWhenIdle())
+          .catch((error) => this.dispatchEvent(new CustomEvent("message", { detail: error.message })));
+      }
+      return this.syncing;
+    }
     const ids = new Map();
     for (const element of this.flow.children) {
       const id = element.dataset?.id;
@@ -2331,8 +2352,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.syncing = this.syncing.then(async () => {
       const trackText = this.engine.info?.trackRevisions === true;
       const result = await this.engine.call("edit", { blocks, step, trackText });
-      if (trackText && !this.dirty.size && !this.structureChanged) await this.refresh();
-      this.relabel(result?.labels ?? {});
+      if (this.relabel(result?.labels ?? {}) || trackText) await this.redrawWhenIdle();
       this.dispatchEvent(new CustomEvent("edited"));
     }).catch(async (error) => {
       this.dispatchEvent(new CustomEvent("message", { detail: error.message }));
@@ -2341,7 +2361,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     return this.syncing;
   }
 
-  /** Updates list labels that the edit moved on, and gives new paragraphs the IDs they now have. */
+  /** Updates list labels that the edit moved on, and says whether new paragraphs still lack the IDs they now have. */
   relabel(labels) {
     for (const [id, label] of Object.entries(labels)) {
       for (const paragraph of this.flow.querySelectorAll(`[data-id="${CSS.escape(id)}"]`)) {
@@ -2357,7 +2377,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       if (!id || seen.has(id)) stale = true;
       seen.add(id);
     }
-    if (stale) this.refresh();
+    return stale;
   }
 
   /** What an element shows, as the engine reads blocks. */
@@ -2435,6 +2455,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     flow.addEventListener("compositionstart", () => { this.composing = true; });
     flow.addEventListener("compositionend", () => {
       this.composing = false;
+      if (this.redrawPending) this.scheduleSync();
       if (flow.querySelector("[data-respace]")) this.paginate();
     });
     flow.addEventListener("beforeinput", (event) => this.beforeInput(event));
