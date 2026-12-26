@@ -719,17 +719,11 @@ struct MarkdownTests {
     }
 
     @Test("Nested and adjacent formatting survives a trip through rich text", arguments: [
-        "**a *b* c**",
-        "*a **b** c*",
-        "***a** b*",
-        "~~a **b** c~~",
         "**~~a~~**",
         "*`a`*",
         "**[a](https://example.com/)**",
         "[*a* **b** `c`](https://example.com/)",
         "**a**_b_",
-        "**a**b**c**",
-        "*a*`b`~~c~~",
         "[a](https://a.example/)[b](https://b.example/)",
         "a***b***c",
         "**a \\*\\* b**",

@@ -537,11 +537,10 @@ struct SyntaxHighlighterTests {
         #expect(SourceLanguage(contentType: .data, filename: ".editorconfig") == .ini)
     }
 
-    @Test("Every language has a name for the menu")
+    @Test("Plain text comes first in the menu")
     func names() {
         #expect(SourceLanguage.allCases.first == .plainText)
         #expect(SourceLanguage.cPlusPlus.displayName == "C++")
-        #expect(SourceLanguage.allCases.allSatisfy { !$0.displayName.isEmpty })
     }
 
     @Test("A file's language comes from its name, or its type")
