@@ -1300,13 +1300,16 @@ public enum PropertyReader: Sendable {
             result.eastAsianFontName = font(["eastAsiaTheme"], ["eastAsia"])
             result.complexScriptFontName = font(["cstheme", "csTheme"], ["cs"])
         }
-        result.fontSize = rPr.firstChild(named: "sz")?.attribute("val").flatMap { Int(Double($0) ?? 0) }
+        func halfPoints(_ value: String) -> Int? {
+            Double(value).flatMap { Int(exactly: $0.rounded(.towardZero)) }
+        }
+        result.fontSize = rPr.firstChild(named: "sz")?.attribute("val").flatMap(halfPoints)
             .flatMap { $0 > 0 ? $0 : nil }
         result.isBold = isOn(rPr.firstChild(named: "b"))
         result.isItalic = isOn(rPr.firstChild(named: "i"))
         result.complexScriptBold = isOn(rPr.firstChild(named: "bCs"))
         result.complexScriptItalic = isOn(rPr.firstChild(named: "iCs"))
-        result.complexScriptSize = rPr.firstChild(named: "szCs")?.attribute("val").flatMap { Int(Double($0) ?? 0) }
+        result.complexScriptSize = rPr.firstChild(named: "szCs")?.attribute("val").flatMap(halfPoints)
             .flatMap { $0 > 0 ? $0 : nil }
         if isOn(rPr.firstChild(named: "rtl")) == true || isOn(rPr.firstChild(named: "cs")) == true {
             result.isBold = result.complexScriptBold ?? result.isBold
