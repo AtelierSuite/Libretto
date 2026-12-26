@@ -538,7 +538,7 @@ final class PageEditor: NSObject, NSTextViewDelegate {
         let styles = document.styles
         editRuns { style, paragraphStyleID in
             let current = styles.resolvedRunStyle(style, paragraphStyleID: paragraphStyleID).fontSize ?? 22
-            style.fontSize = min(192, max(2, current + points * 2))
+            style.fontSize = min(3276, max(2, current + points * 2))
         }
     }
 

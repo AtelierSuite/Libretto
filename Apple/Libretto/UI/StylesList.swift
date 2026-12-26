@@ -103,7 +103,7 @@ struct StyleEditor: View {
                 }
                 Stepper(
                     String(format: String(localized: "Styles.Size"), FormatPanel.points(run.fontSize ?? 22)),
-                    onIncrement: { change { $0.runStyle.fontSize = min(192, (run.fontSize ?? 22) + 2) } },
+                    onIncrement: { change { $0.runStyle.fontSize = min(3276, (run.fontSize ?? 22) + 2) } },
                     onDecrement: { change { $0.runStyle.fontSize = max(2, (run.fontSize ?? 22) - 2) } }
                 )
                 Toggle("Toolbar.Bold", isOn: Binding(get: { run.isBold ?? false }, set: { value in change { $0.runStyle.isBold = value } }))
