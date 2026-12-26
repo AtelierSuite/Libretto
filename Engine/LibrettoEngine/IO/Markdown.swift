@@ -418,6 +418,8 @@ public enum MarkdownReader: Sendable {
             break
         case .heading(let level):
             properties.styleID = [ParagraphStyleChoice.heading1, .heading2, .heading3][min(level, 3) - 1].defaultID
+            // There are styles for three levels; a deeper heading keeps its own as its outline level.
+            if level > 3 { properties.outlineLevel = level - 1 }
         case .quote:
             properties.styleID = ParagraphStyleChoice.quote.defaultID
         case .item(let list):
@@ -667,11 +669,11 @@ public enum MarkdownWriter: Sendable {
                 }
                 if isCode(paragraph) {
                     entry = (.code, paragraph.plainText)
-                } else if let level = headingLevel(of: properties.styleID, in: document.styles) {
+                } else if let level = headingLevel(of: properties, in: document.styles) {
                     let spans = spans(of: paragraph.inlines).map { span in
                         MarkdownSpan(text: span.text.replacingOccurrences(of: "\n", with: " "), marks: span.marks)
                     }
-                    entry = (.heading, String(repeating: "#", count: min(level, 6)) + " " + markdown(spans))
+                    entry = (.heading, String(repeating: "#", count: min(max(level, 1), 6)) + " " + markdown(spans))
                 } else if properties.styleID == ParagraphStyleChoice.quote.defaultID {
                     let lines = markdown(spans(of: paragraph.inlines)).components(separatedBy: "\n")
                     entry = (.quote, lines.map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n"))
@@ -735,9 +737,11 @@ public enum MarkdownWriter: Sendable {
         }
     }
 
-    private static func headingLevel(of styleID: String?, in styles: StyleSheet) -> Int? {
-        if styleID == ParagraphStyleChoice.title.defaultID { return 1 }
-        return styles.headingLevel(ofStyle: styleID)
+    private static func headingLevel(of properties: ParagraphProperties, in styles: StyleSheet) -> Int? {
+        if properties.styleID == ParagraphStyleChoice.title.defaultID { return 1 }
+        let level = styles.headingLevel(ofStyle: properties.styleID)
+        guard level == 3, let own = properties.outlineLevel, (3..<9).contains(own) else { return level }
+        return own + 1
     }
 
     /// The lines of a block's text, each made safe to stand at the start of a
