@@ -26,6 +26,7 @@ import { alignEquations, drawEquation, loadMathFont } from "./equation.js";
 const PT = 96 / 72;
 const PAGE_GAP = 24;
 const SYNC_DELAY = 350;
+const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** Every element a paragraph's text can be in, and what kind of run each is. */
 const KIND = "data-k";
@@ -56,9 +57,15 @@ export class PageEditor extends EventTarget {
     this.renderToken = 0;
     this.locked = 0;
     this.commandDepth = 0;
+    this.commandWaiters = [];
     this.queuedInputs = [];
+    this.draining = null;
+    this.replaying = false;
+    this.rendering = false;
+    this.lastQueuedSelection = null;
     this.compositionAt = null;
     this.compositionBefore = null;
+    this.compositionParagraph = null;
     this.pendingStyle = null; // run formatting for what is typed next, with nothing selected
     this.newStep = false;
 
@@ -93,6 +100,7 @@ export class PageEditor extends EventTarget {
     new ResizeObserver(() => this.paginate()).observe(this.host);
     document.addEventListener("selectionchange", () => {
       if (this.flow.contains(document.getSelection()?.anchorNode ?? null)) {
+        this.noteSelectionChange();
         if (this.pendingStyle && !this.composing && this.pendingAt !== JSON.stringify(this.selection())) this.pendingStyle = null;
         this.dispatchEvent(new CustomEvent("selection"));
       }
@@ -103,6 +111,19 @@ export class PageEditor extends EventTarget {
 
   get isLocked() {
     return (this.locked ?? 0) > 0;
+  }
+
+  get hasPendingWork() {
+    return Boolean(
+      this.dirty.size > 0 ||
+      this.structureChanged ||
+      this.pendingEdits > 0 ||
+      this.redrawPending ||
+      this.redrawing ||
+      (this.commandDepth ?? 0) > 0 ||
+      this.draining ||
+      this.queuedInputs?.length > 0
+    );
   }
 
   applyEditable() {
@@ -124,17 +145,144 @@ export class PageEditor extends EventTarget {
     this.commandDepth = (this.commandDepth ?? 0) + 1;
   }
 
+  resolveCommandWaiters() {
+    const waiters = this.commandWaiters?.splice(0) ?? [];
+    for (const resolve of waiters) resolve();
+  }
+
+  waitForCommands() {
+    if ((this.commandDepth ?? 0) === 0) return Promise.resolve();
+    return new Promise((resolve) => (this.commandWaiters ??= []).push(resolve));
+  }
+
   endCommand() {
     this.commandDepth = Math.max(0, (this.commandDepth ?? 0) - 1);
+    if (this.commandDepth === 0) this.resolveCommandWaiters();
     this.flushQueuedInputs();
   }
 
   shouldQueueInput() {
-    return !this.composing && ((this.commandDepth ?? 0) > 0 || this.redrawPending);
+    return !this.composing && !this.replaying && ((this.commandDepth ?? 0) > 0 || this.redrawPending || Boolean(this.draining) || (this.queuedInputs?.length ?? 0) > 0);
+  }
+
+  noteSelectionChange({ recordInitial = false, force = false } = {}) {
+    if (!this.shouldQueueInput() || this.isLocked || this.replaying || this.rendering) return;
+    const current = this.captureSelection();
+    if (!current) return;
+    const key = JSON.stringify(current);
+    const queue = (this.queuedInputs ??= []);
+    if (recordInitial && !queue.length) {
+      this.lastQueuedSelection = key;
+      queue.push({ type: "select", selection: current });
+      return;
+    }
+    if (this.lastQueuedSelection == null && !force) {
+      this.lastQueuedSelection = key;
+      return;
+    }
+    if (key === this.lastQueuedSelection && !force) return;
+    this.lastQueuedSelection = key;
+    if (!queue.length) return;
+    if (queue[queue.length - 1].type === "select") {
+      queue[queue.length - 1].selection = current;
+    } else {
+      queue.push({ type: "select", selection: current });
+    }
   }
 
   queueInput(item) {
+    this.noteSelectionChange({ recordInitial: true });
     (this.queuedInputs ??= []).push(item);
+  }
+
+  enqueueCommand(fn) {
+    return new Promise((resolve, reject) => {
+      if (this.shouldQueueInput()) this.noteSelectionChange({ recordInitial: true });
+      (this.queuedInputs ??= []).push({ type: "command", fn, resolve, reject });
+      if (!this.draining && !this.redrawPending && !this.redrawing && (this.commandDepth ?? 0) === 0 && !this.composing) {
+        this.scheduleDrain({ immediate: true });
+      }
+    });
+  }
+
+  scheduleDrain({ immediate = false, allowLocked = false } = {}) {
+    if (this.draining) return this.draining;
+    if (immediate) return this.drainQueue({ allowLocked });
+    queueMicrotask(() => {
+      if (!this.draining && this.queuedInputs?.length && !this.redrawPending && !this.redrawing && (this.commandDepth ?? 0) === 0 && !this.composing && (allowLocked || !this.isLocked)) {
+        this.drainQueue({ allowLocked });
+      }
+    });
+  }
+
+  rejectQueuedCommands(error) {
+    const remaining = this.queuedInputs?.splice(0) ?? [];
+    for (const item of remaining) {
+      if (item.type === "command") item.reject(error);
+    }
+    this.lastQueuedSelection = null;
+  }
+
+  drainQueue({ allowLocked = false } = {}) {
+    if (this.draining) return this.draining;
+    const work = (async () => {
+      while (this.queuedInputs?.length) {
+        if (this.engine.failure) {
+          this.rejectQueuedCommands(this.engine.failure);
+          return;
+        }
+        if (this.composing || (!allowLocked && this.isLocked)) return;
+        if (this.redrawing) {
+          await this.redrawing;
+          continue;
+        }
+        if (this.redrawPending) {
+          if (this.dirty.size || this.structureChanged || this.pendingEdits > 0) {
+            await this.sync();
+            continue;
+          }
+          await this.redrawWhenIdle();
+          continue;
+        }
+        if (this.queuedInputs[0].type !== "command") {
+          this.flushQueuedInputs({ allowLocked });
+          continue;
+        }
+        const item = this.queuedInputs.shift();
+        this.beginCommand();
+        let failed = null;
+        try {
+          const result = await item.fn();
+          item.resolve(result);
+        } catch (error) {
+          failed = error;
+          item.reject(error);
+        } finally {
+          this.commandDepth = Math.max(0, (this.commandDepth ?? 0) - 1);
+          if (this.commandDepth === 0) this.resolveCommandWaiters();
+        }
+        if (this.engine.failure) {
+          this.rejectQueuedCommands(this.engine.failure);
+          return;
+        }
+        if (!failed) {
+          if (this.redrawing) {
+            await this.redrawing.catch((error) => this.dispatchEvent(new CustomEvent("message", { detail: error.message })));
+          } else if (this.redrawPending && !this.composing && !this.isBusy()) {
+            await this.redrawWhenIdle().catch((error) => this.dispatchEvent(new CustomEvent("message", { detail: error.message })));
+          }
+        }
+      }
+      if (!this.shouldQueueInput()) this.lastQueuedSelection = null;
+    })();
+    this.draining = work;
+    work.finally(() => {
+      if (this.draining === work) this.draining = null;
+      if (this.queuedInputs?.length && !this.composing && !this.redrawPending && !this.redrawing && (this.commandDepth ?? 0) === 0 && (allowLocked || !this.isLocked)) {
+        this.scheduleDrain({ allowLocked });
+      }
+    });
+    return work;
   }
 
   isBusy() {
@@ -165,12 +313,33 @@ export class PageEditor extends EventTarget {
     if (this.isBusy()) return;
     const token = ++this.renderToken;
     const work = (async () => {
-      const doc = await this.engine.call("render", { shown: this.doc?.drawing });
+      let doc;
+      try {
+        doc = await this.engine.call("render", { shown: this.doc?.drawing });
+      } catch (error) {
+        if (token === this.renderToken) this.redrawPending = false;
+        throw error;
+      }
       if (token !== this.renderToken || this.isBusy() || !this.redrawPending) return;
-      const selection = this.selection();
-      this.render(doc);
-      if (selection) this.select(selection.anchor, selection.focus);
-      this.flushQueuedInputs();
+      this.noteSelectionChange();
+      const selection = this.captureSelection();
+      this.rendering = true;
+      try {
+        this.render(doc);
+        for (const item of this.queuedInputs ?? []) {
+          if (item.type === "composition") item.inDOM = false;
+        }
+        if (selection) this.select(selection.anchor, selection.focus);
+        const after = this.captureSelection();
+        this.lastQueuedSelection = after ? JSON.stringify(after) : null;
+      } finally {
+        this.rendering = false;
+      }
+      if (this.queuedInputs?.length) {
+        this.flushQueuedInputs();
+      } else if (!this.shouldQueueInput()) {
+        this.lastQueuedSelection = null;
+      }
       const fonts = loadDocumentFonts(doc.runStyles);
       if (fonts) {
         const finish = () => { if (this.doc === doc) this.paginate(); };
@@ -187,11 +356,17 @@ export class PageEditor extends EventTarget {
       await work;
     } finally {
       if (this.redrawing === work) this.redrawing = null;
+      if (this.queuedInputs?.length && !this.redrawPending && !this.composing && (this.commandDepth ?? 0) === 0 && !this.draining && !this.isLocked) {
+        this.scheduleDrain();
+      }
     }
   }
 
   render(doc) {
     this.redrawPending = false;
+    for (const item of this.queuedInputs ?? []) {
+      if (item.type === "composition") item.inDOM = false;
+    }
     this.applyEditable();
     this.doc = doc;
     this.observer.disconnect();
@@ -2202,7 +2377,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
 
   /** The paragraph element holding a node, or null. */
   paragraphOf(node) {
-    const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+    if (!node) return null;
+    const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
     const paragraph = element?.closest("p, div:not(.pages__flow):not(.pages__kept)");
     return paragraph && this.flow.contains(paragraph) && !paragraph.closest('[data-k="x"]') ? paragraph : null;
   }
@@ -2277,9 +2453,51 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     return this.lastSelection;
   }
 
+  editableParagraphs() {
+    return [...(this.flow?.querySelectorAll?.('p:not([data-k="x"] p)') ?? [])];
+  }
+
+  capturePoint(node, offset) {
+    const pos = this.position(node, offset);
+    if (!pos) return null;
+    const paragraph = this.paragraphOf(node);
+    if (!paragraph) return pos;
+    const paragraphs = this.editableParagraphs();
+    const index = paragraphs.indexOf(paragraph);
+    const id = paragraph.dataset?.id;
+    const unique = Boolean(id) && paragraphs.filter((candidate) => candidate.dataset?.id === id).length === 1;
+    return { p: unique ? id : null, o: pos.o, index };
+  }
+
+  captureSelection() {
+    const selection = document.getSelection?.();
+    if (!selection?.rangeCount || !this.flow?.contains?.(selection.anchorNode)) {
+      const fallback = this.selection?.();
+      return fallback ? { anchor: { ...fallback.anchor }, focus: { ...fallback.focus } } : null;
+    }
+    const anchor = this.capturePoint(selection.anchorNode, selection.anchorOffset);
+    const focus = this.capturePoint(selection.focusNode, selection.focusOffset);
+    if (!anchor || !focus) return null;
+    if (anchor.p && focus.p) this.lastSelection = { anchor: { p: anchor.p, o: anchor.o }, focus: { p: focus.p, o: focus.o } };
+    return { anchor, focus };
+  }
+
   /** The DOM point for an engine position. */
-  point({ p, o }) {
-    const paragraph = this.flow.querySelector(`[data-id="${CSS.escape(p)}"]`);
+  point(target) {
+    if (!target) return null;
+    const { p, o, index } = target;
+    let paragraph = p ? this.flow.querySelector(`[data-id="${CSS.escape(p)}"]`) : null;
+    if (!paragraph && index != null && index >= 0) {
+      const paragraphs = this.editableParagraphs();
+      if (paragraphs.length) {
+        if (index < paragraphs.length) {
+          paragraph = paragraphs[index];
+        } else {
+          paragraph = paragraphs[paragraphs.length - 1];
+          return this.point({ p: paragraph.dataset.id, o: Number.MAX_SAFE_INTEGER });
+        }
+      }
+    }
     if (!paragraph) return null;
     let remaining = o;
     let found = null;
@@ -2354,6 +2572,9 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         this.structureChanged = true;
         for (const node of record.addedNodes) if (node.nodeType === Node.ELEMENT_NODE) {
           delete node.dataset.renderedPage;
+          if (node.dataset?.id && this.flow.querySelectorAll(`[data-id="${CSS.escape(node.dataset.id)}"]`).length > 1) {
+            delete node.dataset.id;
+          }
           this.dirty.add(node);
         }
         continue;
@@ -2367,6 +2588,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       if (p?.dataset.autospace) p.dataset.respace = "1";
       if (record.type === "childList" && [...record.addedNodes, ...record.removedNodes].some((node) => node.nodeName === "P" || node.nodeName === "DIV")) {
         this.structureChanged = true;
+        for (const node of record.addedNodes) {
+          if (node.nodeType === Node.ELEMENT_NODE && node.dataset?.id && this.flow.querySelectorAll(`[data-id="${CSS.escape(node.dataset.id)}"]`).length > 1) {
+            delete node.dataset.id;
+          }
+        }
       }
     }
     this.scheduleSync();
@@ -2380,8 +2606,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   }
 
   async updateFields() {
-    this.beginCommand();
-    try {
+    return this.enqueueCommand(async () => {
       await this.sync();
       const pages = {};
       for (const paragraph of this.flow.querySelectorAll("p[data-id]")) {
@@ -2389,14 +2614,59 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         if (index !== undefined && this.pageNumbers?.[index] !== undefined) pages[paragraph.dataset.id] = this.pageNumbers[index];
       }
       await this.engine.call("updateFields", { pages, count: this.pageCount });
-    } finally {
-      this.endCommand();
-    }
+    });
   }
 
   scheduleSync() {
     clearTimeout(this.syncTimer);
     this.syncTimer = setTimeout(() => this.sync(), SYNC_DELAY);
+  }
+
+  /** Sends every queued or unsent edit and finishes any pending redraw. */
+  async flush({ allowLocked = true } = {}) {
+    while (true) {
+      if (this.engine.failure) throw this.engine.failure;
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+      if (!this.composing && this.observer?.takeRecords) this.noteMutations(this.observer.takeRecords());
+      if (this.draining) {
+        await this.draining;
+        continue;
+      }
+      if ((this.commandDepth ?? 0) > 0) {
+        await this.waitForCommands();
+        continue;
+      }
+      if (this.redrawing) {
+        await this.redrawing;
+        continue;
+      }
+      if (this.redrawPending && !this.composing && !this.isBusy()) {
+        await this.redrawWhenIdle();
+        continue;
+      }
+      if (!this.composing && !this.redrawPending && (this.commandDepth ?? 0) === 0 && this.queuedInputs?.length) {
+        if (this.queuedInputs[0].type === "command") {
+          await this.drainQueue({ allowLocked });
+        } else {
+          this.flushQueuedInputs({ allowLocked });
+        }
+        continue;
+      }
+      if ((!this.composing && (this.dirty.size || this.structureChanged)) || this.pendingEdits > 0) {
+        await this.sync();
+        continue;
+      }
+      await this.syncing;
+      if (this.engine.failure) throw this.engine.failure;
+      if (this.composing) break;
+      if (this.observer?.takeRecords) this.noteMutations(this.observer.takeRecords());
+      if (this.draining || (this.commandDepth ?? 0) > 0 || this.redrawing || (this.redrawPending && !this.isBusy()) || this.dirty.size || this.structureChanged || this.pendingEdits > 0) {
+        continue;
+      }
+      if (this.queuedInputs?.length) continue;
+      break;
+    }
   }
 
   /** Sends what the browser changed to the engine, if anything. Resolves once the engine has it. */
@@ -2409,9 +2679,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       if (this.redrawPending) {
         this.syncing = this.syncing.then(async () => {
           if (this.redrawing) await this.redrawing;
-          if (this.redrawPending && !this.composing) await this.redrawWhenIdle();
-          if (!this.composing && (this.dirty.size || this.structureChanged)) await this.sync();
-        }).catch((error) => this.dispatchEvent(new CustomEvent("message", { detail: error.message })));
+          if (this.redrawPending && !this.composing && !this.isBusy()) await this.redrawWhenIdle();
+        }).catch((error) => {
+          this.redrawPending = false;
+          this.dispatchEvent(new CustomEvent("message", { detail: error.message }));
+        });
       }
       return this.syncing;
     }
@@ -2427,9 +2699,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       if (id) ids.set(id, (ids.get(id) ?? 0) + 1);
     }
     const blocks = [];
+    let staleIds = false;
     for (const element of this.flow.children) {
       const id = element.dataset?.id;
       if (element.classList?.contains("pages__spacer")) continue;
+      if (!id || ids.get(id) > 1) staleIds = true;
       if (id && !this.dirty.has(element) && ids.get(id) === 1) blocks.push({ id });
       else blocks.push(...this.read(element));
     }
@@ -2447,11 +2721,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       } finally {
         this.pendingEdits -= 1;
       }
-      if (this.relabel(result?.labels ?? {}) || trackText || this.redrawPending) await this.redrawWhenIdle();
+      if (staleIds || this.relabel(result?.labels ?? {}) || trackText || this.redrawPending) await this.redrawWhenIdle();
       this.dispatchEvent(new CustomEvent("edited"));
     }).catch(async (error) => {
       this.dispatchEvent(new CustomEvent("message", { detail: error.message }));
-      if (this.engine.info?.protection) await this.redrawWhenIdle();
+      if (this.engine.info?.protection && !this.engine.failure) await this.redrawWhenIdle().catch(() => {});
     });
     return this.syncing;
   }
@@ -2551,10 +2825,10 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       if (this.observer?.takeRecords) this.noteMutations(this.observer.takeRecords());
       if (this.dirty.size || this.structureChanged) this.sync();
       this.composing = true;
-      this.compositionAt = this.selection();
-      const paragraph = this.compositionAt?.anchor?.p
-        ? this.flow.querySelector(`[data-id="${CSS.escape(this.compositionAt.anchor.p)}"]`)
-        : null;
+      this.compositionAt = this.captureSelection();
+      const paragraph = this.paragraphOf(document.getSelection?.()?.anchorNode)
+        ?? (this.compositionAt?.anchor?.p ? this.flow.querySelector(`[data-id="${CSS.escape(this.compositionAt.anchor.p)}"]`) : null);
+      this.compositionParagraph = paragraph;
       this.compositionBefore = paragraph ? this.paragraphText(paragraph) : null;
     });
     flow.addEventListener("compositionend", (event) => {
@@ -2563,10 +2837,12 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       this.pendingStyle = null;
       const at = this.compositionAt;
       const before = this.compositionBefore;
+      const paragraph = this.compositionParagraph;
       this.compositionAt = null;
       this.compositionBefore = null;
-      if (this.redrawPending || (this.commandDepth ?? 0) > 0) {
-        const committed = this.committedText(event.data, at, before);
+      this.compositionParagraph = null;
+      if (this.redrawPending || (this.commandDepth ?? 0) > 0 || this.draining || this.queuedInputs?.length) {
+        const committed = this.committedText(event.data, at, before, paragraph);
         if (this.observer?.takeRecords) this.observer.takeRecords();
         clearTimeout(this.syncTimer);
         this.syncTimer = null;
@@ -2574,14 +2850,19 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
         this.structureChanged = false;
         if (committed) {
           this.queueInput({
-            type: "insertText",
+            type: "composition",
             data: committed,
             style,
-            selection: this.queuedInputs?.length ? null : at,
+            selection: at,
+            inDOM: true,
+            paragraph,
           });
         }
-        if (this.redrawPending) this.redrawWhenIdle();
-        else this.flushQueuedInputs();
+        if (this.redrawPending) {
+          this.redrawWhenIdle().catch((error) => this.dispatchEvent(new CustomEvent("message", { detail: error.message })));
+        } else if ((this.commandDepth ?? 0) === 0 && !this.draining) {
+          this.flushQueuedInputs();
+        }
         return;
       }
       if (style && event.data) setTimeout(() => this.styleComposed(event.data, style));
@@ -2607,6 +2888,11 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       // Only text moves within the pages; files are opened by the window.
       if ([...(event.dataTransfer?.types ?? [])].includes("Files")) return;
       event.preventDefault();
+    });
+    flow.addEventListener("mouseup", () => {
+      if (this.flow.contains(document.getSelection?.()?.anchorNode ?? null)) {
+        this.noteSelectionChange({ force: true });
+      }
     });
     flow.addEventListener("click", (event) => {
       const link = event.target.closest?.("[data-href]");
@@ -2714,21 +3000,68 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     return this.readParagraph(paragraph).r.map((run) => run.t ?? (run.k === "tab" ? "\t" : "")).join("");
   }
 
-  committedText(data, at, before) {
+  committedText(data, at, before, paragraph = null) {
     if (data) return data;
-    if (!at?.anchor?.p || before == null) return "";
-    const paragraph = this.flow.querySelector(`[data-id="${CSS.escape(at.anchor.p)}"]`);
-    if (!paragraph) return "";
-    const after = this.paragraphText(paragraph);
+    if (before == null) return "";
+    const target = paragraph ?? (at?.anchor?.p ? this.flow.querySelector(`[data-id="${CSS.escape(at.anchor.p)}"]`) : null);
+    if (!target) return "";
+    const after = this.paragraphText(target);
     if (after === before) return "";
-    const start = Math.min(at.anchor.o, at.focus?.o ?? at.anchor.o);
-    const end = Math.max(at.anchor.o, at.focus?.o ?? at.anchor.o);
+    const start = Math.min(at?.anchor?.o ?? 0, at?.focus?.o ?? at?.anchor?.o ?? 0);
+    const end = Math.max(at?.anchor?.o ?? 0, at?.focus?.o ?? at?.anchor?.o ?? 0);
     const prefix = before.slice(0, start);
     const suffix = before.slice(end);
     if (after.startsWith(prefix) && after.endsWith(suffix) && after.length >= prefix.length + suffix.length) {
       return after.slice(prefix.length, after.length - suffix.length);
     }
     return "";
+  }
+
+  ensureSelectionInFlow() {
+    const selection = document.getSelection?.();
+    if (this.flow?.querySelector && (!selection?.rangeCount || !this.flow.contains(selection.anchorNode))) {
+      const first = this.flow.querySelector("p[data-id]");
+      if (first) this.select({ p: first.dataset.id, o: 0 });
+    }
+  }
+
+  navigationAction(event) {
+    const alter = event.shiftKey ? "extend" : "move";
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      const direction = event.key === "ArrowLeft" ? "left" : "right";
+      if (isApple) {
+        if (event.metaKey && !event.ctrlKey && !event.altKey) return { type: "move", alter, direction, granularity: "lineboundary" };
+        if (event.altKey && !event.metaKey && !event.ctrlKey) return { type: "move", alter, direction, granularity: "word" };
+      } else if (event.ctrlKey && !event.metaKey && !event.altKey) {
+        return { type: "move", alter, direction, granularity: "word" };
+      }
+      if (!event.metaKey && !event.ctrlKey && !event.altKey) return { type: "move", alter, direction, granularity: "character" };
+      return null;
+    }
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      const direction = event.key === "ArrowUp" ? "backward" : "forward";
+      if (isApple) {
+        if (event.metaKey && !event.ctrlKey && !event.altKey) return { type: "move", alter, direction, granularity: "documentboundary" };
+        if (event.altKey && !event.metaKey && !event.ctrlKey) return { type: "move", alter, direction, granularity: "paragraphboundary" };
+      } else if (event.ctrlKey && !event.metaKey && !event.altKey) {
+        return { type: "move", alter, direction, granularity: "paragraphboundary" };
+      }
+      if (!event.metaKey && !event.ctrlKey && !event.altKey) return { type: "move", alter, direction, granularity: "line" };
+      return null;
+    }
+    if (event.key === "Home" || event.key === "End") {
+      if (event.metaKey || event.altKey) return null;
+      const direction = event.key === "Home" ? "backward" : "forward";
+      if (event.ctrlKey) return isApple ? null : { type: "move", alter, direction, granularity: "documentboundary" };
+      const inCell = Boolean(this.paragraphOf(document.getSelection?.()?.focusNode)?.closest("td"));
+      if (isApple && !event.shiftKey && !inCell) return null;
+      const granularity = isApple && event.shiftKey && !inCell ? "documentboundary" : "lineboundary";
+      return { type: "move", alter, direction, granularity };
+    }
+    if (event.key.toLowerCase() === "a" && !event.altKey && !event.shiftKey && (isApple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) {
+      return { type: "selectAll" };
+    }
+    return null;
   }
 
   replayDelete(inputType) {
@@ -2746,52 +3079,99 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     document.execCommand("delete");
   }
 
-  flushQueuedInputs() {
-    if (this.isLocked || this.composing || (this.commandDepth ?? 0) > 0 || this.redrawPending || !this.queuedInputs?.length) return;
-    const queued = this.queuedInputs.splice(0);
-    if (this.flow?.isConnected && document.activeElement !== this.flow) this.focus();
-    for (const item of queued) {
-      if (item.selection) this.select(item.selection.anchor, item.selection.focus);
-      const selection = document.getSelection?.();
-      if (this.flow?.querySelector && (!selection?.rangeCount || !this.flow.contains(selection.anchorNode))) {
-        const first = this.flow.querySelector("p[data-id]");
-        if (first) this.select({ p: first.dataset.id, o: 0 });
-      }
-      switch (item.type) {
-        case "insertText":
-          this.insertText(item.data, item.style ?? this.pendingStyle ?? null);
-          break;
-        case "paste":
-          this.newStep = true;
-          this.insertText(item.data);
-          break;
-        case "insertParagraph":
-          this.newStep = true;
-          this.pendingStyle = null;
-          document.execCommand("insertParagraph");
-          break;
-        case "insertLineBreak":
-          document.execCommand("insertLineBreak");
-          break;
-        case "tab":
-          this.insertElement(() => {
-            const tab = document.createElement("span");
-            tab.className = "pages__tab";
-            tab.setAttribute(KIND, "tab");
-            tab.textContent = "\t";
-            return tab;
-          });
-          break;
-        case "pageBreak":
-          this.insertPageBreak();
-          break;
-        case "delete":
-          this.replayDelete(item.inputType);
-          break;
-      }
+  flushQueuedInputs({ allowLocked = false } = {}) {
+    if ((!allowLocked && this.isLocked) || this.composing || (this.commandDepth ?? 0) > 0 || this.redrawPending || !this.queuedInputs?.length) return;
+    if (this.queuedInputs[0].type === "command") {
+      if (!this.draining) this.scheduleDrain({ allowLocked });
+      return;
     }
-    if (this.observer?.takeRecords) this.noteMutations(this.observer.takeRecords());
-    if (this.dirty.size || this.structureChanged) this.scheduleSync();
+    const batch = [];
+    while (this.queuedInputs.length && this.queuedInputs[0].type !== "command") {
+      batch.push(this.queuedInputs.shift());
+    }
+    if (!batch.length) return;
+    const temporarilyEditable = allowLocked && this.isLocked && this.engine.info?.allowsTyping !== false;
+    this.replaying = true;
+    try {
+      if (temporarilyEditable) this.flow.contentEditable = "true";
+      if (this.flow?.isConnected && document.activeElement !== this.flow) this.focus();
+      for (const item of batch) {
+        if (item.type === "select") {
+          if (item.selection) this.select(item.selection.anchor, item.selection.focus);
+          this.pendingStyle = null;
+          continue;
+        }
+        if (item.type === "selectAll") {
+          document.getSelection?.()?.selectAllChildren(this.flow);
+          this.pendingStyle = null;
+          continue;
+        }
+        if (item.type === "move") {
+          this.ensureSelectionInFlow();
+          document.getSelection?.()?.modify?.(item.alter, item.direction, item.granularity);
+          this.pendingStyle = null;
+          continue;
+        }
+        if (item.type === "composition") {
+          if (item.inDOM) {
+            if (item.style && item.data) this.styleComposed(item.data, item.style);
+            const top = item.paragraph && this.flow?.contains?.(item.paragraph) ? this.topLevel(item.paragraph) : null;
+            if (top) this.dirty.add(top);
+            else this.structureChanged = true;
+          } else {
+            if (item.selection) this.select(item.selection.anchor, item.selection.focus);
+            this.ensureSelectionInFlow();
+            this.insertText(item.data, item.style ?? null);
+          }
+          continue;
+        }
+        if (item.selection) this.select(item.selection.anchor, item.selection.focus);
+        this.ensureSelectionInFlow();
+        switch (item.type) {
+          case "insertText":
+            this.insertText(item.data, item.style ?? this.pendingStyle ?? null);
+            break;
+          case "paste":
+            this.newStep = true;
+            this.insertText(item.data);
+            break;
+          case "insertParagraph":
+            this.newStep = true;
+            this.pendingStyle = null;
+            document.execCommand("insertParagraph");
+            break;
+          case "insertLineBreak":
+            document.execCommand("insertLineBreak");
+            break;
+          case "tab":
+            this.insertElement(() => {
+              const tab = document.createElement("span");
+              tab.className = "pages__tab";
+              tab.setAttribute(KIND, "tab");
+              tab.textContent = "\t";
+              return tab;
+            });
+            break;
+          case "pageBreak":
+            this.insertPageBreak();
+            break;
+          case "delete":
+            this.replayDelete(item.inputType);
+            break;
+        }
+      }
+      if (this.observer?.takeRecords) this.noteMutations(this.observer.takeRecords());
+      if (this.dirty.size || this.structureChanged) this.scheduleSync();
+      const after = this.captureSelection();
+      this.lastQueuedSelection = after ? JSON.stringify(after) : null;
+    } finally {
+      this.replaying = false;
+      if (temporarilyEditable) this.applyEditable();
+      if (!this.shouldQueueInput()) this.lastQueuedSelection = null;
+    }
+    if (this.queuedInputs.length && !this.draining) {
+      this.scheduleDrain({ allowLocked });
+    }
   }
 
   keyDown(event) {
@@ -2800,6 +3180,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       return;
     }
     if (event.isComposing || event.keyCode === 229) return;
+    if (this.shouldQueueInput()) {
+      const move = this.navigationAction(event);
+      if (move) {
+        event.preventDefault();
+        this.queueInput(move);
+        return;
+      }
+    }
     if ((event.key === "Home" || event.key === "End") && !event.metaKey && !event.ctrlKey && !event.altKey) {
       const selection = document.getSelection();
       if (selection?.modify && this.paragraphOf(selection.focusNode)?.closest("td")) {
@@ -2851,7 +3239,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
 
   /** Puts an element in at the caret, in the look of the run there. */
   insertElement(make) {
-    if (this.isLocked) return;
+    if (this.isLocked && !this.replaying) return;
     const selection = document.getSelection();
     if (!selection?.rangeCount) return;
     const range = selection.getRangeAt(0);
@@ -2902,7 +3290,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
 
   /** Types text at the caret: plain, or in a look turned on with nothing selected. */
   insertText(text, style = null) {
-    if (this.isLocked) return;
+    if (this.isLocked && !this.replaying) return;
     if (this.shouldQueueInput()) {
       this.queueInput({ type: "insertText", data: text, style });
       return;
@@ -2922,6 +3310,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       if (!this.replaceStyledText(text)) document.execCommand("insertText", false, text);
       return;
     }
+    let inserted = null;
     this.insertElement(() => {
       const span = document.createElement("span");
       span.dataset.p = JSON.stringify(style);
@@ -2932,14 +3321,14 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
       if (style.i === false) span.style.fontStyle = "normal";
       if (style.u) span.style.textDecorationLine = "underline";
       if (style.x) span.style.textDecorationLine = "line-through";
+      inserted = span;
       return span;
     });
     // What follows is typed into that run.
     const selection = document.getSelection();
-    const span = selection.anchorNode?.previousSibling ?? selection.anchorNode?.childNodes?.[selection.anchorOffset - 1];
-    if (span?.firstChild) {
+    if (inserted?.firstChild?.nodeType === Node.TEXT_NODE) {
       const caret = document.createRange();
-      caret.setStart(span.firstChild, span.firstChild.data.length);
+      caret.setStart(inserted.firstChild, inserted.firstChild.data.length);
       caret.collapse(true);
       selection.removeAllRanges();
       selection.addRange(caret);
@@ -2957,7 +3346,7 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   }
 
   insertPageBreak() {
-    if (this.isLocked) return;
+    if (this.isLocked && !this.replaying) return;
     if (this.shouldQueueInput()) {
       this.queueInput({ type: "pageBreak" });
       return;
@@ -3063,9 +3452,18 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
     this.redrawing = null;
     this.composing = false;
     this.commandDepth = 0;
+    this.resolveCommandWaiters();
+    for (const item of this.queuedInputs ?? []) {
+      if (item.type === "command") item.resolve(undefined);
+    }
     this.queuedInputs = [];
+    this.draining = null;
+    this.replaying = false;
+    this.rendering = false;
+    this.lastQueuedSelection = null;
     this.compositionAt = null;
     this.compositionBefore = null;
+    this.compositionParagraph = null;
     this.doc = null;
     this.renderToken += 1;
     for (const url of this.pictures.values()) URL.revokeObjectURL(url);

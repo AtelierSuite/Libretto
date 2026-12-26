@@ -329,8 +329,8 @@ export class DocumentWindow {
       saveAs: { label: t("Web.Menu.SaveAs"), shortcut: shortcut("S", { shift: true }), enabled: hasDocument, run: () => this.saveAs() },
       rename: { label: t("Mac.Menu.Rename"), enabled: hasDocument, run: () => this.renameDocument() },
       print: { label: t("Mac.Menu.Print"), shortcut: shortcut("P"), enabled: rich, run: () => window.print() },
-      undo: { label: t("Toolbar.Undo"), shortcut: shortcut("Z"), enabled: hasDocument && (this.isText || state?.canUndo || this.pages.dirty.size > 0), run: () => this.undo() },
-      redo: { label: t("Toolbar.Redo"), shortcut: shortcut("Z", { shift: true }), enabled: hasDocument && (this.isText || state?.canRedo), run: () => this.redo() },
+      undo: { label: t("Toolbar.Undo"), shortcut: shortcut("Z"), enabled: hasDocument && (this.isText || state?.canUndo || this.pages.hasPendingWork), run: () => this.undo() },
+      redo: { label: t("Toolbar.Redo"), shortcut: shortcut("Z", { shift: true }), enabled: hasDocument && (this.isText || state?.canRedo || this.pages.hasPendingWork), run: () => this.redo() },
       cut: { label: t("Toolbar.Cut"), shortcut: shortcut("X"), enabled: hasDocument, run: () => this.clipboard("cut") },
       copy: { label: t("Toolbar.Copy"), shortcut: shortcut("C"), enabled: hasDocument, run: () => this.clipboard("copy") },
       paste: { label: t("Toolbar.Paste"), shortcut: shortcut("V"), enabled: hasDocument, run: () => this.clipboard("paste") },
@@ -554,20 +554,17 @@ export class DocumentWindow {
   /** Runs `body` with the selection, after the engine has every edit typed so far, then draws the result. */
   async withSelection(body) {
     if (!this.document || this.isText) return;
-    this.pages.beginCommand();
-    try {
+    return this.pages.enqueueCommand(async () => {
+      if (!this.document || this.isText) return;
       await this.pages.sync();
       const selection = this.pages.selection();
       if (!selection) return;
       await body({ a: selection.anchor, f: selection.focus });
       this.pages.focus();
-    } finally {
-      this.pages.endCommand();
-    }
+    });
   }
 
-  /** Sets run formatting on the selection, or, with nothing selected, on what is typed next. */
-  async format(set) {
+  async applyFormat(set) {
     if (!this.document || this.isText) return;
     const selection = this.pages.selection();
     if (!selection) return;
@@ -584,12 +581,25 @@ export class DocumentWindow {
         return;
       }
     }
-    await this.withSelection((positions) => this.engine.call("format", { ...positions, set }));
+    await this.pages.sync();
+    const current = this.pages.selection();
+    if (!current) return;
+    await this.engine.call("format", { a: current.anchor, f: current.focus, set });
+    this.pages.focus();
+  }
+
+  /** Sets run formatting on the selection, or, with nothing selected, on what is typed next. */
+  format(set) {
+    if (!this.document || this.isText) return;
+    return this.pages.enqueueCommand(() => this.applyFormat(set));
   }
 
   toggle(key) {
-    const look = this.pages.lookAtSelection() ?? {};
-    return this.format({ [key]: !look[key] });
+    if (!this.document || this.isText) return;
+    return this.pages.enqueueCommand(() => {
+      const look = this.pages.lookAtSelection() ?? {};
+      return this.applyFormat({ [key]: !look[key] });
+    });
   }
 
   align(alignment) {
@@ -602,25 +612,19 @@ export class DocumentWindow {
   }
 
   async tableOperation(op) {
-    const look = this.pages.lookAtSelection() ?? this.look;
-    if (!look?.cell) return;
-    this.pages.beginCommand();
-    try {
+    return this.pages.enqueueCommand(async () => {
+      const look = this.pages.lookAtSelection() ?? this.look;
+      if (!look?.cell) return;
       await this.pages.sync();
       await this.engine.call("table", { cell: look.cell, endCell: look.endCell, op });
-    } finally {
-      this.pages.endCommand();
-    }
+    });
   }
 
   async resolveRevisions(accept) {
-    this.pages.beginCommand();
-    try {
+    return this.pages.enqueueCommand(async () => {
       await this.pages.sync();
       await this.engine.call("revisions", { accept });
-    } finally {
-      this.pages.endCommand();
-    }
+    });
   }
 
   async undo() {
@@ -628,13 +632,10 @@ export class DocumentWindow {
       document.execCommand("undo");
       return;
     }
-    this.pages.beginCommand();
-    try {
+    return this.pages.enqueueCommand(async () => {
       await this.pages.sync();
       await this.engine.call("undo");
-    } finally {
-      this.pages.endCommand();
-    }
+    });
   }
 
   async redo() {
@@ -642,13 +643,10 @@ export class DocumentWindow {
       document.execCommand("redo");
       return;
     }
-    this.pages.beginCommand();
-    try {
+    return this.pages.enqueueCommand(async () => {
       await this.pages.sync();
       await this.engine.call("redo");
-    } finally {
-      this.pages.endCommand();
-    }
+    });
   }
 
   clipboard(action) {
@@ -666,6 +664,10 @@ export class DocumentWindow {
   selectAll() {
     if (this.isText) {
       this.code.selectAll();
+      return;
+    }
+    if (this.pages.shouldQueueInput()) {
+      this.pages.queueInput({ type: "selectAll" });
       return;
     }
     this.pages.focus();
@@ -1134,12 +1136,16 @@ export class DocumentWindow {
         this.code.dispose();
       }
       this.drawing = (async () => {
-        if (this.isText) {
-          await this.code.load();
-        } else {
-          await this.pages.refresh({ keepSelection: !event.detail.isNew });
+        try {
+          if (this.isText) {
+            await this.code.load();
+          } else {
+            await this.pages.refresh({ keepSelection: !event.detail.isNew });
+          }
+          this.updateLook();
+        } catch (error) {
+          this.showMessage(error.message, "error");
         }
-        this.updateLook();
       })();
     });
     this.engine.addEventListener("fatal", () => {
@@ -1753,8 +1759,9 @@ export class DocumentWindow {
   /** Every edit typed so far, with the engine. */
   async flushEdits() {
     if (!this.document || this.isPreview) return;
+    if (this.engine.failure) throw this.engine.failure;
     if (this.isText) await this.code.sync();
-    else await this.pages.sync();
+    else await this.pages.flush();
   }
 
   async newDocument({ text = false } = {}) {
@@ -1897,7 +1904,12 @@ export class DocumentWindow {
   async save() {
     const record = this.document;
     if (!record) return;
-    await this.flushEdits();
+    try {
+      await this.flushEdits();
+    } catch (error) {
+      this.showMessage(error.message, "error");
+      return;
+    }
     if (this.engine.info?.format === "pages") await this.engine.refreshInfo();
     const format = this.defaultFormat();
     const sameKind = record.handle && record.handle.name === format.fileName;
@@ -1918,7 +1930,12 @@ export class DocumentWindow {
   async saveAs(format) {
     const record = this.document;
     if (!record) return;
-    await this.flushEdits();
+    try {
+      await this.flushEdits();
+    } catch (error) {
+      this.showMessage(error.message, "error");
+      return;
+    }
     if (!format && this.engine.info?.format === "pages") await this.engine.refreshInfo();
     format ??= this.defaultFormat();
     if (record !== this.document || this.saving) return;
@@ -1937,8 +1954,8 @@ export class DocumentWindow {
   /** Saves a copy in another format, leaving the open document as it is. */
   async exportAs(format) {
     if (!this.document) return;
-    await this.flushEdits();
     try {
+      await this.flushEdits();
       const { result, payload } = await this.engine.call("save", { format: format.key, keep: true });
       await files.saveFileAs(payload, result.fileName, { ...format, description: this.formatLabel(format.key).replace("…", "") });
     } catch (error) {
