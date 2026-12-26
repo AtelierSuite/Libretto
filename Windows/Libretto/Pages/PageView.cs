@@ -153,6 +153,7 @@ public sealed partial class PageView : Grid
         else anchor = focus = new Position(flat[0], 0);
         if (!keepScroll) scrollX = scrollY = 0;
         Relayout();
+        FindAgain();
         if (isText) await Highlight();
         SelectionChanged?.Invoke();
     }

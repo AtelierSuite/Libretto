@@ -122,6 +122,7 @@ public sealed partial class PageView
         goalX = null;
         caretOn = true;
         Relayout();
+        FindAgain();
         Reveal();
         if (sync)
         {
@@ -911,12 +912,14 @@ public sealed partial class PageView
 
     readonly List<(Paragraph Paragraph, int Start, int Length)> matches = new();
     int currentMatch = -1;
+    string findQuery = "";
 
     public int MatchCount => matches.Count;
     public int CurrentMatch => currentMatch;
 
     public void Find(string query)
     {
+        findQuery = query;
         matches.Clear();
         currentMatch = -1;
         if (doc != null && query.Length > 0)
@@ -933,6 +936,16 @@ public sealed partial class PageView
             }
         }
         canvas.Invalidate();
+    }
+
+    /// Finds the text again after the document changed, staying on the match shown if it is still there.
+    void FindAgain()
+    {
+        if (findQuery.Length == 0) return;
+        var shown = currentMatch >= 0 ? matches[currentMatch] : default;
+        var had = currentMatch >= 0;
+        Find(findQuery);
+        if (had) currentMatch = matches.IndexOf(shown);
     }
 
     public void SelectMatch(int direction)
