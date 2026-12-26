@@ -1,10 +1,12 @@
 import Foundation
 
 /// How a Markdown file is being worked on.
-enum MarkdownMode: CaseIterable {
+enum MarkdownMode: String, CaseIterable, Identifiable {
     case source
     case preview
     case richText
+
+    var id: String { rawValue }
 
     var label: String {
         switch self {
