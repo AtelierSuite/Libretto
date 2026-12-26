@@ -2541,7 +2541,8 @@ ${darkRules.split("\n").filter(Boolean).map((rule) => `:root[data-theme="dark"] 
   }
 
   keyDown(event) {
-    if ((event.key === "Home" || event.key === "End") && !event.metaKey && !event.ctrlKey && !event.altKey && !event.isComposing) {
+    if (event.isComposing || event.keyCode === 229) return;
+    if ((event.key === "Home" || event.key === "End") && !event.metaKey && !event.ctrlKey && !event.altKey) {
       const selection = document.getSelection();
       if (selection?.modify && this.paragraphOf(selection.focusNode)?.closest("td")) {
         event.preventDefault();

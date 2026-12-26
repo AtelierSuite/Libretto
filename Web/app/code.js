@@ -303,6 +303,7 @@ export class CodeEditor extends EventTarget {
   }
 
   keyDown(event) {
+    if (event.isComposing || event.keyCode === 229) return;
     if (!this.completions.hidden && !event.metaKey && !event.ctrlKey && !event.altKey) {
       const count = this.offered.length;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
