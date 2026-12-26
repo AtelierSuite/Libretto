@@ -233,7 +233,7 @@ private struct Pages09Converter {
         }
         let drawables = root.first("drawables")
         let pages = (drawables?.elements ?? []).filter { $0.name == "page-group" }
-        if !pages.isEmpty, blocks.allSatisfy(Self.isBlank) {
+        if !pages.isEmpty, blocks.allSatisfy(PagesConverter.isBlank) {
             // A page layout document has no body text: its pages are what is placed on them.
             blocks = pageLayoutBlocks(pages, count: PagesConverter.pageStarts(in: blocks).count)
         } else if !pages.isEmpty {
@@ -456,12 +456,6 @@ private struct Pages09Converter {
         }
         guard !elements.isEmpty else { return nil }
         return ShapeOutline(width: max(width > 0 ? width : largest.x, 1), height: max(height > 0 ? height : largest.y, 1), elements: elements)
-    }
-
-    /// Whether a block shows nothing: a paragraph with no text, or only breaks.
-    private static func isBlank(_ block: Block) -> Bool {
-        guard case .paragraph(let paragraph) = block else { return false }
-        return paragraph.inlines.allSatisfy { $0.content == .pageBreak }
     }
 
     private mutating func readPageSetup() {

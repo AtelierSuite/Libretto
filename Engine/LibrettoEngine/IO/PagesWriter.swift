@@ -693,7 +693,7 @@ public enum PagesTextAlignment: Sendable {
 // MARK: - Attribute tables
 
 /// A `TSWP.ObjectAttributeTable`'s entries: objects that apply from a character index on.
-private struct ObjectEntries {
+struct ObjectEntries {
     var entries: [(index: Int, object: UInt64?)]
 
     init(_ message: ProtoMessage?) {

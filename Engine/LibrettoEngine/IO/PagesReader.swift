@@ -1054,7 +1054,7 @@ public struct PagesConverter {
     }
 
     /// Whether a block shows nothing: a paragraph with no text, or only breaks.
-    private static func isBlank(_ block: Block) -> Bool {
+    static func isBlank(_ block: Block) -> Bool {
         guard case .paragraph(let paragraph) = block else { return false }
         return paragraph.inlines.allSatisfy { $0.content == .pageBreak }
     }
@@ -1088,21 +1088,21 @@ public struct PagesConverter {
         storageDepth += 1
         defer { storageDepth -= 1 }
         let text = Array(storage.strings(3).joined().utf16)
-        let paragraphStyles = AttributeTable(storage.message(5))
+        let paragraphStyles = ObjectEntries(storage.message(5))
         // Each paragraph's list level, and the number its list starts over at, if it does.
         let paragraphData = storage.message(6)?.messages(1).map {
             (index: Int(clamping: $0.uint(1)), level: Int(clamping: $0.uint(2)), start: Int(clamping: $0.uint(3)))
         } ?? []
-        let listStyles = AttributeTable(storage.message(7))
-        let characterStyles = AttributeTable(storage.message(8))
-        let attachments = AttributeTable(storage.message(9))
-        let footnotes = AttributeTable(storage.message(16))
-        let smartFields = AttributeTable(storage.message(11))
+        let listStyles = ObjectEntries(storage.message(7))
+        let characterStyles = ObjectEntries(storage.message(8))
+        let attachments = ObjectEntries(storage.message(9))
+        let footnotes = ObjectEntries(storage.message(16))
+        let smartFields = ObjectEntries(storage.message(11))
         let bookmarks = recording ? bookmarkMarkers(storage.message(15), text: text) : [:]
         // Text Pages has tracked as inserted or deleted, and ranges that are commented on.
-        let insertions = AttributeTable(storage.message(21))
-        let deletions = AttributeTable(storage.message(22))
-        let highlights = AttributeTable(storage.message(23))
+        let insertions = ObjectEntries(storage.message(21))
+        let deletions = ObjectEntries(storage.message(22))
+        let highlights = ObjectEntries(storage.message(23))
         var openComment: (highlight: UInt64, id: String)?
 
         var blocks: [Block] = []
@@ -1279,7 +1279,7 @@ public struct PagesConverter {
     /// numbers as the placeholders headers and footers fill in.
     public func plainText(of storage: ProtoMessage) -> String {
         let text = Array(storage.strings(3).joined().utf16)
-        let attachments = AttributeTable(storage.message(9))
+        let attachments = ObjectEntries(storage.message(9))
         var result: [UInt16] = []
         for (index, unit) in text.enumerated() {
             switch unit {
@@ -2287,7 +2287,7 @@ public struct PagesConverter {
     /// Gives each of the body's sections its page: the paragraph that ends
     /// at its section break, or, for the last, the document.
     private mutating func readSections(_ body: ProtoMessage) {
-        let sections = AttributeTable(body.message(17))
+        let sections = ObjectEntries(body.message(17))
         var previous = document.pageSetup
         for (block, character) in sectionBreaks {
             guard case .paragraph(var paragraph) = document.body[block] else { continue }
@@ -2371,18 +2371,18 @@ public struct PagesConverter {
             let text = plainText(of: storage.message)
             guard !text.isEmpty else { continue }
             if format == nil {
-                let styleID = AttributeTable(storage.message.message(5)).inheritedObject(at: 0)
+                let styleID = ObjectEntries(storage.message.message(5)).inheritedObject(at: 0)
                 let base = styleID.map { paragraphStyle($0).1 } ?? PagesCharacterProperties()
-                let characters = AttributeTable(storage.message.message(8)).object(at: 0).map { characterStyle($0) }
+                let characters = ObjectEntries(storage.message.message(8)).object(at: 0).map { characterStyle($0) }
                 format = RunFormat(style: base.overlaid(with: characters ?? PagesCharacterProperties()).runStyle)
             }
-            for object in AttributeTable(storage.message.message(9)).objects {
+            for object in ObjectEntries(storage.message.message(9)).objects {
                 guard let field = archive[object], field.type == PagesReader.Types.pageNumber,
                       field.message.message(1)?.uint(2) != 1,
                       let format = field.message.string(4).flatMap(Self.pageNumberFormat) else { continue }
                 pageNumberFormat = format
             }
-            let styleID = AttributeTable(storage.message.message(5)).inheritedObject(at: 0)
+            let styleID = ObjectEntries(storage.message.message(5)).inheritedObject(at: 0)
             let own = styleID.flatMap { paragraphStyle($0).0.alignment }
             switch own {
             case 0, 3: parts.append((index, .leading, text))
@@ -2505,39 +2505,6 @@ private final class PagesFontCache: @unchecked Sendable {
         #endif
         fonts[postScriptName] = .some(result)
         return result
-    }
-}
-
-/// A `TSWP.ObjectAttributeTable`: objects that apply from a character index on.
-private struct AttributeTable {
-    private let entries: [(index: Int, object: UInt64?)]
-
-    init(_ message: ProtoMessage?) {
-        entries = (message?.messages(1) ?? []).map { (Int(clamping: $0.uint(1)), $0.reference(2)) }
-    }
-
-    /// Every object the table refers to, in order.
-    var objects: [UInt64] { entries.compactMap(\.object) }
-
-    /// The object in effect at `index`; an entry with none means none.
-    func object(at index: Int) -> UInt64? {
-        entry(at: index).flatMap { entries[$0].object }
-    }
-
-    /// The object in effect at `index`, where an entry with none carries on the one before.
-    func inheritedObject(at index: Int) -> UInt64? {
-        guard let last = entry(at: index) else { return nil }
-        return entries[...last].reversed().lazy.compactMap(\.object).first
-    }
-
-    private func entry(at index: Int) -> Int? {
-        var low = 0
-        var high = entries.count
-        while low < high {
-            let middle = (low + high) / 2
-            if entries[middle].index <= index { low = middle + 1 } else { high = middle }
-        }
-        return low == 0 ? nil : low - 1
     }
 }
 
