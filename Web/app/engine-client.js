@@ -7,8 +7,8 @@
 //   engine.addEventListener("document", ...) // file, format, styles or capabilities changed
 //   engine.addEventListener("progress", ...) // while starting: { loaded, total } bytes of the engine downloaded
 
-/** Commands whose changes the page has already drawn itself. */
-const PAGE_EDITS = new Set(["edit", "setText"]);
+/** Commands whose changes the page has already drawn itself, or that change nothing it draws. */
+const PAGE_EDITS = new Set(["edit", "setText", "trackChanges"]);
 /** Commands after which the document's details may have changed. */
 const DOCUMENT_COMMANDS = new Set([
   "new", "open", "rename", "save", "undo", "redo", "style", "revisions", "updateFields", "structure", "bookmark", "fillForm", "stopProtection", "trackChanges", "setLanguage", "pageSetup", "markdownMode",
