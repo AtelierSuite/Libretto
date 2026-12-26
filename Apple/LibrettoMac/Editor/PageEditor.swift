@@ -865,35 +865,10 @@ final class PageEditor: NSObject, NSTextViewDelegate {
         return (nil, text)
     }
 
-    /// An address as typed, as the link Word reads: a bookmark for `#name`,
-    /// mail for an address with `@`, the web for the rest.
-    static func linkTarget(_ address: String) -> (url: String?, anchor: String?) {
-        let trimmed = address.trimmed
-        if trimmed.hasPrefix("#") { return (nil, String(trimmed.dropFirst())) }
-        if trimmed.range(of: #"^[A-Za-z][A-Za-z0-9+.\-]*:"#, options: .regularExpression) != nil { return (trimmed, nil) }
-        if trimmed.contains("@"), !trimmed.contains("/") { return ("mailto:" + trimmed, nil) }
-        return ("https://" + trimmed, nil)
-    }
-
     /// Links the selection, or the link it is in, to `address`, showing
     /// `text`; with nothing selected, inserts `text` as a link.
     func makeLink(address: String, text: String) {
-        let target = Self.linkTarget(address)
-        var hyperlink: Hyperlink
-        if let anchor = target.anchor {
-            hyperlink = Hyperlink(
-                relationshipID: nil, anchor: anchor, url: nil,
-                attributesXML: " w:anchor=\"\(XMLLite.escape(anchor))\" w:history=\"1\""
-            )
-        } else {
-            let address = target.url ?? ""
-            let id = document.package.unusedRelationshipID()
-            document.package.addedLinks[id] = address
-            hyperlink = Hyperlink(
-                relationshipID: id, anchor: nil, url: URL(string: address),
-                attributesXML: " r:id=\"\(id)\" w:history=\"1\""
-            )
-        }
+        let hyperlink = document.package.hyperlink(to: address)
         refreshContext()
         let linkStyle = document.styles.styles.values.first { $0.kind == .character && $0.name == "Hyperlink" }?.id
         func linked(_ format: RunFormat) -> RunFormat {

@@ -155,7 +155,8 @@ struct ControllerTests {
         }
         #expect(paragraph.plainText == "See the summary")
         #expect(paragraph.inlines.last?.hyperlink?.anchor == "summary")
-        #expect(DocumentTextController.linkTarget("me@example.com").url == "mailto:me@example.com")
+        var package = document.package
+        #expect(package.hyperlink(to: "me@example.com").url?.absoluteString == "mailto:me@example.com")
     }
 
     @Test func editMergedCell() throws {

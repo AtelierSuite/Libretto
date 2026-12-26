@@ -263,7 +263,7 @@ final class WebSession {
 
         private mutating func hyperlink(to address: String) -> Hyperlink {
             if let known = links[address] { return known }
-            let link = WebSession.hyperlink(to: address, in: &package)
+            let link = package.hyperlink(to: address)
             links[address] = link
             return link
         }
@@ -795,34 +795,12 @@ final class WebSession {
         document.styles.styles.values.first { $0.kind == .character && $0.name == "Hyperlink" }?.id
     }
 
-    /// An address as typed, as the link Word reads: a bookmark for `#name`,
-    /// mail for an address with `@`, the web for the rest.
-    static func hyperlink(to address: String, in package: inout DocumentPackage) -> Hyperlink {
-        let trimmed = address.trimmed
-        if trimmed.hasPrefix("#") {
-            let anchor = String(trimmed.dropFirst())
-            return Hyperlink(
-                relationshipID: nil, anchor: anchor, url: nil,
-                attributesXML: " w:anchor=\"\(XMLLite.escape(anchor))\" w:history=\"1\""
-            )
-        }
-        var target = "https://" + trimmed
-        if trimmed.range(of: #"^[A-Za-z][A-Za-z0-9+.\-]*:"#, options: .regularExpression) != nil {
-            target = trimmed
-        } else if trimmed.contains("@"), !trimmed.contains("/") {
-            target = "mailto:" + trimmed
-        }
-        let id = package.unusedRelationshipID()
-        package.addedLinks[id] = target
-        return Hyperlink(relationshipID: id, anchor: nil, url: URL(string: target), attributesXML: " r:id=\"\(id)\" w:history=\"1\"")
-    }
-
     /// Links the selected text to `address`. Given `text`, the selection is
     /// replaced by it; with nothing selected, it goes in as the link.
     func makeLink(address: String, text: String?, from first: TextPosition, to second: TextPosition) {
         let (start, end) = ordered(first, second)
         let before = document
-        let link = Self.hyperlink(to: address, in: &document.package)
+        let link = document.package.hyperlink(to: address)
         let style = linkStyleID
         func linked(_ format: RunFormat) -> RunFormat {
             var format = format

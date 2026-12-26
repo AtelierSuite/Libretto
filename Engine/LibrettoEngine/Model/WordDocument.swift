@@ -2932,6 +2932,28 @@ public struct DocumentPackage: Equatable, Sendable {
         return "rId\(index)"
     }
 
+    /// An address as typed, as the link Word reads: a bookmark for `#name`,
+    /// mail for an address with `@`, the web for the rest.
+    public mutating func hyperlink(to address: String) -> Hyperlink {
+        let trimmed = address.trimmed
+        if trimmed.hasPrefix("#") {
+            let anchor = String(trimmed.dropFirst())
+            return Hyperlink(
+                relationshipID: nil, anchor: anchor, url: nil,
+                attributesXML: " w:anchor=\"\(XMLLite.escape(anchor))\" w:history=\"1\""
+            )
+        }
+        var target = "https://" + trimmed
+        if trimmed.range(of: #"^[A-Za-z][A-Za-z0-9+.\-]*:"#, options: .regularExpression) != nil {
+            target = trimmed
+        } else if trimmed.contains("@"), !trimmed.contains("/") {
+            target = "mailto:" + trimmed
+        }
+        let id = unusedRelationshipID()
+        addedLinks[id] = target
+        return Hyperlink(relationshipID: id, anchor: nil, url: URL(string: target), attributesXML: " r:id=\"\(id)\" w:history=\"1\"")
+    }
+
     public init(
         parts: [String: Data],
         documentPath: String,
