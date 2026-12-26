@@ -84,8 +84,10 @@ struct WebDocument {
             throw Failure(errorDescription: String(localized: "Notice.Pages.Unsaved", bundle: .engine))
         }
         // Markdown being edited as rich text is saved as its source.
-        let saved = self.format == .markdown && document.sourceLanguage == nil && format.isText
+        var saved = self.format == .markdown && document.sourceLanguage == nil && format.isText
             ? MarkdownEditing.source(from: document, kept: markdownKept) : document
+        // Whatever it is highlighted as, its source reads as Markdown.
+        if self.format == .markdown, saved.sourceLanguage != nil { saved.sourceLanguage = .markdown }
         return try DocumentFile.data(for: saved, format: format)
     }
 }

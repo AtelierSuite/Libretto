@@ -295,7 +295,8 @@ final class Bridge {
             return info()
         case "setLanguage":
             let language = (r["language"] as? String).flatMap(SourceLanguage.init(rawValue:))
-            session.document.sourceLanguage = language == .plainText ? nil : language
+            // Markdown with no language is being edited as rich text.
+            session.document.sourceLanguage = language == .plainText && session.file.format != .markdown ? nil : language
             return info()
 
         default:
