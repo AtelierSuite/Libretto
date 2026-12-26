@@ -663,7 +663,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             }
             let y: CGFloat
             switch picture.verticalAnchor {
-            case .paragraph: y = reservedTop.map { $0 + kept.top } ?? line.minY + picture.verticalOffset
+            case .paragraph: y = (reservedTop.map { $0 + kept.top } ?? line.minY) + picture.verticalOffset
             case .margin: y = geometry.textTop(page) + picture.verticalOffset
             case .page: y = geometry.textTop(page) - shape.margins.top + picture.verticalOffset
             }
