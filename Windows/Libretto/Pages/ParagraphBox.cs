@@ -402,6 +402,12 @@ public sealed class ParagraphBox
                 layout.SetInlineObject(start, 1, new InlineBox(space, 0));
             }
         }
+        if (look.LineAtLeast is { } least && layout.LineMetrics is { Length: > 0 } lines && lines.Max(line => line.Height) < least * PX)
+        {
+            layout.LineSpacingMode = CanvasLineSpacingMode.Uniform;
+            layout.LineSpacing = (float)least * PX;
+            layout.LineSpacingBaseline = (float)least * PX - lines.Max(line => line.Height - line.Baseline);
+        }
         return layout;
     }
 
