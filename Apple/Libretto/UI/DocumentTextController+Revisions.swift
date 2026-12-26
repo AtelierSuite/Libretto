@@ -140,11 +140,7 @@ extension DocumentTextController {
             stop.pointee = true
         }
         guard let found else { return }
-        textView.selectedRange = found
-        selectionDidChange()
-        if let start = textView.position(from: textView.beginningOfDocument, offset: found.location) {
-            view.scrollToVisible(textView.caretRect(for: start))
-        }
+        goTo(found.location, length: found.length)
     }
 
     /// How many tracked changes the document has, counting each run of one as one.

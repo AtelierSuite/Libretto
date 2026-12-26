@@ -56,11 +56,7 @@ extension DocumentTextController {
     /// Selects the text a comment is on and brings it into view.
     func selectComment(_ id: String) {
         guard let range = commentRanges[id] else { return }
-        textView.selectedRange = range
-        selectionDidChange()
-        if let start = textView.position(from: textView.beginningOfDocument, offset: range.location) {
-            view.scrollToVisible(textView.caretRect(for: start))
-        }
+        goTo(range.location, length: range.length)
     }
 
     // MARK: - Adding, changing and removing
@@ -152,25 +148,7 @@ extension DocumentTextController {
             for reply in document.comments where reply.parentParaID == paraID { ids.insert(reply.id) }
         }
         document.comments.removeAll { ids.contains($0.id) }
-        func keeps(_ inline: Inline) -> Bool {
-            CommentAnchors.marker(inline).map { !ids.contains($0.id) } ?? true
-        }
-        var changes: [(NSRange, [Inline])] = []
-        storage.enumerateAttribute(.librettoMarkers, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
-            guard let box = value as? MarkersBox else { return }
-            let kept = box.markers.filter(keeps)
-            if kept.count != box.markers.count { changes.append((range, kept)) }
-        }
-        storage.beginEditing()
-        for (range, kept) in changes {
-            if kept.isEmpty {
-                storage.removeAttribute(.librettoMarkers, range: range)
-            } else {
-                storage.addAttribute(.librettoMarkers, value: MarkersBox(kept), range: range)
-            }
-        }
-        storage.endEditing()
-        trailingMarkers = trailingMarkers.filter(keeps)
+        removeMarkers { inline in CommentAnchors.marker(inline).map { !ids.contains($0.id) } ?? true }
         finishCommentEdit()
     }
 

@@ -14,7 +14,7 @@ struct FormatPanel: View {
                 NavigationLink {
                     FontList(state: state)
                 } label: {
-                    LabeledContent("Format.Font", value: fontLabel)
+                    LabeledContent("Format.Font", value: Self.fontLabel(format.fontName, in: controller?.document.styles))
                 }
                 .accessibilityIdentifier("font")
                 HStack(spacing: 12) {
@@ -135,10 +135,9 @@ struct FormatPanel: View {
         return String(format: String(localized: halfPoints > 0 ? "Format.Position.Raised" : "Format.Position.Lowered"), points)
     }
 
-    /// The selection's font by name, the theme's by its role.
-    private var fontLabel: String {
-        let styles = controller?.document.styles
-        switch format.fontName {
+    /// A font by name, the theme's by its role.
+    static func fontLabel(_ name: String?, in styles: StyleSheet?) -> String {
+        switch name {
         case RunStyle.minorThemeFont?:
             return String(format: String(localized: "Font.Theme.Body"), styles?.minorFont ?? "")
         case RunStyle.majorThemeFont?:

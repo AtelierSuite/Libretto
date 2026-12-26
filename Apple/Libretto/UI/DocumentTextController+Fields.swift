@@ -83,13 +83,15 @@ extension DocumentTextController {
     }
 
     /// A cross-reference to a heading: Word refers to one by a hidden bookmark around it.
-    func bookmarkHeading(_ heading: HeadingEntry) -> String {
+    func bookmarkHeading(
+        _ heading: HeadingEntry, prefix: String = "_Ref", reusing isReusable: (String) -> Bool = BookmarkAnchors.isHidden
+    ) -> String {
         let range = paragraphRange(at: heading.location)
-        let existing = bookmarkRanges.first { BookmarkAnchors.isHidden($0.key) && $0.value.location == range.location }
+        let existing = bookmarkRanges.first { isReusable($0.key) && $0.value.location == range.location }
         if let existing { return existing.key }
         let selection = textView.selectedRange
         textView.selectedRange = NSRange(location: range.location, length: range.length - (hasMark(range) ? 1 : 0))
-        let name = addBookmark("_Ref" + String(Int.random(in: 100_000_000...999_999_999)))
+        let name = addBookmark(prefix + String(Int.random(in: 100_000_000...999_999_999)))
         textView.selectedRange = selection
         return name
     }
