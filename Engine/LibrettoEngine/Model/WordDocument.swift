@@ -10,8 +10,7 @@ import Foundation
 public struct WordDocument: Equatable, Sendable {
     public var body: [Block]
     public var pageSetup: PageSetup
-    /// Style definitions, read once from `word/styles.xml`. Libretto applies
-    /// styles but does not edit their definitions.
+    /// Style definitions, from `word/styles.xml`.
     public var styles: StyleSheet
     public var numbering: NumberingDefinitions
     /// The header and footer parts, by the relationship ID sections refer to
@@ -179,29 +178,12 @@ public struct WordDocument: Equatable, Sendable {
         return references[kind].flatMap { headerFooters[$0] }
     }
 
-    /// Which header or footer a page shows: the first page's, if the section
-    /// has one of its own, an even page's, if the document does, or the default.
-    public func headerFooterKind(forPage index: Int, in setup: PageSetup) -> HeaderFooterKind {
-        if index == 0, setup.headerFooters.titlePage { return .first }
-        if evenAndOddHeaders, index % 2 == 1 { return .even }
-        return .default
-    }
-
     /// A relationship ID for a new header or footer part.
     public func unusedHeaderFooterID(isFooter: Bool) -> String {
         let stem = isFooter ? "rIdLibrettoFooter" : "rIdLibrettoHeader"
         var index = 1
         while headerFooters["\(stem)\(index)"] != nil || package.relationships["\(stem)\(index)"] != nil { index += 1 }
         return "\(stem)\(index)"
-    }
-
-    public func block(withID id: Block.ID) -> Block? {
-        body.first { $0.id == id }
-    }
-
-    public mutating func replaceBlock(_ block: Block) {
-        guard let index = body.firstIndex(where: { $0.id == block.id }) else { return }
-        body[index] = block
     }
 }
 
@@ -904,15 +886,11 @@ public struct InlineImage: Equatable, Sendable {
         xml: String? = nil,
         isFloating: Bool = false,
         wrap: ImageWrap = .inline,
-        alignment: ParagraphAlignment? = nil,
         horizontalOffset: Double = 0,
         isHorizontalFromPage: Bool = false,
         verticalOffset: Double = 0,
         verticalAnchor: VerticalAnchor = .paragraph,
         wrapDistances: WrapDistances = WrapDistances(),
-        wrapPolygon: WrapPolygon? = nil,
-        crop: ImageCrop = ImageCrop(),
-        isEdited: Bool = false,
         object: DrawingObject? = nil,
         page: Int? = nil
     ) {
@@ -922,15 +900,11 @@ public struct InlineImage: Equatable, Sendable {
         self.xml = xml
         self.isFloating = isFloating
         self.wrap = wrap
-        self.alignment = alignment
         self.horizontalOffset = horizontalOffset
         self.isHorizontalFromPage = isHorizontalFromPage
         self.verticalOffset = verticalOffset
         self.verticalAnchor = verticalAnchor
         self.wrapDistances = wrapDistances
-        self.wrapPolygon = wrapPolygon
-        self.crop = crop
-        self.isEdited = isEdited
         self.object = object
         self.page = page
     }
@@ -1563,9 +1537,6 @@ public struct ChartSpec: Equatable, Hashable, Sendable {
 public enum ImageWrap: String, CaseIterable, Sendable {
     case inline, square, tight, through, topAndBottom, behindText, inFrontOfText
 
-    /// Whether text keeps clear of it beside it, or above and below it.
-    public var excludesText: Bool { self == .square || followsOutline || self == .topAndBottom }
-
     /// Whether text keeps to the picture's wrap polygon rather than its frame:
     /// tight wrapping goes around its outline, through wrapping into its open parts too.
     public var followsOutline: Bool { self == .tight || self == .through }
@@ -2102,33 +2073,17 @@ public struct Table: Equatable, Sendable, Identifiable {
     }
 
     public init(
-        id: UUID = UUID(),
         rows: [TableRow],
         gridColumns: [Int],
         preservedPropertiesXML: String? = nil,
         styleID: String? = nil,
-        hasBorders: Bool,
-        borderColorHex: String? = nil,
-        look: TableLook = TableLook(),
-        leadingXML: [String] = [],
-        originalXML: String? = nil,
-        originalRows: [TableRow]? = nil,
-        originalGrid: [Int]? = nil,
-        originalPropertiesXML: String? = nil
+        hasBorders: Bool
     ) {
-        self.id = id
         self.rows = rows
         self.gridColumns = gridColumns
         self.preservedPropertiesXML = preservedPropertiesXML
         self.styleID = styleID
         self.hasBorders = hasBorders
-        self.borderColorHex = borderColorHex
-        self.look = look
-        self.leadingXML = leadingXML
-        self.originalXML = originalXML
-        self.originalRows = originalRows
-        self.originalGrid = originalGrid
-        self.originalPropertiesXML = originalPropertiesXML
     }
 }
 
@@ -2237,8 +2192,6 @@ public struct TableBorders: Equatable, Hashable, Sendable {
     public func merged(with other: TableBorders?) -> TableBorders {
         TableBorders(sides: sides.merging(other?.sides ?? [:]) { _, new in new })
     }
-
-    public var hasVisibleLine: Bool { sides.values.contains { $0 != nil } }
 }
 
 /// The room between a cell's edges and its text, in twips; `nil` where nothing is said.
@@ -2317,8 +2270,7 @@ public struct PageBorders: Equatable, Sendable {
     }
 }
 
-/// The page size and margins of the document's last section, which is the one
-/// Libretto lays every page out with.
+/// The page size and margins of a section.
 public struct PageSetup: Equatable, Sendable {
     /// Twips.
     public var width = 11906
@@ -2522,41 +2474,7 @@ public struct PageSetup: Equatable, Sendable {
     public var contentWidth: Double { (Double(width) - layoutMargins.left - layoutMargins.right) / 20 }
     public var contentHeight: Double { (Double(height) - layoutMargins.top - Double(marginBottom)) / 20 }
 
-    public init(
-        width: Int = 11906,
-        height: Int = 16838,
-        marginTop: Int = 1440,
-        marginBottom: Int = 1440,
-        marginLeft: Int = 1440,
-        marginRight: Int = 1440,
-        headerDistance: Int = 708,
-        footerDistance: Int = 708,
-        headerFooters: HeaderFooterReferences = HeaderFooterReferences(),
-        originalHeaderFooters: HeaderFooterReferences? = nil,
-        start: SectionStart = .nextPage,
-        columns: Int = 1,
-        columnSpacing: Int = 708,
-        pageNumberFormat: String? = nil,
-        preservedXML: String? = nil,
-        original: PageSetupValues? = nil
-    ) {
-        self.width = width
-        self.height = height
-        self.marginTop = marginTop
-        self.marginBottom = marginBottom
-        self.marginLeft = marginLeft
-        self.marginRight = marginRight
-        self.headerDistance = headerDistance
-        self.footerDistance = footerDistance
-        self.headerFooters = headerFooters
-        self.originalHeaderFooters = originalHeaderFooters
-        self.start = start
-        self.columns = columns
-        self.columnSpacing = columnSpacing
-        self.pageNumberFormat = pageNumberFormat
-        self.preservedXML = preservedXML
-        self.original = original
-    }
+    public init() {}
 }
 
 /// `w:sectPr/w:type`: where a section starts.
@@ -2575,15 +2493,7 @@ public struct HeaderFooterReferences: Equatable, Sendable {
     /// `w:titlePg`: the first page has a header and footer of its own.
     public var titlePage = false
 
-    public init(
-        headers: [HeaderFooterKind: String] = [:],
-        footers: [HeaderFooterKind: String] = [:],
-        titlePage: Bool = false
-    ) {
-        self.headers = headers
-        self.footers = footers
-        self.titlePage = titlePage
-    }
+    public init() {}
 }
 
 /// `w:headerReference`'s and `w:footerReference`'s types.

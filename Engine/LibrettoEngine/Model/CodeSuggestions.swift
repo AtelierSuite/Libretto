@@ -225,6 +225,4 @@ public struct CodeWordIndex: Equatable, Sendable {
         return sorted.filter { $0.lowercased().hasPrefix(lower) }
             .sorted { (counts[$0] ?? 0, $1) > (counts[$1] ?? 0, $0) }
     }
-
-    public var isEmpty: Bool { counts.isEmpty }
 }

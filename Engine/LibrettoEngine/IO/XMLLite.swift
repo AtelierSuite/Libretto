@@ -104,13 +104,6 @@ public final class XMLElement {
         text = value
     }
 
-    /// Puts `children` in this order, keeping only those already here.
-    public func reorderChildren(_ ordered: [XMLElement]) {
-        let kept = ordered.filter { candidate in children.contains { $0 === candidate } }
-        let rest = children.filter { child in !kept.contains { $0 === child } }
-        children = kept + rest
-    }
-
     // MARK: - Namespaces
 
     /// The namespace bindings this element declares, keyed by prefix. The

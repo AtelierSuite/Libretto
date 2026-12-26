@@ -79,8 +79,6 @@ public struct PageGeometry: Equatable, Sendable {
         return result
     }
 
-    /// The first page's size and margins.
-    public var pageSize: CGSize { shapes[0].size }
     public var margins: PlatformEdgeInsets { shapes[0].margins }
 
     /// Where the container's left edge is on a page: the leftmost any page's text starts.
@@ -185,7 +183,6 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         fatalError("init(coder:) is not used")
     }
 
-    /// Sets the container up for `pages` pages of text.
     /// How many pages the container was last set up for.
     private var configuredPages = 0
 
@@ -205,11 +202,6 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     public struct SectionSpan: Equatable, Sendable {
         public var end: Int
         public var setup: PageSetup
-
-        public init(end: Int, setup: PageSetup) {
-            self.end = end
-            self.setup = setup
-        }
     }
 
     /// The document's sections, in order, the last running to the end.
@@ -455,14 +447,6 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         var allowsOverlap = true
         /// The picture's character in the text, which takes no room of its own.
         public var location: Int
-
-        public init(frame: CGRect, page: Int, image: PlatformImage, behindText: Bool, location: Int) {
-            self.frame = frame
-            self.page = page
-            self.image = image
-            self.behindText = behindText
-            self.location = location
-        }
     }
 
     public private(set) var placedFloats: [PlacedFloat] = []
@@ -549,7 +533,6 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     }
     /// The narrowest space beside a picture that text wrapped tight or through goes into, in points.
     public static let narrowestWrap: CGFloat = 72
-    private var floatExclusions: [CGRect] = []
 
     /// Each floating picture beside its paragraph, or where on the page it says, and what text keeps clear of.
     private func placeFloats(pages: Int) -> (floats: [PlacedFloat], exclusions: [CGRect]) {
@@ -772,13 +755,6 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         public var origin: CGPoint
         /// What the next paragraph's lines go around, unless the letter is in the margin.
         public var exclusion: CGRect?
-
-        public init(paragraph: NSRange, letter: NSAttributedString, origin: CGPoint, exclusion: CGRect? = nil) {
-            self.paragraph = paragraph
-            self.letter = letter
-            self.origin = origin
-            self.exclusion = exclusion
-        }
     }
 
     public private(set) var dropCaps: [PlacedDropCap] = []
@@ -1593,8 +1569,7 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         if line.style == "double" || line.style.hasPrefix("thinThick") || line.style.hasPrefix("thickThin") {
             // Two lines, the gap between them as wide as each.
             let isHorizontal = abs(end.y - start.y) < abs(end.x - start.x)
-            let shift = width
-            for offset in [-shift, shift] {
+            for offset in [-width, width] {
                 let delta = isHorizontal ? CGPoint(x: 0, y: offset) : CGPoint(x: offset, y: 0)
                 path.move(to: CGPoint(x: start.x + delta.x, y: start.y + delta.y))
                 path.addLine(to: CGPoint(x: end.x + delta.x, y: end.y + delta.y))
@@ -2103,11 +2078,10 @@ public final class PageLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             let count = Int((rect.width - 4) / max(unit, 1))
             guard count > 0 else { continue }
             let leaderText = Array(repeating: mark, count: count).joined(separator: " ")
-            let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             let baseline = location(forGlyphAt: glyph).y
             let width = (leaderText as NSString).size(withAttributes: drawn).width
             (leaderText as NSString).draw(
-                at: CGPoint(x: origin.x + rect.maxX - width - 2, y: origin.y + line.minY + baseline - font.ascender),
+                at: CGPoint(x: origin.x + rect.maxX - width - 2, y: origin.y + fragment.minY + baseline - font.ascender),
                 withAttributes: drawn
             )
         }

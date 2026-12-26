@@ -2,7 +2,6 @@ import Foundation
 
 /// The characters the editor's text stands breaks and pictures in with.
 public enum TextCharacters: Sendable {
-    public static let paragraphBreak: Character = "\n"
     public static let lineBreak = "\u{2028}"
     public static let pageBreak = "\u{0C}"
     /// A column break, which in one column ends the page.

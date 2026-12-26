@@ -8,7 +8,6 @@ public enum ZipError: LocalizedError, Sendable {
     case unsupportedCompression(UInt16)
     case corruptEntry(String)
     case decompressionFailed(String)
-    case compressionFailed(String)
     /// The file is an OLE compound document: either a password-protected
     /// document or a legacy `.doc` one. Both look nothing like a ZIP.
     case protectedOrLegacyDocument
@@ -24,8 +23,6 @@ public enum ZipError: LocalizedError, Sendable {
             return "The package entry “\(name)” is damaged."
         case .decompressionFailed(let name):
             return "Couldn’t decompress “\(name)”."
-        case .compressionFailed(let name):
-            return "Couldn’t compress “\(name)”."
         case .protectedOrLegacyDocument:
             return """
                 This file looks password-protected, or saved in the older .doc format. \

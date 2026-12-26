@@ -314,10 +314,6 @@ public struct BodyWriter: Sendable {
         </w:tblBorders><w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="1" \
         w:lastColumn="0" w:noHBand="0" w:noVBand="1"/></w:tblPr>
         """
-
-    public init(output: String = "") {
-        self.output = output
-    }
 }
 
 // MARK: - Drawings

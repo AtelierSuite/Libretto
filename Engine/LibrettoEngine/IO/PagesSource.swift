@@ -90,30 +90,6 @@ public struct PagesBody: Sendable {
     public var additions: Set<UUID> = []
     /// The document as read, to tell what has changed since.
     public var original: PagesOriginal?
-
-    public init(
-        storage: UInt64 = 0,
-        images: [String: UInt64] = [:],
-        tables: [UUID: UInt64] = [:],
-        notes: [String: UInt64] = [:],
-        links: [String: UInt64] = [:],
-        lists: [Int: UInt64] = [:],
-        comments: [UInt64: String] = [:],
-        continuations: Set<UUID> = [],
-        additions: Set<UUID> = [],
-        original: PagesOriginal? = nil
-    ) {
-        self.storage = storage
-        self.images = images
-        self.tables = tables
-        self.notes = notes
-        self.links = links
-        self.lists = lists
-        self.comments = comments
-        self.continuations = continuations
-        self.additions = additions
-        self.original = original
-    }
 }
 
 /// A document as it was read, kept whole.

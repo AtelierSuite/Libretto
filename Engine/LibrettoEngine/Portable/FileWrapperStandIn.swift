@@ -11,7 +11,6 @@ open class FileWrapper {
     public var filename: String?
 
     public var isDirectory: Bool { fileWrappers != nil }
-    public var isRegularFile: Bool { regularFileContents != nil }
 
     public init(regularFileWithContents contents: Data) {
         regularFileContents = contents

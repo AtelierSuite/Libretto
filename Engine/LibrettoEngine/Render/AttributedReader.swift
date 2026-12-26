@@ -13,11 +13,6 @@ public enum AttributedReader: Sendable {
         /// from a table, text typed on a table's line — and should be
         /// rendered afresh.
         public var needsRender = false
-
-        public init(blocks: [Block], needsRender: Bool = false) {
-            self.blocks = blocks
-            self.needsRender = needsRender
-        }
     }
 
     public static func blocks(

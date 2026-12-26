@@ -550,8 +550,7 @@ private struct Renderer {
         var html = "<table>\n<thead>\n" + row(headings, cell: "th") + "</thead>\n"
         var end = index + 2
         var body = ""
-        while end < lines.count, !isBlank(lines[end]), lines[end].contains("|") || !startsBlock(lines[end]) {
-            if startsBlock(lines[end]) { break }
+        while end < lines.count, !isBlank(lines[end]), !startsBlock(lines[end]) {
             body += row(cells(lines[end]), cell: "td")
             end += 1
         }

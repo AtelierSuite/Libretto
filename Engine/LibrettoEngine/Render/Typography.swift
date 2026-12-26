@@ -310,7 +310,7 @@ public enum Typography: Sendable {
         let font = self.font(for: style, styles: context.styles, scale: fontScale)
         attributes[.font] = font
 
-        let highlightHex = style.highlight.flatMap { highlightColors[$0] } ?? style.shadingHex
+        let highlightHex = style.highlight.flatMap { RunStyle.highlightColors[$0] } ?? style.shadingHex
         if let highlightHex {
             attributes[.backgroundColor] = AdaptiveColor.platformColor(hex: highlightHex, for: context.scheme, isText: false)
         }
@@ -445,9 +445,6 @@ public enum Typography: Sendable {
         default: return .single
         }
     }
-
-    /// Word's `w:highlight` names.
-    public static let highlightColors = RunStyle.highlightColors
 
     private static let installedFamilies: Set<String> = {
         var names = Set(PlatformFont.installedFamilyNames)
@@ -595,10 +592,6 @@ public enum Typography: Sendable {
         }
     }
 
-    public static func resolvedParagraph(_ direct: ParagraphProperties, context: RenderContext) -> ParagraphProperties {
-        context.styles.resolvedParagraphProperties(direct)
-    }
-
     /// The list a paragraph is in, its own or its style's.
     public static func listReference(_ resolved: ParagraphProperties) -> ListReference? {
         ListCounter.listReference(resolved)
@@ -621,7 +614,7 @@ public enum Typography: Sendable {
     public static func paragraphStyle(
         _ direct: ParagraphProperties, context: RenderContext, isListItem: Bool
     ) -> NSParagraphStyle {
-        let resolved = resolvedParagraph(direct, context: context)
+        let resolved = context.styles.resolvedParagraphProperties(direct)
         let indents = self.indents(direct: direct, resolved: resolved, context: context)
         let style = NSMutableParagraphStyle()
         if context.styles.autoHyphenation && resolved.suppressAutoHyphens != true { style.hyphenationFactor = 1 }
@@ -663,8 +656,7 @@ public enum Typography: Sendable {
         } else if let spacing = resolved.lineSpacing {
             switch spacing.rule {
             case .auto:
-                // Word's single spacing is a little looser than TextKit's.
-                style.lineHeightMultiple = CGFloat(spacing.line) / 240 * 1.0
+                style.lineHeightMultiple = CGFloat(spacing.line) / 240
             case .exact:
                 style.minimumLineHeight = CGFloat(spacing.line) / 20
                 style.maximumLineHeight = CGFloat(spacing.line) / 20
@@ -689,11 +681,6 @@ public enum Typography: Sendable {
         style.lineBreakMode = .byWordWrapping
         return style
     }
-
-    /// Whether a paragraph is in a list, by its own properties or its style's.
-    public static func isListItem(_ direct: ParagraphProperties, context: RenderContext) -> Bool {
-        listReference(resolvedParagraph(direct, context: context)) != nil
-    }
 }
 
 // MARK: - List labels
@@ -714,7 +701,7 @@ public struct ListLabeler: Sendable {
     /// The label for the next paragraph, or `nil` if it is not in a list.
     public mutating func label(for direct: ParagraphProperties) -> ListLabelBox? {
         guard let text = counter.label(for: direct) else { return nil }
-        let resolved = Typography.resolvedParagraph(direct, context: context)
+        let resolved = context.styles.resolvedParagraphProperties(direct)
         let indents = Typography.indents(direct: direct, resolved: resolved, context: context)
         let position = max(0, indents.left + indents.firstLine)
         guard let level = Typography.listReference(resolved).flatMap({ context.numbering.level($0.level, of: $0.numberingID) })
@@ -765,9 +752,5 @@ public struct ListLabeler: Sendable {
     }
 
     private static let symbolFonts = ["symbol", "wingdings", "webdings"]
-
-    public static func bullet(_ text: String) -> String { ListCounter.bullet(text) }
-
-    public static func format(_ value: Int, as format: String) -> String { ListCounter.format(value, as: format) }
 }
 #endif

@@ -820,7 +820,7 @@ private final class ReadContext {
         )
         image.object = object
         readDrawingProperties(container, into: &image)
-        if container.name == "anchor" { placeFloating(&image, from: container) }
+        if container.name == "anchor" { DrawingReader.readPlacement(of: container, into: &image) }
         if DrawingObjectReader.isDrawnSimplified(container, package: drawings) { report.insert(.simplifiedObjects) }
         return image
     }
@@ -875,7 +875,7 @@ private final class ReadContext {
             }
             picture.isFloating = container.name == "anchor"
             picture.wrap = .inline
-            if container.name == "anchor" { placeFloating(&picture, from: container) }
+            if container.name == "anchor" { DrawingReader.readPlacement(of: container, into: &picture) }
         }
         picture.xml = serialize(alternate)
         picture.isStandIn = true
@@ -944,11 +944,6 @@ private final class ReadContext {
     /// Whether a relationship's part is a picture every platform draws (not EMF or WMF).
     private func isRasterPicture(_ id: String) -> Bool {
         drawings.part(data: id).map(DrawingObjectReader.isRasterPicture) ?? false
-    }
-
-    /// Where a floating drawing sits.
-    private func placeFloating(_ image: inout InlineImage, from anchor: XMLElement) {
-        DrawingReader.readPlacement(of: anchor, into: &image)
     }
 
     private func firstDescendant(named name: String, in element: XMLElement) -> XMLElement? {

@@ -30,7 +30,7 @@ public enum LinearMath: Sendable {
 
     private static func tokens(_ input: String) -> [Token] {
         var result: [Token] = []
-        var characters = Array(input)
+        let characters = Array(input)
         var index = 0
         while index < characters.count {
             let character = characters[index]
@@ -59,7 +59,6 @@ public enum LinearMath: Sendable {
                 index += 1
             }
         }
-        characters = []
         return result
     }
 

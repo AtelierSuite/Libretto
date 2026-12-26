@@ -1188,7 +1188,6 @@ private struct ChartDrawing {
                           width: area.width - left - right - 4, height: area.height - 18)
         guard plot.width > 0, plot.height > 0 else { return }
         // Gridlines and their values.
-        PlatformColor(white: 0.85, alpha: 1).setStroke()
         var ticks = chart.yTicks
         if ticks.isEmpty {
             for index in 0...10 where Double(index) * step <= top + step / 2 { ticks.append(Double(index) * step) }

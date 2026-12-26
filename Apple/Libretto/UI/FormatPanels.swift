@@ -211,7 +211,7 @@ private struct HighlightSwatches: View {
                 ForEach(Self.names, id: \.self) { name in
                     swatch(name) {
                         Circle()
-                            .fill(Color(argbHex: Typography.highlightColors[name]) ?? .yellow)
+                            .fill(Color(argbHex: RunStyle.highlightColors[name]) ?? .yellow)
                             .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
                     }
                     .accessibilityLabel(Text(localizedKey("Highlight.\(name)")))
