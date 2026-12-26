@@ -6,9 +6,7 @@ import Testing
 /// Writes iWork archives back: protobuf messages, Snappy blocks and `.iwa` files.
 @Suite("iWork writing")
 struct IWorkWritingTests {
-    private static let files = try! ZipArchive.entries(in: Data(
-        contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/Sample.pages")
-    ))
+    private static let files = try! ZipArchive.entries(in: PagesWriterTests.data("Sample.pages"))
 
     @Test("Snappy blocks decompress to what was compressed")
     func snappy() throws {

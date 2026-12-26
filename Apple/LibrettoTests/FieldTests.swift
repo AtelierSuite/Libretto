@@ -10,13 +10,8 @@ struct FieldUpdateTests {
     private func makeController(_ texts: [String]) -> (DocumentTextController, () -> WordDocument?) {
         var document = WordDocument()
         document.body = texts.map { .paragraph(Paragraph(text: $0)) }
-        let controller = DocumentTextController(document: document, scheme: .light)
-        let state = EditorState()
-        controller.state = state
-        state.controller = controller
-        var latest: WordDocument?
-        controller.onChange = { latest = $0 }
-        return (controller, { latest })
+        let (controller, _, latest) = Fixtures.makeController(document)
+        return (controller, latest)
     }
 
     @Test("Dates follow Word's pictures, and codes split into their words")

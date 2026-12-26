@@ -23,26 +23,6 @@ struct FallbackPictureTests {
     /// An EMF's first bytes, which not every platform draws.
     private static let emf = Data([0x01, 0x00, 0x00, 0x00, 0x6C, 0x00, 0x00, 0x00])
 
-    /// The fixture package with a body of its own, extra parts, and relationships to them.
-    private func document(body: String, extra: [String: Data] = [:], relationships: String = "") throws -> WordDocument {
-        var parts = Fixtures.parts(body: body)
-        for (path, data) in extra { parts[path] = data }
-        var rels = String(decoding: parts["word/_rels/document.xml.rels"]!, as: UTF8.self)
-        rels = rels.replacingOccurrences(of: "</Relationships>", with: relationships + "</Relationships>")
-        parts["word/_rels/document.xml.rels"] = Data(rels.utf8)
-        var xml = String(decoding: parts["word/document.xml"]!, as: UTF8.self)
-        let declarations = [
-            "xmlns:wp=\"\(OOXML.drawingNamespace)\"", "xmlns:a=\"\(OOXML.drawingMainNamespace)\"",
-            "xmlns:wps=\"\(Self.wps)\"", "xmlns:c=\"\(Self.chartURI)\"",
-            "xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"",
-            "xmlns:cx=\"http://schemas.microsoft.com/office/drawing/2014/chartex\"",
-            "xmlns:v=\"urn:schemas-microsoft-com:vml\"", "xmlns:o=\"urn:schemas-microsoft-com:office:office\"",
-        ].joined(separator: " ")
-        xml = xml.replacingOccurrences(of: "<w:document ", with: "<w:document \(declarations) ")
-        parts["word/document.xml"] = Data(xml.utf8)
-        return try DOCXReader.document(fromParts: parts)
-    }
-
     private func pictureRelationship(_ id: String, target: String) -> String {
         "<Relationship Id=\"\(id)\" Type=\"\(Self.imageType)\" Target=\"\(target)\"/>"
     }
@@ -83,7 +63,7 @@ struct FallbackPictureTests {
             </a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback>\(pictureDrawing("rIdFallback"))\
             </mc:Fallback></mc:AlternateContent></w:r></w:p>
             """
-        let document = try document(
+        let document = try Fixtures.document(
             body: body, extra: ["word/media/image1.png": Self.png],
             relationships: pictureRelationship("rIdFallback", target: "media/image1.png")
         )
@@ -111,7 +91,7 @@ struct FallbackPictureTests {
             </a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback>\(pictureDrawing("rIdFallback"))\
             </mc:Fallback></mc:AlternateContent></w:r></w:p>
             """
-        var document = try document(
+        var document = try Fixtures.document(
             body: body, extra: ["word/media/image1.png": Self.png],
             relationships: pictureRelationship("rIdFallback", target: "media/image1.png")
         )
@@ -127,7 +107,7 @@ struct FallbackPictureTests {
         #expect(xml.contains("<mc:AlternateContent>"))
         #expect(xml.contains("cx=\"2540000\""))
 
-        let controller = DocumentTextController(document: try self.document(
+        let controller = DocumentTextController(document: try Fixtures.document(
             body: body, extra: ["word/media/image1.png": Self.png],
             relationships: pictureRelationship("rIdFallback", target: "media/image1.png")
         ), scheme: .light)
@@ -150,7 +130,7 @@ struct FallbackPictureTests {
             <w:pict><v:rect style="width:200pt;height:100pt"><v:imagedata r:id="rIdVML" o:title=""/></v:rect></w:pict>\
             </mc:Fallback></mc:AlternateContent></w:r></w:p>
             """
-        let document = try document(
+        let document = try Fixtures.document(
             body: body, extra: ["word/media/image2.png": Self.png],
             relationships: pictureRelationship("rIdVML", target: "media/image2.png")
         )
@@ -170,7 +150,7 @@ struct FallbackPictureTests {
             <w:p><w:r><mc:AlternateContent><mc:Choice Requires="wps">\(fancyShape)</mc:Choice><mc:Fallback>\
             <w:pict><v:rect style="width:200pt;height:100pt"/></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>
             """
-        let document = try document(body: body)
+        let document = try Fixtures.document(body: body)
         let picture = try #require(images(document).first)
         #expect(!picture.isStandIn)
         guard case .shape = picture.object else { Issue.record("not a shape"); return }
@@ -188,7 +168,7 @@ struct FallbackPictureTests {
             <w:pict><v:oval style="width:100pt;height:50pt"><v:imagedata r:id="rIdVML"/></v:oval></w:pict>\
             </mc:Fallback></mc:AlternateContent></w:r></w:p>
             """
-        let document = try document(
+        let document = try Fixtures.document(
             body: body, extra: ["word/media/image2.png": Self.png],
             relationships: pictureRelationship("rIdVML", target: "media/image2.png")
         )
@@ -203,7 +183,7 @@ struct FallbackPictureTests {
         let path = "word/embeddings/letter.docx"
         func read(_ parts: [String: Data], type: String = "Embed") throws -> WordDocument {
             let data = try ZipArchive.archive(entries: parts.map { ($0.key, $0.value) })
-            return try document(
+            return try Fixtures.document(
                 body: "<w:p><w:r><w:object><o:OLEObject Type=\"\(type)\" ProgID=\"Word.Document.12\" r:id=\"letter\"/></w:object></w:r></w:p>",
                 extra: [path: data],
                 relationships: #"<Relationship Id="letter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="embeddings/letter.docx"/>"#
@@ -231,7 +211,7 @@ struct FallbackPictureTests {
 
     @Test func embeddedPackagePreview() throws {
         let bytes = try ZipArchive.archive(entries: [("docProps/thumbnail.png", Self.png)])
-        let doc = try document(
+        let doc = try Fixtures.document(
             body: #"<w:p><w:r><w:object w:dxaOrig="1440"><o:OLEObject Type="Embed" ProgID="Excel.Sheet.12" r:id="sheet"/></w:object></w:r></w:p>"#,
             extra: ["word/embeddings/book.xlsx": bytes],
             relationships: #"<Relationship Id="sheet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="embeddings/book.xlsx"/>"#
@@ -249,7 +229,7 @@ struct FallbackPictureTests {
             <v:imagedata r:id="rIdPreview" o:title=""/></v:shape>\
             <o:OLEObject Type="Embed" ProgID="Excel.Sheet.12" ShapeID="_x0000_i1025" r:id="rIdOle"/></w:object></w:r></w:p>
             """
-        let document = try document(
+        let document = try Fixtures.document(
             body: body, extra: ["word/media/image3.\(isPNG ? "png" : "emf")": isPNG ? Self.png : Self.emf],
             relationships: pictureRelationship("rIdPreview", target: "media/image3.\(isPNG ? "png" : "emf")")
         )

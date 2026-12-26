@@ -378,13 +378,7 @@ struct FormattingTests {
     private func makeController(text: String) -> (DocumentTextController, EditorState, () -> WordDocument?) {
         var document = WordDocument()
         document.body = [.paragraph(Paragraph(text: text))]
-        let controller = DocumentTextController(document: document, scheme: .light)
-        let state = EditorState()
-        controller.state = state
-        state.controller = controller
-        var latest: WordDocument?
-        controller.onChange = { latest = $0 }
-        return (controller, state, { latest })
+        return Fixtures.makeController(document)
     }
 
     private func firstParagraph(_ document: WordDocument?) -> Paragraph? {

@@ -170,4 +170,37 @@ enum Fixtures {
     static func text(_ parts: [String: Data], _ path: String) -> String {
         parts[path].map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
+
+    /// The fixture package with a body of its own, extra parts, and relationships to them.
+    static func document(body: String, extra: [String: Data] = [:], relationships: String = "") throws -> WordDocument {
+        var parts = Self.parts(body: body)
+        for (path, data) in extra { parts[path] = data }
+        var rels = String(decoding: parts["word/_rels/document.xml.rels"]!, as: UTF8.self)
+        rels = rels.replacingOccurrences(of: "</Relationships>", with: relationships + "</Relationships>")
+        parts["word/_rels/document.xml.rels"] = Data(rels.utf8)
+        var xml = String(decoding: parts["word/document.xml"]!, as: UTF8.self)
+        let declarations = [
+            "xmlns:wp=\"\(OOXML.drawingNamespace)\"", "xmlns:a=\"\(OOXML.drawingMainNamespace)\"",
+            "xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\"",
+            "xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"",
+            "xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"",
+            "xmlns:cx=\"http://schemas.microsoft.com/office/drawing/2014/chartex\"",
+            "xmlns:v=\"urn:schemas-microsoft-com:vml\"", "xmlns:o=\"urn:schemas-microsoft-com:office:office\"",
+        ].joined(separator: " ")
+        xml = xml.replacingOccurrences(of: "<w:document ", with: "<w:document \(declarations) ")
+        parts["word/document.xml"] = Data(xml.utf8)
+        return try DOCXReader.document(fromParts: parts)
+    }
+
+    /// A controller on `document`, with what it hands over captured.
+    @MainActor
+    static func makeController(_ document: WordDocument) -> (DocumentTextController, EditorState, () -> WordDocument?) {
+        let controller = DocumentTextController(document: document, scheme: .light)
+        let state = EditorState()
+        controller.state = state
+        state.controller = controller
+        var latest: WordDocument?
+        controller.onChange = { latest = $0 }
+        return (controller, state, { latest })
+    }
 }

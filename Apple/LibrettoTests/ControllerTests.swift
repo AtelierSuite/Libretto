@@ -9,13 +9,7 @@ import UIKit
 struct ControllerTests {
     /// A controller on a new document, with what it hands over captured.
     private func makeController() -> (DocumentTextController, EditorState, () -> WordDocument?) {
-        let controller = DocumentTextController(document: WordDocument(), scheme: .light)
-        let state = EditorState()
-        controller.state = state
-        state.controller = controller
-        var latest: WordDocument?
-        controller.onChange = { latest = $0 }
-        return (controller, state, { latest })
+        Fixtures.makeController(WordDocument())
     }
 
     /// Types as the keyboard does: the delegate is asked first, and may make

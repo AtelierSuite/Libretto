@@ -9,9 +9,7 @@ import Testing
 @Suite("Pages")
 struct PagesTests {
     /// The test target copies no resources; the simulator reads the file from the source tree.
-    private static let data = try! Data(
-        contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/Sample.pages")
-    )
+    private static let data = PagesWriterTests.data("Sample.pages")
 
     private static let document = try! PagesReader.document(from: data)
 
@@ -266,9 +264,7 @@ struct PagesTests {
 
     /// `Fields.pages`: a link, a table with cells merged across and down,
     /// and a footer with the page number and count.
-    private static let fields = try! PagesReader.document(from: Data(
-        contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/Fields.pages")
-    ))
+    private static let fields = try! PagesReader.document(from: PagesWriterTests.data("Fields.pages"))
 
     @Test("Links keep their address")
     func links() throws {
@@ -291,9 +287,7 @@ struct PagesTests {
     /// a footer numbering pages in capital roman numerals, then gave the
     /// table's columns number, currency and percentage formats and formulas,
     /// its header row a fill and white text, and one cell Georgia.
-    private static let formats = try! PagesReader.document(from: Data(
-        contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/Formats.pages")
-    ))
+    private static let formats = try! PagesReader.document(from: PagesWriterTests.data("Formats.pages"))
 
     @Test("A page number's format becomes the section's")
     func pageNumberFormat() {
@@ -412,9 +406,7 @@ struct PagesTests {
 
     @Test("A page layout document's text boxes, shapes and pictures stay where they are placed on the page")
     func pageLayout() throws {
-        let document = try PagesReader.document(from: Data(
-            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/Layout.pages")
-        ))
+        let document = try PagesReader.document(from: PagesWriterTests.data("Layout.pages"))
         let paragraphs = document.allParagraphs
         #expect(paragraphs.count == 1)
         let objects = Self.objects(paragraphs[0])
@@ -458,9 +450,7 @@ struct PagesTests {
 
     @Test("A page layout document's pages follow one another, a page break between them")
     func pageLayoutPages() throws {
-        let document = try PagesReader.document(from: Data(
-            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/TwoPages.pages")
-        ))
+        let document = try PagesReader.document(from: PagesWriterTests.data("TwoPages.pages"))
         let paragraphs = document.allParagraphs
         #expect(paragraphs.map { Self.objects($0).compactMap { Self.shape($0)?.text } } == [["First page box"], ["Second page box"]])
         #expect(paragraphs.map { Self.objects($0).map(\.page) } == [[0], [1]])
@@ -471,9 +461,7 @@ struct PagesTests {
     func floatingObjects() throws {
         // `FloatingObjects.pages`: two pages of text, a shape, a text box and a picture placed on
         // the first page, and a text box on the second.
-        let document = try PagesReader.document(from: Data(
-            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/FloatingObjects.pages")
-        ))
+        let document = try PagesReader.document(from: PagesWriterTests.data("FloatingObjects.pages"))
         let paragraphs = document.allParagraphs
         #expect(paragraphs[0].plainText.hasPrefix("Floating objects sit on the page"))
         let objects = Self.objects(paragraphs[0])
@@ -650,9 +638,7 @@ struct PagesTests {
     @Test("A password-protected document is recognised")
     func passwordProtected() throws {
         // `Locked.pages`: a document Pages saved with a password.
-        let data = try Data(
-            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/Locked.pages")
-        )
+        let data = PagesWriterTests.data("Locked.pages")
         #expect {
             try PagesReader.document(from: data)
         } throws: { error in

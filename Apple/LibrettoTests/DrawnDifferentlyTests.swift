@@ -6,19 +6,6 @@ import Testing
 struct DrawnDifferentlyTests {
     private static let wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
 
-    /// The fixture package with a body of its own, and the drawing prefixes it uses.
-    private func document(body: String) throws -> WordDocument {
-        var parts = Fixtures.parts(body: body)
-        var xml = String(decoding: parts["word/document.xml"]!, as: UTF8.self)
-        let declarations = [
-            "xmlns:wp=\"\(OOXML.drawingNamespace)\"", "xmlns:a=\"\(OOXML.drawingMainNamespace)\"",
-            "xmlns:wps=\"\(Self.wps)\"",
-        ].joined(separator: " ")
-        xml = xml.replacingOccurrences(of: "<w:document ", with: "<w:document \(declarations) ")
-        parts["word/document.xml"] = Data(xml.utf8)
-        return try DOCXReader.document(fromParts: parts)
-    }
-
     private func floatingShape(wrap: String) -> String {
         """
         <w:p><w:r><w:drawing><wp:anchor behindDoc="0">\
@@ -43,7 +30,7 @@ struct DrawnDifferentlyTests {
             <w:p><w:pPr><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:cols w:num="2" w:space="720"/></w:sectPr></w:pPr>\
             <w:r><w:t>In two columns</w:t></w:r></w:p>
             """
-        let document = try document(body: section)
+        let document = try Fixtures.document(body: section)
         #expect(document.unsupportedFeatures.isEmpty)
     }
 
@@ -53,7 +40,7 @@ struct DrawnDifferentlyTests {
         "<wp:wrapSquare wrapText=\"bothSides\"/>",
     ])
     func wrapping(wrap: String) throws {
-        let document = try document(body: floatingShape(wrap: wrap))
+        let document = try Fixtures.document(body: floatingShape(wrap: wrap))
         let floats = document.allParagraphs.flatMap(\.inlines).contains {
             if case .image(let image) = $0.content { return image.isFloating } else { return false }
         }

@@ -176,9 +176,7 @@ struct Pages09Tests {
     }
 
     /// `Formats09.pages`: `Formats.pages` as Pages exported it for Pages '09.
-    private static let formats = try! PagesReader.document(from: Data(
-        contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/Formats09.pages")
-    ))
+    private static let formats = try! PagesReader.document(from: PagesWriterTests.data("Formats09.pages"))
 
     @Test("A page number's format becomes the section's")
     func pageNumberFormat() {
@@ -699,9 +697,7 @@ struct Pages09Tests {
     func passwordProtected() throws {
         // `Locked09.pages`: a document Pages exported for Pages '09 with a password,
         // which marks its encrypted entries with compression methods of its own.
-        let data = try Data(
-            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Resources/Locked09.pages")
-        )
+        let data = PagesWriterTests.data("Locked09.pages")
         #expect {
             try PagesReader.document(from: data)
         } throws: { error in
