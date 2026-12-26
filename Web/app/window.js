@@ -1513,7 +1513,9 @@ export class DocumentWindow {
     window.addEventListener("keydown", (event) => {
       const mod = isApple ? event.metaKey : event.ctrlKey;
       if (!mod) return;
-      const key = event.key.toLowerCase();
+      let key = event.key.toLowerCase();
+      // Option types symbols on a Mac, so go by the key pressed.
+      if (isApple && event.altKey && !/^[a-z-]$/.test(key)) key = { KeyF: "f", KeyI: "i", KeyL: "l", Minus: "-" }[event.code] ?? key;
       const inField = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement
         || (event.target instanceof HTMLTextAreaElement && !event.target.closest(".app__code"));
       const map = {
