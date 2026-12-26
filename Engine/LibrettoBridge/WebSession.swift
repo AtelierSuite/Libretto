@@ -562,25 +562,6 @@ final class WebSession {
         changed()
     }
 
-    /// The selection's look, resolved, at its start: what the toolbar shows.
-    func resolvedStyle(at position: TextPosition) -> RunStyle {
-        var found: RunStyle?
-        Self.forEachParagraph(in: document.body) { paragraph in
-            guard found == nil, paragraph.id == position.paragraph else { return }
-            var location = 0
-            var style = paragraph.inlines.first?.format.style ?? RunStyle()
-            for inline in paragraph.inlines where !inline.content.isMarker {
-                if location >= position.offset, location > 0 { break }
-                style = inline.format.style
-                location += length(of: inline)
-            }
-            found = document.styles.resolvedRunStyle(
-                style, paragraphStyleID: paragraph.properties.styleID ?? document.styles.defaultParagraphStyleID
-            )
-        }
-        return found ?? RunStyle()
-    }
-
     /// Sets an on/off property, leaving it to the style where the style already says the same.
     func setFlag(_ key: WritableKeyPath<RunStyle, Bool?>, to value: Bool, from start: TextPosition, to end: TextPosition) {
         let styles = document.styles

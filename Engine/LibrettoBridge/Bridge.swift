@@ -39,8 +39,8 @@ final class Bridge {
     private func perform(_ command: String, _ r: [String: Any], payload: Data?, output: inout Data?) throws -> Any? {
         if let restriction = session.document.protection {
             switch command {
-            case "init", "new", "open", "save", "saved", "rename", "info", "environment", "render", "media",
-                 "undo", "redo", "look", "text", "highlight", "symbols", "suggest", "markdownHTML",
+            case "init", "new", "open", "save", "saved", "rename", "info", "render", "media",
+                 "undo", "redo", "text", "highlight", "symbols", "suggest", "markdownHTML",
                  "edit", "fillForm", "stopProtection": break
             case "comment" where session.document.allowsComments: break
             default: throw Failure(message: restriction.label)
@@ -92,12 +92,6 @@ final class Bridge {
             return info()
         case "info":
             return info()
-        case "environment":
-            #if canImport(Darwin)
-            return ["locale": Locale.current.identifier, "timeZone": TimeZone.current.identifier]
-            #else
-            return ["locale": PortableStrings.localeIdentifier, "timeZone": TimeZone.current.identifier]
-            #endif
         case "render":
             return session.render()
         case "media":
@@ -127,14 +121,6 @@ final class Bridge {
         case "format":
             let (start, end) = try selection(r)
             try format(r["set"] as? [String: Any] ?? [:], from: start, to: end)
-        case "look":
-            // The resolved look of the text at a place, for the inspector.
-            let style = session.resolvedStyle(at: try position(r["at"]))
-            var look: [String: Any] = ["size": Double(style.fontSize ?? 22) / 2]
-            if let font = style.fontName { look["font"] = font }
-            if let color = style.colorHex { look["color"] = color }
-            if let highlight = style.highlight { look["highlight"] = highlight }
-            return look
 
         // Paragraph formatting
         case "paragraph":
@@ -380,8 +366,6 @@ final class Bridge {
                     properties.indentFirstLine = (value as? Double).map { Int($0 * 20) }
                 case "keepNext":
                     properties.keepNext = value as? Bool
-                case "keepLines":
-                    properties.keepLines = value as? Bool
                 case "pageBreakBefore":
                     properties.pageBreakBefore = value as? Bool
                 case "borders":
@@ -468,7 +452,6 @@ final class Bridge {
             },
             "isText": file.isText,
             "isMarkdown": file.format == .markdown,
-            "hasMacros": document.hasMacros,
             "properties": document.fieldProperties,
             "bookmarks": session.bookmarks(),
             "cellFormats": TableEditing.CellFormat.allCases.map { ["op": $0.rawValue, "label": $0.label] },
@@ -501,7 +484,6 @@ final class Bridge {
                 }
                 return output
             },
-            "notes": document.notes.map { ["kind": $0.kind.rawValue, "id": $0.id, "text": $0.text] },
             "unsupported": document.unsupportedFeatures.readOnlyFeatures.map(\.label).sorted(),
             "drawnDifferently": document.unsupportedFeatures.drawnDifferentlyFeatures.map(\.label),
             "pageSetup": [
