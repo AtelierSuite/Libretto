@@ -139,7 +139,8 @@ public enum CodeSuggestions {
     /// line's start a level of `indent`, and the caret where the template says.
     /// Symbols leading its label that the text already has before the word are not put in again.
     public static func edit(
-        accepting completion: CodeCompletion, replacing range: NSRange, in text: NSString, indent: IndentUnit
+        accepting completion: CodeCompletion, replacing range: NSRange, in text: NSString, language: SourceLanguage,
+        indent: IndentUnit
     ) -> CodeEdit {
         var template = completion.template
         var range = range
@@ -161,7 +162,7 @@ public enum CodeSuggestions {
                 levels += 1
                 line = line.dropFirst()
             }
-            let indented = String(repeating: indent.text, count: levels) + line
+            let indented = String(repeating: language == .makefile ? "\t" : indent.text, count: levels) + line
             return number == 0 ? indented : leading + indented
         }
         template = lines.joined(separator: "\n")

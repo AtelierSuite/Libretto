@@ -76,7 +76,7 @@ final class CodeTextView: NSTextView {
         let range = rangeForUserCompletion
         hideCompletions()
         guard range.location != NSNotFound else { return }
-        let edit = CodeSuggestions.edit(accepting: completion, replacing: range, in: string as NSString, indent: indentUnit)
+        let edit = CodeSuggestions.edit(accepting: completion, replacing: range, in: string as NSString, language: language, indent: indentUnit)
         guard shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return }
         isAccepting = true
         defer { isAccepting = false }
