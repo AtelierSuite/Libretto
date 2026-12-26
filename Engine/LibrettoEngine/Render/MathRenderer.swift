@@ -610,18 +610,7 @@ public enum MathRenderer: Sendable {
             guard !bounds.isNull, bounds.height > 0, height > bounds.height * 1.05 else { return natural }
             let scaleY = height / bounds.height
             let scaleX = slim ? 1 + (scaleY - 1) * 0.3 : scaleY
-            let side = size * 0.06
-            let axis = self.axis
-            let color = self.color
-            return Box(width: bounds.width * scaleX + side * 2, ascent: axis + height / 2, descent: height / 2 - axis) { origin in
-                var transform = CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)
-                    .concatenating(CGAffineTransform(scaleX: scaleX, y: scaleY))
-                    .concatenating(CGAffineTransform(translationX: side, y: axis - height / 2))
-                    .concatenating(CGAffineTransform(scaleX: 1, y: -1))
-                    .concatenating(CGAffineTransform(translationX: origin.x, y: origin.y))
-                guard let placed = path.copy(using: &transform) else { return }
-                MathRenderer.fill(placed, color: color)
-            }
+            return placed(path, scaleX: scaleX, height: height)
         }
 
         private func delimited(_ element: XMLElement) -> Box {
@@ -658,6 +647,13 @@ public enum MathRenderer: Sendable {
             let bounds = path.boundingBoxOfPath
             let scaleY = height / bounds.height
             let scaleX = min(1.6, 1 + (scaleY - 1) * 0.12)
+            return placed(path, scaleX: scaleX, height: height)
+        }
+
+        /// A glyph's path scaled to a height, centred on the axis.
+        private func placed(_ path: CGPath, scaleX: CGFloat, height: CGFloat) -> Box {
+            let bounds = path.boundingBoxOfPath
+            let scaleY = height / bounds.height
             let side = size * 0.06
             let axis = self.axis
             let color = self.color
@@ -669,8 +665,8 @@ public enum MathRenderer: Sendable {
                     .concatenating(CGAffineTransform(translationX: side, y: axis - height / 2))
                     .concatenating(CGAffineTransform(scaleX: 1, y: -1))
                     .concatenating(CGAffineTransform(translationX: origin.x, y: origin.y))
-                guard let placed = path.copy(using: &transform) else { return }
-                MathRenderer.fill(placed, color: color)
+                guard let scaled = path.copy(using: &transform) else { return }
+                MathRenderer.fill(scaled, color: color)
             }
         }
 
@@ -688,8 +684,8 @@ public enum MathRenderer: Sendable {
                     .concatenating(CGAffineTransform(scaleX: scaleX, y: scaleY))
                     .concatenating(CGAffineTransform(scaleX: 1, y: -1))
                     .concatenating(CGAffineTransform(translationX: origin.x, y: origin.y))
-                guard let placed = path.copy(using: &transform) else { return }
-                MathRenderer.fill(placed, color: color)
+                guard let scaled = path.copy(using: &transform) else { return }
+                MathRenderer.fill(scaled, color: color)
             }
         }
 

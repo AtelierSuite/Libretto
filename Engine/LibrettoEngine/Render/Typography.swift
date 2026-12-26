@@ -177,11 +177,7 @@ public final class ImageStore: @unchecked Sendable {
             }
             context.saveGState()
             mask?.addClip()
-            #if canImport(UIKit)
-            source.draw(in: frame)
-            #else
-            source.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            #endif
+            source.drawUpright(in: frame)
             context.restoreGState()
             if let style = picture.pictureStyle, let hex = style.lineHex {
                 let width = min(style.lineWidth, min(frame.width, frame.height) / 2)

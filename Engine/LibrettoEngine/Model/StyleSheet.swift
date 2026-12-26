@@ -648,21 +648,7 @@ public struct NumberingDefinitions: Equatable, Sendable {
     }
 
     public static func levels(for kind: ListKind) -> [Int: ListLevel] {
-        let bullets = ["\u{2022}", "\u{25E6}", "\u{25AA}"]
-        let formats = ["decimal", "lowerLetter", "lowerRoman"]
-        return Dictionary(uniqueKeysWithValues: (0..<9).map { level in
-            let left = 720 * (level + 1)
-            switch kind {
-            case .bulleted:
-                return (level, ListLevel(
-                    format: "bullet", text: bullets[level % bullets.count], indentLeft: left, hanging: 360
-                ))
-            case .numbered:
-                return (level, ListLevel(
-                    format: formats[level % formats.count], text: "%\(level + 1).", indentLeft: left, hanging: 360
-                ))
-            }
-        })
+        (kind == .bulleted ? ListPreset.bullet : .decimal).levels
     }
 
     public init() {}

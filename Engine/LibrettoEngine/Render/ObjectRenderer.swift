@@ -379,13 +379,7 @@ public enum ObjectRenderer: Sendable {
     /// A gradient across a shape's frame, in whatever it is clipped to.
     static func fill(_ gradient: ShapeGradient, of shape: ShapeSpec, in rect: CGRect, context: CGContext) {
         let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let colors = gradient.stops.map { stop -> CGColor in
-            let value = Int(stop.colorHex, radix: 16) ?? 0
-            return CGColor(
-                srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
-                blue: CGFloat(value & 0xFF) / 255, alpha: CGFloat(stop.alpha)
-            )
-        }
+        let colors = gradient.stops.map { color($0.colorHex, fallback: .black).withAlphaComponent(CGFloat($0.alpha)).cgColor }
         var locations = gradient.stops.map { CGFloat($0.position) }
         guard let drawn = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: &locations) else { return }
         // One that doesn't turn with its shape is drawn unturned.

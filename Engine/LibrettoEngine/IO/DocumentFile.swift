@@ -33,9 +33,7 @@ public enum DocumentFile: Sendable {
     public static let readableContentTypes: [UTType] = [
         .openXMLDocument, .macroEnabledDocument, .markdownDocument, .pagesDocument, .pagesPackage,
     ] + SourceLanguage.contentTypes + [.plainText]
-    public static let writableContentTypes: [UTType] = [
-        .openXMLDocument, .macroEnabledDocument, .markdownDocument, .pagesDocument, .pagesPackage,
-    ] + SourceLanguage.contentTypes + [.plainText]
+    public static let writableContentTypes = readableContentTypes
 
     /// The document a file holds, read as its type says.
     public static func read(_ file: FileWrapper, contentType: UTType) throws -> WordDocument {

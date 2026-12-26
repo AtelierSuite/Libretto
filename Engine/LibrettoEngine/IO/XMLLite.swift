@@ -63,7 +63,7 @@ public final class XMLElement {
 
     /// Sets or, with `nil`, removes an attribute by its local name — the
     /// spelling it already has in the file if it has one, unprefixed if not.
-    public func setAttribute(_ name: String, _ value: String?) {
+    public func setAttribute(_ name: String, _ value: String?, prefix: String = "") {
         if qualifiedAttributes[name] != nil {
             qualifiedAttributes[name] = value
             if let local = name.split(separator: ":").last { attributes[String(local)] = value }
@@ -72,7 +72,7 @@ public final class XMLElement {
         let existing = qualifiedAttributes.keys.first { key in
             key == name || (key.hasSuffix(":" + name) && !key.hasPrefix("xmlns"))
         }
-        let key = existing ?? name
+        let key = existing ?? prefix + name
         attributes[name] = value
         qualifiedAttributes[key] = value
     }
@@ -405,12 +405,7 @@ extension XMLElement {
     /// Sets or removes a WordprocessingML attribute, which unlike most XML
     /// attributes must carry the namespace prefix: a new one is written `w:`.
     public func setWordAttribute(_ name: String, _ value: String?) {
-        let existing = qualifiedAttributes.keys.first { key in
-            key == name || (key.hasSuffix(":" + name) && !key.hasPrefix("xmlns"))
-        }
-        let key = existing ?? "w:" + name
-        attributes[name] = value
-        qualifiedAttributes[key] = value
+        setAttribute(name, value, prefix: "w:")
     }
 
     /// Puts the children in the order a schema sequence lists them, keeping
