@@ -268,10 +268,9 @@ private final class FormatInspector: InspectorPane {
             highlight.lastItem?.representedObject = name
         }
         alignmentControl.segmentCount = 4
-        for (index, item) in [("text.alignleft", ParagraphAlignment.leading), ("text.aligncenter", .center),
-                              ("text.alignright", .trailing), ("text.justify", .justified)].enumerated() {
-            alignmentControl.setImage(NSImage(systemSymbolName: item.0, accessibilityDescription: item.1.label), forSegment: index)
-            alignmentControl.setToolTip(item.1.label, forSegment: index)
+        for (index, alignment) in ParagraphAlignment.allCases.enumerated() {
+            alignmentControl.setImage(NSImage(systemSymbolName: alignment.symbolName, accessibilityDescription: alignment.label), forSegment: index)
+            alignmentControl.setToolTip(alignment.label, forSegment: index)
         }
         alignmentControl.trackingMode = .selectOne
         alignmentControl.target = self
@@ -363,7 +362,7 @@ private final class FormatInspector: InspectorPane {
         }
         color.color = format.colorHex.flatMap { NSColor(hex: $0) } ?? .textColor
         highlight.selectItem(at: format.highlight.flatMap { Self.highlights.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
-        alignmentControl.selectedSegment = [ParagraphAlignment.leading, .center, .trailing, .justified].firstIndex(of: format.alignment) ?? 0
+        alignmentControl.selectedSegment = ParagraphAlignment.allCases.firstIndex(of: format.alignment) ?? 0
         list.selectItem(at: format.listKind == .bulleted ? 1 : format.listKind == .numbered ? 2 : 0)
         before.value = Double(format.spacingBefore) / 20
         after.value = Double(format.spacingAfter) / 20
@@ -405,7 +404,7 @@ private final class FormatInspector: InspectorPane {
     }
 
     @objc private func alignmentChanged() {
-        let alignments: [ParagraphAlignment] = [.leading, .center, .trailing, .justified]
+        let alignments = ParagraphAlignment.allCases
         guard alignments.indices.contains(alignmentControl.selectedSegment) else { return }
         editor?.setAlignment(alignments[alignmentControl.selectedSegment])
     }
@@ -897,7 +896,6 @@ private final class ReviewInspector: InspectorPane {
             comments.addArrangedSubview(card)
             card.widthAnchor.constraint(equalTo: comments.widthAnchor).isActive = true
         }
-        comments.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
     }
 
     @objc private func updateFields() { editor?.updateFields() }
