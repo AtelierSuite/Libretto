@@ -348,12 +348,11 @@ public sealed partial class PageView
         for (var cell = block.Cell; cell != null; cell = cell.Table.Cell) cell.Table.Dirty = true;
     }
 
-    /// Takes the selected text out. Returns whether paragraphs went with it.
-    bool DeleteSelection()
+    /// Takes the selected text out.
+    void DeleteSelection()
     {
-        if (IsCollapsed) return false;
+        if (IsCollapsed) return;
         var (start, end) = Ordered();
-        var structural = false;
         if (start.Paragraph == end.Paragraph)
         {
             var gone = Remove(start.Paragraph, start.Offset, end.Offset);
@@ -377,7 +376,6 @@ public sealed partial class PageView
         {
             var first = flatIndex[start.Paragraph];
             var last = flatIndex[end.Paragraph];
-            structural = true;
             if (start.Paragraph.Container == end.Paragraph.Container)
             {
                 // What is left of the last paragraph joins the first, and everything between goes.
@@ -401,7 +399,6 @@ public sealed partial class PageView
             Index();
         }
         anchor = focus = start;
-        return structural;
     }
 
     /// Appends `second`'s text to `first`. `second` is left for the caller to remove.
@@ -618,8 +615,7 @@ public sealed partial class PageView
         if (doc == null || composing) return;
         if (doc.IsCode)
         {
-            if (!doc.Blocks.Any(block => block.Dirty) && !codeChanged) return;
-            codeChanged = false;
+            if (!doc.Blocks.Any(block => block.Dirty)) return;
             foreach (var block in doc.Blocks) block.Dirty = false;
             var text = string.Join("\n", flat.Select(paragraph => paragraph.Text));
             await engine.Call("setText", new JsonObject { ["text"] = text });
@@ -643,7 +639,7 @@ public sealed partial class PageView
         Edited?.Invoke();
     }
 
-    bool structureChanged, codeChanged;
+    bool structureChanged;
 
     static bool AnyDirty(List<Block> blocks) => blocks.Any(block => block.Dirty);
 

@@ -9,7 +9,6 @@ namespace Libretto;
 public static partial class Loc
 {
     static Dictionary<string, string> table = new();
-    public static string Language { get; private set; } = "en";
     public static IReadOnlyDictionary<string, string> Table => table;
 
     public static void Load()
@@ -25,13 +24,11 @@ public static partial class Loc
         {
             // Only English then.
         }
-        Language = Pick(available, CultureInfo.CurrentUICulture.Name);
-        foreach (var code in new[] { Language, "en" })
+        foreach (var code in new[] { Pick(available, CultureInfo.CurrentUICulture.Name), "en" })
         {
             try
             {
                 table = JsonSerializer.Deserialize(File.ReadAllText(Path.Combine(folder, $"app-{code}.json")), AppJson.Default.DictionaryStringString) ?? new();
-                Language = code;
                 return;
             }
             catch

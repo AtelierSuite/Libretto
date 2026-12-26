@@ -135,7 +135,6 @@ public sealed partial class MainWindow : Window
     static string Plain(string label) => label.TrimEnd('…', '.');
 
     readonly MenuFlyoutSubItem exportItem = new();
-    readonly List<MenuFlyoutItemBase> pageOnly = new();
     readonly List<MenuFlyoutItemBase> codeOnly = new();
     MenuBarItem? insertMenu, formatMenu, reviewMenu;
     ToggleMenuFlyoutItem? trackItem, inspectorItem;
@@ -154,7 +153,6 @@ public sealed partial class MainWindow : Window
         file.Items.Add(exportItem);
         var pdf = Command("Mac.Menu.ExportPDF", "exportPDF");
         var print = Command("Mac.Menu.Print", "print", "Ctrl+P");
-        pageOnly.Add(pdf);
         file.Items.Add(pdf);
         file.Items.Add(new MenuFlyoutSeparator());
         file.Items.Add(print);

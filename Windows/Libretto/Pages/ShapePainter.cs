@@ -13,10 +13,7 @@ namespace Libretto.Pages;
 /// Draws shapes, text boxes and lines as the Mac draws them. Everything here is in points.
 static class ShapePainter
 {
-    public readonly record struct Overhang(float Top, float Left, float Bottom, float Right)
-    {
-        public Rect Around(Rect frame) => new(frame.X - Left, frame.Y - Top, frame.Width + Left + Right, frame.Height + Top + Bottom);
-    }
+    public readonly record struct Overhang(float Top, float Left, float Bottom, float Right);
 
     /// How far a picture's shapes are drawn past its frame: a turned shape's corners, and with `effects`, shadows, glows and line ends.
     public static Overhang Past(Picture picture, bool effects)

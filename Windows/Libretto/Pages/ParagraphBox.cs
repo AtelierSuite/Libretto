@@ -448,13 +448,12 @@ public sealed class ParagraphBox
         }
     }
 
-    /// Lays the lines out again clear of `next`; false if they are as they were.
-    public bool Wrap(Band[] next)
+    /// Lays the lines out again clear of `next`, if that changes them.
+    public void Wrap(Band[] next)
     {
-        if (bands.AsSpan().SequenceEqual(next)) return false;
+        if (bands.AsSpan().SequenceEqual(next)) return;
         bands = next;
         Lay();
-        return true;
     }
 
     /// The room across a line at `y`, `height` tall, clear of the bands: each stretch wide enough for words, leading edge first.
