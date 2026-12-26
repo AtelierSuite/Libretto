@@ -2,18 +2,76 @@ import Foundation
 
 /// Changes to a table's structure and text, as the table panel makes them.
 public enum TableEditing: Sendable {
-    public static func setText(_ text: String, row: Int, cell: Int, in table: inout Table) {
-        guard table.rows.indices.contains(row), table.rows[row].cells.indices.contains(cell) else { return }
+    @discardableResult
+    public static func setText(_ text: String, row: Int, cell: Int, in table: inout Table) -> Bool {
+        guard table.rows.indices.contains(row), table.rows[row].cells.indices.contains(cell) else { return false }
         let old = Array(table.rows[row].cells[cell].plainText.unicodeScalars), new = Array(text.unicodeScalars)
-        guard old != new else { return }
+        guard old != new else { return true }
         let start = zip(old, new).prefix { $0 == $1 }.count
         let kept = zip(old[start...].reversed(), new[start...].reversed()).prefix { $0 == $1 }.count
         let lines = new[start..<(new.count - kept)].split(separator: "\n", omittingEmptySubsequences: false)
             .map { String(String.UnicodeScalarView($0)) }
-        if table.rows[row].cells[cell].blocks.flatMap(\.paragraphs).isEmpty {
-            table.rows[row].cells[cell].blocks.append(.paragraph(Paragraph()))
+        var blocks = table.rows[row].cells[cell].blocks
+        if blocks.flatMap(\.paragraphs).isEmpty {
+            blocks.append(.paragraph(Paragraph()))
         }
-        replaceText(in: start..<(old.count - kept), with: lines, blocks: &table.rows[row].cells[cell].blocks)
+        if replaceText(in: start..<(old.count - kept), with: lines, blocks: &blocks) {
+            table.rows[row].cells[cell].blocks = blocks
+            return true
+        }
+        let allLines = new.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { String(String.UnicodeScalarView($0)) }
+        if replaceMatchingLines(in: &blocks, with: allLines) {
+            table.rows[row].cells[cell].blocks = blocks
+            return true
+        }
+        return false
+    }
+
+    private static func replaceMatchingLines(in blocks: inout [Block], with newLines: [String]) -> Bool {
+        let oldCount = blocks.flatMap(\.paragraphs).reduce(0) { $0 + lineCount(of: $1) }
+        guard oldCount == newLines.count else { return false }
+        var cursor = 0
+        return applyLines(newLines, cursor: &cursor, blocks: &blocks) && cursor == newLines.count
+    }
+
+    private static func lineCount(of paragraph: Paragraph) -> Int {
+        paragraph.plainText.unicodeScalars.reduce(1) { $0 + ($1 == "\n" ? 1 : 0) }
+    }
+
+    private static func applyLines(_ newLines: [String], cursor: inout Int, blocks: inout [Block]) -> Bool {
+        var index = 0
+        while index < blocks.count {
+            switch blocks[index] {
+            case .paragraph(let paragraph):
+                let count = lineCount(of: paragraph)
+                let target = newLines[cursor..<(cursor + count)].joined(separator: "\n")
+                cursor += count
+                if target != paragraph.plainText {
+                    let old = Array(paragraph.plainText.unicodeScalars), new = Array(target.unicodeScalars)
+                    let start = zip(old, new).prefix { $0 == $1 }.count
+                    let kept = zip(old[start...].reversed(), new[start...].reversed()).prefix { $0 == $1 }.count
+                    let lines = new[start..<(new.count - kept)].split(separator: "\n", omittingEmptySubsequences: false)
+                        .map { String(String.UnicodeScalarView($0)) }
+                    var single: [Block] = [.paragraph(paragraph)]
+                    guard replaceText(in: start..<(old.count - kept), with: lines, blocks: &single) else { return false }
+                    blocks.replaceSubrange(index...index, with: single)
+                    index += single.count
+                    continue
+                }
+            case .table(var table):
+                for row in table.rows.indices {
+                    for cell in table.rows[row].cells.indices where !table.rows[row].cells[cell].blocks.flatMap(\.paragraphs).isEmpty {
+                        guard applyLines(newLines, cursor: &cursor, blocks: &table.rows[row].cells[cell].blocks) else { return false }
+                    }
+                }
+                blocks[index] = .table(table)
+            case .preserved:
+                break
+            }
+            index += 1
+        }
+        return true
     }
 
     /// Whether the range could be replaced: text can't be joined across the edge of a nested table.

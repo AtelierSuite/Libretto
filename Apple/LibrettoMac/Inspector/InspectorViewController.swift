@@ -571,8 +571,18 @@ private final class TableSection: NSStackView {
     }
 
     @objc private func cellEdited(_ sender: NSTextField) {
-        guard let field = sender as? CellField else { return }
-        edit { TableEditing.setText(field.stringValue, row: field.row, cell: field.cellIndex, in: &$0) }
+        guard let field = sender as? CellField, let editor, var table = editor.selectedTable,
+              table.rows.indices.contains(field.row),
+              table.rows[field.row].cells.indices.contains(field.cellIndex) else { return }
+        let original = table.rows[field.row].cells[field.cellIndex].plainText
+        guard field.stringValue != original else { return }
+        if TableEditing.setText(field.stringValue, row: field.row, cell: field.cellIndex, in: &table) {
+            shown = table
+            editor.replaceTable(table)
+        } else {
+            field.stringValue = original
+            NSSound.beep()
+        }
     }
 
     private var lastRow: Int { max(0, (editor?.selectedTable?.rows.count ?? 1) - 1) }

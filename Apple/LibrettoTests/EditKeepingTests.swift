@@ -61,9 +61,19 @@ struct EditKeepingTests {
         let text = table.rows[0].cells[0].plainText
         let retitled = text.replacingOccurrences(of: "See", with: "Read")
         let changed = retitled.replacingOccurrences(of: "Inner", with: "Within")
-        for text in [retitled, changed] { TableEditing.setText(text, row: 0, cell: 0, in: &table) }
+        for text in [retitled, changed] {
+            #expect(TableEditing.setText(text, row: 0, cell: 0, in: &table))
+        }
+        let allAtOnce = changed.replacingOccurrences(of: "Read", with: "Open")
+            .replacingOccurrences(of: "Within", with: "Inside")
+            .replacingOccurrences(of: "End", with: "Done")
+        #expect(TableEditing.setText(allAtOnce, row: 0, cell: 0, in: &table))
+        let kept = table
+        #expect(!TableEditing.setText("Replaced", row: 0, cell: 0, in: &table))
+        #expect(!TableEditing.setText(allAtOnce.replacingOccurrences(of: "\nInside", with: "Inside"), row: 0, cell: 0, in: &table))
+        #expect(table == kept)
         document.body[0] = .table(table)
-        expectRichCell(try self.table(in: reopened(document)).rows[0].cells[0], text: changed)
+        expectRichCell(try self.table(in: reopened(document)).rows[0].cells[0], text: allAtOnce)
     }
 
     @Test("Editing a cell on the page keeps its nested table, and leaving it unedited changes nothing")

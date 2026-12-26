@@ -11,6 +11,7 @@ struct TablePanel: View {
     @State private var anchor = CellPosition(row: 0, column: 0)
     @State private var corner = CellPosition(row: 0, column: 0)
     @State private var isExtending = false
+    @State private var cellTextReset = 0
 
     private var controller: DocumentTextController? { state.controller }
 
@@ -39,8 +40,19 @@ struct TablePanel: View {
                     Section("Table.Cell") {
                         TextField("Table.Cell.Text", text: Binding(
                             get: { cell.plainText },
-                            set: { text in edit { TableEditing.setText(text, row: anchor.row, cell: cellIndex(in: $0, at: anchor) ?? 0, in: &$0) } }
+                            set: { text in
+                                guard text != cell.plainText,
+                                      var current = self.table,
+                                      let index = cellIndex(in: current, at: anchor) else { return }
+                                if TableEditing.setText(text, row: anchor.row, cell: index, in: &current) {
+                                    self.table = current
+                                    state.controller?.replaceTable(current)
+                                } else {
+                                    cellTextReset += 1
+                                }
+                            }
                         ), axis: .vertical)
+                        .id(cellTextReset)
                         .lineLimit(1...5)
                         .accessibilityIdentifier("table.cellText")
                     }
