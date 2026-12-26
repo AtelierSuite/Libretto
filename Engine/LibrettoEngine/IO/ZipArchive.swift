@@ -217,14 +217,14 @@ public enum ZipArchive: Sendable {
 
     private static func extract(_ bytes: [UInt8], record: DirectoryRecord, exactSize: Bool = false) throws -> Data {
         let name = record.name
-        guard record.localHeaderOffset >= 0, record.localHeaderOffset + 30 <= bytes.count,
+        guard record.localHeaderOffset >= 0, record.localHeaderOffset <= bytes.count - 30,
               readUInt32(bytes, record.localHeaderOffset) == localHeaderSignature else {
             throw ZipError.corruptEntry(name)
         }
         let nameLength = Int(readUInt16(bytes, record.localHeaderOffset + 26))
         let extraLength = Int(readUInt16(bytes, record.localHeaderOffset + 28))
         let start = record.localHeaderOffset + 30 + nameLength + extraLength
-        guard record.compressedSize >= 0, start + record.compressedSize <= bytes.count else {
+        guard record.compressedSize >= 0, record.compressedSize <= bytes.count - start else {
             throw ZipError.corruptEntry(name)
         }
         let payload = Data(bytes[start..<(start + record.compressedSize)])
