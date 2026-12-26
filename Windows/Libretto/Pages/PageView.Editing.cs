@@ -105,17 +105,22 @@ public sealed partial class PageView
         foreach (var (key, value) in pendingPatch)
         {
             template.Patch[key] = value?.DeepClone();
-            var on = value?.GetValueKind() == JsonValueKind.True;
-            switch (key)
-            {
-                case "b": look.Bold = on; break;
-                case "i": look.Italic = on; break;
-                case "u": look.Underline = on ? "single" : null; break;
-                case "x": look.Strike = on ? 1 : 0; break;
-            }
+            Toggle(look, key, value);
         }
         template.Style = doc.LookIndex(look);
         return template;
+    }
+
+    static void Toggle(RunLook look, string key, JsonNode? value)
+    {
+        var on = value?.GetValueKind() == JsonValueKind.True;
+        switch (key)
+        {
+            case "b": look.Bold = on; break;
+            case "i": look.Italic = on; break;
+            case "u": look.Underline = on ? "single" : null; break;
+            case "x": look.Strike = on ? 1 : 0; break;
+        }
     }
 
     void AfterEdit(bool sync = true)
@@ -884,19 +889,7 @@ public sealed partial class PageView
         var run = start.Paragraph.RunAt(probe);
         var look = doc.Looks[Math.Clamp(run?.Style ?? doc.DefaultRun, 0, doc.Looks.Count - 1)].Clone();
         if (pendingPatch != null)
-        {
-            foreach (var (key, value) in pendingPatch)
-            {
-                var on = value?.GetValueKind() == JsonValueKind.True;
-                switch (key)
-                {
-                    case "b": look.Bold = on; break;
-                    case "i": look.Italic = on; break;
-                    case "u": look.Underline = on ? "single" : null; break;
-                    case "x": look.Strike = on ? 1 : 0; break;
-                }
-            }
-        }
+            foreach (var (key, value) in pendingPatch) Toggle(look, key, value);
         return new Appearance
         {
             Run = look, Paragraph = start.Paragraph.Look, StyleId = start.Paragraph.StyleId, Label = start.Paragraph.Label,
@@ -965,10 +958,8 @@ public sealed partial class PageView
             currentMatch = (currentMatch + direction + matches.Count) % matches.Count;
         }
         var found = matches[currentMatch];
-        var kept = currentMatch;
         anchor = new Position(found.Paragraph, found.Start);
         MoveTo(new Position(found.Paragraph, found.Start + found.Length), true);
-        currentMatch = kept;
         if (CaretRect(focus) is { } caret)
         {
             scrollY = Math.Max(0, caret.Y * zoom - canvas.ActualHeight / 3);
