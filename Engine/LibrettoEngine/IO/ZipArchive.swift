@@ -155,33 +155,45 @@ public enum ZipArchive: Sendable {
         let uncompressed = readUInt32(bytes, offset + 24)
         let localOffset = readUInt32(bytes, offset + 42)
 
-        var record = DirectoryRecord(
-            name: name,
-            flags: readUInt16(bytes, offset + 8),
-            method: readUInt16(bytes, offset + 10),
-            crc: readUInt32(bytes, offset + 16),
-            compressedSize: Int(compressed),
-            uncompressedSize: Int(uncompressed),
-            localHeaderOffset: Int(localOffset),
-            length: 46 + nameLength + extraLength + commentLength
-        )
+        let compressedSize: Int
+        let uncompressedSize: Int
+        let localHeaderOffset: Int
 
         if compressed == zip64Placeholder || uncompressed == zip64Placeholder || localOffset == zip64Placeholder {
             let extra = (offset + 46 + nameLength)..<(offset + 46 + nameLength + extraLength)
             guard var cursor = zip64ExtraField(bytes, in: extra) else { throw ZipError.corruptEntry(name) }
 
             // The field carries only the saturated values, always in this order.
-            if uncompressed == zip64Placeholder {
-                record.uncompressedSize = try readZip64Value(bytes, at: &cursor, name: name)
-            }
-            if compressed == zip64Placeholder {
-                record.compressedSize = try readZip64Value(bytes, at: &cursor, name: name)
-            }
-            if localOffset == zip64Placeholder {
-                record.localHeaderOffset = try readZip64Value(bytes, at: &cursor, name: name)
-            }
+            uncompressedSize = uncompressed == zip64Placeholder
+                ? try readZip64Value(bytes, at: &cursor, name: name)
+                : try checkedInt(uncompressed, name: name)
+            compressedSize = compressed == zip64Placeholder
+                ? try readZip64Value(bytes, at: &cursor, name: name)
+                : try checkedInt(compressed, name: name)
+            localHeaderOffset = localOffset == zip64Placeholder
+                ? try readZip64Value(bytes, at: &cursor, name: name)
+                : try checkedInt(localOffset, name: name)
+        } else {
+            uncompressedSize = try checkedInt(uncompressed, name: name)
+            compressedSize = try checkedInt(compressed, name: name)
+            localHeaderOffset = try checkedInt(localOffset, name: name)
         }
-        return record
+
+        return DirectoryRecord(
+            name: name,
+            flags: readUInt16(bytes, offset + 8),
+            method: readUInt16(bytes, offset + 10),
+            crc: readUInt32(bytes, offset + 16),
+            compressedSize: compressedSize,
+            uncompressedSize: uncompressedSize,
+            localHeaderOffset: localHeaderOffset,
+            length: 46 + nameLength + extraLength + commentLength
+        )
+    }
+
+    private static func checkedInt(_ value: UInt32, name: String) throws -> Int {
+        guard let result = Int(exactly: value) else { throw ZipError.corruptEntry(name) }
+        return result
     }
 
     /// Locates the body of the ZIP64 extended information field inside an extra
@@ -268,7 +280,7 @@ public enum ZipArchive: Sendable {
                 let start = readUInt32(bytes, offset + 16)
                 // A saturated offset with no usable ZIP64 record behind it is a lie.
                 guard start != zip64Placeholder else { return nil }
-                return Int(start)
+                return offsetWithin(bytes, UInt64(start))
             }
             offset -= 1
         }
