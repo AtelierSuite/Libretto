@@ -14,18 +14,23 @@ await assert.rejects(writeHandle(handle, bytes), /Disk full/);
 assert.equal(aborted, true);
 assert.equal(await saveFileAs(bytes, "Draft.docx", { mime: "application/test", extension: "docx" }), null);
 
+const documents = new Map();
 const blobs = new Map();
 globalThis.indexedDB = {
   open() {
     const request = { result: {
-      transaction() {
+      transaction(store) {
+        const map = store === "documents" ? documents : blobs;
         const tx = { objectStore: () => ({
           put(value, id) {
-            assert.ok(value instanceof Uint8Array);
-            blobs.set(id, value);
-            return { result: id };
+            if (store === "blobs") assert.ok(value instanceof Uint8Array);
+            const key = store === "documents" ? value.id : id;
+            map.set(key, value);
+            return { result: key };
           },
-          get: id => ({ result: blobs.get(id) }),
+          get: id => ({ result: map.get(id) }),
+          getAll: () => ({ result: [...map.values()] }),
+          delete: id => { map.delete(id); return { result: undefined }; },
         }) };
         queueMicrotask(() => tx.oncomplete());
         return tx;
@@ -35,20 +40,117 @@ globalThis.indexedDB = {
     return request;
   },
 };
-const { writeDraft, readDraft } = await import("../../app/storage.js");
+const { writeDraft, readDraft, saveRecord } = await import("../../app/storage.js");
 assert.equal(await writeDraft("draft", bytes), "database");
 assert.deepEqual(await readDraft("draft", "database"), bytes);
 blobs.set("old", new Blob([bytes]));
 assert.deepEqual(await readDraft("old"), bytes);
 
 // A write that failed partway leaves an empty file, with the draft in IndexedDB.
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: { storage: { getDirectory: async () => ({
-  getDirectoryHandle: async () => ({
-    getFileHandle: async () => ({
-      getFile: async () => new Blob([]),
-      createWritable: async () => { throw new Error("Not supported"); },
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
+  platform: "",
+  userAgent: "",
+  storage: { getDirectory: async () => ({
+    getDirectoryHandle: async () => ({
+      getFileHandle: async () => ({
+        getFile: async () => new Blob([]),
+        createWritable: async () => { throw new Error("Not supported"); },
+      }),
     }),
-  }),
-}) } } });
+  }) },
+} });
 assert.equal(await writeDraft("fallback", bytes), "database");
 assert.deepEqual(await readDraft("fallback"), bytes);
+
+globalThis.window.addEventListener = () => {};
+globalThis.document = { addEventListener() {} };
+const { DocumentWindow } = await import("../../app/window.js");
+function makeHandle(name, content) {
+  const fileHandle = {
+    name,
+    queryPermission: async () => "granted",
+    isSameEntry: async (other) => other === fileHandle,
+    getFile: async () => new Blob([content]),
+  };
+  return fileHandle;
+}
+
+function makeWindow() {
+  const opened = [];
+  const win = Object.create(DocumentWindow.prototype);
+  Object.assign(win, {
+    document: null,
+    drawing: Promise.resolve(),
+    opened,
+    flushEdits: async () => {},
+    flushAutosave: async () => true,
+    pages: { dispose() {} },
+    engine: {
+      info: { isText: true },
+      call: async (cmd, args, payload) => {
+        if (cmd === "open") opened.push({ args, payload });
+      },
+    },
+    showDocument(record) {
+      this.document = record;
+      saveRecord({ ...record, openedAt: Date.now() });
+    },
+    showNotices() {},
+    showMessage(message) { throw new Error(`unexpected message: ${message}`); },
+  });
+  return win;
+}
+
+// Stale Recent entry must reload fresh draft metadata by ID and open the draft.
+{
+  const handle = makeHandle("Notes.docx", new Uint8Array([9, 9]));
+  const draftBytes = new Uint8Array([1, 2, 3]);
+  await saveRecord({ id: "doc-1", name: "Notes.docx", openedAt: 10, draftAt: 20, draftStore: "database", draftName: "Notes.docx", handle });
+  blobs.set("doc-1", draftBytes);
+  const win = makeWindow();
+  await win.openRecord({ id: "doc-1", name: "Notes.docx", openedAt: 10, handle });
+  assert.equal(win.opened.length, 1);
+  assert.equal(win.opened[0].args.draft, true);
+  assert.deepEqual(win.opened[0].payload, draftBytes);
+  assert.equal(documents.get("doc-1").draftAt, 20);
+  assert.equal(documents.get("doc-1").draftStore, "database");
+}
+
+// When reading a draft fails, opening the file from disk must preserve the draft's metadata.
+{
+  const diskBytes = new Uint8Array([7, 8, 9]);
+  const handle = makeHandle("Report.docx", diskBytes);
+  await saveRecord({ id: "doc-2", name: "Report.docx", openedAt: 10, draftAt: 30, draftStore: "database", draftName: "Report.docx", handle });
+  blobs.delete("doc-2");
+  const win = makeWindow();
+  await win.openRecord({ id: "doc-2", name: "Report.docx", openedAt: 10, handle });
+  assert.equal(win.opened.length, 1);
+  assert.equal(win.opened[0].args.draft, false);
+  assert.deepEqual(win.opened[0].payload, diskBytes);
+  assert.notEqual(win.document.id, "doc-2");
+  assert.equal(documents.get("doc-2").draftAt, 30);
+  assert.equal(documents.get("doc-2").draftStore, "database");
+}
+
+// Reopening the currently open document from a stale Recent entry flushes its draft first.
+{
+  const handle = makeHandle("Same.docx", new Uint8Array([4, 4]));
+  const draftBytes = new Uint8Array([5, 6, 7]);
+  const current = { id: "doc-3", name: "Same.docx", openedAt: 10, handle };
+  await saveRecord({ ...current });
+  const win = makeWindow();
+  win.document = current;
+  win.flushAutosave = async () => {
+    blobs.set("doc-3", draftBytes);
+    current.draftAt = 40;
+    current.draftStore = "database";
+    current.draftName = "Same.docx";
+    await saveRecord({ ...current });
+    return true;
+  };
+  await win.openRecord({ id: "doc-3", name: "Same.docx", openedAt: 10, handle });
+  assert.equal(win.opened.length, 1);
+  assert.equal(win.opened[0].args.draft, true);
+  assert.deepEqual(win.opened[0].payload, draftBytes);
+  assert.equal(documents.get("doc-3").draftAt, 40);
+}

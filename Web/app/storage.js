@@ -58,6 +58,14 @@ export async function recentDocuments() {
   }
 }
 
+export async function readRecord(id) {
+  try {
+    return (await transaction("documents", "readonly", (store) => store.get(id))) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveRecord(record) {
   try {
     await transaction("documents", "readwrite", (store) => store.put(record));

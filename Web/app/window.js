@@ -1732,8 +1732,10 @@ export class DocumentWindow {
         return null;
       })()
       : null;
+    const latest = draftOf ? recents.find((entry) => entry.id === draftOf.id) ?? draftOf : null;
+    const reusable = draft ? latest : (latest?.draftAt ? null : latest);
     // A draft of the file stays in Recents, rather than being written over by this copy's.
-    const record = draftOf ?? (existing?.draftAt ? null : existing) ?? { id: id ?? crypto.randomUUID() };
+    const record = reusable ?? (existing?.draftAt ? null : existing) ?? { id: id ?? crypto.randomUUID() };
     this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
     this.showNotices();
     const current = this.document;
@@ -1748,22 +1750,27 @@ export class DocumentWindow {
   }
 
   async openRecord(record) {
-    if (record.draftAt) {
-      const bytes = await storage.readDraft(record.id, record.draftStore);
+    if (this.document?.id === record.id) {
+      await this.flushEdits();
+      if (!(await this.flushAutosave())) return;
+    }
+    const latest = (await storage.readRecord(record.id)) ?? record;
+    if (latest.draftAt) {
+      const bytes = await storage.readDraft(latest.id, latest.draftStore);
       if (bytes) {
-        await this.openFile({ name: record.draftName ?? record.name, bytes, handle: record.handle }, { draftOf: record, draft: true });
+        await this.openFile({ name: latest.draftName ?? latest.name, bytes, handle: latest.handle }, { draftOf: latest, draft: true });
         return;
       }
     }
-    if (!record.handle) {
-      this.showMessage(t("Web.Error.Missing", record.name), "error");
+    if (!latest.handle) {
+      this.showMessage(t("Web.Error.Missing", latest.name), "error");
       return;
     }
     try {
-      const file = await files.readHandle(record.handle);
-      if (file) await this.openFile(file, { draftOf: record });
+      const file = await files.readHandle(latest.handle);
+      if (file) await this.openFile(file, { draftOf: latest.draftAt ? null : latest });
     } catch (error) {
-      this.showMessage(t("Web.Error.Open", record.name, error.message), "error");
+      this.showMessage(t("Web.Error.Open", latest.name, error.message), "error");
     }
   }
 
