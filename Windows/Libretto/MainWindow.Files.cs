@@ -144,6 +144,7 @@ public sealed partial class MainWindow
         previewing = false;
         Notice.IsOpen = false;
         HideFind();
+        view.ForgetPictures();
         await view.Refresh(keepSelection: false);
         await RefreshInfo();
         view.FocusEditor();
