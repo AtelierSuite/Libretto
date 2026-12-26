@@ -343,12 +343,12 @@ struct FormattingTests {
 
         let (controller, state, latest) = makeController(text: "Keep secret")
         controller.textView.selectedRange = NSRange(location: 5, length: 6)
-        controller.setEffect(\.isHidden, true)
+        controller.setFlag(\.isHidden, to: true)
         #expect(latest()?.allParagraphs.first?.inlines.contains { $0.format.style.isHidden == true } == true)
         #expect(latest()?.wordCount == 1)
         controller.textView.selectedRange = NSRange(location: 5, length: 6)
         #expect(state.selectionFormat.isHidden)
-        controller.setEffect(\.isHidden, false)
+        controller.setFlag(\.isHidden, to: false)
         #expect(latest()?.allParagraphs.first?.inlines.allSatisfy { $0.format.style.isHidden != true } == true)
         controller.showsHiddenText = true
         #expect(controller.context.showsHiddenText)
@@ -401,9 +401,9 @@ struct FormattingTests {
         let (controller, state, latest) = makeController(text: "Fine print")
         controller.textView.selectedRange = NSRange(location: 0, length: 4)
         controller.setUnderline("double")
-        controller.setEffect(\.smallCaps, true)
-        controller.setEffect(\.isDoubleStruckThrough, true)
-        controller.setEffect(\.outline, true)
+        controller.setFlag(\.smallCaps, to: true)
+        controller.setFlag(\.isDoubleStruckThrough, to: true)
+        controller.setFlag(\.outline, to: true)
         controller.setCharacterSpacing(30)
         controller.setPosition(-4)
         #expect(state.selectionFormat.underlineKind == "double")
@@ -692,7 +692,7 @@ struct FormattingTests {
     func allCaps() throws {
         let (controller, _, latest) = makeController(text: "abc")
         controller.textView.selectedRange = NSRange(location: 0, length: 3)
-        controller.setEffect(\.allCaps, true)
+        controller.setFlag(\.allCaps, to: true)
         #expect(firstParagraph(latest())?.plainText == "abc")
 
         let layout = controller.layoutManager

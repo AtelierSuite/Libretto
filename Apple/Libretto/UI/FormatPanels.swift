@@ -116,7 +116,7 @@ struct FormatPanel: View {
     }
 
     private func effect(_ label: LocalizedStringKey, _ key: WritableKeyPath<RunStyle, Bool?>, isOn: Bool) -> some View {
-        Toggle(label, isOn: Binding(get: { isOn }, set: { controller?.setEffect(key, $0) }))
+        Toggle(label, isOn: Binding(get: { isOn }, set: { controller?.setFlag(key, to: $0) }))
     }
 
     private static func pointsLabel(_ points: Double) -> String {

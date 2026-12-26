@@ -552,7 +552,8 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
 
     /// Sets an on/off property, leaving it to the style where the style
     /// already says the same.
-    private func setFlag(_ key: WritableKeyPath<RunStyle, Bool?>, to value: Bool) {
+    /// Turns an on/off effect, such as small capitals or an outline, on or off.
+    func setFlag(_ key: WritableKeyPath<RunStyle, Bool?>, to value: Bool) {
         let styles = document.styles
         editRuns { style, paragraphStyleID in
             var probe = style
@@ -596,11 +597,6 @@ final class DocumentTextController: NSObject, UITextViewDelegate {
                 style.underlineStyle = kind == "single" ? nil : kind
             }
         }
-    }
-
-    /// Turns an on/off effect, such as small capitals or an outline, on or off.
-    func setEffect(_ key: WritableKeyPath<RunStyle, Bool?>, _ isOn: Bool) {
-        setFlag(key, to: isOn)
     }
 
     func setCharacterSpacing(_ twips: Int) {
