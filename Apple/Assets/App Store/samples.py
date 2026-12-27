@@ -129,8 +129,8 @@ def heading(level, size, before, color):
                  extra='<w:next w:val="Normal"/>')
 
 
-def borders(color):
-    sides = ["top", "left", "bottom", "right", "insideH", "insideV"]
+def borders(color, inside=True):
+    sides = ["top", "left", "bottom", "right"] + (["insideH", "insideV"] if inside else [])
     return "<w:tblBorders>" + "".join(
         f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="{color}"/>' for side in sides) + "</w:tblBorders>"
 
@@ -195,13 +195,19 @@ NUMBERING = HEAD + (
 
 # MARK: - Content
 
-def r(text, b=False, i=False, highlight=None):
+def r(text, b=False, i=False, color=None, highlight=None, style=None, size=None):
     """A run of text with the formatting given."""
     props = ""
+    if style:
+        props += f'<w:rStyle w:val="{style}"/>'
     if b:
         props += "<w:b/>"
     if i:
         props += "<w:i/>"
+    if color:
+        props += f'<w:color w:val="{color}"/>'
+    if size:
+        props += f'<w:sz w:val="{size}"/>'
     if highlight:
         props += f'<w:highlight w:val="{highlight}"/>'
     rpr = f"<w:rPr>{props}</w:rPr>" if props else ""
@@ -239,7 +245,7 @@ def footnote(id, text):
             "</w:footnote>")
 
 
-def table(rows, widths, last_row=False):
+def table(rows, widths, right_from=1, last_row=False):
     """A table in the document's style, its first row a header, numbers to the right."""
     look = (f'<w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="{1 if last_row else 0}" w:firstColumn="1" '
             'w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>')
@@ -248,7 +254,7 @@ def table(rows, widths, last_row=False):
     for row in rows:
         cells = ""
         for c, (text, w) in enumerate(zip(row, widths)):
-            jc = '<w:jc w:val="right"/>' if c >= 1 else ""
+            jc = '<w:jc w:val="right"/>' if c >= right_from else ""
             cells += (f'<w:tc><w:tcPr><w:tcW w:w="{w}" w:type="dxa"/></w:tcPr>'
                       f"<w:p><w:pPr>{jc}</w:pPr>{r(text)}</w:p></w:tc>")
         body += f"<w:tr>{cells}</w:tr>"
@@ -280,13 +286,13 @@ def report():
               "風紀委員会と正義実現委員会が合同で会場を巡回しました。"), style="ListParagraph", num=1)
         + p(t("Requests by school", "学園別の依頼件数"), style="Heading1", keep=True)
         + table([
-            [t("School", "学園"), t("Requests", "依頼"), t("Resolved", "解決"), t("Rate", "解決率")],
+            [t("School", "学園"), t("Filed", "依頼"), t("Done", "解決"), t("Rate", "解決率")],
             [t("Abydos", "アビドス"), "9", "9", "100%"],
             [t("Millennium", "ミレニアム"), "11", "10", "91%"],
             [t("Gehenna", "ゲヘナ"), "8", "6", "75%"],
             [t("Trinity", "トリニティ"), "7", "7", "100%"],
             [t("Hyakkiyako", "百鬼夜行"), "4", "3", "75%"],
-            [t("Other schools", "その他"), "3", "3", "100%"],
+            [t("Other", "その他"), "3", "3", "100%"],
             [t("Total", "合計"), "42", "38", "90%"],
         ], [3226, 1900, 1900, 1900], last_row=True)
         + p(t("Table 1. Requests that reached Schale in October.", "表1　10月にシャーレに届いた依頼"), style="Caption")
@@ -397,7 +403,7 @@ def proposal():
     save(t("Festival Proposal.docx", "合同祭企画書.docx"), body, comments=c.comments, tracking=True)
 
 
-# MARK: - Railgun notes
+# MARK: - Rover notes
 
 def math_run(text, plain=False):
     # Set larger than the text around it, so the equations read even with the page fitted to a phone.
@@ -437,38 +443,37 @@ def equation(*parts):
 def notes():
     v2 = sup(math_run("v"), math_run("2"))
     body = (
-        p(t("Railgun Calibration Notes", "レールガン調整ノート"), style="Title")
+        p(t("Campus Rover Trials", "校内ロボット走行記録"), style="Title")
         + p(t("Engineering Department  ·  Utaha, Hibiki and Kotori", "エンジニア部　ウタハ・ヒビキ・コトリ"), style="Subtitle")
-        + p(t("Energy at the muzzle", "砲口でのエネルギー"), style="Heading1")
-        + p(t("A slug of mass m leaving the rails at speed v carries the kinetic energy",
-              "質量 m の弾体が速さ v でレールを離れるとき、その運動エネルギーは"))
+        + p(t("A cart in motion", "台車の運動"), style="Heading1")
+        + p(t("A cart of mass m crosses the start line at speed v. Its kinetic energy is",
+              "質量 m の台車が速さ v でスタートラインを通過するときの運動エネルギーは"))
         + equation(sub(math_run("E"), math_run("k", plain=True)), math_run("="), frac(math_run("1"), math_run("2")),
                    math_run("m"), v2)
-        + p(t("so the speed we can expect from the energy the capacitors deliver is",
-              "となる。したがって、コンデンサが供給するエネルギーから期待できる速さは"))
+        + p(t("Rearranging gives the speed of the cart.",
+              "となる。この式を変形すると、台車の速さは次のようになる。"))
         + equation(math_run("v"), math_run("="), sqrt(frac(math_run("2") + sub(math_run("E"), math_run("k", plain=True)),
                                                            math_run("m"))))
         + p(t("Losses", "損失"), style="Heading1")
-        + p(t("Over a run of n shots, the energy lost to heat in the rails adds up as",
-              "n 発撃ったときにレールで熱として失われるエネルギーの合計は"))
+        + p(t("Over n runs the motor loses energy as heat. We added the readings for each run.",
+              "走行を n 回繰り返したとき、モーターから熱として失われるエネルギーを合計する。"))
         + equation(sub(math_run("E"), math_run("loss", plain=True)), math_run("="),
                    nary("∑", math_run("i=1"), math_run("n"),
                         subsup(math_run("I"), math_run("i"), math_run("2")) + math_run("R") + sub(math_run("t"), math_run("i"))))
-        + p(t("Trials", "試射の結果"), style="Heading1", keep=True)
+        + p(t("Trials", "走行結果"), style="Heading1", keep=True)
         + table([
-            [t("Trial", "試射"), t("Charge (kJ)", "充電 (kJ)"), t("Speed (m/s)", "速度 (m/s)"), t("Rail temp. (°C)", "レール温度 (°C)")],
-            ["1", "120", "1,940", "86"],
-            ["2", "150", "2,170", "104"],
-            ["3", "180", "2,360", "131"],
-            ["4", "210", "2,510", "167"],
+            [t("Trial", "走行"), t("Energy (J)", "エネルギー (J)"), t("Speed (m/s)", "速度 (m/s)"), t("Motor (°C)", "モーター温度 (°C)")],
+            ["1", "1.00", "1.00", "22"],
+            ["2", "1.44", "1.20", "23"],
+            ["3", "1.96", "1.40", "24"],
+            ["4", "2.56", "1.60", "25"],
         ], [1600, 2475, 2475, 2476])
-        + p(t("Table 1. Trials in the Millennium test range, 2 October.", "表1　10月2日、ミレニアム試験場での試射"),
-            style="Caption")
-        + p(t("Trial 4 came within 3% of the speed the formula predicts. The rails need cooling before a fifth shot; "
-              "Hibiki is designing a water jacket for them.",
-              "試射4の速度は、式による予測との差が3%以内だった。5発目の前にはレールの冷却が必要なため、ヒビキが水冷ジャケットを設計中。"))
+        + p(t("Table 1. The two-kilogram delivery cart on the Millennium courtyard track.",
+              "表1　ミレニアムの中庭で測定した、質量2キロの配達ロボットの記録"), style="Caption")
+        + p(t("Next, Hibiki will add a tray for books. Kotori timed the route to the library at four minutes.",
+              "次はヒビキが本を運ぶトレイを取り付ける。コトリの計測では図書室まで4分かかった。"))
     )
-    save(t("Railgun Notes.docx", "レールガン調整ノート.docx"), body)
+    save(t("Rover Notes.docx", "校内ロボット走行記録.docx"), body)
 
 
 # MARK: - Source code
@@ -535,7 +540,7 @@ let battle = Battle(party: [
     Member(name: "{t("Midori", "ミドリ")}", health: 95, attack: 28),
     Member(name: "{t("Yuzu", "ユズ")}", health: 80, attack: 25),
 ])
-battle.perform(.skill("{t("Light of Salvation", "光よ！")}"), by: 0)
+battle.perform(.skill("{t("Festival Spark", "花火のしずく")}"), by: 0)
 """
     with open(os.path.join(OUT, "Battle.swift"), "w", encoding="utf-8") as f:
         f.write(source)
