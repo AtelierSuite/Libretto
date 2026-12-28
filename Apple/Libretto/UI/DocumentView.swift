@@ -90,6 +90,11 @@ struct DocumentView: View {
                     // pages, such as a poster, has no text to reflow, so it is shown as its pages.
                     state.viewMode = horizontalSizeClass == .compact && !document.document.isLaidOutOnPages ? .mobile : .page
                 }
+                #if DEBUG && ATELIER_SCREENSHOTS && targetEnvironment(simulator)
+                let mode = UserDefaults.standard.string(forKey: "ScreenshotView")
+                state.viewMode = mode == "reader" ? .mobile : .page
+                state.presentedPanel = mode.flatMap(EditorPanel.init(rawValue:))
+                #endif
                 attachHistory()
                 if keptDocument == nil, !savesInPlace { keptDocument = document.document }
             }

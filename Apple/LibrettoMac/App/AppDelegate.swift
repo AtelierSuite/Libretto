@@ -16,13 +16,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        #if DEBUG
-        ScreenshotMode.start()
+        #if DEBUG && ATELIER_SCREENSHOTS && os(macOS)
+        ScreenshotWindow.listen()
         #endif
+        #if DEBUG && ATELIER_SCREENSHOTS
+        ScreenshotMode.start()
+        #else
         MCPServerManager.shared.startIfEnabled()
+        #endif
     }
 
-    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        #if DEBUG && ATELIER_SCREENSHOTS
+        false
+        #else
+        true
+        #endif
+    }
 
     /// Launched, or brought back from the Dock, with nothing open: ask for a document
     /// to open rather than starting a blank one, as Pages and TextEdit do.
