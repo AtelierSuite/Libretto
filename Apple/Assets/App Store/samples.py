@@ -548,20 +548,79 @@ battle.perform(.skill("{t("Festival Spark", "花火のしずく")}"), by: 0)
 
 # MARK: - Markdown
 
+def schedule():
+    body = (
+        p(t("A day at the Joint Festival", "合同祭の一日"), style="Title")
+        + p(t("14 November  ·  Courtyard stage", "11月14日　中庭ステージ"), style="Subtitle")
+        + p(t("Morning rehearsal", "午前のリハーサル"), style="Heading1")
+        + p(t("Meet Yuuka at the east gate at nine. The engineering club will bring the portable lights. "
+              "Keep the ramp clear for the band.",
+              "9時に東門でユウカと合流します。エンジニア部が照明を運び込むので、軽音楽部の搬入用にスロープを空けておきます。"))
+        + p(t("Stage schedule", "本番の進行"), style="Heading1")
+        + table([
+            [t("Time", "時刻"), t("Program", "演目"), t("Lead", "担当")],
+            ["10:00", t("Opening parade", "開会パレード"), t("Student council", "生徒会")],
+            ["11:30", t("Robot relay", "ロボットリレー"), t("Engineering", "エンジニア部")],
+            ["13:00", t("Tea in the garden", "庭園のお茶会"), t("Tea club", "紅茶部")],
+            ["14:30", t("Game showcase", "新作ゲーム発表"), t("Game club", "ゲーム開発部")],
+            ["16:00", t("Courtyard concert", "中庭コンサート"), t("Music club", "軽音楽部")],
+            ["17:30", t("Lantern walk", "提灯行列"), t("Art club", "美術部")],
+        ], [1600, 4200, 3126], right_from=3)
+        + p(t("After the concert", "終演後"), style="Heading1")
+        + p(t("Hibiki will collect the lights. Walk the stage with the art club before the lanterns arrive.",
+              "照明はヒビキが回収します。提灯が届く前に、美術部と一緒に舞台を見回ります。"))
+    )
+    save(t("Festival Schedule.docx", "合同祭進行表.docx"), body)
+
+
 def markdown():
     with open(os.path.join(OUT, t("Club Notes.md", "部活メモ.md")), "w", encoding="utf-8") as f:
-        f.write(t("""# Club notes
+        f.write(t("""# Game Development Club
 
-## Game Development Department
+## Festival demo
 
-- Finish the **demo** for the festival
-- Ask Yuuka about the *budget* again
-""", """# 部活メモ
+The **library level** is ready for a first playtest. Meet at the clubroom after the last bell.
 
-## ゲーム開発部
+### Before we start
 
-- 合同祭までに**体験版**を完成させる
-- *予算*についてユウカにもう一度相談する
+- Put the demo on both tablets.
+- Leave one headset by the window.
+- Ask *Yuuka* about the printing budget.
+
+### Route through the level
+
+1. Find the brass key on the returns cart.
+2. Open the cabinet behind the atlas.
+3. Follow the paper birds to the roof.
+
+> Can a new player find the key without the hint?
+
+## After the playtest
+
+Aris will collect the score sheets. Bring two ideas for a shorter tutorial to Friday’s meeting.
+""", """# ゲーム開発部
+
+## 合同祭の体験版
+
+**図書室ステージ**の試作品が完成しました。放課後、部室に集合してください。
+
+### 事前準備
+
+- タブレット2台に体験版を入れる
+- 窓際にヘッドホンを1つ用意する
+- 印刷代について*ユウカ*に相談する
+
+### ステージの進め方
+
+1. 返却用のワゴンで真ちゅうの鍵を探す
+2. 地図帳の後ろにある棚を開ける
+3. 折り紙の鳥を追って屋上に出る
+
+> 初めて遊ぶ人はヒントなしで鍵を見つけられるかな？
+
+## テストプレイのあとで
+
+記録用紙はアリスが集めます。金曜の会議までに、チュートリアルを短くする案を2つ考えておきましょう。
 """))
 
 
@@ -570,4 +629,5 @@ proposal()
 notes()
 code()
 markdown()
+schedule()
 print(OUT)

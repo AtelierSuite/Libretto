@@ -28,14 +28,22 @@ enum ScreenshotMode {
         if let screen = NSScreen.screens.first {
             window.setFrameOrigin(NSPoint(x: screen.frame.minX + 40, y: screen.frame.minY + 40))
         }
+        let tab = UserDefaults.standard.string(forKey: "LibrettoScreenshotTab")
+        if tab == "source" { controller.showMarkdownSource(nil) }
+        if tab == "preview" { controller.showMarkdownPreview(nil) }
         guard let editor = controller.editor else { return }
-        if UserDefaults.standard.string(forKey: "LibrettoScreenshotTab") == "review",
-           let inspector = (window.contentViewController as? NSSplitViewController)?
-            .splitViewItems.last?.viewController as? InspectorViewController {
+        let inspector = (window.contentViewController as? NSSplitViewController)?
+            .splitViewItems.last?.viewController as? InspectorViewController
+        editor.textView.setSelectedRange(NSRange(location: 0, length: 0))
+        switch tab {
+        case "review":
             if let comment = editor.document.comments.first { editor.selectComment(comment.id) }
-            inspector.showReview()
-        } else {
-            editor.textView.setSelectedRange(NSRange(location: 0, length: 0))
+            inspector?.showReview()
+        case "layout":
+            inspector?.showPageSetup()
+        case "table":
+            controller.insertTable(nil)
+        default: break
         }
         editor.textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
         editor.canvas.enclosingScrollView?.contentView.scroll(to: .zero)

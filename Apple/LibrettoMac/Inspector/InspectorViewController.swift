@@ -94,6 +94,13 @@ final class InspectorViewController: NSViewController {
         tabChanged()
     }
 
+    #if DEBUG && ATELIER_SCREENSHOTS
+    func showPageSetup() {
+        tabs.selectedSegment = 1
+        tabChanged()
+    }
+    #endif
+
     var windowController: DocumentWindowController? { view.window?.windowController as? DocumentWindowController }
 }
 

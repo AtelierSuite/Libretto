@@ -251,7 +251,7 @@ def main():
     root = Path(os.environ.get("SCREENSHOT_ROOT", base))
     ids = [row.split("\t")[1] for row in output([base / "compose.swift", "--list", "Mac"]).splitlines()]
     only = set(filter(None, os.getenv("ONLY", "").split(",")))
-    if not 3 <= len(ids) <= 10 or set(ids) != set(SCENES) or not only.issubset(SCENES):
+    if len(ids) != 8 or set(ids) != set(SCENES) or not only.issubset(SCENES):
         raise ValueError("Mac staging does not match compose.swift")
     with MacSession(APP, args.build) as session:
         for lang in args.languages or ["en", "ja"]:
@@ -273,15 +273,20 @@ def main():
 
 APP = "Libretto"
 def document(en, ja, tab):
-    return lambda text, folder: (["-LibrettoScreenshotTab", tab], folder + "/" + text(en, ja), "main")
+    return lambda text, folder: (["-LibrettoScreenshotTab", tab], folder + "/" + text(en, ja),
+                                 "sheet" if tab == "table" else "main")
 
 
 SCENES = {
     "01-document": document("Schale Activity Report.docx", "シャーレ活動報告書.docx", "format"),
     "02-review": document("Festival Proposal.docx", "合同祭企画書.docx", "review"),
-    "03-code": document("Battle.swift", "Battle.swift", "code")
+    "03-code": document("Battle.swift", "Battle.swift", "code"),
+    "04-equations": document("Rover Notes.docx", "校内ロボット走行記録.docx", "format"),
+    "05-markdown": document("Club Notes.md", "部活メモ.md", "source"),
+    "06-layout": document("Festival Schedule.docx", "合同祭進行表.docx", "layout"),
+    "07-preview": document("Club Notes.md", "部活メモ.md", "preview"),
+    "08-table": document("Schale Activity Report.docx", "シャーレ活動報告書.docx", "table")
 }
-
 
 
 if __name__ == "__main__":

@@ -1,6 +1,10 @@
 # Libretto screenshots
 
-Run these commands from this directory. The Swift composer lists the shot IDs and both localized headlines in display order.
+Each device has eight scenes in English and Japanese. The mobile images fill the canvas edge to edge. The composer adds no text or device frame.
+
+iPhone uses 1242 × 2688 pixels. To export at the original 1206 × 2622 resolution, run `./compose.swift "iPhone 6.3"`. iPad uses 2064 × 2752 pixels. Mac uses a native window and any attached sheet, centered on a 2880 × 1800 gradient in the app’s accent color.
+
+Run these commands from this directory. The list shows the device, shot ID and both scene names in display order. The names are for review only.
 
 ```sh
 ./compose.swift --list
@@ -27,7 +31,7 @@ DEVICE=iPad SKIP_BUILD=1 ./capture.sh en ja
 
 Use SCREENSHOT_ROOT to direct raw captures and exports to a separate directory. Without it, Raw and the device folders here are used. Keep the same root for capture, composition and verification. Set ONLY to a comma-separated list of IDs for retakes. Use SKIP_BUILD=1 only with a current build. DERIVED_DATA must be outside the project.
 
-Verification checks the exact ID sets in English and Japanese, distinct captures, one-line headlines, glyph bounds, canvas size, RGB opacity and the complete rendered output. Review the images together for content, localization and unexpected UI before using them.
+The Swift verifier checks scene counts, matching IDs in both languages, distinct captures, canvas size and RGB opacity. It recomposes each export and compares the pixels. Inspect the native UI in both languages for legibility, missing content, open alerts and cropping. The older images in `Archive` are excluded.
 
 ## Mac windows
 
@@ -45,4 +49,43 @@ The document generator uses the Python standard library and local content.
 
 Use the commands above for capture and composition. The UI test target can also check an already staged screen. Set SCREENSHOT_EXPECTED in its test environment to a visible localized label or accessibility identifier. This check targets only the isolated bundle and skips when the variable is unset.
 
-Archive holds earlier images. The composer ignores that folder.
+## Shot list
+
+### iPhone
+
+| ID | English | 日本語 |
+| --- | --- | --- |
+| `01-document` | Edit Word documents | Wordの書類を編集 |
+| `02-reader` | Read on the go | スマホで読みやすく |
+| `03-format` | Format your text | 文字の書式を整える |
+| `04-review` | Track every edit | 変更履歴を確認 |
+| `05-equations` | Write equations | 数式もきれいに |
+| `06-code` | Edit source code | ソースコードも編集 |
+| `07-navigator` | Document outline | 書類の目次 |
+| `08-paragraph` | Paragraph styles | 段落の書式 |
+
+### iPad
+
+| ID | English | 日本語 |
+| --- | --- | --- |
+| `01-document` | Edit Word documents | Wordの書類を編集 |
+| `02-format` | Format your text | 文字の書式を整える |
+| `03-review` | Track every edit | 変更履歴を確認 |
+| `04-equations` | Write equations | 数式もきれいに |
+| `05-code` | Edit source code | ソースコードも編集 |
+| `06-page` | Page setup | ページ設定 |
+| `07-navigator` | Document outline | 書類の目次 |
+| `08-paragraph` | Paragraph styles | 段落の書式 |
+
+### Mac
+
+| ID | English | 日本語 |
+| --- | --- | --- |
+| `01-document` | Edit Word documents | Wordの書類を編集 |
+| `02-review` | Track every edit | 変更履歴を確認 |
+| `03-code` | Edit source code | ソースコードも編集 |
+| `04-equations` | Equations | 数式 |
+| `05-markdown` | Markdown source | Markdownソース |
+| `06-layout` | Page layout | ページレイアウト |
+| `07-preview` | Markdown preview | Markdownプレビュー |
+| `08-table` | Table settings | 表の設定 |
